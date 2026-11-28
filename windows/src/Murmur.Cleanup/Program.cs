@@ -15,7 +15,7 @@ using LLama.Sampling;
 if (args.Length < 1) return 2;
 if (args[0] == "--probe") return NotesMode.Probe();
 if (args.Contains("--notes")) return await NotesMode.Run(args, CpuTopology.PhysicalCoreCount());
-const int MaximumInputTokens = 400;   // Over system line + header + text, counted on the plain string as main.swift does.
+const int MaximumInputTokens = 512;   // Murmur Cleanup 2B's cap (its training rows stayed under 400). Over system line + header + text, counted on the plain string as main.swift does.
 const int MaximumOutputTokens = 512;
 const string System_ = "Clean up this dictation.";
 

@@ -847,8 +847,8 @@ public class ProcessingTests
         // The guard still judged the transcript section alone: without trust the same output is rejected.
         var untrusted = await p.ProcessAsync("send the deck to the client", new DictationStyle(p.Settings.Options with { TrustModel = false }, context: context));
         Assert.True(untrusted.Text != trusted.Text && untrusted.Fallback is not null && untrusted.RejectedOutput is null);
-        // A Local model that is not trusted (TrustedLikeCloud false, the shipped one) is always held to the full guard, whatever the trust setting (it takes no context at all).
-        using (LocalCleanupModels.Use(LocalCleanupModels.Installed))
+        // A Local model that is not trusted (TrustedLikeCloud false, Vedu Scribe) is always held to the full guard, whatever the trust setting (it takes no context at all).
+        using (LocalCleanupModels.Use(LocalCleanupModels.VeduScribe08B))
         {
             var localModel = new MockProvider(m => Body(m) + " Ayesha Khan", id: ProviderID.LocalModel) { Shape = new CleanupShape { TakesContext = false } };
             p.CloudCleaner = localModel;
@@ -876,7 +876,7 @@ public class ProcessingTests
     [InlineData(true)]
     public async Task PresetsRunOnTheLocalModelOnlyWhenItTakesThem(bool modelTakesPresets)
     {
-        using var _ = LocalCleanupModels.Use(modelTakesPresets ? MacLikeModel.Profile : LocalCleanupModels.Installed);
+        using var _ = LocalCleanupModels.Use(modelTakesPresets ? MacLikeModel.Profile : LocalCleanupModels.VeduScribe08B);
         var p = With(Make(), s => s with { Route = CleanupRoute.Cloud, Options = CleanupOptions.Standard });
         var local = new MockProvider(m => Body(m), id: ProviderID.LocalModel); var engine = MockProvider.Fixed("Hi,\n\nthe draft is ready.");
         p.CloudCleaner = local; p.EngineCleaner = engine;

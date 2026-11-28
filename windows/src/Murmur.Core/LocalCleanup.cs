@@ -1,7 +1,7 @@
 // Port of app/LocalCleanup.swift and app/LocalCleanupFacts.swift.
-// Managed local cleanup: the Vedu Scribe 0.8B model (Apache-2.0) run by the bundled Murmur.Cleanup helper over stdin/stdout. No network is used for
-// inference and no transcript is logged. The model has one fixed prompt, so this provider reads the typed CleanupInput and ignores the built prompt text:
-// screen context, custom instructions and rewrite presets are not supported on this route (ProcessingCoordinator never sends them).
+// Managed local cleanup: the Murmur Cleanup 2B model (Apache-2.0, a GGUF of the Mac's model) run by the bundled Murmur.Cleanup helper over stdin/stdout. No network is used for
+// inference and no transcript is logged. The model has one fixed system prompt, so this provider reads the typed CleanupInput and ignores the built prompt text;
+// tone, rewrite presets and screen context go as header lines when the installed profile takes them. Custom instructions are not supported on this route.
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
@@ -9,7 +9,7 @@ using System.Text.Json;
 namespace Murmur.Core;
 
 /// <summary>What one managed local cleanup model is and what it can do. The Mac replaced Vedu Scribe 0.8B with Murmur Cleanup 2B (which also takes tone, rewrite presets and screen
-/// context as header lines, and is trusted for Polish and Professional); the Windows GGUF of it is not published yet. Replacing the model is: add a profile, set
+/// context as header lines, and is trusted for Polish and Professional); Windows ships its GGUF. Replacing the model is: add a profile, set
 /// <see cref="LocalCleanupModels.Current"/>, pin the GGUF in windows/shared/windows-models.json and list the old folder in <see cref="ModelFacts.Retired"/> (windows/CLEANUP-MODEL-SWAP.md).</summary>
 public sealed record LocalCleanupModel
 {
@@ -36,15 +36,24 @@ public sealed record LocalCleanupModel
 
 public static class LocalCleanupModels
 {
-    /// <summary>The model Windows ships: one fixed prompt, Natural only, held to the full guard. The GGUF is the same weights as the Mac's earlier model, so the id is the Mac's.</summary>
+    /// <summary>The model Windows shipped before Murmur Cleanup 2B: one fixed prompt, Natural only, held to the full guard. Kept as the profile of a model without those capabilities.</summary>
     public static readonly LocalCleanupModel VeduScribe08B = new()
     {
         Name = "Vedu Scribe 0.8B", ModelId = "heyvedu/vedu-scribe-0.8b@7dced58",
         Repository = "clouddevaakash/vedu-scribe-0.8b-gguf", FolderName = "vedu-scribe-0.8b",
     };
 
+    /// <summary>The Mac's model as a GGUF (windows/CLEANUP-MODEL-SWAP.md; <c>module-one/cleanup/gguf_revision.py</c> builds it): takes tone, rewrite presets and screen context, and Polish and Professional run on it, held only to malfunctions.</summary>
+    public static readonly LocalCleanupModel MurmurCleanup2B = new()
+    {
+        Name = "Murmur Cleanup 2B", ModelId = "clouddevaakash/murmur-cleanup-2b@73e7882",
+        Repository = "clouddevaakash/murmur-cleanup-2b-gguf", FolderName = "murmur-cleanup-2b",
+        RetiredFolderNames = ["vedu-scribe-0.8b"],
+        RunsModelLevels = true, RunsProfessional = true, TakesContextAndPresets = true, TrustedLikeCloud = true,
+    };
+
     /// <summary>The model this build installs and runs. To replace it, change this line (windows/CLEANUP-MODEL-SWAP.md).</summary>
-    public static readonly LocalCleanupModel Installed = VeduScribe08B;
+    public static readonly LocalCleanupModel Installed = MurmurCleanup2B;
 
     static readonly AsyncLocal<LocalCleanupModel?> scoped = new();
     /// <summary>The model in effect: <see cref="Installed"/>, or the one a test put in scope with <see cref="Use"/>.</summary>
