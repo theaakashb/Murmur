@@ -36,13 +36,6 @@ public sealed record LocalCleanupModel
 
 public static class LocalCleanupModels
 {
-    /// <summary>The model Windows shipped before Murmur Cleanup 2B: one fixed prompt, Natural only, held to the full guard. Kept as the profile of a model without those capabilities.</summary>
-    public static readonly LocalCleanupModel VeduScribe08B = new()
-    {
-        Name = "Vedu Scribe 0.8B", ModelId = "heyvedu/vedu-scribe-0.8b@7dced58",
-        Repository = "clouddevaakash/vedu-scribe-0.8b-gguf", FolderName = "vedu-scribe-0.8b",
-    };
-
     /// <summary>The Mac's model as a GGUF (windows/CLEANUP-MODEL-SWAP.md; <c>module-one/cleanup/gguf_revision.py</c> builds it): takes tone, rewrite presets and screen context, and Polish and Professional run on it, held only to malfunctions.</summary>
     public static readonly LocalCleanupModel MurmurCleanup2B = new()
     {
@@ -178,7 +171,7 @@ public sealed class LocalCleanupRunner
     public static string HelperPath { get; set; } = BundledModels.CleanupHelperPath;
 
     static string? modelDirectory;
-    /// <summary>The model folder, <c>&lt;data root&gt;\Models\vedu-scribe-0.8b-&lt;rev7&gt;</c> unless the app sets it.</summary>
+    /// <summary>The model folder, <c>&lt;data root&gt;\Models\murmur-cleanup-2b-&lt;rev7&gt;</c> unless the app sets it.</summary>
     public static string ModelDirectory
     {
         get => modelDirectory ??= PinnedManifest is { } manifest ? ModelFacts.LocalCleanup.Directory(MurmurDataLocations.Root, manifest) : Path.Combine(ModelFacts.ModelsRoot(MurmurDataLocations.Root), LocalCleanupIdentity.FolderName);

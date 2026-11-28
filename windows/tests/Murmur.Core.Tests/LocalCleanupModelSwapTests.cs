@@ -5,6 +5,15 @@ using static Murmur.Core.Tests.ModelTestSupport;
 namespace Murmur.Core.Tests;
 
 /// <summary>The shipped profile, which has the Mac's Murmur Cleanup 2B capabilities, for the tests that compare with the Mac's goldens and behavior.</summary>
+/// <summary>A local model without levels, tone, presets, context or trust: what the record does when the installed model lacks them.</summary>
+public static class PlainModel
+{
+    public static readonly LocalCleanupModel Profile = new()
+    {
+        Name = "Plain model", ModelId = "test/plain@0000000", Repository = "test/plain-gguf", FolderName = "plain-model",
+    };
+}
+
 public static class MacLikeModel
 {
     public static readonly LocalCleanupModel Profile = LocalCleanupModels.MurmurCleanup2B;
@@ -40,8 +49,8 @@ public class LocalCleanupModelSwapTests
     [Fact]
     public void AModelWithoutCapabilitiesKeepsTheEarlierBehavior()
     {
-        using var _ = LocalCleanupModels.Use(LocalCleanupModels.VeduScribe08B);
-        Assert.Same(LocalCleanupModels.VeduScribe08B, LocalCleanupModels.Current);
+        using var _ = LocalCleanupModels.Use(PlainModel.Profile);
+        Assert.Same(PlainModel.Profile, LocalCleanupModels.Current);
         Assert.False(CleanupChoice.LocalModel.RunsModelLevels());
         Assert.False(ProviderID.LocalModel.RunsProfessional());
         var shape = Provider(new()).Shape;
@@ -71,7 +80,7 @@ public class LocalCleanupModelSwapTests
     [Fact]
     public async Task AModelWithoutPresetsRefusesThem()
     {
-        using var _ = LocalCleanupModels.Use(LocalCleanupModels.VeduScribe08B);
+        using var _ = LocalCleanupModels.Use(PlainModel.Profile);
         var rec = new Recorder();
         var failure = await Failure(() => Provider(rec).CleanupAsync(TransformPrompt.Build(ModeTransform.Email, "send the report")));
         Assert.Equal(ProviderError.InvalidConfiguration(ProviderID.LocalModel), failure);
