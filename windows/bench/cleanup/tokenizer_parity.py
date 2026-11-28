@@ -32,10 +32,13 @@ for p in prompts:
 tok = AutoTokenizer.from_pretrained(model_dir)
 expected = [tok.encode(s) for s in strings]
 
-proc = subprocess.run(helper + [gguf, "--tokenize"], input="".join(json.dumps(s) + "\n" for s in strings), capture_output=True, text=True, check=True)
-lines = [json.loads(x) for x in proc.stdout.splitlines()]
-assert lines[0] == {"ready": True}
-got = [x["ids"] for x in lines[1:]]
+got = []
+for start in range(0, len(strings), 20):  # batches: more than about 40 lines of stdin through ssh to the VM stall
+    batch = strings[start:start + 20]
+    proc = subprocess.run(helper + [gguf, "--tokenize"], input="".join(json.dumps(s) + "\n" for s in batch), capture_output=True, text=True, check=True, timeout=300)
+    lines = [json.loads(x) for x in proc.stdout.splitlines()]
+    assert lines[0] == {"ready": True}
+    got += [x["ids"] for x in lines[1:]]
 assert len(got) == len(expected)
 bad = [i for i, (a, b) in enumerate(zip(expected, got)) if a != b]
 print(f"strings: {len(strings)}  identical token IDs: {len(strings) - len(bad)}  mismatches: {len(bad)}")

@@ -37,3 +37,20 @@ The Q8_0 file is published at https://huggingface.co/clouddevaakash/vedu-scribe-
 - `windows/bench/cleanup/tokenizer_parity.py`: token IDs of the MLX tokenizer against the GGUF tokenizer.
 - `windows/bench/cleanup/run_corpus.py` then `windows/bench/cleanup/CorpusReport`: the corpus through any helper that
   speaks the protocol, compared with the MLX runner's output, with the strict guard verdict for each.
+
+## Murmur Cleanup 2B revisions (Windows GGUF)
+
+`gguf_revision.py` turns one revision of `clouddevaakash/murmur-cleanup-2b` into Q8_0 and Q4_K_M GGUFs and checks them:
+
+```
+~/.venvs/murmur-convert/bin/python module-one/cleanup/gguf_revision.py \
+  --run p17-op-e3-s3409 --revision 555400a525a205246930c43936b08a1dc5793da6 \
+  --helper-dll C:/src/w-gguf-helper/out/Murmur.Cleanup.dll
+```
+
+- Needs mlx-lm 0.32.2, torch, transformers, peft, a llama.cpp checkout at `convert_gguf.LLAMA_CPP_COMMIT` (default `~/murmur-gguf-work/llama.cpp`; `llama-quantize` is built there) and `ssh murmur-win`.
+- `--run` merges the adapter into the pinned base (`unsloth/Qwen3.5-2B`) in fp16, as MurmurModel's `export.py` did, so the GGUF never goes through the MLX 4-bit weights. `--repo REPO@REV` dequantizes a published MLX build instead (4-bit error included).
+- The converter runs with `--no-mtp`; the 25-layer header patch (`patch_gguf_layers.py`) is applied only if the header and tensors disagree.
+- Build the helper on the VM first: `git archive HEAD windows/Directory.Build.props windows/src/Murmur.Cleanup | ssh murmur-win "tar -x -C C:/src/w-gguf-helper -f -"`, then `dotnet build -c Release -o C:\src\w-gguf-helper\out` there. Delete the folder afterwards.
+- Checks (nonzero exit on failure): token-ID parity (`tokenizer_parity.py`), load in LLamaSharp 0.30.0, and output parity against the MLX build on `--parity-n` val_t rows (`windows/bench/cleanup/revision_parity.py`; outputs and diffs stay in `<work>/parity`, outside git). Each GGUF is copied to the VM and removed afterwards (the VM disk is small).
+- `--upload` (needs `HF_TOKEN`) publishes to `clouddevaakash/murmur-cleanup-2b-gguf` with a generated model card and the Apache-2.0 LICENSE. It never runs by default.
