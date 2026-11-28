@@ -37,7 +37,7 @@ public class ModelTextTests
 
         var cleanup = ModelSlot.Create(ModelFacts.LocalCleanup, "D:\\r");
         Assert.NotNull(cleanup.Downloader);
-        Assert.Equal("Vedu Scribe 0.8B · 812 MB download · English · Apache-2.0 · Runs on this PC", cleanup.Summary);
+        Assert.Equal("Murmur Cleanup 2B · 2.01 GB download · English · Apache-2.0 · Runs on this PC", cleanup.Summary);
         Assert.Equal("Cleanup then runs on this PC without the network.", ModelFacts.LocalCleanup.Placement("x"));
         Assert.Equal("Cleanup falls back to Local rules until you download it again.", ModelFacts.LocalCleanup.RemoveBody("x", 1));
         Assert.Equal(ModelStatus.NotDownloaded, cleanup.Status);

@@ -17,6 +17,7 @@ Steps: merge | dequantize -> HF dir -> llama.cpp convert (--no-mtp) F16 and Q8_0
 header patch only if the layer count in the header disagrees with the tensors -> checks (each exits nonzero on failure):
   a. token-ID parity, HF tokenizer vs the GGUF tokenizer in LLamaSharp (tokenizer_parity.py, on the VM);
   b. the GGUF loads in LLamaSharp 0.30.0 (Murmur.Cleanup on the VM; the file is copied there and removed afterwards);
+  d. the F16 GGUF vs the merged fp16 model, greedy, on the same rows (f16_check.py; --run only is meaningful, --repo has no fp16 merge);
   c. output parity vs MLX on --parity-n rows of val_t (revision_parity.py); Q8_0 must reach --min-match, Q4_K_M is reported.
 --upload (opt in, never implied): HF_TOKEN from the environment uploads the GGUFs, a generated model card and the Apache-2.0
 LICENSE to clouddevaakash/murmur-cleanup-2b-gguf. Prints file name, size, SHA-256 for every file.
@@ -81,14 +82,17 @@ def card(files, source):
     rows = "\n".join(f"| `{n}` | {s:,} | `{h}` |" for n, s, h in files)
     return f"""---
 license: apache-2.0
-base_model: {MODEL_REPO}
+base_model:
+- {MODEL_REPO}
+- {BASE}
+- Qwen/Qwen3.5-2B
 tags: [gguf, llama.cpp, qwen3_5]
 ---
 # Murmur Cleanup 2B (GGUF)
 
 GGUF builds of [{MODEL_REPO}](https://huggingface.co/{MODEL_REPO}) for the Murmur Windows app (llama.cpp / LLamaSharp). Apache-2.0.
 
-**Base model:** `{BASE}` at `{BASE_REV}` (Qwen3.5-2B, Apache-2.0). **Source revision:** {source}.
+**Base model:** `{BASE}` at `{BASE_REV}`, a repackaging of `Qwen/Qwen3.5-2B` (Apache-2.0). **Source revision:** {source}.
 
 **Modification notice.** These files are a modified work: the base model fine-tuned with a rank-64 LoRA (QLoRA), merged, and converted
 to GGUF with llama.cpp `{LLAMA_CPP_COMMIT}` (`convert_hf_to_gguf.py --no-mtp`, then `llama-quantize` for Q4_K_M). They are not the original Qwen files.
@@ -115,9 +119,10 @@ def main():
     if mlx_lm.__version__ != MLX_LM_VERSION:
         sys.exit(f"mlx-lm {MLX_LM_VERSION} required, found {mlx_lm.__version__}")
     quant = os.path.join(args.llama_cpp, "build", "bin", "llama-quantize")
-    if not os.path.exists(quant):
+    completion = os.path.join(args.llama_cpp, "build", "bin", "llama-completion")
+    if not (os.path.exists(quant) and os.path.exists(completion)):
         run(["cmake", "-S", args.llama_cpp, "-B", os.path.join(args.llama_cpp, "build"), "-DGGML_METAL=OFF", "-DLLAMA_CURL=OFF", "-DCMAKE_BUILD_TYPE=Release"])
-        run(["cmake", "--build", os.path.join(args.llama_cpp, "build"), "--target", "llama-quantize", "-j8"])
+        run(["cmake", "--build", os.path.join(args.llama_cpp, "build"), "--target", "llama-quantize", "llama-completion", "-j8"])
 
     hf = os.path.join(args.work, "hf")
     if not os.path.exists(os.path.join(hf, "config.json")):
@@ -168,6 +173,10 @@ def main():
 
     failed = []
     if not args.skip_checks:
+        # d. the F16 GGUF (llama.cpp, greedy) against the merged fp16 model (transformers, greedy): the conversion itself, before quantization
+        r = subprocess.run([sys.executable, os.path.join(BENCH, "f16_check.py"), hf, f16, completion, args.val, str(args.parity_n), os.path.join(args.work, "parity"), str(args.min_f16)])
+        print("[d] F16 vs fp16:", "ok" if r.returncode == 0 else "FAILED")
+        failed += ["f16 vs fp16"] * (r.returncode != 0)
         helper = ["dotnet", args.helper_dll]
         base_cmd = ["ssh", "-o", "BatchMode=yes", args.vm]
         for kind, p in paths.items():
@@ -218,6 +227,7 @@ if __name__ == "__main__":
     p.add_argument("--helper-dll", default="C:/src/Murmur/windows/src/Murmur.Cleanup/bin/Release/net10.0/Murmur.Cleanup.dll")
     p.add_argument("--parity-n", type=int, default=50)
     p.add_argument("--min-match", type=float, default=0.6)
+    p.add_argument("--min-f16", type=float, default=0.8)
     p.add_argument("--skip-checks", action="store_true")
     p.add_argument("--upload", action="store_true")
     args = p.parse_args()

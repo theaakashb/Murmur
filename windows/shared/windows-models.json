@@ -1,22 +1,30 @@
 {
-  "comment": "Models only the Windows app downloads, in the same shape as module-one/models/artifact-pins.json (ModelManifest reads both). The Mac runs Vedu Scribe through MLX from artifact-pins.json, so this GGUF entry stays Windows-only.",
+  "comment": "Models only the Windows app downloads, in the same shape as module-one/models/artifact-pins.json (ModelManifest reads both). The Mac runs Murmur Cleanup 2B through MLX from artifact-pins.json, so this GGUF entry stays Windows-only.",
   "models": {
-    "clouddevaakash/vedu-scribe-0.8b-gguf": {
-      "comment": "Vedu Scribe 0.8B (heyvedu/vedu-scribe-0.8b@7dced58) converted to GGUF Q8_0 by module-one/cleanup/convert_gguf.py (mlx-lm 0.32.2, llama.cpp c7fc509, 24-layer header). Uploaded 2026-11-19 to clouddevaakash/vedu-scribe-0.8b-gguf; size and SHA-256 checked against the Hugging Face API.",
+    "clouddevaakash/murmur-cleanup-2b-gguf": {
+      "comment": "Murmur Cleanup 2B (clouddevaakash/murmur-cleanup-2b@73e7882, training run s3-o2-e3-s3410) as GGUF, built by module-one/cleanup/gguf_revision.py (fp16 merge, llama.cpp c7fc509, --no-mtp). Uploaded 2026-11-28; size and SHA-256 checked against the Hugging Face API. The app downloads Q8_0 only (batch_files); Q4_K_M is published for low-memory PCs and is not downloaded.",
       "platform": "windows",
-      "revision": "edf275972c822fb7787226a89afa4282feb74ec4",
+      "revision": "03c2e34f79fe570126b0dc63a61154fc7c425e11",
       "files": [
         {
-          "rfilename": "vedu-scribe-0.8b-Q8_0.gguf",
-          "size": 811843296,
+          "rfilename": "murmur-cleanup-2b-Q8_0.gguf",
+          "size": 2012012320,
           "lfs": {
-            "sha256": "6859e09e41502d2c1665b9462b2f9f37c7e485ebddd14185813f22a89554c708",
-            "size": 811843296
+            "sha256": "683aa4dfe3c227b6ff010bbdbda050b9b0baa720bbbb79b1b38d459f52b36b91",
+            "size": 2012012320
+          }
+        },
+        {
+          "rfilename": "murmur-cleanup-2b-Q4_K_M.gguf",
+          "size": 1274396448,
+          "lfs": {
+            "sha256": "1cf03c39c6da63c0b477b4123529dae63ba889b2b75067ff980f89754c5e2722",
+            "size": 1274396448
           }
         }
       ],
       "batch_files": [
-        "vedu-scribe-0.8b-Q8_0.gguf"
+        "murmur-cleanup-2b-Q8_0.gguf"
       ],
       "license": {
         "name": "Apache-2.0",

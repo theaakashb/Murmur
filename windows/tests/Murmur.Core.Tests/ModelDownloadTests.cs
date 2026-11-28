@@ -171,14 +171,14 @@ public class ModelDownloadTests
     public void TheCleanupModelIsPinnedToTheUpload()
     {
         var manifest = ModelFacts.LocalCleanup.Manifest(BundledModels.Pins(ModelPinsSource.WindowsModels)!);
-        Assert.Equal("clouddevaakash/vedu-scribe-0.8b-gguf", manifest.Repository);
-        Assert.Equal("edf275972c822fb7787226a89afa4282feb74ec4", manifest.Revision);
-        Assert.Equal("vedu-scribe-0.8b-Q8_0.gguf", manifest.Files.Single().Rfilename);
-        Assert.Equal(811_843_296, manifest.TotalBytes);
-        Assert.Equal("6859e09e41502d2c1665b9462b2f9f37c7e485ebddd14185813f22a89554c708", manifest.Files.Single().Checksum);
+        Assert.Equal("clouddevaakash/murmur-cleanup-2b-gguf", manifest.Repository);
+        Assert.Equal("03c2e34f79fe570126b0dc63a61154fc7c425e11", manifest.Revision);
+        Assert.Equal("murmur-cleanup-2b-Q8_0.gguf", manifest.Files.Single().Rfilename);   // the helper loads the folder's only .gguf: Q4_K_M is pinned but not in the batch
+        Assert.Equal(2_012_012_320, manifest.TotalBytes);
+        Assert.Equal("683aa4dfe3c227b6ff010bbdbda050b9b0baa720bbbb79b1b38d459f52b36b91", manifest.Files.Single().Checksum);
         Assert.True(manifest.License.IsPinned && manifest.License.Declarations.Single().Name == "Apache-2.0");
         // The Mac runs the MLX checkpoint; the GGUF stays out of the shared pins it reads.
-        Assert.DoesNotContain("vedu-scribe-0.8b-gguf", File.ReadAllText(PinsPath));
+        Assert.DoesNotContain("murmur-cleanup-2b-gguf", File.ReadAllText(PinsPath));
     }
 
     [Fact]
@@ -190,7 +190,7 @@ public class ModelDownloadTests
         var live = ModelManifest.Load(PinsPath, ModelFacts.LiveWords.Repository);
         Assert.Equal(System.IO.Path.Combine(root, "Models", "sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-streaming-560ms-7551fd2"), ModelFacts.LiveWords.Directory(root, live));
         var cleanup = ModelFacts.LocalCleanup.Manifest(BundledModels.Pins(ModelPinsSource.WindowsModels)!);
-        Assert.Equal(System.IO.Path.Combine(root, "Models", "vedu-scribe-0.8b-edf2759"), ModelFacts.LocalCleanup.Directory(root, cleanup));
+        Assert.Equal(System.IO.Path.Combine(root, "Models", "murmur-cleanup-2b-03c2e34"), ModelFacts.LocalCleanup.Directory(root, cleanup));
     }
 
     // MARK: install

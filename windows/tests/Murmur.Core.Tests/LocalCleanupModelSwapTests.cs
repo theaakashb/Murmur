@@ -4,14 +4,10 @@ using static Murmur.Core.Tests.ModelTestSupport;
 
 namespace Murmur.Core.Tests;
 
-/// <summary>A profile with the Mac's Murmur Cleanup 2B capabilities, for the tests that compare with the Mac's goldens and behavior.</summary>
+/// <summary>The shipped profile, which has the Mac's Murmur Cleanup 2B capabilities, for the tests that compare with the Mac's goldens and behavior.</summary>
 public static class MacLikeModel
 {
-    public static readonly LocalCleanupModel Profile = new()
-    {
-        Name = "Murmur Cleanup 2B", ModelId = "clouddevaakash/murmur-cleanup-2b@555400a", Repository = "clouddevaakash/murmur-cleanup-2b-gguf", FolderName = "murmur-cleanup-2b",
-        RetiredFolderNames = ["vedu-scribe-0.8b"], RunsModelLevels = true, RunsProfessional = true, TakesContextAndPresets = true, TrustedLikeCloud = true, MaximumCharacters = 4_000,
-    };
+    public static readonly LocalCleanupModel Profile = LocalCleanupModels.MurmurCleanup2B;
     public static IDisposable Use() => LocalCleanupModels.Use(Profile);
     /// <summary>The tests ported from the Mac (and its goldens) describe the Mac's model; the swap tests choose theirs with <see cref="LocalCleanupModels.Use"/>.</summary>
     [System.Runtime.CompilerServices.ModuleInitializer]
@@ -33,10 +29,18 @@ public class LocalCleanupModelSwapTests
     };
 
     [Fact]
-    public void ShippedModelKeepsTheEarlierBehavior()
+    public void TheShippedModelIsMurmurCleanup2B()
     {
-        Assert.Same(LocalCleanupModels.VeduScribe08B, LocalCleanupModels.Installed);
-        using var _ = LocalCleanupModels.Use(LocalCleanupModels.Installed);
+        Assert.Same(LocalCleanupModels.MurmurCleanup2B, LocalCleanupModels.Installed);
+        Assert.Equal("clouddevaakash/murmur-cleanup-2b@73e7882", LocalCleanupModels.Installed.ModelId);
+        Assert.Equal(["vedu-scribe-0.8b"], LocalCleanupModels.Installed.RetiredFolderNames);
+        Assert.True(LocalCleanupModels.Installed is { RunsModelLevels: true, RunsProfessional: true, TakesContextAndPresets: true, TrustedLikeCloud: true });
+    }
+
+    [Fact]
+    public void AModelWithoutCapabilitiesKeepsTheEarlierBehavior()
+    {
+        using var _ = LocalCleanupModels.Use(LocalCleanupModels.VeduScribe08B);
         Assert.Same(LocalCleanupModels.VeduScribe08B, LocalCleanupModels.Current);
         Assert.False(CleanupChoice.LocalModel.RunsModelLevels());
         Assert.False(ProviderID.LocalModel.RunsProfessional());
@@ -67,7 +71,7 @@ public class LocalCleanupModelSwapTests
     [Fact]
     public async Task AModelWithoutPresetsRefusesThem()
     {
-        using var _ = LocalCleanupModels.Use(LocalCleanupModels.Installed);
+        using var _ = LocalCleanupModels.Use(LocalCleanupModels.VeduScribe08B);
         var rec = new Recorder();
         var failure = await Failure(() => Provider(rec).CleanupAsync(TransformPrompt.Build(ModeTransform.Email, "send the report")));
         Assert.Equal(ProviderError.InvalidConfiguration(ProviderID.LocalModel), failure);

@@ -66,12 +66,12 @@ FluidAudio's package includes these targets, which are linked into the FluidAudi
 - **Modified:** words with capital letters, abbreviations and special categories removed, then sorted and gzipped (`windows/tools/lexicon/`). Provenance, SHA-256 and measurements: `windows/shared/lexicon/README.md`.
 - Release duty: ship `windows/shared/lexicon/LICENSE` with the Windows app.
 
-### Vedu Scribe 0.8B, GGUF (downloaded at run time on Windows)
+### Murmur Cleanup 2B, GGUF (downloaded at run time on Windows)
 
 - Apache-2.0.
-- **Modified:** converted from the MLX checkpoint `heyvedu/vedu-scribe-0.8b@7dced58`, a fine-tune of `Qwen/Qwen3.5-0.8B`. Steps: dequantize, repack, requantize to Q8_0, and edit the header to 24 layers (`module-one/cleanup/convert_gguf.py`).
-- These are not the original weights, and HeyVedu and the Qwen team have not endorsed them.
-- Hosted at https://huggingface.co/clouddevaakash/vedu-scribe-0.8b-gguf (revision `edf275972c822fb7787226a89afa4282feb74ec4`), with the Apache-2.0 text and this modification notice. The Windows app downloads it from there, pinned by revision and SHA-256.
+- **Modified:** the Windows files are GGUF conversions of `clouddevaakash/murmur-cleanup-2b@73e7882be2ebfdf9715f9d1f44ed1c7a25541525`, which is `unsloth/Qwen3.5-2B@fffbc0d8711cf87df6d1f97938c5e50ef94aadc7` (a repackaging of `Qwen/Qwen3.5-2B`) fine-tuned with a rank-64 LoRA and merged. Steps: merge in fp16, convert with llama.cpp `c7fc509` (`--no-mtp`), Q8_0 by the converter and Q4_K_M by `llama-quantize` (`module-one/cleanup/gguf_revision.py`).
+- These are not the original Qwen weights, and the Qwen team has not endorsed them.
+- Hosted at https://huggingface.co/clouddevaakash/murmur-cleanup-2b-gguf (revision `03c2e34f79fe570126b0dc63a61154fc7c425e11`), with the Apache-2.0 text and this modification notice. The Windows app downloads the Q8_0 file from there (2,012,012,320 bytes, SHA-256 `683aa4dfe3c227b6ff010bbdbda050b9b0baa720bbbb79b1b38d459f52b36b91`), pinned by revision and SHA-256.
 
 ### Gemma 3 4B, GGUF (Windows local meeting notes, downloaded at run time)
 

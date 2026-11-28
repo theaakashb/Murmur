@@ -1,5 +1,7 @@
 # Local cleanup model
 
+**Current:** Windows ships Murmur Cleanup 2B as a GGUF (section "Murmur Cleanup 2B revisions" below). The Vedu Scribe 0.8B text that follows is the earlier model, kept for its conversion notes.
+
 Vedu Scribe 0.8B (`heyvedu/vedu-scribe-0.8b` at `7dced5841c58d7d6e0118c4c123f222b35057871`, Apache-2.0, a fine-tune of
 `Qwen/Qwen3.5-0.8B`) is the "Local model" cleanup on both platforms.
 
@@ -54,3 +56,5 @@ The Q8_0 file is published at https://huggingface.co/clouddevaakash/vedu-scribe-
 - Build the helper on the VM first: `git archive HEAD windows/Directory.Build.props windows/src/Murmur.Cleanup | ssh murmur-win "tar -x -C C:/src/w-gguf-helper -f -"`, then `dotnet build -c Release -o C:\src\w-gguf-helper\out` there. Delete the folder afterwards.
 - Checks (nonzero exit on failure): token-ID parity (`tokenizer_parity.py`), load in LLamaSharp 0.30.0, and output parity against the MLX build on `--parity-n` val_t rows (`windows/bench/cleanup/revision_parity.py`; outputs and diffs stay in `<work>/parity`, outside git). Each GGUF is copied to the VM and removed afterwards (the VM disk is small).
 - `--upload` (needs `HF_TOKEN`) publishes to `clouddevaakash/murmur-cleanup-2b-gguf` with a generated model card and the Apache-2.0 LICENSE. It never runs by default.
+
+Published: https://huggingface.co/clouddevaakash/murmur-cleanup-2b-gguf, revision `03c2e34f79fe570126b0dc63a61154fc7c425e11` (model revision `73e7882`): `murmur-cleanup-2b-Q8_0.gguf` (2,012,012,320 bytes, SHA-256 `683aa4dfe3c227b6ff010bbdbda050b9b0baa720bbbb79b1b38d459f52b36b91`, the one the app downloads) and `murmur-cleanup-2b-Q4_K_M.gguf` (1,274,396,448 bytes, SHA-256 `1cf03c39c6da63c0b477b4123529dae63ba889b2b75067ff980f89754c5e2722`). The ssh pipe to the VM stalls beyond about 40 stdin lines, so `tokenizer_parity.py` sends 20 strings per call; leftover `Murmur.Cleanup` processes on the VM hold about 2 GB each and make later loads fail, so kill them after an interrupted run.
