@@ -1,7 +1,4 @@
 import Foundation
-#if canImport(os)
-import os
-#endif
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -44,9 +41,7 @@ enum OpenAITranscriptionFormat {
 
     /// Logs one content-free line (scores and times only, never words) to the timing category.
     static func logTail(_ line: String) {
-        #if canImport(os)
-        Logger(subsystem: "cc.clouddev.dictation", category: "timing").notice("transcript-tail \(line, privacy: .public)")
-        #endif
+        timingLog.notice("transcript-tail \(line, privacy: .public)")
     }
 
     /// `{"text": "..."}`. An empty string (silence) is valid; a missing `text` is not. With verbose_json

@@ -8,8 +8,9 @@
 # whole insertion call. dictation: release to text visible (0.2.3 and earlier: to the end of a 0.5 s wait after ⌘V).
 set -euo pipefail
 window="${1:-24h}"
+subsystem="$(sed -n 's/.*subsystem: "\([^"]*\)".*/\1/p' "$(dirname "$0")/../Log.swift" | head -1)"
 log show --last "$window" --style compact \
-  --predicate 'subsystem == "cc.clouddev.dictation" AND category == "timing" AND process == "Murmur"' |
+  --predicate "subsystem == \"$subsystem\" AND category == \"timing\" AND process == \"Murmur\"" |
 awk '
   match($0, / (tail-quiet|release-to-transcribe|cloud-transcribe|cleanup|text-visible|insert|warm-runner|dictation) /) {
     stage = substr($0, RSTART + 1, RLENGTH - 2)

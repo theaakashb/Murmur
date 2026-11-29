@@ -6,7 +6,6 @@ This guide is for working on Murmur's source. To install the app, download it fr
 
 - An Apple Silicon Mac running macOS 14 or later (building needs the macOS 26 SDK), with Xcode Command Line Tools or Xcode and Swift 6.0 or later for the pinned helper package. The app compiles in Swift 5 language mode.
 - Python 3 for the corpus and model scripts.
-- Foundation-only modules and their checks also build on Linux; they were last checked with Swift 6.1.2.
 
 ## Build
 
@@ -63,39 +62,25 @@ app/check.sh cleanup providers    # only these
 app/check.sh --list               # names
 ```
 
-`app/check.sh` holds each check's source list, which is that module's whole dependency set: add a source file there only when a check really needs it. `controller` and `meeting_start` compile the whole app and need macOS; `launch`, `history`, `recording`, `speaker_flow`, `model_download` and `app_services` also need macOS (the model digests use CryptoKit). The rest are Foundation-only and also build on Linux. The app itself is every `app/*.swift` except `main.swift` and `check_*.swift` (`app/sources.sh`), so a new source file needs no build-script edit. When using Command Line Tools with its macOS 27 SDK, the scripts select its macOS 26 SDK if installed; set `SDKROOT` to choose another.
+`app/check.sh` holds each check's source list in one table, which is that module's whole dependency set: add a source file there only when a check really needs it, and keep Foundation-only checks free of UI and controller files. Checks whose list includes `app` or files that use AppKit, SwiftUI, CryptoKit or `os` need macOS. `app_updater` needs the Sparkle archive from the app build and prints SKIP without it. The app itself is every `app/*.swift` except `main.swift` and `check_*.swift` (`app/sources.sh`), so a new source file needs no build-script edit. When using Command Line Tools with its macOS 27 SDK, the scripts select its macOS 26 SDK if installed; set `SDKROOT` to choose another.
 
-Visual fixture (macOS, temporary storage, no capture or insertion):
+Visual fixture (macOS, temporary storage, no capture or insertion). `app/check_ui.sh --help` lists every flag. Always pass `--snapshot PATH` for unattended runs, or the window stays open. Before a release, inspect at least:
 
 ```sh
-app/check_ui.sh
-app/check_ui.sh --light --compact --opaque
-app/check_ui.sh --settings-search --sidebar-collapsed --snapshot /tmp/murmur-search-dark.png
+app/check_ui.sh --snapshot /tmp/murmur-home.png
+app/check_ui.sh --light --compact --opaque --snapshot /tmp/murmur-home-light.png
 app/check_ui.sh --settings-search --light --compact --snapshot /tmp/murmur-search-light.png
-app/check_ui.sh --paste-failed --bubble-only
-app/check_ui.sh --undo --bubble-only
-app/check_ui.sh --light --insights
-app/check_ui.sh --history-off
-app/check_ui.sh --guide 4
-app/check_ui.sh --meetings --compact --light
-app/check_ui.sh --meeting-live
-app/check_ui.sh --meetings --meeting-notes --meeting-settings --never --light --speaker-settings --ready
-app/check_ui.sh --call-offer --saved --bubble-only
-MURMUR_TIP_PNG=/tmp/murmur-tip.png app/check_ui.sh --tip-milestone --bubble-only --snapshot /tmp/murmur-tip-window.png
-MURMUR_TIP_PNG=/tmp/murmur-tip-edit.png app/check_ui.sh --tip-voice-edit --bubble-only --light --snapshot /tmp/murmur-tip-edit-window.png
-app/check_ui.sh --home-milestone --light
-app/check_ui.sh --explore-dots --tab
-app/check_ui.sh --meetings --speakers --meeting-notes
-app/check_ui.sh --meetings --separating
+app/check_ui.sh --meetings --compact --light --snapshot /tmp/murmur-meetings.png
+app/check_ui.sh --paste-failed --bubble-only --snapshot /tmp/murmur-paste.png
 ```
 
-Additional fixture flags and their side effects are described in [app/README.md](app/README.md). Standalone probes are in the [insertion spike](spike/README.md) and [model tooling](module-one/models/README.md) guides. A synthetic fixture is not live capture, insertion, or provider evidence.
+Standalone probes are in the [insertion spike](spike/README.md) and [model tooling](module-one/models/README.md) guides. A synthetic fixture is not live capture, insertion, or provider evidence.
 
 ## Conventions
 
 These are the patterns in the existing code and docs.
 
-- Native Swift with Apple frameworks (Foundation, AppKit, SwiftUI, AVFoundation, Security). FluidAudio is the pinned Swift package; Sparkle is a separately pinned framework archive. Keep new logic Foundation-only where possible, so its checks run on Linux too.
+- Native Swift with Apple frameworks (Foundation, AppKit, SwiftUI, AVFoundation, Security). FluidAudio is the pinned Swift package; Sparkle is a separately pinned framework archive. Keep new logic Foundation-only where possible, so its check needs no UI files.
 - Small concrete types per concern (one file per module, such as `Cleanup.swift` or `OpenAICompatible.swift`), not a plugin framework.
 - Checks are standalone executables named `check_<module>.swift`, compiled by `app/check.sh` with the files they test. They exit non-zero on failure and need no external network, real keys or microphone; `check_http.py` uses a loopback server with synthetic data.
 - Code must compile under `-swift-version 5`, which `build.sh` uses.

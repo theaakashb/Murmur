@@ -15,6 +15,8 @@ import sys
 import time
 
 HISTORY = os.path.expanduser("~/Library/Application Support/Dictation/history")
+# The unified-log subsystem is defined once, in app/Log.swift.
+SUBSYSTEM = re.search(r'subsystem: "([^"]+)"', open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Log.swift")).read()).group(1)
 APPLE_EPOCH = 978307200  # Swift Date's reference date, in Unix seconds.
 # Empirical thresholds, set from History.
 MIN_DICTATIONS = 10
@@ -53,7 +55,7 @@ def log_counts(hours, lines=None):
     if lines is None:
         # The app process only: check executables log under the same subsystem.
         out = subprocess.run(["log", "show", "--last", f"{hours}h", "--style", "compact", "--predicate",
-                              'subsystem == "cc.clouddev.dictation" AND process == "Murmur"'], capture_output=True, text=True).stdout
+                              f'subsystem == "{SUBSYSTEM}" AND process == "Murmur"'], capture_output=True, text=True).stdout
         lines = out.splitlines()
     counts, reasons, errors = collections.Counter(), collections.Counter(), 0
     for line in lines:
@@ -104,10 +106,10 @@ def self_check():
     rows = [{"cleanupOutcome": "modelAccepted", "cleanupFallback": None, "insertionStatus": "verified", "appVersion": "x", "contextUsed": True}] * 9
     rows += [{"cleanupOutcome": "localRules", "cleanupFallback": "cleanerFailed", "insertionStatus": "failed", "appVersion": "x", "contextUsed": False}] * 3
     logs = log_counts(0, lines=[
-        "2026-10-22 10:00:00.000 Df Murmur[1:2] [cc.clouddev.dictation:timing] transcript-tail all 2 segments below logprob -1.0: no speech",
-        "2026-10-22 10:00:01.000 Df Murmur[1:2] [cc.clouddev.dictation:timing] transcript-tail segment=2/2 no_speech=0.9 logprob=-1.2 dropped=true",
-        "2026-10-22 10:00:02.000 Df Murmur[1:2] [cc.clouddev.dictation:timing] cleanup-fallback entry=A reason=cleanerFailed provider-error=timeout",
-        "2026-10-22 10:00:03.000 E  Murmur[1:2] [cc.clouddev.dictation:timing] something failed"])
+        f"2026-10-22 10:00:00.000 Df Murmur[1:2] [{SUBSYSTEM}:timing] transcript-tail all 2 segments below logprob -1.0: no speech",
+        f"2026-10-22 10:00:01.000 Df Murmur[1:2] [{SUBSYSTEM}:timing] transcript-tail segment=2/2 no_speech=0.9 logprob=-1.2 dropped=true",
+        f"2026-10-22 10:00:02.000 Df Murmur[1:2] [{SUBSYSTEM}:timing] cleanup-fallback entry=A reason=cleanerFailed provider-error=timeout",
+        f"2026-10-22 10:00:03.000 E  Murmur[1:2] [{SUBSYSTEM}:timing] something failed"])
     assert logs[0] == {"noSpeechAllUnsure": 1, "tailSegmentDropped": 1, "cleanupFallback": 1}, logs
     assert logs[1] == {"cleanerFailed": 1} and logs[2] == 1, logs
     r = report(rows, logs)

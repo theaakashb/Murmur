@@ -1,9 +1,9 @@
-"""Loopback-only transport regression: synthetic data, no credentials or external network."""
+"""Loopback-only transport regression: synthetic data, no credentials or external network.
+Usage: app/check.sh http (passes the compiled check_http executable as the argument)."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
-from pathlib import Path
 import subprocess
-import tempfile
+import sys
 import time
 
 received = []
@@ -43,11 +43,9 @@ class Handler(BaseHTTPRequestHandler):
 server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
 Thread(target=server.serve_forever, daemon=True).start()
 try:
-    with tempfile.TemporaryDirectory(prefix='murmur-http-check-') as temp:
-        executable = str(Path(temp) / 'check')
-        subprocess.run(['swiftc', *['app/' + f + '.swift' for f in 'AudioFormat CleanupTypes CleanupText ProviderTypes ProviderHTTP OpenAICompatible Credentials'.split()], 'app/check_http.swift', '-o', executable], check=True)
-        subprocess.run([executable, f'http://127.0.0.1:{server.server_port}'], check=True, timeout=20)
-        assert received == [], 'Redirect destination received a request'
+    executable = sys.argv[1]  # built by app/check.sh, which owns the source list
+    subprocess.run([executable, f'http://127.0.0.1:{server.server_port}'], check=True, timeout=20)
+    assert received == [], 'Redirect destination received a request'
 finally:
     server.shutdown()
     server.server_close()

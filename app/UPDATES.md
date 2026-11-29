@@ -24,17 +24,17 @@ The release repository is `theaakashb/Murmur`. This configuration preserves the 
 ```sh
 export MURMUR_UPDATE_FEED_URL='https://github.com/theaakashb/Murmur/releases/latest/download/appcast.xml'
 export MURMUR_UPDATE_PUBLIC_KEY='OLsVG/pPafKOshla810tZqhA0fOK8Ya88htcW7pc3XE='
-export MURMUR_VERSION='0.2.0'
-export MURMUR_BUILD_VERSION='2'
+export MURMUR_VERSION='<version>'
+export MURMUR_BUILD_VERSION='<build>'
 app/build.sh
 app/tools/package_update.sh
 ```
 
-`MURMUR_BUILD_VERSION` must increase for every release. Packaging names the release tag `v<CFBundleShortVersionString>` (`v0.2.0` here), so older builds' GitHub version checker displays the correct product version; archives use the monotonic build number. The script creates `runtime/update/Murmur-2.zip` and `runtime/update/appcast.xml`, checks the app signature, and uses Sparkle's tools to sign and verify the archive. Choose a fresh output directory for every release by passing it as the second argument.
+`MURMUR_BUILD_VERSION` must increase for every release. Packaging names the release tag `v<CFBundleShortVersionString>` (for example `v1.2.3`), so older builds' GitHub version checker displays the correct product version; archives use the monotonic build number. The script creates `runtime/update/Murmur-<build>.zip` and `runtime/update/appcast.xml`, checks the app signature, and uses Sparkle's tools to sign and verify the archive. Choose a fresh output directory for every release by passing it as the second argument.
 
 Optionally set `MURMUR_RELEASE_NOTES` to a Markdown file before packaging. Notes are embedded in the appcast, so only the ZIP and XML need uploading. For isolated testing or CI, `MURMUR_SPARKLE_KEY_FILE` can name a private key file instead of Keychain; otherwise the `Murmur` Keychain account is used (overridable with `MURMUR_SPARKLE_KEY_ACCOUNT`).
 
-Create a draft GitHub Release tagged `v0.2.0`, upload both generated assets, then publish it as the latest stable release. Do not mark beta/prerelease releases as latest. The appcast's ZIP link contains the exact tag; only the feed follows `/latest/`. No publishing is performed by the build/package scripts.
+Create a draft GitHub Release tagged `v<version>`, upload both generated assets, then publish it as the latest stable release. Do not mark beta/prerelease releases as latest. The appcast's ZIP link contains the exact tag; only the feed follows `/latest/`. No publishing is performed by the build/package scripts.
 
 Website downloads use a DMG, not the ZIP: some unzip tools break the app's framework signature, and macOS then reports that the developer cannot be verified. Install `dmgbuild` 1.6.7 (for example, `pipx install dmgbuild==1.6.7`). After the notarized release build, run `MURMUR_SIGN_IDENTITY=… MURMUR_NOTARY_PROFILE=… app/tools/package_dmg.sh runtime/Murmur.app <fresh-dir>` and upload the resulting `Murmur.dmg` to the same release. The DMG window says “Drag Murmur to Applications” and shows an arrow from the app to the Applications shortcut. The site links to `releases/latest/download/Murmur.dmg`, and its sync workflow fails if a release lacks that asset.
 
@@ -50,14 +50,6 @@ The existing automatic-check preference migrates to Sparkle once. Sparkle owns d
 
 ## Checks
 
-The configuration check needs Python 3 only. The adapter check also needs the pinned Sparkle archive in `runtime/Sparkle-2.10.0`, populated by the app build.
-
-```sh
-python3 app/tools/check_update_config.py
-swiftc -swift-version 5 -parse-as-library -F runtime/Sparkle-2.10.0 -framework Sparkle \
-  -Xlinker -rpath -Xlinker "$PWD/runtime/Sparkle-2.10.0" \
-  app/AppUpdater.swift app/check_app_updater.swift -o /tmp/murmur-sparkle-check
-/tmp/murmur-sparkle-check
-```
+`app/check.sh update_config` needs Python 3 only. `app/check.sh app_updater` also needs the pinned Sparkle archive in `runtime/Sparkle-2.10.0`, populated by the app build, and prints SKIP without it.
 
 Use two disposable app versions, an ephemeral signing key and a localhost feed for installation tests. Never target an existing Murmur installation or its data. Test public GitHub delivery, valid and invalid signatures, busy-state deferral, installation and relaunch on the release build. Local fixture checks do not establish multi-machine reliability. Older builds without Sparkle require one manual installation of a Sparkle-enabled build. Until a latest release contains `appcast.xml`, the configured stable feed cannot serve updates.
