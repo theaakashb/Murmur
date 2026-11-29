@@ -739,12 +739,12 @@ enum ScreenRequest: Equatable {
         }
         if capture.attachChunks({ job.receive($0) }) { chunkJobs[audio] = job }
     }
-    private func modelFilesAvailable() -> Bool {
+    func modelFilesAvailable() -> Bool {
         guard let files = modelSlot.downloader?.manifest.files else { return false }
         let folder = URL(fileURLWithPath: modelDirectory)
         return files.allSatisfy { ((try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent($0.rfilename).path))?[.size] as? NSNumber)?.int64Value == $0.size }
     }
-    private func screenForDestination(_ destination: FocusSnapshot?) -> NSScreen? {
+    func screenForDestination(_ destination: FocusSnapshot?) -> NSScreen? {
         if let destination {
             var rawPosition: CFTypeRef?, rawSize: CFTypeRef?
             if AXUIElementCopyAttributeValue(destination.element, kAXPositionAttribute as CFString, &rawPosition) == .success,
@@ -880,7 +880,7 @@ enum ScreenRequest: Equatable {
     }
     /// `held`: an undone cancel's samples, in memory only. There is then no file: no chunks,
     /// no one-shot fallback and no retry audio.
-    private func transcribe(_ audio: URL?, held: [Float]? = nil, done: @escaping () -> Void) {
+    func transcribe(_ audio: URL?, held: [Float]? = nil, done: @escaping () -> Void) {
         dictation.seconds = held.map { Double($0.count) / Double(AudioFormat.sampleRate) } ?? audio.flatMap(Self.audioSeconds)
         dictation.transcribeStartedAt = ProcessInfo.processInfo.systemUptime
         if let provider = dictation.transcriber { transcribeInCloud(audio, held: held, with: provider, done: done); return }
@@ -1238,45 +1238,6 @@ enum ScreenRequest: Equatable {
         else if fallback == .cleanerFailed || error != nil { cleanupWarning = true }
         if previous != cleanupWarning { updateMenu?() }
     }
-
-
-    // Explicit developer check of the production pipeline, using a synthetic file
-    // and an exact disposable destination. Never enabled during ordinary launch.
-    func checkSavedAudio(_ audio: URL, expectedApp: String, completion: @escaping () -> Void) {
-        // Canvas editors (Google Docs) expose no focused field; the frontmost app must still match.
-        let focused = try? captureFocus()
-        guard sessionAvailable, modelFilesAvailable(), let front = NSWorkspace.shared.frontmostApplication,
-              front.bundleIdentifier == expectedApp, front.processIdentifier != getpid(), focused?.secure != true,
-              focused == nil || focused?.pid == front.processIdentifier else {
-            fputs("app-check=refused destination-or-model-unavailable\n", stderr); completion(); return
-        }
-        guard !isBusy, let retry else { completion(); return }
-        let ownedAudio: URL
-        do { ownedAudio = try copyProbeAudio(audio, into: retry) } catch {
-            fputs("app-check=refused audio-copy-failed\n", stderr); completion(); return
-        }
-        // The probe is local only: it never sends audio or text to a provider.
-        if let processing {
-            var local = processing.settings; local.route = .local
-            do { try processing.update(local, persist: false) }
-            catch { fputs("app-check=refused local-settings-failed\n", stderr); completion(); return }
-        }
-        processing?.cloudCleaner = nil; processing?.engineCleaner = nil
-        var probe = DictationSession(languages: .english, transcriber: nil)
-        probe.destination = focused; probe.leadingSpace = intelligentLeadingSpace; probe.modelDirectory = modelDirectory
-        probe.screen = screenForDestination(focused)
-        dictation = probe; generation = UUID(); recoveryEntryID = nil
-        transcribe(ownedAudio) { [weak self] in
-            print("app-check=complete state=\(self?.phase.rawValue ?? "unknown")")
-            fflush(stdout)
-            // Stay up through the correction window so the probe can exercise learning.
-            @MainActor func waitForWatch() {
-                guard let self, self.watch != nil else { print("app-check=watch-ended"); fflush(stdout); completion(); return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { waitForWatch() } }
-            }
-            waitForWatch()
-        }
-    }
     func refreshRecoveryAudio() {
         guard let retry else { hasRecoveryAudio = false; return }
         hasRecoveryAudio = ((try? FileManager.default.contentsOfDirectory(at: retry.directory, includingPropertiesForKeys: nil)) ?? []).contains { $0.pathExtension == "wav" }
@@ -1347,18 +1308,4 @@ enum ScreenRequest: Equatable {
         bubble.hide()
         if let previewDirectory { try? FileManager.default.removeItem(at: previewDirectory) }
     }
-}
-
-// Probe inputs belong to the caller; only the private copy follows retry cleanup.
-func copyProbeAudio(_ audio: URL, into retry: RetryAudio) throws -> URL {
-    let ownedAudio = try retry.create()
-    do {
-        let input = try FileHandle(forReadingFrom: audio)
-        defer { try? input.close() }
-        let output = try FileHandle(forWritingTo: ownedAudio)
-        defer { try? output.close() }
-        while let data = try input.read(upToCount: 1024 * 1024), !data.isEmpty { try output.write(contentsOf: data) }
-        try output.synchronize()
-        return ownedAudio
-    } catch { try? retry.delete(ownedAudio); throw error }
 }

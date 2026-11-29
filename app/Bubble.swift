@@ -306,7 +306,7 @@ struct BubbleGeometry {
 @MainActor
 final class BubblePresenter {
     private let controller: AppController
-    private let panel = FloatingPanel(title: "Murmur status")
+    let panel = FloatingPanel(title: "Murmur status")
     /// Synthetic notch for the UI fixture only (check_ui --notch); real displays leave it nil.
     var geometryOverride: BubbleGeometry?
     private var transition = UUID()
@@ -435,12 +435,6 @@ final class BubblePresenter {
             guard let self, self.recoveryNotice == shown else { return }
             self.controller.clearModeRecovery()
         }
-    }
-    /// Synthetic UI fixture only: writes the panel's current content as a PNG (screen capture needs a permission).
-    func writeSnapshot(to url: URL) {
-        guard let view = panel.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
-        view.cacheDisplay(in: view.bounds, to: rep)
-        try? rep.representation(using: .png, properties: [:])?.write(to: url)
     }
     func hideRecovery() { if recoveryNotice != nil, notice == recoveryNotice { hide() } }
     /// The learned-word notice; leaves after 5 s unless something else took the panel first.

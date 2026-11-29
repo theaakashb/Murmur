@@ -23,7 +23,22 @@ extension ProfessionalHint {
     func offer(_ id: String) { state.offerID = id }
 }
 
-extension TipPresenter {
+extension AppController {
+    /// Synthetic UI fixture only (check_ui.sh --voice-edit): the bubble for each state, with no capture, no engine call and no text.
+    func showVoiceEditFixture(_ state: String) {
+        switch state {
+        case "custom": setPhase(.processing, "Editing with your Custom Provider (api.example.com)…", showsMessage: true)
+        case "no-engine": setPhase(.error, "Apple Intelligence needs macOS 26. Voice edit works with Apple Intelligence (macOS 26) or your own API key.")
+        case "declined": setPhase(.error, "Apple Intelligence declined this text. The selection was not changed.")
+        case "too-long": setPhase(.error, "The selection is too long for Apple Intelligence (3000 characters at most). Select less.")
+        case "applied": setPhase(.ready, "Edited with Apple Intelligence. ⌘Z in the app undoes it.", pasteFailure: PasteFailure(entryID: nil, text: "Synthetic original selection.", title: "Original selection"))
+        default: setPhase(.processing, "Editing on this Mac…", showsMessage: true)
+        }
+    }
+}
+
+extension NSPanel {
+    /// Writes the panel's current content as a PNG (screen capture needs a permission).
     func writeSnapshot(to url: URL) {
         guard let view = panel.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
@@ -262,15 +277,15 @@ extension TipPresenter {
             if let i = args.firstIndex(of: "--mode-recovery") {
                 let name = args.indices.contains(i + 1) ? args[i + 1] : ""
                 controller.showModeRecoveryFixture(stage: name == "copy" ? .copy("x") : name == "reverted" ? .reverted : .offer, mode: args.contains("--used-mode"))
-                if let path = ProcessInfo.processInfo.environment["MURMUR_PILL_PNG"] { controller.bubble.writeSnapshot(to: URL(fileURLWithPath: path)) }
+                if let path = ProcessInfo.processInfo.environment["MURMUR_PILL_PNG"] { controller.bubble.panel.writeSnapshot(to: URL(fileURLWithPath: path)) }
             }
             if let i = args.firstIndex(of: "--voice-edit") {
                 controller.showVoiceEditFixture(args.indices.contains(i + 1) ? args[i + 1] : "")
-                if let path = ProcessInfo.processInfo.environment["MURMUR_PILL_PNG"] { controller.bubble.writeSnapshot(to: URL(fileURLWithPath: path)) }
+                if let path = ProcessInfo.processInfo.environment["MURMUR_PILL_PNG"] { controller.bubble.panel.writeSnapshot(to: URL(fileURLWithPath: path)) }
             }
             if CommandLine.arguments.contains("--undo") {
                 controller.bubble.showUndo(screen: nil)
-                if let path = ProcessInfo.processInfo.environment["MURMUR_PILL_PNG"] { controller.bubble.writeSnapshot(to: URL(fileURLWithPath: path)) }
+                if let path = ProcessInfo.processInfo.environment["MURMUR_PILL_PNG"] { controller.bubble.panel.writeSnapshot(to: URL(fileURLWithPath: path)) }
             }
             if CommandLine.arguments.contains("--learned") { controller.bubble.showLearned("Aakash", entryID: UUID(), screen: nil) }
             // Meeting detection: --call-offer shows Zoom's offer, --call-offer-browser Arc's. The fixture's
@@ -294,7 +309,7 @@ extension TipPresenter {
             controller.tips.changed() // seeded after the first render
             if args.contains("--tip-milestone") || args.contains("--tip-voice-edit") {
                 controller.tips.show(args.contains("--tip-milestone") ? .milestone(.init(words: 10_000, secondsSaved: 9_000)) : .voiceEdit)
-                if let path = ProcessInfo.processInfo.environment["MURMUR_TIP_PNG"] { controller.tips.writeSnapshot(to: URL(fileURLWithPath: path)) }
+                if let path = ProcessInfo.processInfo.environment["MURMUR_TIP_PNG"] { controller.tips.panel.writeSnapshot(to: URL(fileURLWithPath: path)) }
             }
             if CommandLine.arguments.contains("--keep-notice") {
                 Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in

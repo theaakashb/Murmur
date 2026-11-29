@@ -163,18 +163,6 @@ extension AppController {
         timingLog.notice("voice-edit status=\(result.status.rawValue, privacy: .public) detail=\(result.detail, privacy: .public)")
         return result.status != .failed
     }
-
-    /// Synthetic UI fixture only (check_ui.sh --voice-edit): the bubble for each state, with no capture, no engine call and no text.
-    func showVoiceEditFixture(_ state: String) {
-        switch state {
-        case "custom": setPhase(.processing, "Editing with your Custom Provider (api.example.com)…", showsMessage: true)
-        case "no-engine": setPhase(.error, "Apple Intelligence needs macOS 26. Voice edit works with Apple Intelligence (macOS 26) or your own API key.")
-        case "declined": setPhase(.error, "Apple Intelligence declined this text. The selection was not changed.")
-        case "too-long": setPhase(.error, "The selection is too long for Apple Intelligence (3000 characters at most). Select less.")
-        case "applied": setPhase(.ready, "Edited with Apple Intelligence. ⌘Z in the app undoes it.", pasteFailure: PasteFailure(entryID: nil, text: "Synthetic original selection.", title: "Original selection"))
-        default: setPhase(.processing, "Editing on this Mac…", showsMessage: true)
-        }
-    }
 }
 
 /// Tap thread, called at the key-down of the separate shortcut: is a non-empty selection readable in the focused field?
