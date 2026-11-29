@@ -290,10 +290,8 @@ Use a fresh branch from `windows` for each new task.
 
 **PC staging recipe:** `create_agent` on `srv_XXiOqPoelqaJ`, workspace `wks_3d3a18a1cff53984`, mode `auto`. Run `dotnet publish windows\src\Murmur.App -c Release -r win-x64 -o <new folder>` from `T:\Paseo Project\Murmur\src`, with the cache env vars on T:. Always use a new folder; never touch a running build. `archive_agent` can't reach PC agents.
 
-## Checkpoint: Murmur Cleanup 2B GGUF pipeline (2026-11-27)
-- Coordinator: worktree `windows-gguf-pipeline` (base origin/windows 02ecca0). Worker e9cb279b (Sonnet, claude-implementation) owns module-one/cleanup/* and windows/bench/cleanup/*: per-revision script (merge base+adapter → GGUF Q8_0/Q4_K_M → checks), run on r5 (`555400a`, run p17-op-e3-s3409). Upload to `clouddevaakash/murmur-cleanup-2b-gguf` is coordinator-only.
-- Next: review worker output, publish, pin in windows-models.json, add `MurmurCleanup2B` profile retiring `vedu-scribe-0.8b`, VM tests, PR into `windows`.
-- Usage readings: `paseo usage --json` returned no windows (unknown).
-- User (2026-11-27): after the PR is done, create the Windows pre-release (next tag after windows-v0.3.6, e.g. windows-v0.3.7; the release workflow makes a DRAFT pre-release, the user publishes). Tag only on the merged windows commit.
-- 2026-11-28 orchestrator 6a5e5f28: target is now r6 (`clouddevaakash/murmur-cleanup-2b@73e7882be2ebfdf9715f9d1f44ed1c7a25541525`, main 15c47b7). Paused until a go after the 11:10Z reset. On resume: merge origin/windows (15e6063, Cloud removed) + origin/main, keep uncommitted work, rerun gguf_revision.py for r6. Make vedu-scribe-0.8b-gguf private only after the Windows 2B release is published and the orchestrator confirms. r5 results: Q8_0 2.01 GB / Q4_K_M 1.27 GB, tokenizer 1066/1066, LLamaSharp loads, MLX exact 34/50 and 36/50, VM median 6.4 s / 10.1 s (Vedu 1.3 s). Open: meaning check of diffs, F16-vs-fp16 conversion check, real-PC latency.
-- 2026-11-28 18:5xZ GO received. Committed r5 pipeline 0700d3b, merged origin/windows 15e6063 + origin/main 15c47b7 (HEAD 6a8985b). Worker e9cb279b: r6 run, F16-vs-fp16, meaning check, upload, app pin, VM tests. Coordinator then reviews, commits, opens PR into windows. No tag, Vedu stays public.
+## Murmur Cleanup 2B on Windows (done 2026-11-28)
+- windows-v0.3.7 (pre-release, not latest) ships Murmur Cleanup 2B r6 (`clouddevaakash/murmur-cleanup-2b@73e7882`) as GGUF Q8_0 from `clouddevaakash/murmur-cleanup-2b-gguf@03c2e34` (PR #120). Vedu Scribe 0.8B is retired: its folder is deleted by `RetiredFolderNames`, its profile is gone (PR #121), and `clouddevaakash/vedu-scribe-0.8b-gguf` is private.
+- Next revision: `module-one/cleanup/gguf_revision.py` (steps in `windows/CLEANUP-MODEL-SWAP.md`). Mac scratch keeps only `~/murmur-gguf-work/llama.cpp` (c7fc509, `llama-quantize` built); the venv is `~/.venvs/murmur-convert`.
+- r6 checks: tokenizer 1,066/1,066; loads in LLamaSharp 0.30.0; F16 vs fp16 49/50; Q8_0 vs MLX 34/50 (16 mismatches: 15 same meaning, 1 changed). VM latency Q8_0 median 6.8 s.
+- Open: real-PC latency and an in-app download (Star Labs PC, when the user brings it online).
