@@ -405,8 +405,6 @@ struct OpenAICompatibleCleanupProvider: CleanupProvider {
     var address: String { LocalEndpoint.address(of: baseURL) }
     var chatCompletionsURL: URL { URL(string: baseURL.absoluteString + "/v1/chat/completions")! }
     var modelsURL: URL { URL(string: baseURL.absoluteString + "/v1/models")! }
-    /// Ollama's native model list, used only when `/v1/models` is missing (404).
-    var ollamaTagsURL: URL { URL(string: baseURL.absoluteString + "/api/tags")! }
     var modelID: String? { model }
     func forMeetingNotes() -> CleanupProvider { var notes = self; notes.timeout = Self.maximumTimeout; notes.reasoningEffort = nil; return notes }
     var effectiveTimeout: TimeInterval { min(max(timeout, 1), Self.maximumTimeout) }
@@ -449,41 +447,9 @@ struct OpenAICompatibleCleanupProvider: CleanupProvider {
         return request
     }
 
-    /// OpenAI list shape `{"object":"list","data":[{"id":"..."}]}` (Ollama, LM Studio,
-    /// llama-server, vLLM). llama-server may also include a `models` array; `data` is used.
-    static func parseModelList(_ result: HTTPResult) throws -> [String] {
-        guard (200..<300).contains(result.status) else { throw ProviderErrorClassifier.classify(provider: .localServer, result: result) }
-        guard let object = try? JSONSerialization.jsonObject(with: result.body) as? [String: Any],
-              let data = object["data"] as? [[String: Any]] else { throw ProviderError.malformedResponse(.localServer) }
-        return uniqueSorted(data.compactMap { $0["id"] as? String })
-    }
-
-    /// Ollama native `{"models":[{"name":"llama3.2:latest","model":"llama3.2:latest",...}]}`.
-    static func parseOllamaTags(_ result: HTTPResult) throws -> [String] {
-        guard (200..<300).contains(result.status) else { throw ProviderErrorClassifier.classify(provider: .localServer, result: result) }
-        guard let object = try? JSONSerialization.jsonObject(with: result.body) as? [String: Any],
-              let models = object["models"] as? [[String: Any]] else { throw ProviderError.malformedResponse(.localServer) }
-        return uniqueSorted(models.compactMap { ($0["model"] as? String) ?? ($0["name"] as? String) })
-    }
-
-    private static func uniqueSorted(_ ids: [String]) -> [String] {
-        Array(Set(ids.filter { (try? requireLocalModel($0)) != nil })).sorted()
-    }
-
     func cleanup(_ messages: CleanupMessages) async throws -> String {
         let request = try Self.makeRequest(messages: messages, endpoint: chatCompletionsURL, model: model, apiKey: sendableKey, maxTokens: maxTokens, reasoningEffort: reasoningEffort, provider: id)
         return try Self.parse(try await ProviderHTTP(provider: id, transport: transport, deadline: effectiveTimeout).execute(request), provider: id)
-    }
-
-    /// Lists model ids. Tries `GET {base}/v1/models`; only if that returns 404, tries Ollama's
-    /// `GET {base}/api/tags` on the same server. Sends no transcript.
-    func discoverModels() async throws -> [String] {
-        let http = ProviderHTTP(provider: id, transport: transport, deadline: ProviderLimits.validationDeadline)
-        let first = try await http.execute(makeGetRequest(modelsURL))
-        if first.status == 404 {
-            return try Self.parseOllamaTags(try await http.execute(makeGetRequest(ollamaTagsURL)))
-        }
-        return try Self.parseModelList(first)
     }
 
     /// Confirms a server answers `GET /v1/models` (and accepts the key, if one is set).

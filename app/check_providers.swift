@@ -448,14 +448,6 @@ extension ProviderChecks {
         expectError(.server(.localServer, status: 503), "llama-server loading 503") { try OpenAICompatibleCleanupProvider.parse(result(503, #"{"error":{"code":503,"message":"Loading model","type":"unavailable_error"}}"#)) }
         expectError(.rejected(.localServer, status: 307), "redirect is not followed and not used") { try OpenAICompatibleCleanupProvider.parse(result(307, "", ["Location": "https://evil.example/v1/chat/completions"])) }
 
-        check((try? OpenAICompatibleCleanupProvider.parseModelList(result(200, ollamaV1Models))) == ["llama3.2:latest", "qwen2.5:7b"], "OpenAI /v1/models parse (sorted)")
-        check((try? OpenAICompatibleCleanupProvider.parseModelList(result(200, llamaServerModels))) == ["gemma-3-4b-it-Q4_K_M.gguf"], "llama-server /v1/models parse")
-        check((try? OpenAICompatibleCleanupProvider.parseOllamaTags(result(200, ollamaTags))) == ["llama3.2:latest", "mistral:7b"], "Ollama /api/tags parse")
-        check((try? OpenAICompatibleCleanupProvider.parseModelList(result(200, #"{"object":"list","data":[]}"#))) == [], "empty model list")
-        check((try? OpenAICompatibleCleanupProvider.parseModelList(result(200, #"{"data":[{"id":"a"},{"id":"a"},{"id":"bad\nid"},{"name":"x"}]}"#))) == ["a"], "model list dedups and drops invalid ids")
-        expectError(.malformedResponse(.localServer), "model list wrong shape") { try OpenAICompatibleCleanupProvider.parseModelList(result(200, ollamaTags)) }
-        expectError(.malformedResponse(.localServer), "tags wrong shape") { try OpenAICompatibleCleanupProvider.parseOllamaTags(result(200, ollamaV1Models)) }
-
         // Disclosure by host.
         let local = ollama.disclosure
         check(local.staysOnThisMac && local.leavesDevice.isEmpty && local.warning == nil && local.destinationHost == "localhost:11434", "loopback disclosure: nothing leaves")
@@ -556,21 +548,6 @@ extension ProviderChecks {
         }
         check(refused.requests.count == 1, "refused: one attempt")
 
-        // Discovery: /v1/models first; Ollama /api/tags only on 404.
-        let modern = RoutingTransport(["/v1/models": result(200, ollamaV1Models)])
-        provider.transport = modern
-        let modernModels = try? await provider.discoverModels()
-        check(modernModels == ["llama3.2:latest", "qwen2.5:7b"], "discover via /v1/models")
-        check(modern.requests.map { $0.url?.path ?? "" } == ["/v1/models"] && modern.requests.first?.httpMethod == "GET", "no tags call when /v1/models works")
-        let legacy = RoutingTransport(["/api/tags": result(200, ollamaTags)])
-        provider.transport = legacy
-        let legacyModels = try? await provider.discoverModels()
-        check(legacyModels == ["llama3.2:latest", "mistral:7b"], "discover falls back to /api/tags on 404")
-        check(legacy.requests.map { $0.url?.path ?? "" } == ["/v1/models", "/api/tags"] && legacy.requests.allSatisfy { $0.url?.host == "localhost" && $0.httpBody == nil }, "tags call on same host, no body")
-        let unauthorized = RoutingTransport(["/v1/models": result(401, #"{"error":"unauthorized"}"#)])
-        provider.transport = unauthorized
-        do { _ = try await provider.discoverModels(); check(false, "401 discovery should throw") }
-        catch { check(error as? ProviderError == .authentication(.localServer) && unauthorized.requests.count == 1, "401 does not fall back to tags") }
         let keyedRoutes = RoutingTransport(["/v1/models": result(200, ollamaV1Models)])
         provider.transport = keyedRoutes; provider.apiKey = key
         try? await provider.validate()

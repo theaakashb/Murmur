@@ -286,24 +286,12 @@ final class DictionaryStore {
 
     static let maxNearMatches = 10
 
-    /// The helper's vocabulary: the same enabled, non-command-target entries as `vocabularyTerms`, each with its
+    /// The helper's vocabulary: every enabled, non-command-target entry, each with its
     /// "heard as" aliases minus learned variants that are ordinary words.
     var helperVocabulary: [[String: Any]] {
         entries.filter { $0.enabled && !Self.isCommandTarget($0) }.map { entry in
             let variants = entry.variants.filter { !Self.skipLearnedVariant($0, entry: entry, isCommonWord: isCommonWord) }
             return variants.isEmpty ? ["text": entry.preferred] : ["text": entry.preferred, "aliases": variants]
-        }
-    }
-
-    /// Enabled preferred spellings for transcription biasing, manual entries first, commas removed
-    /// (callers join with ", "). Unlike `relevantEntries`, this is the whole enabled dictionary,
-    /// because nothing can be filtered before a transcript exists.
-    var vocabularyTerms: [String] {
-        var seen = Set<String>()
-        let enabled = entries.filter { $0.enabled && !Self.isCommandTarget($0) }
-        return (enabled.filter { $0.source == .manual } + enabled.filter { $0.source == .learned }).compactMap { entry in
-            let term = TermText.collapseWhitespace(entry.preferred.replacingOccurrences(of: ",", with: " "))
-            return seen.insert(TermText.fold(term)).inserted ? term : nil
         }
     }
 

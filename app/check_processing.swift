@@ -748,13 +748,13 @@ extension ProcessingChecks {
     static func sectionChecks(_ p: ProcessingCoordinator) async throws {
         let sentence = "We should um, ship the build on Friday after the review."   // 11 words
         let long = Array(repeating: sentence, count: 30).joined(separator: " ")
-        let sections = CleanupSections.split(long)
+        let sections = CleanupSections.split(long, target: 100)
         check(sections.count == 3 && sections.joined(separator: " ") == long, "330 words split into 3 sentence-aligned sections: \(sections.count)")
         check(sections.allSatisfy { $0.hasSuffix(".") }, "sections end at sentence ends")
-        check(CleanupSections.split(Array(repeating: sentence, count: 10).joined(separator: " ")).count == 1, "short text stays whole")
+        check(CleanupSections.split(Array(repeating: sentence, count: 10).joined(separator: " "), target: 100).count == 1, "short text stays whole")
         let list = "First, " + long + " Second, call Sam."
-        check(CleanupSections.split(list).count == 1, "a spoken list stays whole")
-        check(CleanupSections.split(Array(repeating: sentence, count: 21).joined(separator: " ")).count == 2, "a short tail joins the last section")
+        check(CleanupSections.split(list, target: 100).count == 1, "a spoken list stays whole")
+        check(CleanupSections.split(Array(repeating: sentence, count: 21).joined(separator: " "), target: 100).count == 2, "a short tail joins the last section")
 
         var settings = p.settings
         settings.route = .cloud; settings.options = .standard; settings.options.polish = true
@@ -764,7 +764,7 @@ extension ProcessingChecks {
         p.cloudCleaner = echo
         let whole = (await p.processAsync(long)).outcome
         check(whole == .insert(expected) && echo.requests == 1, "no section target: one whole request (\(echo.requests))")
-        echo.shape.sectionTarget = CleanupSectioning.defaultTarget
+        echo.shape.sectionTarget = 100
         let sectioned = (await p.processAsync(long)).outcome
         check(sectioned == .insert(expected) && echo.requests == 4, "section target: 3 sections rejoin in order (\(echo.requests))")
     }

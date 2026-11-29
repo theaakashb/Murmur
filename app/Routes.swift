@@ -281,12 +281,6 @@ struct RoutePlan {
     }
 }
 
-enum DisclosureText {
-    /// One-line description for Settings, shown before any cloud use.
-    static func summary(_ plan: RoutePlan, stage: ProcessingStage) -> String? {
-        plan.stages.first { $0.stage == stage }?.summary
-    }
-}
 
 
 /// A transcriber that can tell from the recording's level that it should not be called.
@@ -336,13 +330,9 @@ enum CloudTranscription {
     static let unreadableAudio = "The recording could not be read."
     static let unknownFailure = "Cloud transcription failed."
 
-    /// Reads the recording off the main thread and runs `run(provider:audioData:)`.
+    /// Reads the recording off the main thread and runs the provider.
     static func run(provider: TranscriptionProvider, audioFile: URL) async -> CloudTranscriptionOutcome {
         await runDetailed(provider: provider, audioFile: audioFile).outcome
-    }
-
-    static func run(provider: TranscriptionProvider, audioData: Data) async -> CloudTranscriptionOutcome {
-        await runDetailed(provider: provider, audioData: audioData).outcome
     }
 
     static func runDetailed(provider: TranscriptionProvider, audioFile: URL, languages: DictationLanguages = .english) async -> (outcome: CloudTranscriptionOutcome, detail: CloudTranscriptionDetail) {

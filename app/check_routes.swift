@@ -201,7 +201,6 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         let configured = RoutePlan.make(cloud, cleanupSendsText: true, key: none)
         let summary = configured.stages.first?.summary ?? ""
         check(configured.transcriber != nil && configured.refusal == nil && summary.contains("audio") && summary.contains("speech.example"), "the disclosure names the audio and the host before a key is saved")
-        check(DisclosureText.summary(configured, stage: .transcription) == summary, "Settings summary")
 
         var separate = RouteSettings()
         separate.transcription = .cloud; separate.customTranscriptionModel = "speech-model"
@@ -496,10 +495,6 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
             await checkA(await KeyCheck.run(provider, key: nil, apiBaseURL: "http://localhost:11434", transport: refused) == "No local model server is running at localhost:11434. Start it, or check the address in Settings.", "\(provider.rawValue) validation on a refused loopback address says the server is not running")
             await checkA(await KeyCheck.run(provider, key: nil, apiBaseURL: "https://api.example.com/v1", transport: refused) == ProviderError.network(.customAPI).userMessage, "\(provider.rawValue) validation on a refused remote address stays the network error")
         }
-        let found = await KeyCheck.discoverModels(serverURL: "http://localhost:11434", key: nil, transport: ok)
-        check((try? found.get()) == ["llama3.2"] && KeyCheck.discoveryMessage(found) == "Found 1 model.", "Find Models")
-        let badURL = await KeyCheck.discoverModels(serverURL: "file:///etc", key: testKey)
-        check(KeyCheck.discoveryMessage(badURL) == ProviderError.invalidConfiguration(.localServer).userMessage, "Find Models rejects a bad URL")
     }
 
     // MARK: Learning lexicon (approved condition)
@@ -630,5 +625,11 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         for _ in 0..<200 where texts.isEmpty { try? await Task.sleep(nanoseconds: 5_000_000) }
         try? await Task.sleep(nanoseconds: 100_000_000)
         check(texts == ["second"] && !request.isActive, "only the latest request delivers: \(texts)")
+    }
+}
+
+extension CloudTranscription {
+    static func run(provider: TranscriptionProvider, audioData: Data) async -> CloudTranscriptionOutcome {
+        await runDetailed(provider: provider, audioData: audioData).outcome
     }
 }

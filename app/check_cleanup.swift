@@ -882,7 +882,7 @@ struct ThrowingCleaner: Cleaner {
         // Grouping commas are formatting: "250000" and "250,000" are the same number.
         expect(CleanupGuard.check(raw: "the budget is two hundred and fifty thousand", cleaned: "The budget is 250000", options: on) == .pass, "ungrouped digits pass")
         expect(CleanupPipeline.judge(raw: "new line", cleaned: "\n", options: on, allowedTerms: []) == .cleaned("\n"), "a lone new line is inserted untrimmed")
-        expect(CleanupSections.split(String(repeating: "write an email to Sarah saying ", count: 1) + String(repeating: "the plan is fine and ", count: 40) + "best regards Kartik").count == 1, "an email frame is not split into sections")
+        expect(CleanupSections.split(String(repeating: "write an email to Sarah saying ", count: 1) + String(repeating: "the plan is fine and ", count: 40) + "best regards Kartik", target: 100).count == 1, "an email frame is not split into sections")
         // Prompt: the Mac writes spoken commands out before sending, so the model is never told about them.
         let spokenRaw = "write an email to Sarah saying revenue is up ten percent comma thanks"
         let sent = CleanupPrompt.build(transcript: spokenRaw, options: on), unsent = CleanupPrompt.build(transcript: spokenRaw, options: off)

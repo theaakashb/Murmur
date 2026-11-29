@@ -67,7 +67,6 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
             check(commands.apply(to: "Kocia Mark") == "question mark", "command target keeps its form at a sentence start")
             check(commands.apply(to: "kocia mark please") == "question mark please", "command target wins over a longer entry")
             check(commands.apply(to: "ask mark") == "ask Marc", "other entries still apply")
-            check(commands.vocabularyTerms == ["Marc", "Kocia Inc"], "command target excluded from transcription vocabulary")
             check(!commands.relevantEntries(for: "kocia mark").contains { $0.id == command.id }
                   && !commands.relevantEntries(for: "question mark").contains { $0.id == command.id }, "command target excluded from cleanup hints")
         }
@@ -89,7 +88,6 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
         try store.update(offKube)
         check(store.relevantEntries(for: "deploy it to coopernetties").isEmpty, "disabled entry is never near")
         try store.delete(id: kube.id); try store.delete(id: cloud.id)
-        check(store.vocabularyTerms == ["Akme", "New York City", "New Yorker", "kubectl", "iPhone"], "vocabulary terms: enabled preferred spellings in order")
 
         // Validation, edit, disable, delete.
         do { try store.add(preferred: "Other", variants: ["acme"]); check(false, "duplicate variant accepted") } catch { check(true, "") }
@@ -273,7 +271,6 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
             check(dict.apply(to: "Ask Acme today") == "Ask Acme today", "provisional evidence replaces nothing")
             try check(ledger.settle(sessionID: a).map(\.preferred) == ["Akme"], "one fix learns")
             check(learned(dict).count == 1 && learned(dict)[0].variants == ["Acme"], "one fix adds the misheard form as a variant")
-            check(dict.vocabularyTerms == ["Akme"], "learned spelling reaches transcription vocabulary")
             check(dict.apply(to: "Ask Acme today") == "Ask Akme today", "one fix replaces from the next dictation")
             check(ledger.evidence.isEmpty, "evidence consumed on promotion")
             try check(ledger.record(obs(b, "acme", "AKME", 10)) == .provisional, "repeat fix (case differs) records")

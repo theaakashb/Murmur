@@ -151,7 +151,7 @@ enum ScreenRequest: Equatable {
     var appliedTranscriptionIsLocal: Bool { appliedRoutes.transcription == .local }
     /// What a stage would send off this Mac with the settings as edited, or nil when nothing leaves.
     /// Reads no key (SwiftUI calls it on every render); shows the configured route's disclosure.
-    func routeDisclosure(_ stage: ProcessingStage) -> String? { DisclosureText.summary(RoutePlan.make(routeSettings, cleanupSendsText: true) { _ in nil }, stage: stage) }
+    func routeDisclosure(_ stage: ProcessingStage) -> String? { RoutePlan.make(routeSettings, cleanupSendsText: true) { _ in nil }.stages.first { $0.stage == stage }?.summary }
     var canCancelRequest: Bool { cloudRequest.isActive }
     var isBusy: Bool { phase == .listening || phase == .processing || (sessionAvailable && session.state != .idle) }
     var openSettings: (() -> Void)?

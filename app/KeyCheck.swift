@@ -48,25 +48,4 @@ enum KeyCheck {
             return ProviderError.network(provider).userMessage
         }
     }
-
-    /// Lists a local server's models. Sends no transcript.
-    static func discoverModels(serverURL: String, key: APIKey?, transport: HTTPTransport? = nil) async -> Result<[String], ProviderError> {
-        do {
-            var p = try OpenAICompatibleCleanupProvider(baseURL: serverURL, model: "discovery", apiKey: key)
-            if let transport { p.transport = transport }
-            return .success(try await p.discoverModels())
-        } catch let error as ProviderError {
-            return .failure(error)
-        } catch {
-            return .failure(.network(.localServer))
-        }
-    }
-
-    static func discoveryMessage(_ result: Result<[String], ProviderError>) -> String {
-        switch result {
-        case .success(let models) where models.isEmpty: return "The server answered but lists no models. Load or pull a model, then try again."
-        case .success(let models): return "Found \(models.count) model\(models.count == 1 ? "" : "s")."
-        case .failure(let error): return error.userMessage
-        }
-    }
 }

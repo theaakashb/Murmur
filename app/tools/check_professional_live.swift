@@ -258,6 +258,27 @@ struct Report: Codable {
     var total: Int, modelGood: Int, guardPassed: Int, finalGood: Int, providerErrors: Int
     var medianSeconds: Double?, p95Seconds: Double?, results: [BenchResult]
 }
+// `--list-models`: `GET {base}/v1/models`, then Ollama's `GET {base}/api/tags` only when that returns 404. Sends no transcript.
+extension OpenAICompatibleCleanupProvider {
+    func discoverModels() async throws -> [String] {
+        let http = ProviderHTTP(provider: id, transport: transport, deadline: ProviderLimits.validationDeadline)
+        let first = try await http.execute(makeGetRequest(modelsURL))
+        if first.status == 404 {
+            return try Self.parseModels(try await http.execute(makeGetRequest(URL(string: baseURL.absoluteString + "/api/tags")!)), key: "models")
+        }
+        return try Self.parseModels(first, key: "data")
+    }
+
+    /// OpenAI `{"data":[{"id":..}]}` or Ollama `{"models":[{"name":..}]}`; ids a local request would refuse are dropped.
+    static func parseModels(_ result: HTTPResult, key: String) throws -> [String] {
+        guard (200..<300).contains(result.status) else { throw ProviderErrorClassifier.classify(provider: .localServer, result: result) }
+        guard let object = try? JSONSerialization.jsonObject(with: result.body) as? [String: Any],
+              let list = object[key] as? [[String: Any]] else { throw ProviderError.malformedResponse(.localServer) }
+        let ids = list.compactMap { ($0["id"] as? String) ?? ($0["model"] as? String) ?? ($0["name"] as? String) }
+        return Array(Set(ids.filter { (try? requireLocalModel($0)) != nil })).sorted()
+    }
+}
+
 @main enum ProfessionalLiveCheck {
 @MainActor static func main() async throws {
 setvbuf(stdout, nil, _IOLBF, 0)
