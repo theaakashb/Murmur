@@ -49,7 +49,7 @@ final class CaptureSession {
                 let remaining = max(0, Self.recordingLimit - elapsed)
                 early = nil; earlyStarted = nil; audio = url; state = .listening
                 timer = Timer.scheduledTimer(withTimeInterval: remaining, repeats: false) { [weak self] _ in self?.finishRecording?() }
-                resumeCapture?(); print("capture=listening adopted limit=\(Int(remaining))s")
+                resumeCapture?()
                 return
             }
             do {
@@ -57,7 +57,6 @@ final class CaptureSession {
                 try startCapture(url)
                 state = .listening
                 timer = Timer.scheduledTimer(withTimeInterval: Self.recordingLimit, repeats: false) { [weak self] _ in self?.finishRecording?() }
-                print("capture=listening limit=\(Int(Self.recordingLimit))s")
             } catch {
                 discard(); resetShortcut?(); completed()
                 fputs("capture=start-failed; audio deleted\n", stderr)
@@ -68,12 +67,11 @@ final class CaptureSession {
             state = .processing
             let stopAndProcess = { [self] in
                 guard stopCapture() else {
-                    discard(); completed(); print("capture=failed-or-empty audio=deleted"); return
+                    discard(); completed(); return
                 }
-                print("capture=processing")
                 process(url) { [weak self] in
                     self?.audio = nil; self?.state = .idle
-                    completed(); print("capture=idle")
+                    completed()
                 }
             }
             if releaseTail > 0 {
@@ -86,7 +84,7 @@ final class CaptureSession {
             if state == .listening {
                 _ = stopCapture()
                 if let audio { willDeleteCanceled?(audio) }
-                discard(); print("capture=canceled audio=deleted")
+                discard()
             }
             else { cancelEarly() }
         }
@@ -98,12 +96,12 @@ final class CaptureSession {
         guard state == .processing, early == nil else { return false }
         runTail()
         guard let url = try? store.create() else { return false }
-        do { try startCapture(url); early = url; earlyStarted = now(); print("capture=listening early"); return true }
+        do { try startCapture(url); early = url; earlyStarted = now(); return true }
         catch { try? store.delete(url); return false }
     }
     func cancelEarly() {
         guard let url = early else { return }
-        early = nil; earlyStarted = nil; _ = stopCapture(); try? store.delete(url); print("capture=early-canceled audio=deleted")
+        early = nil; earlyStarted = nil; _ = stopCapture(); try? store.delete(url)
     }
     func discard() {
         timer?.invalidate(); timer = nil

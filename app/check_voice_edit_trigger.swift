@@ -29,7 +29,7 @@ private func key(_ code: Int, down: Bool, flags: CGEventFlags, stamp: UInt64, re
         // ⌃E as the separate shortcut: end-of-line must keep working without a selection.
         let ctrlE = CustomShortcut(keyCode: Int64(kVK_ANSI_E), modifiers: .maskControl, key: "E")
         var selected = false
-        let listener = ShortcutListener(binding: .rightOption, processingSeconds: 0, onAction: nil)
+        let listener = ShortcutListener(binding: .rightOption) { _, _ in }
         listener.editBinding = ctrlE
         listener.editSelectionProbe = { EditTrigger.capturesKey(secureInput: false, selection: selected ? "text" : nil) }
         var presses = 0, releases = 0

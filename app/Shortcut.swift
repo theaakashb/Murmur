@@ -3,8 +3,6 @@ import ApplicationServices
 import Carbon.HIToolbox
 import os
 
-private let shortcutLog = Logger(subsystem: "cc.clouddev.dictation", category: "timing")
-
 /// Hold: press and keep holding; release finishes. Double press: two quick presses latch a toggle
 /// recording that only the next press finishes. Capture starts on the first press, so a hold never
 /// loses its first word; a lone short tap is cancelled once `doublePressWindow` passes without a
@@ -214,8 +212,7 @@ final class ShortcutListener {
     var machine = ShortcutMachine()
     var tap: CFMachPort?
     let binding: ShortcutBinding
-    let processingSeconds: Double
-    let onAction: ((ShortcutMachine.Action, @escaping () -> Void) -> Void)?
+    let onAction: (ShortcutMachine.Action, @escaping () -> Void) -> Void
     /// Called on the main thread for a fresh Escape press while a session is processing; the app
     /// uses it to cancel a cloud request. Escape is not swallowed then.
     var onEscapeWhileProcessing: (() -> Void)?
@@ -276,26 +273,15 @@ final class ShortcutListener {
     private var mirror: (state: ShortcutMachine.State, queued: Bool) = (.idle, false)
     func publishState() { mirrorLock.lock(); mirror = (machine.state, !queued.isEmpty); mirrorLock.unlock() }
     private var mirrored: (state: ShortcutMachine.State, queued: Bool) { mirrorLock.lock(); defer { mirrorLock.unlock() }; return mirror }
-    init(binding: ShortcutBinding, processingSeconds: Double, onAction: ((ShortcutMachine.Action, @escaping () -> Void) -> Void)?) {
+    init(binding: ShortcutBinding, onAction: @escaping (ShortcutMachine.Action, @escaping () -> Void) -> Void) {
         self.binding = binding
-        self.processingSeconds = processingSeconds
         self.onAction = onAction
     }
     func emit(_ action: ShortcutMachine.Action?) {
         defer { publishState() }
         guard let action else { return }
         if action == .finish { userFinished = handlingEvent }
-        print("shortcut action=\(action.rawValue) state=\(machine.state.rawValue)")
-        fflush(stdout)
-        if let onAction {
-            onAction(action) { [self] in machine.processingFinished(); replayQueued(); publishState() }
-        } else if action == .finish {
-            // Without a controller (the spike listener) processing is only simulated.
-            DispatchQueue.main.asyncAfter(deadline: .now() + processingSeconds) { [self] in
-                machine.processingFinished()
-                print("shortcut state=\(machine.state.rawValue)")
-            }
-        }
+        onAction(action) { [self] in machine.processingFinished(); replayQueued(); publishState() }
     }
     /// True while a cancel the user asked for (Escape, the menu) is being handled, as opposed to a
     /// lone tap expiring or a lost event stream.
@@ -429,7 +415,6 @@ final class ShortcutListener {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             cancelQueued()
             emit(machine.eventStreamLost())
-            print("event tap disabled; capture canceled, re-enabling tap")
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return
         }
@@ -456,7 +441,7 @@ final class ShortcutListener {
         let time = Double(event.timestamp) / 1_000_000_000
         if type == .flagsChanged || event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
             let handled = ProcessInfo.processInfo.systemUptime, down = binding.isDown(event)
-            shortcutLog.notice("shortcut \(down ? "down" : "up", privacy: .public) event=\(time, format: .fixed(precision: 3)) handled=\(handled, format: .fixed(precision: 3)) lag=\(handled - time, format: .fixed(precision: 3)) state=\(self.machine.state.rawValue, privacy: .public)")
+            timingLog.notice("shortcut \(down ? "down" : "up", privacy: .public) event=\(time, format: .fixed(precision: 3)) handled=\(handled, format: .fixed(precision: 3)) lag=\(handled - time, format: .fixed(precision: 3)) state=\(self.machine.state.rawValue, privacy: .public)")
         }
         if machine.state == .processing, userFinished, let onQueuedPress {
             let down = (type == .keyDown || type == .flagsChanged) && binding.isDown(event)
@@ -468,12 +453,10 @@ final class ShortcutListener {
         }
         if type == .keyUp || (type == .flagsChanged && !binding.isDown(event)) {
             let action = machine.release(at: time)
-            if action == .finish { print("shortcut gesture=hold-release") }
             emit(action)
             scheduleDoublePressExpiry()
         } else if (type == .keyDown || type == .flagsChanged) && binding.isDown(event) {
             let action = machine.press(at: time, isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0)
-            if action == .finish { print("shortcut gesture=tap-stop") }
             if action != .start { onPressWithoutStart?() }
             emit(action)
         }
@@ -498,73 +481,4 @@ final class TapThread: Thread {
     }
     func startAndWait() { start(); ready.wait() }
     func stop() { if let loop { CFRunLoopRemoveSource(loop, source, .commonModes); CFRunLoopStop(loop) } }
-}
-
-struct ShortcutError: Error, CustomStringConvertible { let description: String }
-
-/// Deliberately does nothing without explicit --listen. Never requests permissions.
-func runShortcutListener(arguments: [String],
-    onAction: ((ShortcutMachine.Action, @escaping () -> Void) -> Void)? = nil,
-    onReady: ((@escaping () -> Void, @escaping () -> Void) -> Void)? = nil,
-    onShutdown: (() -> Void)? = nil) throws {
-    guard arguments.contains("--listen") else {
-        throw ShortcutError(description: "Use --listen to enable global keyboard observation.")
-    }
-    func value(_ option: String, default fallback: String) throws -> String {
-        guard let index = arguments.firstIndex(of: option) else { return fallback }
-        guard index + 1 < arguments.count, !arguments[index + 1].hasPrefix("--") else {
-            throw ShortcutError(description: "Missing value for \(option)")
-        }
-        return arguments[index + 1]
-    }
-    let binding: ShortcutBinding
-    let bindingID = try value("--binding", default: ShortcutBinding.defaultID)
-    guard let preset = ShortcutBinding.presets.first(where: { $0.id == bindingID }) else {
-        throw ShortcutError(description: "Supported bindings: " + ShortcutBinding.presets.map(\.id).joined(separator: ", "))
-    }
-    binding = preset.binding
-    guard let seconds = Double(try value("--processing-seconds", default: "1")),
-          seconds.isFinite, seconds >= 0 else {
-        throw ShortcutError(description: "--processing-seconds must be finite and nonnegative")
-    }
-    var listenSeconds: Double?
-    if arguments.contains("--listen-seconds") {
-        guard let duration = Double(try value("--listen-seconds", default: "")),
-              duration.isFinite, duration > 0, duration <= 60 else {
-            throw ShortcutError(description: "--listen-seconds must be finite, greater than 0, and at most 60")
-        }
-        listenSeconds = duration
-    }
-    let monitoring = CGPreflightListenEventAccess()
-    print("Input Monitoring granted=\(monitoring); Accessibility granted=\(AXIsProcessTrusted())")
-    guard monitoring else {
-        throw ShortcutError(description: "Global keyboard observation is unavailable. Grant Input Monitoring to the executable/terminal in System Settings, then relaunch. No permission was requested.")
-    }
-    let listener = ShortcutListener(binding: binding, processingSeconds: seconds, onAction: onAction)
-    guard let tap = listener.createTap(), let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) else {
-        throw ShortcutError(description: "Could not create keyboard event tap; verify Input Monitoring and Accessibility, then relaunch. Secure Input or system policy may prevent observation.")
-    }
-    defer {
-        onShutdown?()
-        CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
-        CFMachPortInvalidate(tap)
-    }
-    CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-    CGEvent.tapEnable(tap: tap, enable: true)
-    onReady?({ listener.emit(listener.machine.finish()) }, {
-        listener.emit(listener.machine.eventStreamLost())
-        listener.machine.processingFinished()
-    })
-    print("Listening (250 ms hold threshold). Escape cancels recording; Ctrl-C exits. Events are observed, not consumed, except the Space of Control-Option-Space and Escape while recording. Capture behavior is controlled by the caller.")
-    fflush(stdout)
-    withExtendedLifetime(listener) {
-        if let listenSeconds {
-            CFRunLoopRunInMode(.defaultMode, listenSeconds, false)
-            listener.emit(listener.machine.eventStreamLost())
-            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
-            print("Listener stopped after bounded duration (\(listenSeconds) seconds).")
-        } else {
-            CFRunLoopRun()
-        }
-    }
 }

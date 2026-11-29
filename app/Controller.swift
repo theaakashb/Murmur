@@ -10,17 +10,6 @@ import Carbon
 import ServiceManagement
 @preconcurrency import Dispatch
 
-/// Content-free timing and stop reasons, alongside the capture and shortcut timing. Shared by Controller*.swift and
-/// ModelHelper.swift; Capture.swift and Shortcut.swift keep their own so the capture probe and spike harness compile alone.
-let timingLog = Logger(subsystem: "cc.clouddev.dictation", category: "timing")
-
-
-extension InsertionStatus {
-    init(_ result: InsertionResult.Status) {
-        switch result { case .verified: self = .verified; case .unverified: self = .unverified; case .failed: self = .failed }
-    }
-}
-
 /// The raw values are shown in the menu, the sidebar and the accessibility label.
 enum Phase: String { case ready = "Ready", listening = "Listening", processing = "Processing", error = "Error", saved = "Saved" }
 
@@ -578,7 +567,7 @@ enum ScreenRequest: Equatable {
         guard CGPreflightListenEventAccess() else { message = "Allow Input Monitoring, then click Refresh Permissions to enable the shortcut."; return }
         let binding = ShortcutBinding(stored: shortcut)
         let token = shortcutGeneration
-        let next = ShortcutListener(binding: binding, processingSeconds: 0, onAction: { [weak self] action, done in
+        let next = ShortcutListener(binding: binding, onAction: { [weak self] action, done in
             guard let self, self.shortcutGeneration == token else { done(); return }
             self.handle(action, done: done)
         })
@@ -1228,7 +1217,7 @@ enum ScreenRequest: Equatable {
                 if let app = target?.bundleID, !app.isEmpty { recentApps = [app] + recentApps.filter { $0 != app }.prefix(9) }
                 lastDictationText = entry.finalText
                 if insertion.status != .failed { entry.app = target?.bundleID ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
-                return (InsertionStatus(insertion.status).rawValue, insertion)
+                return (insertion.status.rawValue, insertion)
             }
             switch delivery {
             case .delivered(let insertion):

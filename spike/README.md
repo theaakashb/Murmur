@@ -1,17 +1,16 @@
 # Standalone macOS feasibility spike
 
-This standalone harness tests shortcuts, insertion and correction observation; it is not the dictation application. It uses native Swift, AppKit, ApplicationServices, and CoreGraphics without third-party dependencies.
-
-Build from the repository root on macOS with the Swift command-line tools:
+This standalone harness probes shortcuts, insertion and correction observation on a live Mac; it is not the dictation application. It uses native Swift, AppKit, ApplicationServices, and CoreGraphics without third-party Build from the repository root on macOS with the Swift command-line tools. It compiles every app source (the same glob `app/check.sh` uses) with the probe's own files:
 
 ```sh
+. app/sources.sh
 mkdir -p spike/.build
-swiftc -module-name DictationSpike app/Shortcut.swift spike/ShortcutChecks.swift app/Insertion.swift spike/InsertionChecks.swift app/Observation.swift spike/ObservationChecks.swift spike/main.swift -o spike/.build/dictation-spike
-spike/.build/dictation-spike --check
-python3 spike/check_cli.py
+swiftc -swift-version 5 -target "$swift_target" -module-name DictationSpike "${app_sources[@]}" spike/*.swift -o spike/.build/dictation-spike
 ```
 
-Compile without optimization: the insertion and observation self-checks use assertions. Default execution also runs checks and never accesses another app or observes keyboard events.
+The deterministic checks for shortcuts, insertion and observation run in `app/check.sh` (`shortcut`, `controller`, `observation`); this harness only runs the live probes below, which never access another app or observe keyboard events unless asked.
+
+board events.
 
 Read-only field inspection, with time to focus a disposable field:
 
@@ -36,7 +35,7 @@ Explicit synthetic insertion and optional bounded correction observation:
 spike/.build/dictation-spike --insert-test --expected-app com.apple.TextEdit --observe --delay 3
 ```
 
-Focus a disposable synthetic document before the delay expires. The expected bundle ID must match the actual foreground app; internal background-window focus is insufficient. This mode inserts `Acme dictation probe` once and never sends Return or submits a message. Try replacing `Acme` with `Akme`, reverting it, appending text, and leaving the field. Diagnostics show only candidate presence, field metadata, and stop reasons; they do not print field text. Observation starts only after verified insertion with a span anchored at the original selection, since an AX write need not move the caret.
+Focus a disposable synthetic document before the delay expires. The expected bundle ID must match the actual foreground app; internal background-window focus is insufficient. This mode inserts `Acme dictation probe` once and never sends Return or submits a message. Try replacing `Acme` with `Akme`, reverting it, appending text, and leaving the field. Diagnostics show only whether an edit was seen, field metadata, and stop reasons; they do not print field text. Observation starts only after verified insertion with a span anchored at the original selection, since an AX write need not move the caret.
 
 Browser fixtures are available locally:
 

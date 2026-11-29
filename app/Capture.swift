@@ -4,9 +4,6 @@ import CoreAudio
 import Darwin
 import os
 
-/// Content-free capture timing (seconds of uptime), for diagnosing audio lost at start.
-private let captureLog = Logger(subsystem: "cc.clouddev.dictation", category: "timing")
-
 struct CaptureError: Error, CustomStringConvertible {
     let description: String
     init(_ description: String) { self.description = description }
@@ -106,7 +103,7 @@ final class Capture {
     func cut(after uptime: TimeInterval) {
         queue.async { [self] in
             cutoff = min(cutoff, uptime)
-            captureLog.notice("release-cut after=\(uptime, format: .fixed(precision: 3))")
+            timingLog.notice("release-cut after=\(uptime, format: .fixed(precision: 3))")
         }
     }
 
@@ -130,7 +127,7 @@ final class Capture {
     private func pinInput() {
         guard let uid = Self.resolvedInputUID(), var device = Self.deviceID(uid: uid), let unit = engine.inputNode.audioUnit else { return }
         let status = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &device, UInt32(MemoryLayout<AudioDeviceID>.size))
-        if status != noErr { captureLog.notice("input-device-set failed status=\(status)") }
+        if status != noErr { timingLog.notice("input-device-set failed status=\(status)") }
     }
 
     /// Dictation passes only `url`. A meeting's microphone passes no file, a fixed 16 kHz
@@ -161,7 +158,7 @@ final class Capture {
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
             _ = self?.restart()
         }
-        captureLog.notice("engine-start called=\(self.started, format: .fixed(precision: 3)) took=\(running - self.started, format: .fixed(precision: 3)) rate=\(format.sampleRate, format: .fixed(precision: 0))")
+        timingLog.notice("engine-start called=\(self.started, format: .fixed(precision: 3)) took=\(running - self.started, format: .fixed(precision: 3)) rate=\(format.sampleRate, format: .fixed(precision: 0))")
     }
 
     /// Taps the input in `tapFormat`, converting to the file's format when they differ.
@@ -191,7 +188,7 @@ final class Capture {
                 }
                 if firstBuffer == nil {
                     firstBuffer = received - started
-                    captureLog.notice("first-buffer at=\(received, format: .fixed(precision: 3)) after-start=\(received - self.started, format: .fixed(precision: 3))")
+                    timingLog.notice("first-buffer at=\(received, format: .fixed(precision: 3)) after-start=\(received - self.started, format: .fixed(precision: 3))")
                 }
                 do { try file?.write(from: copy); frames += AVAudioFramePosition(copy.frameLength) }
                 catch { writeError = error }
@@ -226,7 +223,7 @@ final class Capture {
             guard tapFormat.sampleRate > 0, tapFormat.channelCount > 0 else { return false }
             installTap(tapFormat)
             do { try engine.start() } catch { engine.inputNode.removeTap(onBus: 0); return false }
-            captureLog.notice("capture-restarted rate=\(tapFormat.sampleRate, format: .fixed(precision: 0))")
+            timingLog.notice("capture-restarted rate=\(tapFormat.sampleRate, format: .fixed(precision: 0))")
             return true
         }
     }
@@ -244,8 +241,8 @@ final class Capture {
         let recorded = rate > 0 ? Double(frames) / rate : 0
         // How much of the release tail was silent at its end; the whole tail (>= 0.4) means a shorter tail would lose nothing.
         let quiet = queue.sync { () -> TimeInterval? in cutoff.isFinite ? cutoff - (lastLoud ?? started) : nil }
-        if let quiet { captureLog.notice("tail-quiet took=\(max(0, quiet), format: .fixed(precision: 3))") }
-        captureLog.notice("capture-stop at=\(now, format: .fixed(precision: 3)) wall=\(now - self.started, format: .fixed(precision: 3)) recorded=\(recorded, format: .fixed(precision: 3))")
+        if let quiet { timingLog.notice("tail-quiet took=\(max(0, quiet), format: .fixed(precision: 3))") }
+        timingLog.notice("capture-stop at=\(now, format: .fixed(precision: 3)) wall=\(now - self.started, format: .fixed(precision: 3)) recorded=\(recorded, format: .fixed(precision: 3))")
     }
 }
 

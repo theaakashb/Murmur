@@ -13,10 +13,10 @@ deps() {
   case "$1" in
     launch) echo "LaunchOptions" ;;
     history) echo "CleanupTypes CleanupText HistoryCap History ModelFiles ModelText DictationLanguages $models" ;;
-    controller) echo "app ../spike/InsertionChecks" ;;
+    controller) echo "app" ;;
     meeting_start) echo "app" ;;
-    recording) echo "AudioFormat HistoryCap Shortcut Capture Session" ;;
-    speaker_flow) echo "Capture CleanupTypes History ModelFiles ModelText DictationLanguages ModelFlow $models $meetings MeetingCapture MeetingRecorder SpeakerModelSettings" ;;
+    recording) echo "AudioFormat HistoryCap Log Shortcut Capture Session" ;;
+    speaker_flow) echo "Log Capture CleanupTypes History ModelFiles ModelText DictationLanguages ModelFlow $models $meetings MeetingCapture MeetingRecorder SpeakerModelSettings" ;;
     delivery) echo "Delivery" ;;
     diagnostics) echo "Diagnostics" ;;
     dictionary) echo "$text" ;;
@@ -28,7 +28,9 @@ deps() {
     local_cleanup) echo "$cloud Routes DictationLanguages CloudAudio AppleCleanup LocalCleanup" ;;
     providers) echo "$providers" ;;
     voice_edit) echo "$providers EditPrompt" ;;
-    voice_edit_trigger) echo "Shortcut EditTrigger EditShortcut" ;;
+    voice_edit_trigger) echo "Log Shortcut EditTrigger EditShortcut" ;;
+    shortcut) echo "Shortcut Log" ;;
+    observation) echo "Observation" ;;
     insights) echo "Insights" ;;
     professional_hint) echo "ProfessionalHint" ;;
     tips) echo "Insights SettingsPanes Tips" ;;
@@ -43,7 +45,7 @@ deps() {
     *) return 1 ;;
   esac
 }
-swift_checks="launch history controller meeting_start recording speaker_flow delivery diagnostics dictionary voice_cues processing modes apple_cleanup routes local_cleanup providers voice_edit voice_edit_trigger insights professional_hint tips meetings speakers call_detection model_ready model_download app_services boost_filter cleanup worddiff"
+swift_checks="launch history controller meeting_start recording speaker_flow delivery diagnostics dictionary voice_cues processing modes apple_cleanup routes local_cleanup providers voice_edit voice_edit_trigger shortcut observation insights professional_hint tips meetings speakers call_detection model_ready model_download app_services boost_filter cleanup worddiff"
 script_checks="http update_config model_update_note"
 if [ "${1:-}" = "--list" ]; then echo $swift_checks $script_checks; exit 0; fi
 out="${TMPDIR:-/tmp}/murmur-checks"; mkdir -p "$out"; cd "$project_root" || exit 1

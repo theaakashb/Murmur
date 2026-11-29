@@ -1,11 +1,15 @@
 import AppKit
 import ApplicationServices
 
+extension FocusSnapshot {
+    var learningEligible: Bool { readableText && !browserTypeUnknown }
+}
+
 let arguments = Array(CommandLine.arguments.dropFirst())
 setbuf(stdout, nil)
 
 func validateArguments() throws {
-    let modes = ["--check", "--inspect", "--listen", "--insert-test"]
+    let modes = ["--inspect", "--listen", "--insert-test"]
     guard arguments.isEmpty || arguments.filter({ modes.contains($0) }).count == 1 else {
         throw InsertionError.unavailable("Choose one mode only")
     }
@@ -28,7 +32,7 @@ func validateArguments() throws {
     if arguments.contains("--listen") { allowed = ["--listen", "--binding", "--processing-seconds", "--listen-seconds"] }
     else if arguments.contains("--insert-test") { allowed = ["--insert-test", "--delay", "--expected-app", "--observe"] }
     else if arguments.contains("--inspect") { allowed = ["--inspect", "--delay"] }
-    else { allowed = ["--check"] }
+    else { allowed = [] }
     guard seen.isSubset(of: allowed) else { throw InsertionError.unavailable("Option does not belong to the selected mode") }
     if arguments.contains("--insert-test"), !seen.contains("--expected-app") {
         throw InsertionError.unavailable("Insertion requires --expected-app BUNDLE_ID to avoid the wrong foreground app")
@@ -70,33 +74,27 @@ func observe(_ insertion: InsertionResult, insertedText: String, insertionOffset
         throw InsertionError.unavailable("Inserted range cannot be identified from the original selection")
     }
     print("Observing the synthetic span for at most 60 seconds; text is never printed.")
-    var previous: TermCorrection?
+    var previous: String?
     while !tracker.stopped {
         let current = try? captureFocus()
         let sameField = current.map { $0.pid == field.pid && CFEqual($0.element, field.element) } ?? false
         // Access is about the dictated field; another app's unreadable focus is a departure, not lost access.
         let readable = AXIsProcessTrusted() && (sameField ? current?.learningEligible == true : true)
         let selected = current?.selection.map { NSRange(location: $0.location, length: $0.length) } ?? NSRange(location: 0, length: 0)
-        let candidate = tracker.observeCandidate(value: current?.value ?? "", selection: selected,
-                                        now: ProcessInfo.processInfo.systemUptime,
-                                        sameFocusedField: sameField, readableNonsecure: readable)
-        if candidate != previous {
-            print("provisionalCandidate=\(candidate != nil); no dictionary mapping applied")
-            previous = candidate
+        tracker.observe(value: current?.value ?? "", selection: selected, now: ProcessInfo.processInfo.systemUptime,
+                        sameFocusedField: sameField, readableNonsecure: readable)
+        if tracker.edited != previous {
+            print("editObserved=\(tracker.edited != nil); no dictionary mapping applied")
+            previous = tracker.edited
         }
         if !tracker.stopped { Thread.sleep(forTimeInterval: 0.1) }
     }
-    print("observationStopped=\(tracker.stopReason?.rawValue ?? "unknown") candidateRetained=\(tracker.candidate != nil)")
+    print("observationStopped=\(tracker.stopReason?.rawValue ?? "unknown") editRetained=\(tracker.edited != nil)")
 }
 
 do {
     try validateArguments()
-    if arguments.isEmpty || arguments == ["--check"] {
-        try runShortcutChecks()
-        runInsertionChecks()
-        runObservationChecks()
-        print("Insertion checks passed; all deterministic checks passed.")
-    } else if arguments.contains("--listen") {
+    if arguments.contains("--listen") {
         try runShortcutListener(arguments: arguments)
     } else if arguments.contains("--inspect") {
         describe(try delayedFocus())
@@ -115,7 +113,7 @@ do {
         }
         flushClipboardRestore()
     } else {
-        throw InsertionError.unavailable("Use --check, --inspect [--delay 3], --listen [--binding right-option|fn|ctrl-option-space], or --insert-test --expected-app BUNDLE_ID [--observe] [--delay 3]")
+        throw InsertionError.unavailable("Use --inspect [--delay 3], --listen [--binding right-option|fn|ctrl-option-space], or --insert-test --expected-app BUNDLE_ID [--observe] [--delay 3]")
     }
 } catch {
     fputs("Spike: \(error)\n", stderr)
