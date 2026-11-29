@@ -4,6 +4,12 @@ Murmur is a free, offline dictation app for Mac. Press a shortcut, speak, and th
 
 **Download Murmur and read the setup guide at [murmurdictation.com](https://murmurdictation.com).** It needs a Mac with Apple silicon and macOS 14 or later. The download is also attached to the [latest release](https://github.com/theaakashb/Murmur/releases/latest), and the app checks GitHub releases for updates.
 
+With Homebrew:
+
+```sh
+brew install --cask theaakashb/tap/murmur-dictation
+```
+
 The optional local cleanup model, Murmur Cleanup 2B, runs on your Mac. On a fresh held-out set of 290 rows (Apple M3, 4-bit), its output was preferred over the cloud model gpt-oss-120b in 61% of blind pairwise comparisons (Polish 63%, Professional 67%), with 3.8% hard failures against 4.1% for gpt-oss-120b and a median latency of 0.62 s. The [model card](https://huggingface.co/clouddevaakash/murmur-cleanup-2b) has the method and the full results.
 
 ## Build from source
