@@ -7,23 +7,24 @@ import Foundation
 enum AIEngine: String, Sendable {
     case appleIntelligence = "apple-intelligence", customProvider = "custom-provider"
 
+    private static var appleReason: String? {
+        guard #available(macOS 26, *) else { return "Apple Intelligence needs macOS 26." }
+        return AppleSystemModel.status()?.userMessage
+    }
+
     /// Why this engine cannot run now, in one line, or nil when it can.
     func unavailableReason(routes: RouteSettings) -> String? {
         switch self {
-        case .appleIntelligence:
-            guard #available(macOS 26, *) else { return "Apple Intelligence needs macOS 26." }
-            return AppleSystemModel.status()?.userMessage
+        case .appleIntelligence: return Self.appleReason
         case .customProvider:
-            return makeCleanupProvider(.customAPI, key: nil, apiBaseURL: routes.customAPIBaseURL, model: routes.customAPIModel) == nil
-                ? "Set up a Custom Provider in Settings → Providers." : nil
+            return provider(routes: routes, key: { _ in nil }) == nil ? "Set up a Custom Provider in Settings → Providers." : nil
         }
     }
 
     /// The provider for this engine, or nil when it cannot run. Reuses the existing providers; the caller keeps the guard.
     func provider(routes: RouteSettings, key: (ProviderID) -> APIKey?) -> CleanupProvider? {
-        guard unavailableReason(routes: routes) == nil else { return nil }
         switch self {
-        case .appleIntelligence: if #available(macOS 26, *) { return AppleCleanupProvider() } else { return nil }
+        case .appleIntelligence: return Self.appleReason == nil ? AppleCleanupProvider() : nil
         case .customProvider: return makeCleanupProvider(.customAPI, key: key(.customCleanup), apiBaseURL: routes.customAPIBaseURL, model: routes.customAPIModel, reasoningEffort: routes.customAPIReasoningEffort)
         }
     }
@@ -32,7 +33,7 @@ enum AIEngine: String, Sendable {
     static func derive(cleanup: CleanupChoice) -> AIEngine? {
         switch cleanup {
         case .customAPI: return .customProvider
-        default: return AIEngine.appleIntelligence.unavailableReason(routes: RouteSettings()) == nil ? .appleIntelligence : nil
+        default: return appleReason == nil ? .appleIntelligence : nil
         }
     }
 }
