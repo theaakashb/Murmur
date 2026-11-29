@@ -63,7 +63,7 @@ app/check.sh cleanup providers    # only these
 app/check.sh --list               # names
 ```
 
-`app/check.sh` holds each check's source list, which is that module's whole dependency set: add a source file there only when a check really needs it. `controller` and `meeting_start` compile the whole app and need macOS; `launch`, `history`, `recording` and `speaker_flow` also need macOS. The rest are Foundation-only and also build on Linux. The app itself is every `app/*.swift` except `main.swift` and `check_*.swift` (`app/sources.sh`), so a new source file needs no build-script edit. When using Command Line Tools with its macOS 27 SDK, the scripts select its macOS 26 SDK if installed; set `SDKROOT` to choose another.
+`app/check.sh` holds each check's source list, which is that module's whole dependency set: add a source file there only when a check really needs it. `controller` and `meeting_start` compile the whole app and need macOS; `launch`, `history`, `recording`, `speaker_flow`, `model_download` and `app_services` also need macOS (the model digests use CryptoKit). The rest are Foundation-only and also build on Linux. The app itself is every `app/*.swift` except `main.swift` and `check_*.swift` (`app/sources.sh`), so a new source file needs no build-script edit. When using Command Line Tools with its macOS 27 SDK, the scripts select its macOS 26 SDK if installed; set `SDKROOT` to choose another.
 
 Visual fixture (macOS, temporary storage, no capture or insertion):
 

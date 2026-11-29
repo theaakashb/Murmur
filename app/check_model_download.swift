@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 // Deterministic, network-free checks for ModelDownload.swift. A fake transport serves fixture bytes.
 
@@ -15,9 +16,9 @@ private func expectError(_ expected: ModelDownloadError, _ label: String, line: 
     } catch { failures += 1; print("FAIL [line \(line)]: \(label): unexpected \(error)") }
 }
 
-private func sha256Hex(_ data: Data) -> String { let h = PortableSHA256(); h.update(data); return hexString(h.finalize()) }
-private func sha1Hex(_ data: Data) -> String { let h = PortableSHA1(); h.update(data); return hexString(h.finalize()) }
-private func blobSHA1Hex(_ data: Data) -> String { sha1Hex(Data("blob \(data.count)\0".utf8) + data) }
+private func hex<D: Sequence>(_ digest: D) -> String where D.Element == UInt8 { digest.map { String(format: "%02x", $0) }.joined() }
+private func sha256Hex(_ data: Data) -> String { hex(SHA256.hash(data: data)) }
+private func blobSHA1Hex(_ data: Data) -> String { hex(Insecure.SHA1.hash(data: Data("blob \(data.count)\0".utf8) + data)) }
 private func pattern(_ count: Int, seed: Int = 7) -> Data { Data((0..<count).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ seed) }) }
 
 /// Serves fixture bytes by URL path. Honors Range (206) unless `ignoresRange`; records every request.
@@ -127,50 +128,43 @@ private func read(_ url: URL) -> Data? { try? Data(contentsOf: url) }
     }
 
     static func hashVectors(_ dir: URL) throws {
-        // FIPS 180 vectors and Python hashlib outputs.
-        check(sha256Hex(Data()) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "sha256 empty")
-        check(sha256Hex(Data("abc".utf8)) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "sha256 abc")
-        check(sha1Hex(Data()) == "da39a3ee5e6b4b0d3255bfef95601890afd80709", "sha1 empty")
-        check(sha1Hex(Data("abc".utf8)) == "a9993e364706816aba3e25717850c26c9cd0d89d", "sha1 abc")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("vector.bin")
+        func digest(_ data: Data, _ algorithm: ModelHashAlgorithm, chunk: Int = 1 << 20) throws -> String {
+            try data.write(to: file)
+            return try StreamingFileHasher(chunkSize: chunk).hexDigest(of: file, algorithm: algorithm, isCancelled: { false })
+        }
+        // FIPS 180 vectors and Python hashlib outputs (blob values: sha1 of "blob <size>\0" + bytes).
         let twoBlock = Data("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq".utf8)
-        check(sha256Hex(twoBlock) == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1", "sha256 448-bit")
-        check(sha1Hex(twoBlock) == "84983e441c3bd26ebaae4aa1f95129e5e54670f1", "sha1 448-bit")
-        check(sha256Hex(Data(repeating: 0x61, count: 1_000_000)) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0", "sha256 million a")
-        check(blobSHA1Hex(Data("hello\n".utf8)) == "ce013625030ba8dba906f756967f9e9ca394464a", "blob sha1 hello")
+        let vectors: [(String, Data, ModelHashAlgorithm, String)] = [
+            ("sha256 empty", Data(), .sha256, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+            ("sha256 abc", Data("abc".utf8), .sha256, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),
+            ("sha256 448-bit", twoBlock, .sha256, "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"),
+            ("sha256 million a", Data(repeating: 0x61, count: 1_000_000), .sha256, "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"),
+            ("blob sha1 empty", Data(), .blobSHA1, "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"),
+            ("blob sha1 abc", Data("abc".utf8), .blobSHA1, "f2ba8f84ab5c1bce84a7b441cb1959cfc7093b7f"),
+            ("blob sha1 448-bit", twoBlock, .blobSHA1, "199f24ed041a6af4d09fa175444712eb1849af8d"),
+            ("blob sha1 hello", Data("hello\n".utf8), .blobSHA1, "ce013625030ba8dba906f756967f9e9ca394464a"),
+        ]
+        for (label, data, algorithm, expected) in vectors { try check(try digest(data, algorithm) == expected, label) }
 
         // 1 MiB buffer, byte i = (i*31+7) & 0xff; expected digests from Python hashlib.
         let mebibyte = pattern(1 << 20)
         let expected256 = "06b7bbfb7824aa03382051691630eb26de85102d1b08a81e907ec0744cd8a286"
-        let expected1 = "95421610b8ddd86c86e3269bfd24d2a79199245f"
-        check(sha256Hex(mebibyte) == expected256, "sha256 1 MiB one shot")
-        check(sha1Hex(mebibyte) == expected1, "sha1 1 MiB one shot")
-        // Streaming with awkward chunk sizes must match the one-shot digest.
-        for step in [1, 63, 64, 65, 1000, 4097] {
-            let a = PortableSHA256(), b = PortableSHA1()
-            var offset = 0
-            let limit = step == 1 ? 5000 : mebibyte.count   // single-byte feed over a prefix only, for speed
-            while offset < limit { let end = min(limit, offset + step); a.update(mebibyte.subdata(in: offset..<end)); b.update(mebibyte.subdata(in: offset..<end)); offset = end }
-            if step == 1 {
-                check(hexString(a.finalize()) == sha256Hex(mebibyte.prefix(5000)), "sha256 byte-at-a-time")
-                check(hexString(b.finalize()) == sha1Hex(mebibyte.prefix(5000)), "sha1 byte-at-a-time")
-            } else {
-                check(hexString(a.finalize()) == expected256, "sha256 chunked \(step)")
-                check(hexString(b.finalize()) == expected1, "sha1 chunked \(step)")
-            }
+        let expectedBlob = "b4698ea5cc2c1b51beb3a8ef0809021959f1ff6f"
+        // Chunk sizes that straddle block and buffer boundaries must not change the digest.
+        for step in [1, 63, 64, 65, 1000, 4097, 70_001] {
+            let data = step == 1 ? mebibyte.prefix(5000) : mebibyte   // single-byte reads over a prefix only, for speed
+            try check(try digest(data, .sha256, chunk: step) == sha256Hex(data), "sha256 chunked \(step)")
+            try check(try digest(data, .blobSHA1, chunk: step) == blobSHA1Hex(data), "blob sha1 chunked \(step)")
         }
-        // Padding boundaries 55/56/57/63/64 bytes agree between one-shot and split feeds.
+        try check(try digest(mebibyte, .sha256) == expected256, "file sha256")
+        try check(try digest(mebibyte, .blobSHA1) == expectedBlob, "file blob sha1")
+        // Padding boundaries 55/56/57/63/64 bytes.
         for length in [55, 56, 57, 63, 64, 119, 120] {
-            let data = pattern(length)
-            let a = PortableSHA256(); a.update(data.prefix(length / 2)); a.update(data.suffix(from: length / 2))
-            check(hexString(a.finalize()) == sha256Hex(data), "sha256 split \(length)")
+            try check(try digest(pattern(length), .sha256) == sha256Hex(pattern(length)), "sha256 length \(length)")
         }
-        // File hasher streams from disk.
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let file = dir.appendingPathComponent("vector.bin")
-        try mebibyte.write(to: file)
         let hasher = StreamingFileHasher(chunkSize: 70_001)
-        try check(try hasher.hexDigest(of: file, algorithm: .sha256, isCancelled: { false }) == expected256, "file sha256")
-        try check(try hasher.hexDigest(of: file, algorithm: .blobSHA1, isCancelled: { false }) == blobSHA1Hex(mebibyte), "file blob sha1")
         expectError(.cancelled, "hasher honors cancel") { _ = try hasher.hexDigest(of: file, algorithm: .sha256, isCancelled: { true }) }
         expectError(.fileSystem, "hasher missing file") { _ = try hasher.hexDigest(of: dir.appendingPathComponent("none"), algorithm: .sha256, isCancelled: { false }) }
     }

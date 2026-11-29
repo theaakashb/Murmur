@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs the standalone checks: app/check.sh [name ...]; no names runs all, `--list` prints the names.
 # Each line below is a check's whole dependency set, so a Foundation-only module stays provably
-# Foundation-only (those checks also build on Linux). "app" means every app source (macOS only).
+# Foundation-only (those checks also build on Linux; the ones with Digests use CryptoKit and need macOS). "app" means every app source (macOS only).
 set -u
 . "$(dirname "$0")/sources.sh"
 text="CleanupTypes CleanupText CleanupLexicon CleanupGuard RuleCleaner PrivateFiles Dictionary Learning HistoryCap DataLocations"
