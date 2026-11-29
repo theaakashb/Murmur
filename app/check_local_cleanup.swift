@@ -47,16 +47,23 @@ private func alive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
         let built = CleanupPrompt.build(transcript: "hello there", options: pro, dictionaryTerms: terms, context: ScreenContext(selected: "SECRET-SCREEN-TEXT", clipboard: "", window: ""), instructions: "STYLE-NOTE")
         _ = try await provider(rec) { $0 }.cleanup(built)
         check(rec.requests.count == 1 && rec.requests[0].text == "hello there" && rec.requests[0].tone == "formal", "Professional reaches this Mac's model as the formal tone: the request is the typed transcript, never the built prompt")
-        check(rec.requests[0].terms == Array(terms.prefix(12)), "at most 12 relevant terms")
+        check(rec.requests[0].terms == terms, "the request carries the relevant terms; the helper caps them")
         let casual = CleanupPrompt.build(transcript: "hello there", options: .standard)
         _ = try await provider(rec) { $0 }.cleanup(casual)
         check(rec.requests[1].tone == "casual", "other styles use the default tone")
-        check(rec.requests[0].screen == "SECRET-SCREEN-TEXT" && rec.requests[0].mode == "" && rec.requests[1].screen == "", "screen context reaches the model as its one [screen:] line, only when given")
-        check(LocalCleanup.screenLine(ScreenContext(selected: " a\n b ", clipboard: "", window: "[x]")) == "a b | (x)", "screen text is flattened in selected, clipboard, window order with brackets rewritten")
-        check(LocalCleanup.screenLine(ScreenContext(selected: String(repeating: "y", count: 500), clipboard: "", window: "")).count == 400, "screen text is capped at 400 characters")
+        check(rec.requests[0].screen.selected == "SECRET-SCREEN-TEXT" && rec.requests[0].mode == "" && rec.requests[1].screen.isEmpty, "screen context reaches the helper, only when given")
+        // Header text the model receives, frozen from the app/helper pair before the helper took over all formatting.
+        func header(_ tone: String, _ mode: String, _ terms: [String], _ screen: ScreenContext = ScreenContext()) -> String {
+            PromptHeader.make(tone: tone, mode: mode, terms: terms, selected: screen.selected, clipboard: screen.clipboard, window: screen.window)
+        }
+        check(header("formal", "", ["Alpha", "b;c", "d\ne"], ScreenContext(selected: " a\n b ", clipboard: "", window: "[x]")) == "[tone: formal]\n[vocab: Alpha; b,c; d e]\n[screen: a b | (x)]\n", "terms and screen text are escaped and flattened in selected, clipboard, window order")
+        check(header("casual", "", terms) == "[vocab: Term1; Term2; Term3; Term4; Term5; Term6; Term7; Term8; Term9; Term10; Term11; Term12]\n", "at most 12 terms")
+        check(header("casual", "email", ["Dana"]) == "[mode: email]\n[vocab: Dana]\n" && header("formal", "notes", [], ScreenContext(selected: "ignored [x]")) == "[tone: formal]\n[mode: notes]\n", "a preset takes no screen text")
+        check(header("casual", "", [], ScreenContext(selected: String(repeating: "y", count: 500), clipboard: "z", window: "w")) == "[screen: " + String(repeating: "y", count: 400) + "]\n", "screen text is capped at 400 characters")
+        check(header("casual", "", [], ScreenContext(selected: "   \n ")) == "" && header("casual", "", []) == "", "no terms and no screen text give no header")
         _ = try await provider(rec) { $0 }.cleanup(TransformPrompt.build(.email, transcript: "email dana saying the deck is ready", dictionaryTerms: ["Dana"]))
         check(rec.requests[2].mode == "email" && rec.requests[2].text == "email dana saying the deck is ready" && rec.requests[2].tone == "casual"
-              && rec.requests[2].terms == ["Dana"] && rec.requests[2].screen == "", "a rewrite preset reaches the model as [mode:], with no screen text")
+              && rec.requests[2].terms == ["Dana"] && rec.requests[2].screen.isEmpty, "a rewrite preset reaches the model as [mode:], with no screen text")
         _ = try await provider(rec) { $0 }.cleanup(TransformPrompt.build(.aiPrompt, transcript: "ask it to fix the login bug"))
         check(rec.requests[3].mode == "prompt", "the AI-prompt preset is the model's prompt mode")
         do { _ = try await provider(rec) { $0 }.cleanup(CleanupMessages(system: "rewrite", user: "x")); check(false, "untyped messages must be refused") }

@@ -3,7 +3,8 @@ import Foundation
 // Managed local cleanup: the Murmur Cleanup 2B model (a Qwen3.5-2B fine-tune, Apache-2.0, pinned in artifact-pins.json) run by the bundled
 // LocalCleanupRunner helper over stdin/stdout. No network is used for inference and no transcript is logged. The model has
 // one fixed prompt, so this provider reads the typed `CleanupInput` (or `PresetInput`) and ignores the built prompt text:
-// screen context goes as one flattened line, rewrite presets as `[mode:]`, and custom instructions are not followed.
+// the helper turns the raw terms and screen context into the header lines (PromptHeader.swift), rewrite presets go as `[mode:]`,
+// and custom instructions are not followed.
 
 enum LocalCleanupIdentity {
     static let modelName = "Murmur Cleanup 2B"
@@ -23,18 +24,8 @@ struct LocalCleanupRequest: Equatable, Sendable {
     var terms: [String]
     /// "email", "notes" or "prompt" for a rewrite preset; empty for cleanup.
     var mode = ""
-    /// Screen context as one line (`LocalCleanup.screenLine`); empty for none or for a preset.
-    var screen = ""
-}
-
-enum LocalCleanup {
-    /// Selected, clipboard and window text in that order, whitespace collapsed, "[" "]" written "(" ")", at most 400
-    /// characters: the `[screen:]` line the model was trained on (MurmurModel `common.screen_text`).
-    static func screenLine(_ context: ScreenContext?) -> String {
-        guard let c = context else { return "" }
-        let parts = [c.selected, c.clipboard, c.window].map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }.filter { !$0.isEmpty }
-        return String(parts.joined(separator: " | ").replacingOccurrences(of: "[", with: "(").replacingOccurrences(of: "]", with: ")").prefix(400))
-    }
+    /// Empty for none or for a preset.
+    var screen = ScreenContext()
 }
 
 /// Longest input accepted by one request; the helper also checks the token count.
@@ -58,14 +49,14 @@ struct LocalModelCleanupProvider: CleanupProvider {
             if let reason = status() { throw ProviderError.modelUnavailable(id, reason) }
             guard preset.transcript.count <= localCleanupMaximumCharacters else { throw ProviderError.payloadTooLarge(id, limitBytes: nil) }
             let mode = switch preset.kind { case .aiPrompt: "prompt"; case .email: "email"; case .notes: "notes" }
-            return try await generate(LocalCleanupRequest(text: preset.transcript, tone: "casual", terms: Array(preset.terms.prefix(12)), mode: mode))
+            return try await generate(LocalCleanupRequest(text: preset.transcript, tone: "casual", terms: preset.terms, mode: mode))
         }
         // Meeting notes and voice edits carry no typed input: this model cannot follow them, so they are refused, not approximated.
         guard let input = messages.input else { throw ProviderError.invalidConfiguration(id) }
         if let reason = status() { throw ProviderError.modelUnavailable(id, reason) }
         guard input.raw.count <= localCleanupMaximumCharacters else { throw ProviderError.payloadTooLarge(id, limitBytes: nil) }
-        return try await generate(LocalCleanupRequest(text: input.raw, tone: input.options.professional ? "formal" : "casual", terms: Array(input.terms.prefix(12)),
-                                                      screen: LocalCleanup.screenLine(input.context)))
+        return try await generate(LocalCleanupRequest(text: input.raw, tone: input.options.professional ? "formal" : "casual", terms: input.terms,
+                                                      screen: input.context ?? ScreenContext()))
     }
 
     func validate() async throws { if let reason = status() { throw ProviderError.modelUnavailable(id, reason) } }
@@ -158,6 +149,7 @@ actor LocalCleanupRunner {
 
 
     private enum Reply { case text(String), tooLong, timeout, failed }
+    private struct Hello: Decodable { var ready: Bool }
 
     private func acquire(_ ticket: UUID) async -> Bool {
         if Task.isCancelled { return false }
@@ -178,10 +170,12 @@ actor LocalCleanupRunner {
     private func roundTrip(_ request: LocalCleanupRequest) async -> Reply {
         if process == nil {
             guard launch() else { return .failed }
-            guard let hello = await nextLine(timeout: startupSeconds), hello.contains("\"ready\":true") else { terminate(); return .timeout }
+            guard let hello = await nextLine(timeout: startupSeconds),
+                  (try? JSONDecoder().decode(Hello.self, from: Data(hello.utf8)))?.ready == true else { terminate(); return .timeout }
         }
         let id = nextID; nextID += 1
-        let body: [String: Any] = ["id": id, "text": request.text, "tone": request.tone, "terms": request.terms, "mode": request.mode, "screen": request.screen]
+        let body: [String: Any] = ["id": id, "text": request.text, "tone": request.tone, "terms": request.terms, "mode": request.mode,
+                                  "screen": ["selected": request.screen.selected, "clipboard": request.screen.clipboard, "window": request.screen.window]]
         guard let data = try? JSONSerialization.data(withJSONObject: body), let input else { terminate(); return .failed }
         do { try input.write(contentsOf: data + Data("\n".utf8)) } catch { terminate(); return .failed }
         guard let line = await nextLine(timeout: requestSeconds) else { terminate(); return .timeout }

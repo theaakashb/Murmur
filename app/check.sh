@@ -4,15 +4,16 @@
 # Foundation-only (those checks also build on Linux; the ones with Digests use CryptoKit and need macOS). "app" means every app source (macOS only).
 set -u
 . "$(dirname "$0")/sources.sh"
+wire="../module-one/models/Runner/Sources/ModelBench/HelperWire"
 text="CleanupTypes CleanupText CleanupLexicon CleanupGuard RuleCleaner PrivateFiles Dictionary Learning HistoryCap DataLocations"
 providers="AudioFormat CleanupTypes CleanupText ProviderTypes ProviderHTTP OpenAICompatible Credentials"
 cloud="AudioFormat $text Cleanup Settings CleanupPrompt ProviderTypes ProviderHTTP OpenAICompatible Credentials VoiceCues Processing WritingModes"
-meetings="AudioFormat HistoryCap CleanupText CallApps Meetings MeetingStore MeetingExport MeetingNotes MeetingSpeakers ../module-one/models/Runner/Sources/ModelBench/HelperWire"
+meetings="AudioFormat HistoryCap CleanupText CallApps Meetings MeetingStore MeetingExport MeetingNotes MeetingSpeakers $wire"
 models="Digests ModelManifest ModelDownload"
 deps() {
   case "$1" in
     launch) echo "LaunchOptions" ;;
-    history) echo "CleanupTypes CleanupText PrivateFiles HistoryCap History ModelFiles ModelText DictationLanguages $models" ;;
+    history) echo "CleanupTypes CleanupText PrivateFiles HistoryCap History ModelFiles ModelText DictationLanguages $wire $models" ;;
     controller) echo "app" ;;
     meeting_start) echo "app" ;;
     recording) echo "PrivateFiles AudioFormat HistoryCap Log Shortcut Capture Session" ;;
@@ -25,7 +26,7 @@ deps() {
     modes) echo "$cloud" ;;
     apple_cleanup) echo "$cloud Routes DictationLanguages CloudAudio AppleCleanup LocalCleanup" ;;
     routes) echo "$cloud Routes DictationLanguages CloudAudio KeyCheck AppleCleanup LocalCleanup AIEngine" ;;
-    local_cleanup) echo "$cloud Routes DictationLanguages CloudAudio AppleCleanup LocalCleanup" ;;
+    local_cleanup) echo "$cloud Routes DictationLanguages CloudAudio AppleCleanup LocalCleanup ../module-one/cleanup/Runner/Sources/LocalCleanupRunner/PromptHeader" ;;
     providers) echo "$providers" ;;
     voice_edit) echo "$providers CleanupLexicon CleanupGuard RuleCleaner EditPrompt" ;;
     voice_edit_trigger) echo "Log Shortcut EditTrigger EditShortcut" ;;
@@ -37,8 +38,8 @@ deps() {
     meetings|speakers) echo "$meetings" ;;
     call_detection) echo "CallApps CallDetection" ;;
     model_ready) echo "ModelReady" ;;
-    model_download) echo "$models ModelText DictationLanguages" ;;
-    app_services) echo "HistoryCap DataLocations $models ModelText DictationLanguages HistoryRouter WelcomeGuide SettingsPanes AppUpdater" ;;
+    model_download) echo "$models ModelText DictationLanguages $wire" ;;
+    app_services) echo "HistoryCap DataLocations $models ModelText DictationLanguages $wire HistoryRouter WelcomeGuide SettingsPanes AppUpdater" ;;
     boost_filter) echo "../module-one/models/Runner/Sources/ModelBench/BoostFilter" ;;
     worddiff) echo "WordDiff" ;;
     cleanup) echo "Cleanup CleanupTypes CleanupText CleanupLexicon CleanupGuard CleanupPrompt RuleCleaner" ;;
