@@ -61,9 +61,10 @@ extension AppController {
         guard !IsSecureEventInputEnabled() else { return no("Voice edit is unavailable while Secure Input is active.") }
         let routes = routeSettings
         let key: (ProviderID) -> APIKey? = { try? CustomAPIKeyBinding.readKey(for: $0, routes: routes, defaults: .standard, credentials: self.credentials) }
-        guard let engine = AIEngine.derive(cleanup: cleanupChoice) else { return no("Voice edit needs Apple Intelligence (macOS 26) or a Custom Provider.") }
-        if let reason = engine.unavailableReason(routes: routes) {
-            return no("\(reason) Voice edit works with Apple Intelligence (macOS 26) or your own API key.")
+        let engine: AIEngine
+        switch voiceEditEngine(routes) {
+        case .success(let chosen): engine = chosen
+        case .failure(let refusal): return .failure(refusal)
         }
         guard let target = try? captureFocus() else { return no("Select some text first.") }
         if target.secure { return no("Voice edit does not work in password fields.") }
@@ -82,9 +83,17 @@ extension AppController {
 
     /// An engine is set up, so the voice-edit tip never leads someone to dictate over their selection instead.
     var voiceEditReady: Bool {
-        let routes = routeSettings
-        guard let engine = AIEngine.derive(cleanup: cleanupChoice) else { return false }
-        return engine.unavailableReason(routes: routes) == nil
+        if case .success = voiceEditEngine(routeSettings) { return true }
+        return false
+    }
+
+    /// The engine the cleanup choice has, or the line that says why voice edit cannot use one. Both read the route as edited.
+    private func voiceEditEngine(_ routes: RouteSettings) -> Result<AIEngine, VoiceEditRefusal> {
+        guard let engine = AIEngine.derive(cleanup: routes.cleanup) else { return .failure(VoiceEditRefusal(message: "Voice edit needs Apple Intelligence (macOS 26) or a Custom Provider.", dictates: true)) }
+        if let reason = engine.unavailableReason(routes: routes) {
+            return .failure(VoiceEditRefusal(message: "\(reason) Voice edit works with Apple Intelligence (macOS 26) or your own API key.", dictates: true))
+        }
+        return .success(engine)
     }
 
     /// The instruction transcript is in, saved like a dictation: one engine call, then a verified replace or a Copy card.
