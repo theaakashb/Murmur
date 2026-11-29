@@ -293,7 +293,7 @@ extension SettingsView {
         VStack(alignment: .leading, spacing: 0) {
             cleanupChoices
             rule.padding(.top, 20)
-            ForEach(CleanupToggle.allCases, id: \.self) { toggle in
+            ForEach(CleanupOptions.Flag.toggles, id: \.self) { toggle in
                 toggleRow(toggle.title, toggle.help(inMode: false), isOn: $controller[dynamicMember: toggle.global])
             }
             help("If an AI rewrite is rejected, clear spoken corrections can still apply. The raw transcript stays in History.").padding(.top, 16)
@@ -382,8 +382,7 @@ extension SettingsView {
             guard let value else { mode.wrappedValue.options = nil; return }
             guard value != .faithful else { mode.wrappedValue.options = .faithful; return }
             let current = mode.wrappedValue.options.flatMap { $0.anyEnabled ? $0 : nil }
-            var o = current ?? CleanupOptions(fillers: controller.cleanupFillers, corrections: controller.cleanupCorrections, lists: controller.cleanupLists,
-                                              punctuation: controller.cleanupPunctuation, spoken: controller.cleanupSpoken)
+            var o = current ?? controller.cleanupOptions
             if !o.anyEnabled { o = .standard } // Over Faithful settings, start from the defaults.
             o.polish = value.needsModel; o.professional = value == .professional
             mode.wrappedValue.options = o
@@ -463,8 +462,8 @@ extension SettingsView {
             eyebrow("Cleanup").padding(.top, 20)
             segmented([(CleanupStyle?.none, "Same as Cleanup")] + CleanupStyle.allCases.map { ($0, $0.label) }, modeStyle(mode), size: 13).padding(.top, 8)
             if let o = m.options, o.anyEnabled {
-                ForEach(CleanupToggle.allCases, id: \.self) { toggle in
-                    toggleRow(toggle.title, toggle.help(inMode: true), isOn: modeFlag(mode, toggle.option))
+                ForEach(CleanupOptions.Flag.toggles, id: \.self) { toggle in
+                    toggleRow(toggle.title, toggle.help(inMode: true), isOn: modeFlag(mode, toggle.path))
                 }
             }
 

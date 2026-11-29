@@ -179,15 +179,15 @@ enum OpenAIChatFormat {
 
 /// Uses the same endpoint validation and credential transport policy as custom cleanup.
 struct OpenAICompatibleTranscriptionProvider: DetailedTranscriber {
-    let server: OpenAICompatibleCleanupProvider
+    let server: OpenAIEndpoint
     let id = ProviderID.customAPI
     var transport: HTTPTransport = URLSessionTransport()
     /// Conservative client upload cap; the configured server may impose a smaller one.
     static let uploadLimitBytes = 25_000_000
 
     init(baseURL: String, model: String, apiKey: APIKey? = nil) throws {
-        try OpenAICompatibleCleanupProvider.requireLocalModel(model, provider: .customAPI)
-        server = try OpenAICompatibleCleanupProvider(baseURL: baseURL, model: model, apiKey: apiKey, provider: .customAPI)
+        try OpenAIEndpoint.requireLocalModel(model, provider: .customAPI)
+        server = try OpenAIEndpoint(baseURL: baseURL, model: model, apiKey: apiKey)
     }
 
     var endpoint: URL { URL(string: server.baseURL.absoluteString + "/v1/audio/transcriptions")! }
@@ -365,6 +365,44 @@ enum LocalEndpoint {
 }
 
 
+/// A user-configured OpenAI-compatible server: its address, model and key, and where the key may go.
+/// Cleanup and transcription both use it, so they share one validation and key policy.
+struct OpenAIEndpoint: Sendable {
+    /// Normalized base without a trailing `/v1`.
+    let baseURL: URL
+    var model: String
+    /// Optional; sent as `Authorization: Bearer` only when set.
+    var apiKey: APIKey?
+
+    /// Throws `invalidConfiguration(.localServer)` for a URL `LocalEndpoint.normalize` rejects.
+    init(baseURL: String, model: String, apiKey: APIKey? = nil) throws {
+        self.baseURL = try LocalEndpoint.normalize(baseURL)
+        self.model = model
+        self.apiKey = apiKey
+    }
+
+    var locality: EndpointLocality { LocalEndpoint.locality(of: baseURL) }
+    /// The key is never sent in cleartext: a server off this Mac gets it only over https.
+    var sendableKey: APIKey? { LocalEndpoint.sendable(apiKey, to: baseURL) }
+    var address: String { LocalEndpoint.address(of: baseURL) }
+    var modelsURL: URL { URL(string: baseURL.absoluteString + "/v1/models")! }
+
+    /// Model ids may contain characters such as `@` or `:` (LM Studio, Ollama tags). They are only
+    /// sent inside the JSON body, so any printable ASCII up to 200 characters is accepted.
+    static func requireLocalModel(_ model: String, provider: ProviderID) throws {
+        guard !model.isEmpty, model.count <= 200, model.unicodeScalars.allSatisfy({ $0.value > 0x20 && $0.value < 0x7F })
+        else { throw ProviderError.invalidConfiguration(provider) }
+    }
+
+    func makeGetRequest(_ url: URL) -> URLRequest {
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        if let key = sendableKey { request.setValue("Bearer \(key.secret)", forHTTPHeaderField: "Authorization") }
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        return request
+    }
+}
+
 /// Cleanup through a user-run OpenAI-compatible server: Ollama, LM Studio, llama.cpp
 /// `llama-server` or vLLM. `POST {base}/v1/chat/completions`, one request, no fallback.
 ///
@@ -379,11 +417,7 @@ struct OpenAICompatibleCleanupProvider: CleanupProvider {
     static let maximumTimeout: TimeInterval = 300
 
     let id: ProviderID
-    /// Normalized base without a trailing `/v1`.
-    let baseURL: URL
-    var model: String
-    /// Optional; sent as `Authorization: Bearer` only when set.
-    var apiKey: APIKey?
+    var server: OpenAIEndpoint
     /// Clamped to 1...`maximumTimeout` when used.
     var timeout: TimeInterval = OpenAICompatibleCleanupProvider.defaultTimeout
     var maxTokens: Int? = ProviderLimits.maxOutputTokens
@@ -392,27 +426,20 @@ struct OpenAICompatibleCleanupProvider: CleanupProvider {
     var transport: HTTPTransport = URLSessionTransport()
 
     /// Throws `invalidConfiguration(.localServer)` for a URL `LocalEndpoint.normalize` rejects.
-    init(baseURL: String, model: String, apiKey: APIKey? = nil, provider: ProviderID = .localServer) throws {
-        self.baseURL = try LocalEndpoint.normalize(baseURL)
-        self.model = model
-        self.apiKey = apiKey
+    init(baseURL: String, model: String, apiKey: APIKey? = nil, provider: ProviderID) throws {
+        server = try OpenAIEndpoint(baseURL: baseURL, model: model, apiKey: apiKey)
         id = provider
     }
 
-    var locality: EndpointLocality { LocalEndpoint.locality(of: baseURL) }
-    /// The key is never sent in cleartext: a server off this Mac gets it only over https.
-    var sendableKey: APIKey? { LocalEndpoint.sendable(apiKey, to: baseURL) }
-    var address: String { LocalEndpoint.address(of: baseURL) }
-    var chatCompletionsURL: URL { URL(string: baseURL.absoluteString + "/v1/chat/completions")! }
-    var modelsURL: URL { URL(string: baseURL.absoluteString + "/v1/models")! }
-    var modelID: String? { model }
+    var chatCompletionsURL: URL { URL(string: server.baseURL.absoluteString + "/v1/chat/completions")! }
+    var modelID: String? { server.model }
     func forMeetingNotes() -> CleanupProvider { var notes = self; notes.timeout = Self.maximumTimeout; notes.reasoningEffort = nil; return notes }
     var effectiveTimeout: TimeInterval { min(max(timeout, 1), Self.maximumTimeout) }
 
     var disclosure: DataDisclosure {
-        switch locality {
+        switch server.locality {
         case .onDevice:
-            return DataDisclosure(provider: id, stage: .cleanup, destinationHost: address,
+            return DataDisclosure(provider: id, stage: .cleanup, destinationHost: server.address,
                                   leavesDevice: [],
                                   staysOnDevice: ["audio", "the transcript text", "the dictionary", "history"],
                                   retentionNote: "The transcript and relevant dictionary terms go only to the model server on this Mac; that server's own logging settings apply.")
@@ -421,40 +448,25 @@ struct OpenAICompatibleCleanupProvider: CleanupProvider {
                                   leavesDevice: ["the transcript text", "relevant dictionary terms"],
                                   staysOnDevice: ["audio", "history", "the rest of the dictionary"],
                                   retentionNote: "Retention is up to whoever runs that server.",
-                                  warning: encrypted ? nil : "The connection uses plain http and is not encrypted: anyone on the network path can read the transcript.\(apiKey == nil ? "" : " Your API key is not sent over plain http; use https to send it.")")
+                                  warning: encrypted ? nil : "The connection uses plain http and is not encrypted: anyone on the network path can read the transcript.\(server.apiKey == nil ? "" : " Your API key is not sent over plain http; use https to send it.")")
         }
     }
 
-    static func makeRequest(messages: CleanupMessages, endpoint: URL, model: String, apiKey: APIKey?, maxTokens: Int? = ProviderLimits.maxOutputTokens, reasoningEffort: String? = nil, provider: ProviderID = .localServer) throws -> URLRequest {
-        try requireLocalModel(model, provider: provider)
+    static func makeRequest(messages: CleanupMessages, endpoint: URL, model: String, apiKey: APIKey?, maxTokens: Int? = ProviderLimits.maxOutputTokens, reasoningEffort: String? = nil, provider: ProviderID) throws -> URLRequest {
+        try OpenAIEndpoint.requireLocalModel(model, provider: provider)
         return try OpenAIChatFormat.makeRequest(endpoint: endpoint, bearer: apiKey, model: model, messages: messages, maxTokens: maxTokens, reasoningEffort: reasoningEffort)
     }
 
-    static func parse(_ result: HTTPResult, provider: ProviderID = .localServer) throws -> String { try OpenAIChatFormat.parse(provider: provider, result: result) }
-
-    /// Model ids may contain characters such as `@` or `:` (LM Studio, Ollama tags). They are only
-    /// sent inside the JSON body, so any printable ASCII up to 200 characters is accepted.
-    static func requireLocalModel(_ model: String, provider: ProviderID = .localServer) throws {
-        guard !model.isEmpty, model.count <= 200, model.unicodeScalars.allSatisfy({ $0.value > 0x20 && $0.value < 0x7F })
-        else { throw ProviderError.invalidConfiguration(provider) }
-    }
-
-    func makeGetRequest(_ url: URL) -> URLRequest {
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        if let key = sendableKey { request.setValue("Bearer \(key.secret)", forHTTPHeaderField: "Authorization") }
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        return request
-    }
+    static func parse(_ result: HTTPResult, provider: ProviderID) throws -> String { try OpenAIChatFormat.parse(provider: provider, result: result) }
 
     func cleanup(_ messages: CleanupMessages) async throws -> String {
-        let request = try Self.makeRequest(messages: messages, endpoint: chatCompletionsURL, model: model, apiKey: sendableKey, maxTokens: maxTokens, reasoningEffort: reasoningEffort, provider: id)
+        let request = try Self.makeRequest(messages: messages, endpoint: chatCompletionsURL, model: server.model, apiKey: server.sendableKey, maxTokens: maxTokens, reasoningEffort: reasoningEffort, provider: id)
         return try Self.parse(try await ProviderHTTP(provider: id, transport: transport, deadline: effectiveTimeout).execute(request), provider: id)
     }
 
     /// Confirms a server answers `GET /v1/models` (and accepts the key, if one is set).
     func validate() async throws {
-        let result = try await ProviderHTTP(provider: id, transport: transport, deadline: ProviderLimits.validationDeadline).execute(makeGetRequest(modelsURL))
+        let result = try await ProviderHTTP(provider: id, transport: transport, deadline: ProviderLimits.validationDeadline).execute(server.makeGetRequest(server.modelsURL))
         try validationResult(provider: id, result)
     }
 }

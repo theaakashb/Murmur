@@ -21,9 +21,8 @@ enum CleanupStyle: CaseIterable {
     }
 }
 
-/// The five cleanup switches, shown in Settings → Cleanup and in each writing mode's editor.
-enum CleanupToggle: CaseIterable {
-    case fillers, corrections, lists, punctuation, spoken
+/// The cleanup switches' labels; the five `toggles` are shown in Settings → Cleanup and in each writing mode's editor.
+extension CleanupOptions.Flag {
     var title: String {
         switch self {
         case .fillers: "Remove filler words"
@@ -31,6 +30,8 @@ enum CleanupToggle: CaseIterable {
         case .lists: "Format spoken lists"
         case .punctuation: "Fix punctuation and capitalization"
         case .spoken: "Spoken commands and numbers"
+        case .polish: CleanupStyle.polish.label
+        case .professional: CleanupStyle.professional.label
         }
     }
     /// The mode editor words the last one more briefly.
@@ -42,13 +43,9 @@ enum CleanupToggle: CaseIterable {
         case .punctuation: "Adds commas, periods and capitals."
         case .spoken: inMode ? "“comma”, “new paragraph”, numbers as digits, “at the rate” → @."
             : "“comma”, “new paragraph”, “two hundred thousand” → 200,000, “at the rate” → @, and “write an email to…” layout."
+        case .polish: CleanupStyle.polish.help
+        case .professional: CleanupStyle.professional.help
         }
-    }
-    var global: ReferenceWritableKeyPath<AppController, Bool> {
-        switch self { case .fillers: \.cleanupFillers; case .corrections: \.cleanupCorrections; case .lists: \.cleanupLists; case .punctuation: \.cleanupPunctuation; case .spoken: \.cleanupSpoken }
-    }
-    var option: WritableKeyPath<CleanupOptions, Bool> {
-        switch self { case .fillers: \.fillers; case .corrections: \.corrections; case .lists: \.lists; case .punctuation: \.punctuation; case .spoken: \.spoken }
     }
 }
 

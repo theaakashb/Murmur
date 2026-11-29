@@ -37,6 +37,8 @@ private final class SpyCleaner: Cleaner {
 /// A cloud cleanup provider that records prompts and never touches the network.
 private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
     var id = ProviderID.customAPI
+    /// Full guard unless a check says otherwise: most checks here exercise the guard through Polish.
+    var shape = CleanupShape(trustsModel: false)
     var disclosure: DataDisclosure {
         DataDisclosure(provider: id, stage: .cleanup, destinationHost: "example.invalid", leavesDevice: ["transcript"], staysOnDevice: ["audio"], retentionNote: "test")
     }
@@ -73,6 +75,7 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         check(probe.settings.route == .cloud && ProcessingSettings.load(from: defaults) == persisted, "transient probe settings do not change preferences")
         try localChecks(ProcessingCoordinator(directory: root.appendingPathComponent("local"), defaults: defaults))
         try await cloudChecks(ProcessingCoordinator(directory: root.appendingPathComponent("cloud"), defaults: defaults))
+        try await policyTable(ProcessingCoordinator(directory: root.appendingPathComponent("policy"), defaults: defaults))
         try await respellingChecks(root.appendingPathComponent("respelling"), defaults)
         // The app's lexicon (NSSpellChecker) is main-thread only: the cloud path must consult it there even when called from elsewhere.
         let mainOnly = try ProcessingCoordinator(directory: root.appendingPathComponent("main-only"), defaults: defaults,
@@ -117,17 +120,18 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
     static func settingsChecks(_ defaults: UserDefaults) throws {
         defaults.set(false, forKey: "cleanupTrustModel")
         let fresh = ProcessingSettings.load(from: defaults)
-        check(fresh.options.trustModel, "obsolete trust preference is ignored")
-        let strict = ProcessingCoordinator.localRules("Send 3 reports.", terms: [], options: CleanupOptions(polish: true, trustModel: true), cleaner: SpyCleaner(.fixed("Send 300 reports.")))
+        check(fresh.options == .standard, "obsolete trust preference is ignored")
+        let strict = ProcessingCoordinator.localRules("Send 3 reports.", terms: [], options: CleanupOptions(polish: true), cleaner: SpyCleaner(.fixed("Send 300 reports.")))
         check(strict.text == "Send 3 reports." && strict.reason != nil, "local rules retain strict guard")
         check(fresh == ProcessingSettings(), "missing keys load approved defaults")
-        check(fresh.options == CleanupOptions(punctuation: true, spoken: true, trustModel: true) && fresh.route == .local && fresh.learningEnabled && defaults[Prefs.historyMode] == .on && defaults[Prefs.updateChecks], "defaults: all comforts on, local, learning on")
+        check(fresh.options == CleanupOptions(punctuation: true, spoken: true) && fresh.route == .local && fresh.learningEnabled && defaults[Prefs.historyMode] == .on && defaults[Prefs.updateChecks], "defaults: all comforts on, local, learning on")
+        check(CleanupOptions.Flag.allCases.count == 7 && Set(CleanupOptions.Flag.allCases.map(\.setting.key)).count == 7 && CleanupOptions.Flag.spoken.setting.key == "cleanupSpokenCommands" && CleanupOptions { $0.setting.fallback } == .standard, "the flag list covers each option once with its stored key and default")
         check(defaults[Prefs.showInDock], "Dock icon on by default")
         defaults[Prefs.showInDock] = false
         check(!defaults[Prefs.showInDock], "stored Dock opt-out takes precedence")
         defaults.removeObject(forKey: Prefs.showInDock.key)
         var next = ProcessingSettings()
-        next.options = CleanupOptions(fillers: false, corrections: true, lists: false, professional: true, trustModel: true)
+        next.options = CleanupOptions(fillers: false, corrections: true, lists: false, professional: true)
         next.route = .cloud; next.learningEnabled = false
         next.save(to: defaults)
         defaults[Prefs.readableLearning] = true; defaults[Prefs.historyMode] = .off; defaults[Prefs.updateChecks] = false
@@ -321,6 +325,68 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
     }
     #endif
 
+
+    // The provider policy table: for each provider and style, whether the model runs, which guard judges it,
+    // the prompt (Professional only where the provider runs it), the prompt hash and whether screen context is sent.
+    enum PolicyProvider: CaseIterable { case custom, local, apple }
+    fileprivate static func policyMock(_ kind: PolicyProvider, _ output: String) -> MockCloudCleaner {
+        let mock = MockCloudCleaner(.success(output))
+        mock.id = kind == .custom ? .customAPI : kind == .local ? .localModel : .appleIntelligence
+        mock.shape = shape(kind)
+        return mock
+    }
+    /// What each provider declares (the real ones are checked in check_routes, check_local_cleanup and check_apple_cleanup).
+    static func shape(_ kind: PolicyProvider) -> CleanupShape {
+        switch kind {
+        case .custom: return CleanupShape()
+        case .local: return CleanupShape(fixedPrompt: true, naturalIsModelPass: true)
+        case .apple: return CleanupShape(trustsModel: false, runsProfessional: false)
+        }
+    }
+    static func policyTable(_ p: ProcessingCoordinator) async throws {
+        let screen = ScreenContext(selected: "", clipboard: "", window: "Calendar")
+        let raw = "Um, hi, are you free later?"
+        func hash(_ options: CleanupOptions) -> String { ProcessingCoordinator.promptHash(CleanupPrompt.build(transcript: "x", options: options).system) }
+        func options(polish: Bool, professional: Bool) -> CleanupOptions { CleanupOptions(punctuation: true, polish: polish, professional: professional) }
+        var base = p.settings; base.route = .cloud; base.screenContext = true
+        for kind in PolicyProvider.allCases {
+            for (name, polish, professional) in [("faithful", false, false), ("natural", false, false), ("polish", true, false), ("professional", true, true)] {
+                let mock = policyMock(kind, "Are you free later?"); p.cloudCleaner = mock
+                var settings = base
+                settings.options = name == "faithful" ? CleanupOptions(fillers: false, corrections: false, lists: false) : options(polish: polish, professional: professional)
+                try p.update(settings, persist: false)
+                let result = await p.processAsync(raw, style: DictationStyle(mode: nil, settings: settings, context: screen))
+                let label = "\(kind) \(name)"
+                let models = name != "faithful" && (polish || kind == .local)
+                check(mock.messages.isEmpty == !models, "\(label): model runs only for \(kind == .local ? "every enabled style" : "Polish and Professional")")
+                guard models, let sent = mock.messages.last else { check(!result.contextUsed, "\(label): no context without a model"); continue }
+                check(result.contextUsed && sent.input?.context == screen, "\(label): opted-in context is sent")
+                let trusted = kind != .apple && (polish || professional)
+                check(result.cleanupPath == (trusted ? .modelAccepted : .modelPunctuationOnLocal), "\(label): \(trusted ? "trusted" : "full guard")")
+                let ranProfessional = professional && kind != .apple
+                check(ProcessingCoordinator.promptHash(sent.system) == hash(options(polish: true, professional: ranProfessional)), "\(label): prompt options")
+                check(result.promptHash == (kind == .local ? "local-fixed" : hash(options(polish: true, professional: ranProfessional))), "\(label): prompt hash")
+            }
+        }
+        // A writing mode runs on the engine: Custom Provider trusted, Apple Intelligence fully guarded.
+        for kind in [PolicyProvider.custom, .apple] {
+            let engine = policyMock(kind, "Are you free later?"), cloud = policyMock(.custom, "unused"); p.engineCleaner = engine; p.cloudCleaner = cloud
+            var settings = base; settings.options = options(polish: true, professional: false); try p.update(settings, persist: false)
+            var mode = WritingMode(); mode.options = options(polish: true, professional: false)
+            let result = await p.processAsync(raw, style: DictationStyle(mode: mode, settings: settings))
+            check(cloud.messages.isEmpty && engine.messages.count == 1 && result.cleanupPath == (kind == .custom ? .modelAccepted : .modelPunctuationOnLocal), "mode on the \(kind) engine: \(kind == .custom ? "trusted" : "full guard")")
+        }
+        // A preset rewrite goes to the Local model itself when that is the cleanup route, otherwise to the engine.
+        for kind in [PolicyProvider.local, .custom] {
+            let engine = policyMock(.custom, "Hi, are you free later?"), cloud = policyMock(kind, "Hi, are you free later?"); p.engineCleaner = engine; p.cloudCleaner = cloud
+            var settings = base; settings.options = options(polish: false, professional: false); try p.update(settings, persist: false)
+            var preset = WritingMode(); preset.transform = .email
+            _ = await p.processAsync(raw, style: DictationStyle(mode: preset, settings: settings))
+            check(kind == .local ? !cloud.messages.isEmpty && engine.messages.isEmpty : cloud.messages.isEmpty && !engine.messages.isEmpty, "preset rewrite runs on \(kind == .local ? "the Local model" : "the engine")")
+        }
+        p.engineCleaner = nil
+    }
+
     static func cloudChecks(_ p: ProcessingCoordinator) async throws {
         try p.addEntry(preferred: "Akme", variants: "acme")
         try p.addEntry(preferred: "kubectl", variants: "cube cuddle")
@@ -417,9 +483,9 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         check(result39.fallback != nil && result39.cleanupPath == .localRules, "rejected without punctuation outcome is local rules")
         settings.options = .standard; settings.options.polish = true
         // The Local model: Polish and Professional are trusted; Natural and Apple Intelligence keep the full guard.
-        let greeting = MockCloudCleaner(.success("Are you free later?")); greeting.id = .localModel; p.cloudCleaner = greeting
+        let greeting = MockCloudCleaner(.success("Are you free later?")); greeting.id = .localModel; greeting.shape = Self.shape(.local); p.cloudCleaner = greeting
         var trusted = settings; trusted.route = .cloud
-        trusted.options = ProcessingSettings.options(fillers: true, corrections: true, lists: true, punctuation: true, polish: true, professional: true, spoken: false)
+        trusted.options = CleanupOptions(punctuation: true, professional: true)
         try p.update(trusted, persist: false)
         let professional = await p.processAsync("Um, hi, are you free later?")
         check(professional.cleanupPath == .modelAccepted, "Professional on the Local model is trusted")
@@ -428,7 +494,7 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         let natural = await p.processAsync("Um, hi, are you free later?", style: DictationStyle(mode: nil, settings: trusted, context: screen))
         check(natural.contextUsed && greeting.messages.last?.input?.context == screen, "Natural on the Local model sends opted-in screen context")
         check(greeting.messages.count == 2 && natural.cleanupPath == .modelPunctuationOnLocal && natural.fallback == .unexplainedDeletion, "Natural on the Local model keeps the full guard")
-        greeting.id = .appleIntelligence; trusted.options.polish = true; try p.update(trusted, persist: false)
+        greeting.id = .appleIntelligence; greeting.shape = Self.shape(.apple); trusted.options.polish = true; try p.update(trusted, persist: false)
         let apple = await p.processAsync("Um, hi, are you free later?")
         check(apple.cleanupPath == .modelPunctuationOnLocal, "Apple Intelligence keeps the full guard")
         try p.update(settings)

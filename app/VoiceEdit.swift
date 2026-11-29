@@ -72,9 +72,9 @@ extension AppController {
             return no("Select some text first. Murmur could not read a selection in this app.")
         }
         let name = engine == .appleIntelligence ? "Apple Intelligence" : "your Custom Provider"
-        let cap = engine == .appleIntelligence ? EditPrompt.appleSelectionLimit : EditPrompt.remoteSelectionLimit
-        guard selection.count <= cap else { return no("The selection is too long for \(name) (\(cap) characters at most). Select less.", dictates: false) }
         guard let provider = engine.provider(routes: routes, key: key) else { return no("Voice edit is not set up. Check AI features in Settings.") }
+        let cap = provider.shape.selectionLimit
+        guard selection.count <= cap else { return no("The selection is too long for \(name) (\(cap) characters at most). Select less.", dictates: false) }
         let onDevice = provider.disclosure.staysOnThisMac
         return .success(VoiceEditSession(engineName: name, destination: onDevice ? "this Mac" : provider.disclosure.destinationHost, onDevice: onDevice, target: target, selection: selection,
                                          run: { try await provider.cleanup(EditPrompt.build(selection: $0, instruction: $1)) }))

@@ -67,7 +67,7 @@ struct Flags {
         }
         guard ["cleanup", "transcription", "apple"].contains(endpoint), runs > 0, runs <= 100, ["baseline", "concise", "intent", "candidate"].contains(prompt), ["strict", "polish", "professional"].contains(mode) else { throw bad() }
     }
-    var options: CleanupOptions { CleanupOptions(corrections: corrections, punctuation: true, polish: mode != "strict", professional: mode == "professional", spoken: true, trustModel: trust) }
+    var options: CleanupOptions { CleanupOptions(corrections: corrections, punctuation: true, polish: mode != "strict", professional: mode == "professional", spoken: true) }
 }
 struct Quality: Codable {
     var missing: [String], unwanted: [String]
@@ -214,6 +214,8 @@ final class MeasuredProvider: CleanupProvider, @unchecked Sendable {
     var errors: Int { errorKinds.count }
     var id: ProviderID { inner.id }
     var disclosure: DataDisclosure { inner.disclosure }
+    /// `--trust on` trusts Polish and Professional output only where the provider does (Apple Intelligence never does).
+    var shape: CleanupShape { var shape = inner.shape; shape.trustsModel = shape.trustsModel && flags.trust; return shape }
     init(_ inner: CleanupProvider, _ flags: Flags) { self.inner = inner; self.flags = flags }
     func cleanup(_ messages: CleanupMessages) async throws -> String {
         let totalStart = ProcessInfo.processInfo.systemUptime
@@ -262,9 +264,9 @@ struct Report: Codable {
 extension OpenAICompatibleCleanupProvider {
     func discoverModels() async throws -> [String] {
         let http = ProviderHTTP(provider: id, transport: transport, deadline: ProviderLimits.validationDeadline)
-        let first = try await http.execute(makeGetRequest(modelsURL))
+        let first = try await http.execute(server.makeGetRequest(server.modelsURL))
         if first.status == 404 {
-            return try Self.parseModels(try await http.execute(makeGetRequest(URL(string: baseURL.absoluteString + "/api/tags")!)), key: "models")
+            return try Self.parseModels(try await http.execute(server.makeGetRequest(URL(string: server.baseURL.absoluteString + "/api/tags")!)), key: "models")
         }
         return try Self.parseModels(first, key: "data")
     }
@@ -275,7 +277,7 @@ extension OpenAICompatibleCleanupProvider {
         guard let object = try? JSONSerialization.jsonObject(with: result.body) as? [String: Any],
               let list = object[key] as? [[String: Any]] else { throw ProviderError.malformedResponse(.localServer) }
         let ids = list.compactMap { ($0["id"] as? String) ?? ($0["model"] as? String) ?? ($0["name"] as? String) }
-        return Array(Set(ids.filter { (try? requireLocalModel($0)) != nil })).sorted()
+        return Array(Set(ids.filter { (try? OpenAIEndpoint.requireLocalModel($0, provider: .localServer)) != nil })).sorted()
     }
 }
 
@@ -308,7 +310,7 @@ if flags.selfCheck {
     let seven = try? await withDeadline(5, id: .customCleanup) { 7 }
     assert(seven == 7)
     let experimental = try Flags(["--endpoint", "transcription", "--reasoning", "low", "--trust", "on"])
-    assert(experimental.endpoint == "transcription" && experimental.reasoning == "low" && experimental.options.trustModel)
+    assert(experimental.endpoint == "transcription" && experimental.reasoning == "low" && experimental.trust)
     assert(percentile([1, 2, 3, 4], 0.5) == 2.5)
     assert(abs(percentile([1, 2, 3, 4], 0.95)! - 3.85) < 0.00001)
     let c = Case(raw: "send Alice 20 dollars", must: ["Alice", "20"], mustNot: [])
@@ -337,7 +339,7 @@ if flags.selfCheck {
 if let path = flags.rescore {
     struct Saved: Decodable { struct R: Decodable { var caseIndex: Int, run: Int, raw: String, modelOutput: String?, modelQuality: Quality? }; var mode: String, results: [R] }
     let saved = try JSONDecoder().decode(Saved.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
-    let options = CleanupOptions(corrections: true, punctuation: true, polish: saved.mode != "strict", professional: saved.mode == "professional", spoken: true, trustModel: false)
+    let options = CleanupOptions(corrections: true, punctuation: true, polish: saved.mode != "strict", professional: saved.mode == "professional", spoken: true)
     var good = 0, rejected = 0, reasons: [String: Int] = [:]
     for r in saved.results { guard let out = r.modelOutput else { continue }
         let reason = guardReason(r.raw, out, options), isGood = r.modelQuality?.good == true

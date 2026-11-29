@@ -92,7 +92,7 @@ enum CleanupPipeline {
         return out
     }
 
-    static func judge(raw: String, cleaned: String, options: CleanupOptions, allowedTerms: [String],
+    static func judge(raw: String, cleaned: String, options: CleanupOptions, trusted: Bool = false, allowedTerms: [String],
                       soundsLike: (String, String) -> Bool = { _, _ in false }) -> CleanupOutcome {
         // A lone layout command ("new paragraph") is only whitespace, which trimming would drop.
         if options.spoken, !cleaned.isEmpty, !cleaned.contains(where: { $0.isLetter || $0.isNumber }), cleaned == RuleCleaner.spokenCommands(raw) { return .cleaned(cleaned) }
@@ -104,7 +104,7 @@ enum CleanupPipeline {
            (try? RuleCleaner().clean(raw, options: CleanupOptions(fillers: true, corrections: false, lists: false)))?
                .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true { return .cleaned("") }
         // Trusted: only a malfunction is held, not an edit.
-        if options.trustModel && (options.polish || options.professional) {
+        if trusted && (options.polish || options.professional) {
             let reason: CleanupFailureReason? = CleanupGuard.words(output).isEmpty ? .emptyOutput
                 : CleanupGuard.answers(raw: raw, cleaned: output) ? .answerPattern
                 : Double(output.count) > Double(raw.count) * 2 + 10 ? .lengthRatio

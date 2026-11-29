@@ -213,7 +213,7 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         }
         let speechProvider = independent.transcriber as? OpenAICompatibleTranscriptionProvider
         let cleanupProvider = independent.cleaner as? OpenAICompatibleCleanupProvider
-        check(speechProvider?.server.apiKey == speechKey && cleanupProvider?.apiKey == cleanupKey &&
+        check(speechProvider?.server.apiKey == speechKey && cleanupProvider?.server.apiKey == cleanupKey &&
               independent.stages.map(\.destinationHost).contains("speech.example") &&
               independent.stages.map(\.destinationHost).contains("cleanup.example"),
               "custom transcription and cleanup use independent endpoints and credentials")
@@ -578,10 +578,10 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
     static func shapeChecks() {
         let key = APIKey("shape-key")!
         let apple: CleanupProvider = AppleCleanupProvider(), local: CleanupProvider = LocalModelCleanupProvider()
-        check(apple.shape == CleanupShape(contextCaps: .init(selected: 400, clipboard: 400, window: 1_000), sectionTarget: 400) && apple.modelID == nil, "Apple: capped context, 400-word sections, no model id")
-        check(local.shape == CleanupShape(sectionTarget: 150, keepsCorrectionsAttached: true) && local.modelID == LocalCleanupIdentity.modelID, "local model: context and presets, 150-word sections kept with corrections")
+        check(apple.shape == CleanupShape(contextCaps: .init(selected: 400, clipboard: 400, window: 1_000), sectionTarget: 400, trustsModel: false, runsProfessional: false, selectionLimit: 3_000) && apple.modelID == nil, "Apple: capped context, 400-word sections, full guard, no Professional, 3,000-character voice-edit selection, no model id")
+        check(local.shape == CleanupShape(sectionTarget: 150, keepsCorrectionsAttached: true, fixedPrompt: true, naturalIsModelPass: true) && local.modelID == LocalCleanupIdentity.modelID, "local model: context and presets, 150-word sections kept with corrections")
         let custom = try? OpenAICompatibleCleanupProvider(baseURL: "https://api.example.com/v1", model: "m", apiKey: key, provider: .customAPI)
-        check(custom?.shape == CleanupShape() && custom?.modelID == "m" && (custom?.forMeetingNotes() as? OpenAICompatibleCleanupProvider)?.timeout == OpenAICompatibleCleanupProvider.maximumTimeout, "custom cleanup: its model id, the longest notes wait")
+        check(custom?.shape == CleanupShape() && custom?.shape.trustsModel == true && custom?.shape.runsProfessional == true && custom?.shape.selectionLimit == 8_000 && custom?.shape.fixedPrompt == false && custom?.shape.naturalIsModelPass == false && custom?.modelID == "m" && (custom?.forMeetingNotes() as? OpenAICompatibleCleanupProvider)?.timeout == OpenAICompatibleCleanupProvider.maximumTimeout, "custom cleanup: its model id, the longest notes wait")
         check(apple.forMeetingNotes() is AppleCleanupProvider, "providers without a longer wait are unchanged for notes")
     }
 

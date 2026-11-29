@@ -20,30 +20,48 @@ struct CleanupOptions: Codable, Equatable, Hashable, Sendable {
     /// "at the rate", "hashtag", "ten percent", and the explicit "write an email to X saying" layout
     /// (see `RuleCleaner.spokenCommands`).
     var spoken: Bool
-    /// Opt-in for Polish and Professional: accept edits without `CleanupGuard.check`; `CleanupPipeline.judge` still
-    /// rejects an empty output, an answer, or a runaway length.
-    var trustModel: Bool
 
-    init(fillers: Bool = true, corrections: Bool = true, lists: Bool = true, punctuation: Bool = false, polish: Bool = false, professional: Bool = false, spoken: Bool = false, trustModel: Bool = false) {
+    init(fillers: Bool = true, corrections: Bool = true, lists: Bool = true, punctuation: Bool = false, polish: Bool = false, professional: Bool = false, spoken: Bool = false) {
         self.fillers = fillers
         self.corrections = corrections
         self.lists = lists
         self.punctuation = punctuation
-        self.polish = polish || professional
+        self.polish = polish
         self.professional = professional
         self.spoken = spoken
-        self.trustModel = trustModel
+        includePolish()
     }
 
-    /// Saved options from before punctuation or spoken commands existed decode with them off.
+    /// Professional includes Polish.
+    private mutating func includePolish() { polish = polish || professional }
+
+    /// One cleanup switch: the option it sets and where it is stored (`setting`, in Settings.swift). Every list of the switches walks `allCases`.
+    enum Flag: CaseIterable {
+        case fillers, corrections, lists, punctuation, polish, professional, spoken
+        var path: WritableKeyPath<CleanupOptions, Bool> {
+            switch self {
+            case .fillers: \.fillers; case .corrections: \.corrections; case .lists: \.lists; case .punctuation: \.punctuation
+            case .polish: \.polish; case .professional: \.professional; case .spoken: \.spoken
+            }
+        }
+        /// The five edits the user switches on and off; Polish and Professional are the cleanup style.
+        static let toggles: [Flag] = [.fillers, .corrections, .lists, .punctuation, .spoken]
+    }
+
+    init(_ value: (Flag) -> Bool) {
+        self.init()
+        for flag in Flag.allCases { self[keyPath: flag.path] = value(flag) }
+        includePolish()
+    }
+
+    /// Saved options from before punctuation or spoken commands existed decode with them off; a stored `trustModel` is ignored (trust is `CleanupShape.trustsModel`).
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(fillers: try c.decode(Bool.self, forKey: .fillers), corrections: try c.decode(Bool.self, forKey: .corrections),
                   lists: try c.decode(Bool.self, forKey: .lists), punctuation: try c.decodeIfPresent(Bool.self, forKey: .punctuation) ?? false,
                   polish: try c.decodeIfPresent(Bool.self, forKey: .polish) ?? false,
                   professional: try c.decodeIfPresent(Bool.self, forKey: .professional) ?? false,
-                  spoken: try c.decodeIfPresent(Bool.self, forKey: .spoken) ?? false,
-                  trustModel: try c.decodeIfPresent(Bool.self, forKey: .trustModel) ?? false)
+                  spoken: try c.decodeIfPresent(Bool.self, forKey: .spoken) ?? false)
     }
 
     /// Approved default: every comfort on.

@@ -42,7 +42,7 @@ private func alive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
 
         // Provider: typed input only, never the built prompt; refusals are content-free.
         let rec = Recorder()
-        var pro = CleanupOptions.standard; pro.professional = true; pro.polish = true; pro.trustModel = true
+        var pro = CleanupOptions.standard; pro.professional = true; pro.polish = true
         let terms = (1...15).map { "Term\($0)" }
         let built = CleanupPrompt.build(transcript: "hello there", options: pro, dictionaryTerms: terms, context: ScreenContext(selected: "SECRET-SCREEN-TEXT", clipboard: "", window: ""), instructions: "STYLE-NOTE")
         _ = try await provider(rec) { $0 }.cleanup(built)
@@ -145,9 +145,9 @@ private func alive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
         try await Task.sleep(for: .seconds(1.2))
         check(!alive(idlePid), "an idle helper exits and releases the model")
 
-        // Guard through the pipeline: Natural keeps the full guard even with the global trust option on.
+        // Guard through the pipeline: Natural keeps the full guard although Polish and Professional are trusted.
         let p = try ProcessingCoordinator(directory: root.appendingPathComponent("p"), defaults: defaults)
-        var settings = p.settings; settings.route = .cloud; settings.options = .standard; settings.options.trustModel = true
+        var settings = p.settings; settings.route = .cloud; settings.options = .standard
         try p.update(settings, persist: false)
         let deadlineRaw = "can you send me the report by 5 the quarterly one not the monthly one"
         let deadlineDropped = "Can you send me the quarterly report, not the monthly one?"

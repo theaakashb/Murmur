@@ -243,6 +243,16 @@ struct CleanupShape: Sendable, Equatable {
     var sectionTarget: Int? = nil
     /// With sections: a sentence opening with a correction cue stays with the one it repairs.
     var keepsCorrectionsAttached = false
+    /// Polish and Professional output is accepted on the guard's malfunction checks alone; false holds it to the full guard (numbers, names, negations).
+    var trustsModel = true
+    /// False where Professional is not run: the provider takes it as Polish.
+    var runsProfessional = true
+    /// The provider's prompt is fixed on its side: no prompt hash, and it rewrites writing-mode presets itself.
+    var fixedPrompt = false
+    /// Natural is one model pass (Polish) under the full guard and takes screen context; otherwise Natural never reaches the model.
+    var naturalIsModelPass = false
+    /// Characters of selection voice edit sends it.
+    var selectionLimit = 8_000
 
     struct ContextCaps: Sendable, Equatable { var selected: Int, clipboard: Int, window: Int }
 }

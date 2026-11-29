@@ -289,7 +289,7 @@ struct ThrowingCleaner: Cleaner {
         expect(CleanupPipeline.process(raw: "Um, she said \"Monday. Actually, Thursday. Bring notes\".", options: .standard, cleaner: RuleCleaner()) == .cleaned("She said \"Monday. Actually, Thursday. Bring notes\"."), "split actually inside a quote does not reject unrelated filler removal")
         expect(CleanupGuard.check(raw: "It is ready. Actually, maybe.", cleaned: "It is maybe.", options: .standard) != .pass, "unrecognized actually fragment never widens guard deletions")
         // Synthetic alternatives: a known single slot is repairable; generic nouns lack safe scope.
-        expect(CleanupPipeline.judge(raw: "buy milk and eggs", cleaned: "Buy:  \n1. Milk  \n2. Eggs  ", options: CleanupOptions(punctuation: true, professional: true, trustModel: true), allowedTerms: []) == .cleaned("Buy:\n1. Milk\n2. Eggs"), "markdown hard-break spaces are stripped")
+        expect(CleanupPipeline.judge(raw: "buy milk and eggs", cleaned: "Buy:  \n1. Milk  \n2. Eggs  ", options: CleanupOptions(punctuation: true, professional: true), trusted: true, allowedTerms: []) == .cleaned("Buy:\n1. Milk\n2. Eggs"), "markdown hard-break spaces are stripped")
         // Abbreviation periods do not start a sentence; real sentence ends and ellipses still do.
         for (input, output) in [("the U.S. at 9 a.m. today. then Dr. Patel calls", "The U.S. at 9 a.m. today. Then Dr. Patel calls"),
                                 ("wait... then e.g. this. done? yes", "Wait... Then e.g. this. Done? Yes")] {
@@ -722,20 +722,19 @@ struct ThrowingCleaner: Cleaner {
         expect(CleanupGuard.check(raw: "Send a shelf made report.", cleaned: "Send a Shelfmate report.", options: .standard, allowedTerms: ["Shelfmate"]) == .pass, "term replaces its sound-alike span")
         expect(CleanupGuard.check(raw: "Email acme about the order.", cleaned: "Email Akme about the order.", options: .standard) != .pass, "unsupplied respelling is rejected")
         // Trust AI rewrites: edits pass unchecked; empty, answering and runaway outputs are still held.
-        var trusted = CleanupOptions.standard; trusted.polish = true; trusted.trustModel = true
-        var guarded = trusted; guarded.trustModel = false
+        var trusted = CleanupOptions.standard; trusted.polish = true
         let edits = [("Me and John was late.", "John and I were late."),
                      ("Send the deck to John and Maria by Friday.", "Send the deck to Maria by Friday."),
                      ("We need three hundred chairs for the event.", "We need 250 chairs for the event.")]
         for (raw, out) in edits {
-            expect(CleanupPipeline.judge(raw: raw, cleaned: out, options: trusted, allowedTerms: []) == .cleaned(out), "trust accepts: \(out.debugDescription)")
-            if raw != edits[0].0 { expect(CleanupPipeline.judge(raw: raw, cleaned: out, options: guarded, allowedTerms: []) != .cleaned(out), "guard still holds without trust: \(out.debugDescription)") }
+            expect(CleanupPipeline.judge(raw: raw, cleaned: out, options: trusted, trusted: true, allowedTerms: []) == .cleaned(out), "trust accepts: \(out.debugDescription)")
+            if raw != edits[0].0 { expect(CleanupPipeline.judge(raw: raw, cleaned: out, options: trusted, allowedTerms: []) != .cleaned(out), "guard still holds without trust: \(out.debugDescription)") }
         }
-        for options in [CleanupOptions(trustModel: true), CleanupOptions(fillers: false, corrections: false, lists: false, trustModel: true)] {
-            expect(CleanupPipeline.judge(raw: "Send the deck to John and Maria by Friday.", cleaned: "Send the deck to Maria by Friday.", options: options, allowedTerms: []) != .cleaned("Send the deck to Maria by Friday."), "Strict and Faithful cannot bypass word checks with trust")
+        for options in [CleanupOptions(), CleanupOptions(fillers: false, corrections: false, lists: false)] {
+            expect(CleanupPipeline.judge(raw: "Send the deck to John and Maria by Friday.", cleaned: "Send the deck to Maria by Friday.", options: options, trusted: true, allowedTerms: []) != .cleaned("Send the deck to Maria by Friday."), "Strict and Faithful cannot bypass word checks with trust")
         }
-        let trustedProfessional = CleanupOptions(professional: true, trustModel: true)
-        expect(CleanupPipeline.judge(raw: "We need three hundred chairs for the event.", cleaned: "We need 250 chairs for the event.", options: trustedProfessional, allowedTerms: []) == .cleaned("We need 250 chairs for the event."), "Professional permits trusted edits")
+        let trustedProfessional = CleanupOptions(professional: true)
+        expect(CleanupPipeline.judge(raw: "We need three hundred chairs for the event.", cleaned: "We need 250 chairs for the event.", options: trustedProfessional, trusted: true, allowedTerms: []) == .cleaned("We need 250 chairs for the event."), "Professional permits trusted edits")
         let ask = "Can you summarize this email for me?"
         let held: [(String, String, CleanupFailureReason)] = [
             ("Ship the release today.", "  \n", .emptyOutput),
@@ -743,14 +742,14 @@ struct ThrowingCleaner: Cleaner {
             ("Ship the release today.", String(repeating: "Ship the release today. ", count: 3), .lengthRatio),
         ]
         for (raw, out, reason) in held {
-            expect(CleanupPipeline.judge(raw: raw, cleaned: out, options: trusted, allowedTerms: []) == .rejected(reason: reason), "trust still holds \(reason)")
+            expect(CleanupPipeline.judge(raw: raw, cleaned: out, options: trusted, trusted: true, allowedTerms: []) == .rejected(reason: reason), "trust still holds \(reason)")
         }
         // Trusted output may not truncate: the tail of a long sentence is substance.
         let travel = "I am willing to go pretty much anywhere to pick up the perfect jacket."
-        let trustedPro = CleanupOptions(polish: true, professional: true, trustModel: true)
+        let trustedPro = CleanupOptions(polish: true, professional: true)
         // A sentence the next one replaces may go whole: after a cue, or said again in a better way.
         let crossed = "The standup is at 7 and 8 on Tuesday for the whole team. Actually, I mean the standup is at 9 on Wednesday for the whole team."
-        expect(CleanupPipeline.judge(raw: crossed, cleaned: "The standup is at 9 on Wednesday for the whole team.", options: trustedPro, allowedTerms: []) == .cleaned("The standup is at 9 on Wednesday for the whole team."), "trust accepts a correction across a sentence break")
+        expect(CleanupPipeline.judge(raw: crossed, cleaned: "The standup is at 9 on Wednesday for the whole team.", options: trustedPro, trusted: true, allowedTerms: []) == .cleaned("The standup is at 9 on Wednesday for the whole team."), "trust accepts a correction across a sentence break")
         // The full guard (always used for the local model) accepts the same cued correction and nothing more.
         expect(CleanupGuard.check(raw: crossed, cleaned: "The standup is at 9 on Wednesday for the whole team.", options: professional) == .pass, "the full guard accepts a cued correction across a sentence break")
         expect(CleanupGuard.check(raw: crossed, cleaned: "The standup is at 9 on Thursday for the whole team.", options: professional) != .pass, "the full guard still refuses a changed day after a cued correction")
@@ -758,58 +757,60 @@ struct ThrowingCleaner: Cleaner {
         expect(CleanupGuard.check(raw: "The warehouse ships 40 orders on Tuesday. Actually, I mean to ask Dana about the budget.", cleaned: "I mean to ask Dana about the budget.", options: professional) != .pass, "the full guard keeps a sentence the cue does not restate")
         expect(CleanupGuard.check(raw: crossed, cleaned: "The standup is at 9 on Wednesday for the whole team.", options: .standard) != .pass, "strict does not apply cross-sentence corrections")
         let again = "Can you send me the quarterly report today. Could you please send me the quarterly report by the end of the day today."
-        expect(CleanupPipeline.judge(raw: again, cleaned: "Could you please send me the quarterly report by the end of the day today?", options: trustedPro, allowedTerms: []) == .cleaned("Could you please send me the quarterly report by the end of the day today?"), "trust accepts dropping a sentence said again in other words")
+        expect(CleanupPipeline.judge(raw: again, cleaned: "Could you please send me the quarterly report by the end of the day today?", options: trustedPro, trusted: true, allowedTerms: []) == .cleaned("Could you please send me the quarterly report by the end of the day today?"), "trust accepts dropping a sentence said again in other words")
         let unrelated = "The standup moved to Wednesday for the whole team this week. Actually, I mean to book the large room for it."
-        expect(CleanupPipeline.judge(raw: unrelated, cleaned: "I mean to book the large room.", options: trustedPro, allowedTerms: []) == .rejected(reason: .unexplainedDeletion), "trust still holds a dropped sentence the next one does not restate")
+        expect(CleanupPipeline.judge(raw: unrelated, cleaned: "I mean to book the large room.", options: trustedPro, trusted: true, allowedTerms: []) == .rejected(reason: .unexplainedDeletion), "trust still holds a dropped sentence the next one does not restate")
         let denied = "We should not ship the release on Friday this week. We should ship the release on Friday this week after lunch."
-        expect(CleanupPipeline.judge(raw: denied, cleaned: "Ship it.", options: trustedPro, allowedTerms: []) == .rejected(reason: .unexplainedDeletion), "trust still holds a truncated answer when sentences repeat")
+        expect(CleanupPipeline.judge(raw: denied, cleaned: "Ship it.", options: trustedPro, trusted: true, allowedTerms: []) == .rejected(reason: .unexplainedDeletion), "trust still holds a truncated answer when sentences repeat")
         let twoFacts = "The warehouse in Austin ships orders every weekday morning. Dana has not approved the overtime budget for December yet."
-        expect(CleanupPipeline.judge(raw: twoFacts, cleaned: "Dana has not approved the overtime budget for December yet.", options: trustedPro, allowedTerms: []) == .rejected(reason: .unexplainedDeletion), "trust still holds a dropped unrelated sentence")
-        expect(CleanupPipeline.judge(raw: travel, cleaned: "I am willing to go.", options: trustedPro, allowedTerms: []) == .rejected(reason: .unexplainedDeletion), "trust holds a truncated tail")
-        expect(CleanupPipeline.judge(raw: travel, cleaned: "I will travel almost anywhere to find the perfect jacket.", options: trustedPro, allowedTerms: []) == .cleaned("I will travel almost anywhere to find the perfect jacket."), "trust accepts a rewrite that keeps the substance")
-        expect(CleanupPipeline.judge(raw: "Um, uh, I I think we should, um, ship it on Friday if QA signs off.", cleaned: "I think we should ship it on Friday if QA signs off.", options: trustedPro, allowedTerms: []) == .cleaned("I think we should ship it on Friday if QA signs off."), "trust accepts filler removal")
+        expect(CleanupPipeline.judge(raw: twoFacts, cleaned: "Dana has not approved the overtime budget for December yet.", options: trustedPro, trusted: true, allowedTerms: []) == .rejected(reason: .unexplainedDeletion), "trust still holds a dropped unrelated sentence")
+        expect(CleanupPipeline.judge(raw: travel, cleaned: "I am willing to go.", options: trustedPro, trusted: true, allowedTerms: []) == .rejected(reason: .unexplainedDeletion), "trust holds a truncated tail")
+        expect(CleanupPipeline.judge(raw: travel, cleaned: "I will travel almost anywhere to find the perfect jacket.", options: trustedPro, trusted: true, allowedTerms: []) == .cleaned("I will travel almost anywhere to find the perfect jacket."), "trust accepts a rewrite that keeps the substance")
+        expect(CleanupPipeline.judge(raw: "Um, uh, I I think we should, um, ship it on Friday if QA signs off.", cleaned: "I think we should ship it on Friday if QA signs off.", options: trustedPro, trusted: true, allowedTerms: []) == .cleaned("I think we should ship it on Friday if QA signs off."), "trust accepts filler removal")
         let tail = "We should move the review to Thursday morning and invite the design team to the kickoff call before the vendor contract expires."
-        expect(CleanupPipeline.judge(raw: tail, cleaned: "We should move the review to Thursday morning and invite the design team to the kickoff call.", options: trustedPro, allowedTerms: []) == .rejected(reason: .unexplainedDeletion), "trust holds a dropped final clause")
+        expect(CleanupPipeline.judge(raw: tail, cleaned: "We should move the review to Thursday morning and invite the design team to the kickoff call.", options: trustedPro, trusted: true, allowedTerms: []) == .rejected(reason: .unexplainedDeletion), "trust holds a dropped final clause")
         let neg = "Do not deploy the build to production unless the staging tests pass."
-        expect(CleanupPipeline.judge(raw: neg, cleaned: "Deploy the build to production when the staging tests pass.", options: trustedPro, allowedTerms: []) == .rejected(reason: .unexplainedDeletion), "trust holds a lost negation")
+        expect(CleanupPipeline.judge(raw: neg, cleaned: "Deploy the build to production when the staging tests pass.", options: trustedPro, trusted: true, allowedTerms: []) == .rejected(reason: .unexplainedDeletion), "trust holds a lost negation")
         let fix = "Book the room for three people, no wait, four people on Tuesday."
-        expect(CleanupPipeline.judge(raw: fix, cleaned: "Book the room for four people on Tuesday.", options: trustedPro, allowedTerms: []) == .cleaned("Book the room for four people on Tuesday."), "trust accepts a self-correction")
+        expect(CleanupPipeline.judge(raw: fix, cleaned: "Book the room for four people on Tuesday.", options: trustedPro, trusted: true, allowedTerms: []) == .cleaned("Book the room for four people on Tuesday."), "trust accepts a self-correction")
         let ramble = "So, you know, I was thinking, like, we should probably, you know, sort of look at the budget, I mean the budget for the quarter, and, like, maybe cut the travel line, you know, if we can."
-        expect(CleanupPipeline.judge(raw: ramble, cleaned: "I was thinking we should look at the quarter budget and maybe cut the travel line if we can.", options: trustedPro, allowedTerms: []) == .cleaned("I was thinking we should look at the quarter budget and maybe cut the travel line if we can."), "trust accepts a rambling condensation")
+        expect(CleanupPipeline.judge(raw: ramble, cleaned: "I was thinking we should look at the quarter budget and maybe cut the travel line if we can.", options: trustedPro, trusted: true, allowedTerms: []) == .cleaned("I was thinking we should look at the quarter budget and maybe cut the travel line if we can."), "trust accepts a rambling condensation")
         let cond = "Do not ship it unless QA signs off."
-        expect(CleanupPipeline.judge(raw: cond, cleaned: "Do not ship it.", options: trustedPro, allowedTerms: []) == .rejected(reason: .unexplainedDeletion), "trust holds a dropped condition")
+        expect(CleanupPipeline.judge(raw: cond, cleaned: "Do not ship it.", options: trustedPro, trusted: true, allowedTerms: []) == .rejected(reason: .unexplainedDeletion), "trust holds a dropped condition")
         for (raw, out) in [("That sounds pretty good no I mean that doesn't sound that great.", "That doesn't sound that great."),
                            ("What time is it? No, I mean, what day is it?", "What day is it?"),
                            ("Send Alex 20 dollars no I mean do not send Alex 20 dollars.", "Do not send Alex 20 dollars.")] {
-            expect(CleanupPipeline.judge(raw: raw, cleaned: out, options: trustedPro, allowedTerms: []) == .cleaned(out), "trust accepts explicit repair: \(out)")
+            expect(CleanupPipeline.judge(raw: raw, cleaned: out, options: trustedPro, trusted: true, allowedTerms: []) == .cleaned(out), "trust accepts explicit repair: \(out)")
         }
         let dropNeg = "Send Alex 20 dollars to the vendor and do not tell the team about the change."
         let dateRepair = "me and Priya was thinking we could ship on Friday actually no on Monday"
         let dateOutput = "Priya and I were thinking we could ship on Monday."
-        expect(CleanupPipeline.judge(raw: dateRepair, cleaned: dateOutput, options: trustedPro, allowedTerms: []) == .cleaned(dateOutput), "trust accepts actually-no date repair with grammar correction")
+        expect(CleanupPipeline.judge(raw: dateRepair, cleaned: dateOutput, options: trustedPro, trusted: true, allowedTerms: []) == .cleaned(dateOutput), "trust accepts actually-no date repair with grammar correction")
         for (raw, output) in [
             ("We can ship Monday actually no one approved it.", "We can ship Monday. Someone approved it."),
             ("Ship on Friday actually no on Monday and do not notify Sam.", "Ship on Monday and notify Sam."),
             ("Ship on Friday actually no on Monday unless QA finds a blocker.", "Ship on Monday.")
         ] {
-            expect(CleanupPipeline.judge(raw: raw, cleaned: output, options: trustedPro, allowedTerms: []) == .rejected(reason: .unexplainedDeletion), "actually-no cue preserves real negations and conditions")
+            expect(CleanupPipeline.judge(raw: raw, cleaned: output, options: trustedPro, trusted: true, allowedTerms: []) == .rejected(reason: .unexplainedDeletion), "actually-no cue preserves real negations and conditions")
         }
-        expect(CleanupPipeline.judge(raw: dropNeg, cleaned: "Send Alex 20 dollars to the vendor and tell the team about the change.", options: trustedPro, allowedTerms: []) == .rejected(reason: .unexplainedDeletion), "trust holds a negation dropped outside a repair")
+        expect(CleanupPipeline.judge(raw: dropNeg, cleaned: "Send Alex 20 dollars to the vendor and tell the team about the change.", options: trustedPro, trusted: true, allowedTerms: []) == .rejected(reason: .unexplainedDeletion), "trust holds a negation dropped outside a repair")
         // A split cue, a short "I mean" repair and "do not" reworded as "without" are not truncation.
         for (raw, out) in [("Hey, let's meet on Monday. No, Thursday.", "Hey, let's meet on Thursday."),
                            ("Then rename this folder. I mean, delete this folder.", "Delete this folder."),
                            ("Check whether the logo is aligned and report what you find do not move it.", "Check whether the logo is aligned and report what you find, without moving it.")] {
-            expect(CleanupPipeline.judge(raw: raw, cleaned: out, options: trustedPro, allowedTerms: []) == .cleaned(out), "trust accepts: \(out)")
+            expect(CleanupPipeline.judge(raw: raw, cleaned: out, options: trustedPro, trusted: true, allowedTerms: []) == .cleaned(out), "trust accepts: \(out)")
         }
         let beside = "Send the report to Dana, I mean Dan, and then book the room and order lunch for the whole team on Friday."
-        expect(CleanupPipeline.judge(raw: beside, cleaned: "Send the report to Dan.", options: trustedPro, allowedTerms: []) == .rejected(reason: .unexplainedDeletion), "trust holds truncation beside a short repair")
+        expect(CleanupPipeline.judge(raw: beside, cleaned: "Send the report to Dan.", options: trustedPro, trusted: true, allowedTerms: []) == .rejected(reason: .unexplainedDeletion), "trust holds truncation beside a short repair")
         // A repair excuses only its own clause: a negation or condition dropped after it is still held.
         for (raw, out) in [("Send Alex 20 dollars no I mean send Alex 30 dollars and do not tell the team about it.", "Send Alex 30 dollars and tell the team about it."),
                            ("Ship it Monday no I mean ship it Tuesday unless QA finds a blocker.", "Ship it Tuesday.")] {
-            expect(CleanupPipeline.judge(raw: raw, cleaned: out, options: trustedPro, allowedTerms: []) == .rejected(reason: .unexplainedDeletion), "trust holds a drop beside a repair: \(out)")
+            expect(CleanupPipeline.judge(raw: raw, cleaned: out, options: trustedPro, trusted: true, allowedTerms: []) == .rejected(reason: .unexplainedDeletion), "trust holds a drop beside a repair: \(out)")
         }
-        let old = try? JSONDecoder().decode(CleanupOptions.self, from: Data(#"{"fillers":true,"corrections":true,"lists":true,"spoken":true}"#.utf8))
-        expect(old?.trustModel == false && !CleanupOptions.standard.trustModel && !CleanupOptions().trustModel, "trust is off by default and in old saved options")
+        let old = try? JSONDecoder().decode(CleanupOptions.self, from: Data(#"{"fillers":true,"corrections":true,"lists":true,"spoken":true,"trustModel":true}"#.utf8))
+        expect(old == CleanupOptions(spoken: true) && (old.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) }?.contains("trustModel") == false), "old saved options with a stored trust flag decode, and encode without it")
+        expect(CleanupOptions { $0 == .professional }.polish && CleanupOptions { $0 == .professional } == CleanupOptions(fillers: false, corrections: false, lists: false, professional: true), "Professional includes Polish when built from the flag list")
+
         // Failure reasons are content-free identifiers.
         for r in CleanupFailureReason.allCases { expect(r.rawValue.allSatisfy { $0.isLetter }, "reason \(r.rawValue) is a bare identifier") }
     }

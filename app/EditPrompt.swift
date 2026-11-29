@@ -5,9 +5,6 @@ import Foundation
 // are the bounds that apply instead. Reversibility (same-element replace, Copy original) is the real safety.
 
 enum EditPrompt {
-    /// Characters of selection each engine takes. Apple's on-device window is about 4,096 tokens shared with the answer.
-    static let appleSelectionLimit = 3_000
-    static let remoteSelectionLimit = 8_000
     static let instructionLimit = 500
 
     static func build(selection: String, instruction: String, nonce: String = String(UUID().uuidString.prefix(8)).lowercased()) -> CleanupMessages {

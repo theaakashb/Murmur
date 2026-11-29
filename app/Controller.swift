@@ -541,7 +541,7 @@ enum ScreenRequest: Equatable {
                 stopWatching()
             }
             var next = processing.settings
-            next.options = ProcessingSettings.options(fillers: cleanupFillers, corrections: cleanupCorrections, lists: cleanupLists, punctuation: cleanupPunctuation, polish: cleanupPolish, professional: cleanupProfessional, spoken: cleanupSpoken)
+            next.options = cleanupOptions
             next.learningEnabled = learningEnabled; next.route = routes.cleanup.processingRoute
             next.screenContext = screenContext
             do { try processing.update(next) } catch { setPhase(.error, "Could not save cleanup and learning settings.") }
@@ -724,7 +724,7 @@ enum ScreenRequest: Equatable {
         // Read only if this dictation could use it: the start mode (or the global setting) has it on,
         // or a mode that a trigger word could still pick does.
         guard aiCleanup || processing?.engineCleaner != nil, let settings = processing?.settings,
-              DictationStyle.needsScreenContext(mode: sessionMode, modes: modes, settings: settings, localModel: processing?.cloudCleaner?.id == .localModel),
+              DictationStyle.needsScreenContext(mode: sessionMode, modes: modes, settings: settings, cleanup: processing?.cloudCleaner?.shape),
               !IsSecureEventInputEnabled(), destination?.secure != true else { return }
         let pasteboard = NSPasteboard.general
         let types = pasteboard.types?.map(\.rawValue) ?? []
@@ -1300,7 +1300,7 @@ enum ScreenRequest: Equatable {
         guard let retry else { hasRecoveryAudio = false; return }
         hasRecoveryAudio = ((try? FileManager.default.contentsOfDirectory(at: retry.directory, includingPropertiesForKeys: nil)) ?? []).contains { $0.pathExtension == "wav" }
     }
-    func useFaithfulTranscription() { cleanupFillers = false; cleanupCorrections = false; cleanupLists = false; cleanupPunctuation = false; cleanupSpoken = false }
+    func useFaithfulTranscription() { for flag in CleanupOptions.Flag.toggles { self[keyPath: flag.global] = false } }
     /// Starts (or restarts, when what it loads changed) the warm helper in the background, so the
     /// next dictation does not wait for a model load.
     func prewarm() {

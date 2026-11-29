@@ -42,29 +42,32 @@ extension AppController {
         PersistedSetting(Prefs.liveWords, \.liveWords), PersistedSetting(Prefs.liveWordsOnCloud, \.liveWordsOnCloud),
         PersistedSetting(Prefs.retention, \.retention), PersistedSetting(Prefs.historyMode, \.historyMode),
         PersistedSetting(Prefs.updateChecks, \.updateChecksEnabled), PersistedSetting(Prefs.readableLearning, \.learningRequiresReadableField),
-        PersistedSetting(Prefs.cleanupFillers, \.cleanupFillers, savedByProcessing: true), PersistedSetting(Prefs.cleanupCorrections, \.cleanupCorrections, savedByProcessing: true),
-        PersistedSetting(Prefs.cleanupLists, \.cleanupLists, savedByProcessing: true), PersistedSetting(Prefs.cleanupPunctuation, \.cleanupPunctuation, savedByProcessing: true),
-        PersistedSetting(Prefs.cleanupPolish, \.cleanupPolish, savedByProcessing: true), PersistedSetting(Prefs.cleanupProfessional, \.cleanupProfessional, savedByProcessing: true),
-        PersistedSetting(Prefs.cleanupSpoken, \.cleanupSpoken, savedByProcessing: true), PersistedSetting(Prefs.screenContext, \.screenContext, savedByProcessing: true),
+        PersistedSetting(Prefs.screenContext, \.screenContext, savedByProcessing: true),
         PersistedSetting(Prefs.learningEnabled, \.learningEnabled, savedByProcessing: true),
     ]
 
     func loadSettings(from defaults: UserDefaults) {
         for setting in Self.persisted { setting.load(defaults, self) }
-        cleanupPolish = cleanupPolish || cleanupProfessional // As CleanupOptions does: Professional includes Polish.
+        cleanupOptions = CleanupOptions { defaults[$0.setting] }
     }
     func saveSettings(to defaults: UserDefaults) { for setting in Self.persisted { setting.save(defaults, self) } }
+
+    /// The cleanup switches as options; `ProcessingCoordinator.update` persists them.
+    var cleanupOptions: CleanupOptions {
+        get { CleanupOptions { self[keyPath: $0.global] } }
+        set { for flag in CleanupOptions.Flag.allCases { self[keyPath: flag.global] = newValue[keyPath: flag.path] } }
+    }
 
     /// Faithful disables the edit toggles; choosing another style restores the standard edits. The one place the style maps to the cleanup flags and route.
     var cleanupStyle: CleanupStyle {
         get {
-            guard cleanupFillers || cleanupCorrections || cleanupLists || cleanupPunctuation || cleanupSpoken else { return .faithful }
+            guard cleanupOptions.anyEnabled else { return .faithful }
             // Local rules has no model levels: its one cleanup is Natural. A stored level is kept for when a model route is chosen again.
             return !cleanupChoice.runsModelLevels ? .strict : cleanupProfessional ? .professional : cleanupPolish ? .polish : .strict
         }
         set {
             if newValue == .faithful { useFaithfulTranscription(); return }
-            if cleanupStyle == .faithful { cleanupFillers = true; cleanupCorrections = true; cleanupLists = true; cleanupPunctuation = true; cleanupSpoken = true }
+            if cleanupStyle == .faithful { for flag in CleanupOptions.Flag.toggles { self[keyPath: flag.global] = true } }
             cleanupPolish = newValue.needsModel; cleanupProfessional = newValue == .professional
             // Polish and Professional need a model route; from Local rules they move to the Local model.
             if newValue.needsModel, !cleanupChoice.runsModelLevels { cleanupChoice = .localModel }
@@ -74,5 +77,14 @@ extension AppController {
     func engineProvider() -> CleanupProvider? { aiEngine?.provider(routes: appliedRoutes, key: { (try? self.credentials.read($0)) ?? nil }) }
 
     /// Changes whenever a setting that applies immediately changes; the settings window calls `settingsChanged` on it.
-    var immediateSettings: [AnyHashable] { Self.persisted.map { $0.value(self) } + [installUpdatesAutomatically] }
+    var immediateSettings: [AnyHashable] { Self.persisted.map { $0.value(self) } + [cleanupOptions, installUpdatesAutomatically] }
+}
+
+extension CleanupOptions.Flag {
+    var global: ReferenceWritableKeyPath<AppController, Bool> {
+        switch self {
+        case .fillers: \.cleanupFillers; case .corrections: \.cleanupCorrections; case .lists: \.cleanupLists; case .punctuation: \.cleanupPunctuation
+        case .polish: \.cleanupPolish; case .professional: \.cleanupProfessional; case .spoken: \.cleanupSpoken
+        }
+    }
 }

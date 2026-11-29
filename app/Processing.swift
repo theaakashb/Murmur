@@ -55,24 +55,16 @@ struct ProcessingResult: Sendable {
 
 /// Settings owned by processing, persisted in UserDefaults (keys and defaults: `Prefs`).
 struct ProcessingSettings: Equatable, Sendable {
-    var options = ProcessingSettings.options { $0.fallback }
+    var options = CleanupOptions { $0.setting.fallback }
     /// Derived from `RouteSettings.cleanup` by AppController; persisted here.
     var route = Prefs.cleanupRoute.fallback
     var learningEnabled = Prefs.learningEnabled.fallback
     var screenContext = Prefs.screenContext.fallback
 
-    private static func options(_ flag: (Setting<Bool>) -> Bool) -> CleanupOptions {
-        options(fillers: flag(Prefs.cleanupFillers), corrections: flag(Prefs.cleanupCorrections), lists: flag(Prefs.cleanupLists), punctuation: flag(Prefs.cleanupPunctuation), polish: flag(Prefs.cleanupPolish), professional: flag(Prefs.cleanupProfessional), spoken: flag(Prefs.cleanupSpoken))
-    }
-    /// The options for these cleanup flags; every settings source builds them here, with `trustModel` on.
-    static func options(fillers: Bool, corrections: Bool, lists: Bool, punctuation: Bool, polish: Bool, professional: Bool, spoken: Bool) -> CleanupOptions {
-        CleanupOptions(fillers: fillers, corrections: corrections, lists: lists, punctuation: punctuation, polish: polish, professional: professional, spoken: spoken, trustModel: true)
-    }
-
     /// Missing or unknown values fall back to the approved defaults (all comforts on, local route).
     static func load(from defaults: UserDefaults) -> ProcessingSettings {
         var settings = ProcessingSettings()
-        settings.options = options { defaults[$0] }
+        settings.options = CleanupOptions { defaults[$0.setting] }
         settings.route = defaults[Prefs.cleanupRoute]
         settings.learningEnabled = defaults[Prefs.learningEnabled]
         settings.screenContext = defaults[Prefs.screenContext]
@@ -80,13 +72,7 @@ struct ProcessingSettings: Equatable, Sendable {
     }
 
     func save(to defaults: UserDefaults) {
-        defaults[Prefs.cleanupFillers] = options.fillers
-        defaults[Prefs.cleanupCorrections] = options.corrections
-        defaults[Prefs.cleanupLists] = options.lists
-        defaults[Prefs.cleanupPunctuation] = options.punctuation
-        defaults[Prefs.cleanupPolish] = options.polish
-        defaults[Prefs.cleanupProfessional] = options.professional
-        defaults[Prefs.cleanupSpoken] = options.spoken
+        for flag in CleanupOptions.Flag.allCases { defaults[flag.setting] = options[keyPath: flag.path] }
         defaults[Prefs.cleanupRoute] = route
         defaults[Prefs.learningEnabled] = learningEnabled
         defaults[Prefs.screenContext] = screenContext
@@ -155,7 +141,6 @@ final class ProcessingCoordinator {
         let text = options.corrections && options.polish ? RuleCleaner.applyInsteadCorrections(options.spoken ? RuleCleaner.spokenCommands(text) : text) : text
         options.polish = false // Broader AI grammar and phrasing edits have no local fallback.
         options.professional = false
-        options.trustModel = false // Trust is for the AI model, never local rules.
         switch CleanupPipeline.process(raw: text, options: options, cleaner: cleaner, allowedTerms: terms) {
         case .cleaned(let cleaned), .unchanged(let cleaned): return (cleaned, nil)
         case .rejected(let reason): return (text, reason)
@@ -227,16 +212,17 @@ final class ProcessingCoordinator {
         var evidence = ProcessingResult(outcome: .insert(raw))
         let style = style ?? DictationStyle(mode: nil, settings: settings)
         // Writing-mode dictations run on the AI engine; the rest use the cleanup route. The Local model rewrites presets itself.
-        let onEngine = style.usesEngine && !(style.transform != nil && cloudCleaner?.id == .localModel)
+        let onEngine = style.usesEngine && !(style.transform != nil && cloudCleaner?.shape.fixedPrompt == true)
         let cleaner = onEngine ? engineCleaner : cloudCleaner
         // Natural on the Local model is one Polish model pass; other routes use the model for the rewrite styles and presets only.
-        let naturalOnLocalModel = !style.usesEngine && cloudCleaner?.id == .localModel && style.options.anyEnabled
+        let naturalOnLocalModel = style.runsNaturalAsModelPass(on: cloudCleaner?.shape)
         guard settings.route == .cloud || style.usesEngine, style.usesModel || naturalOnLocalModel else { return processSegment(raw, style: style) }
         let prepared = prepare(raw)
         var options = style.options; let terms = prepared.terms
+        if naturalOnLocalModel { options.polish = true }
         // Natural is guarded in full: on other routes it never reaches a model, so it was never trusted.
-        if naturalOnLocalModel { options.polish = true; if !style.usesModel { options.trustModel = false } }
-        if cleaner?.id.runsProfessional == false { options.professional = false }
+        let trusted = cleaner?.shape.trustsModel == true && !(naturalOnLocalModel && !style.usesModel)
+        if cleaner?.shape.runsProfessional == false { options.professional = false }
         if onEngine, let id = cleaner?.id { evidence.engine = id }
         evidence.terms = terms; evidence.cleanupInput = prepared.text == raw ? nil : prepared.text
         var context = style.context
@@ -264,7 +250,7 @@ final class ProcessingCoordinator {
         evidence.contextUsed = context != nil
         let results = await withTaskGroup(of: (Int, CloudAttempt).self) { group in
             for (index, section) in sections.enumerated() {
-                group.addTask { (index, await Self.cloudClean(section, provider: provider, options: options, terms: terms, context: context, instructions: instructions)) }
+                group.addTask { (index, await Self.cloudClean(section, provider: provider, options: options, trusted: trusted, terms: terms, context: context, instructions: instructions)) }
             }
             var out = Array(repeating: CloudAttempt(text: nil, reason: .cleanerFailed, error: nil), count: sections.count)
             for await (index, attempt) in group { out[index] = attempt }
@@ -338,20 +324,18 @@ final class ProcessingCoordinator {
     /// on a cloud, custom or Local model) it holds only malfunctions, so it does not stop words from screen
     /// context reaching the paste: the prompt's data-only tags are the defense there. A replay of
     /// History (Nov 2026) found the full guard would hold 23% of good polish written with context.
-    static func cloudClean(_ section: String, provider: CleanupProvider, options: CleanupOptions, terms: [String],
+    static func cloudClean(_ section: String, provider: CleanupProvider, options: CleanupOptions, trusted: Bool, terms: [String],
                                    context: ScreenContext? = nil, instructions: String = "") async -> CloudAttempt {
         var output: String
         let messages = CleanupPrompt.build(transcript: section, options: options, dictionaryTerms: terms, context: context, instructions: instructions)
         // The managed model's prompt is fixed inside the helper, so the built prompt's hash would be misleading.
-        let hash = provider.id == .localModel ? "local-fixed" : promptHash(messages.system)
+        let hash = provider.shape.fixedPrompt ? "local-fixed" : promptHash(messages.system)
         do { output = try await provider.cleanup(messages) }
         catch { return CloudAttempt(text: nil, reason: .cleanerFailed, error: error as? ProviderError, promptHash: hash) }
         let reason: CleanupFailureReason
         // Apple Intelligence is always held to the full guard (numbers, names, negations). Polish and Professional on
         // the Local model or a Custom Provider are trusted: on a held-out set the Local model failed less than the cloud model in every mode (#108).
-        var judged = options
-        if provider.id == .appleIntelligence { judged.trustModel = false }
-        var verdict = CleanupPipeline.judge(raw: section, cleaned: output, options: judged, allowedTerms: terms, soundsLike: DictionaryStore.soundsLike)
+        let verdict = CleanupPipeline.judge(raw: section, cleaned: output, options: options, trusted: trusted, allowedTerms: terms, soundsLike: DictionaryStore.soundsLike)
         switch verdict {
         case .cleaned(let text): return CloudAttempt(text: text, reason: nil, error: nil, accepted: output, verdict: .cleaned, promptHash: hash)
         case .unchanged(let text): return CloudAttempt(text: text, reason: nil, error: nil, accepted: output, verdict: .unchanged, promptHash: hash)

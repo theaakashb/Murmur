@@ -37,6 +37,15 @@ enum MeetingIndicator: String, CaseIterable, Sendable {
     static func menuBarTitle(elapsed: String) -> String { " " + elapsed }
 }
 
+extension CleanupOptions.Flag {
+    var setting: Setting<Bool> {
+        switch self {
+        case .fillers: Prefs.cleanupFillers; case .corrections: Prefs.cleanupCorrections; case .lists: Prefs.cleanupLists; case .punctuation: Prefs.cleanupPunctuation
+        case .polish: Prefs.cleanupPolish; case .professional: Prefs.cleanupProfessional; case .spoken: Prefs.cleanupSpoken
+        }
+    }
+}
+
 enum Prefs {
     static let cleanupFillers = Setting("cleanupFillers", true)
     static let cleanupCorrections = Setting("cleanupCorrections", true)

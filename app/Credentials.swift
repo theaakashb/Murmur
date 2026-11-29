@@ -33,7 +33,6 @@ enum ProviderID: String, CaseIterable, Codable, Sendable {
     }
 
     /// Apple Intelligence does not run Professional; the Local model does (its `[tone: formal]` header).
-    var runsProfessional: Bool { self != .appleIntelligence }
 }
 
 /// An API key. Every textual and reflective representation is redacted, so printing,

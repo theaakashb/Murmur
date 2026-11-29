@@ -56,7 +56,6 @@ struct DictationStyle: Equatable, Sendable {
         self.init(options: mode?.options ?? settings.options, tone: mode?.tone ?? .formal,
                   instructions: String((mode?.instructions ?? "").prefix(WritingModeLimits.instructions)),
                   context: (mode?.screenContext ?? settings.screenContext) ? context : nil)
-        options.trustModel = settings.options.trustModel
         transform = mode?.transform
         usesEngine = mode != nil
         // With every option off nothing runs. Natural keeps it: the Local model cleans Natural with it (the app reads it only then).
@@ -64,14 +63,17 @@ struct DictationStyle: Equatable, Sendable {
     }
 
     /// Trigger modes are chosen after transcription, so capture for any enabled candidate that needs it.
-    /// `localModel`: the cleanup route is the Local model, which also runs Natural as a model pass.
-    static func needsScreenContext(mode: WritingMode?, modes: [WritingMode], settings: ProcessingSettings, localModel: Bool = false) -> Bool {
+    /// `cleanup`: the cleanup route's provider shape, which says whether Natural is a model pass there.
+    static func needsScreenContext(mode: WritingMode?, modes: [WritingMode], settings: ProcessingSettings, cleanup: CleanupShape? = nil) -> Bool {
         func needs(_ mode: WritingMode?) -> Bool {
             let style = DictationStyle(mode: mode, settings: settings)
-            return (mode?.screenContext ?? settings.screenContext) && (style.usesModel || (localModel && !style.usesEngine && style.options.anyEnabled))
+            return (mode?.screenContext ?? settings.screenContext) && (style.usesModel || style.runsNaturalAsModelPass(on: cleanup))
         }
         return needs(mode) || modes.contains { $0.enabled && !$0.triggers.isEmpty && needs($0) }
     }
+
+    /// Natural, with a provider that runs it as one model pass (`CleanupShape.naturalIsModelPass`); a writing mode never does.
+    func runsNaturalAsModelPass(on shape: CleanupShape?) -> Bool { !usesEngine && shape?.naturalIsModelPass == true && options.anyEnabled }
 
     /// Only the rewrite styles and preset rewrites use the AI model.
     var usesModel: Bool { options.polish || options.professional || transform != nil }
