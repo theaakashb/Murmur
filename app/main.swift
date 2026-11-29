@@ -209,6 +209,7 @@ MainActor.assumeIsolated {
         reset.arguments = ["reset", "All", BundleIDMigration.oldIdentifier]
         reset.standardOutput = FileHandle.nullDevice; reset.standardError = FileHandle.nullDevice
         try? reset.run()
+        WelcomeGuide.reopenForPermissions()
     }
     let options: LaunchOptions
     do { options = try LaunchOptions(arguments: Array(CommandLine.arguments.dropFirst())) }
