@@ -40,7 +40,7 @@ extension AppController {
 extension NSPanel {
     /// Writes the panel's current content as a PNG (screen capture needs a permission).
     func writeSnapshot(to url: URL) {
-        guard let view = panel.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        guard let view = contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: url)
     }
