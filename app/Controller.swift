@@ -37,7 +37,7 @@ enum ScreenRequest: Equatable {
     @Published var shortcut = Prefs.shortcut.fallback
     @Published var voiceLevel = 0.0
     @Published var showMenuBar = Prefs.showMenuBar.fallback
-    /// Off by default; applies as soon as it changes.
+    /// On by default; applies as soon as it changes.
     @Published var showInDock = Prefs.showInDock.fallback
     @Published var dictationIndicator = Prefs.dictationIndicator.fallback
     @Published var meetingIndicator = Prefs.meetingIndicator.fallback
