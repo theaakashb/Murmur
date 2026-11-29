@@ -9,6 +9,26 @@ The shipped local cleanup model, Murmur Cleanup 2B revision 5, was compared with
 
 The card has the method and the full results.
 
+# Murmur Cleanup 2B on Windows (GGUF) — November 28–29, 2026
+
+Murmur Cleanup 2B revision 6 (`clouddevaakash/murmur-cleanup-2b@73e7882`) as published in `clouddevaakash/murmur-cleanup-2b-gguf@03c2e34`, built by `module-one/cleanup/gguf_revision.py`. Windows 0.3.7 ships Q8_0.
+
+**Conversion checks (50 evenly spaced validation inputs, runtime prompt format).** Tokenizer: 1,066 of 1,066 strings give identical token IDs. Both files load in LLamaSharp 0.30.0. F16 GGUF against the merged fp16 Hugging Face model: 49 of 50 exact. Against the Mac's MLX 4-bit build: Q8_0 34 of 50 exact, Q4_K_M 33 of 50; of the mismatches, 15 of 16 (Q8_0) and 16 of 17 (Q4_K_M) keep the meaning, and the one that changes it is the same input in both (one reader).
+
+**Latency, `app/cleanup-corpus.json` (400 inputs, warm, one request at a time, `run_corpus.py`, 0 errors).**
+
+| Machine | File | Load | Median | p90 | Max |
+| --- | --- | --- | --- | --- | --- |
+| Star Labs PC (Ryzen 9 5900X, 12 threads, CPU backend, Windows 11 26300) | Q8_0, pass 1 | 1.2 s | 661 ms | 1,010 ms | 2,892 ms |
+| Star Labs PC | Q8_0, pass 2 | 1.7 s | 646 ms | 968 ms | 2,768 ms |
+| Star Labs PC | Q4_K_M | 1.2 s | 477 ms | 696 ms | 1,090 ms |
+| Windows VM (QEMU, no AVX2), 50 validation inputs | Q8_0 | | 6.8 s | 13.1 s | 18.5 s |
+| Windows VM, 50 validation inputs | Q4_K_M | | 10.2 s | 19.6 s | 27.4 s |
+
+**Reading it.** On a real desktop CPU, Q8_0 runs about ten times faster than on the VM, and its median is below Vedu Scribe 0.8B's VM median (1.3 s). The VM numbers reflect its emulated CPU, not the model. Q4_K_M is about 28% faster than Q8_0 on the PC (the reverse of the VM) and has the same MLX agreement on this sample. Q8_0 stays the default.
+
+**Limits.** One PC, CPU backend only (the helper's Vulkan backend loads on its RTX 3080 but was not timed). The PC and VM rows use different inputs (corpus vs validation set), so compare within a machine. The guard pass rate was not measured on the PC (CorpusReport needs a Mac baseline). Exact-match counts measure agreement with the Mac, not quality.
+
 # Local model on Windows (GGUF via llama.cpp) vs Mac (MLX) — November 19, 2026
 
 Do the Vedu Scribe 0.8B weights, run through LLamaSharp 0.30.0 (llama.cpp CPU backend) as `windows/src/Murmur.Cleanup`, behave like the Mac's MLX `LocalCleanupRunner`? Both helpers speak the same protocol with the same prompt (system `Clean up this dictation.`, no header because the corpus has no tone or vocabulary, thinking off, greedy, 400-token input cap, 512 output tokens).
