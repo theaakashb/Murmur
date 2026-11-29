@@ -114,7 +114,7 @@ final class VoiceCueStore {
     private(set) var unreadable = false
     private var file: URL { directory.appendingPathComponent(Self.fileName) }
 
-    private struct FileFormat: Codable {
+    private struct FileFormat: VersionedFormat {
         var version = 1
         var cues: [VoiceCue]
     }
@@ -127,17 +127,11 @@ final class VoiceCueStore {
     /// Re-reads from disk; an absent file means no cues (e.g. after Delete all data).
     func reload() throws {
         cues = []
-        try PrivateFiles.prepareDirectory(directory)
-        guard let data = try PrivateFiles.read(file) else { return }
-        let decoded = try JSONDecoder().decode(FileFormat.self, from: data)
-        guard decoded.version == 1 else { throw StoreError("Unsupported cues version") }
-        cues = decoded.cues
+        cues = try PrivateFiles.readVersioned(FileFormat.self, in: directory, file: file, unsupported: "Unsupported cues version")?.cues ?? []
     }
 
     private func save() throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        try PrivateFiles.write(try encoder.encode(FileFormat(cues: cues)), to: file)
+        try PrivateFiles.writeVersioned(FileFormat(cues: cues), to: file)
     }
 
     @discardableResult

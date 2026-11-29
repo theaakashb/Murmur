@@ -49,3 +49,23 @@ enum PrivateFiles {
         return try Data(contentsOf: url)
     }
 }
+
+/// A store's JSON file: a `version` field (always 1) beside the store's own keys.
+protocol VersionedFormat: Codable { var version: Int { get } }
+
+extension PrivateFiles {
+    /// The decoded file, nil when it does not exist yet; throws `unsupported` for any version but 1.
+    static func readVersioned<T: VersionedFormat>(_ type: T.Type, in directory: URL, file: URL, unsupported: String) throws -> T? {
+        try prepareDirectory(directory)
+        guard let data = try read(file) else { return nil }
+        let decoded = try JSONDecoder().decode(T.self, from: data)
+        guard decoded.version == 1 else { throw StoreError(unsupported) }
+        return decoded
+    }
+
+    static func writeVersioned<T: VersionedFormat>(_ value: T, to file: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        try write(try encoder.encode(value), to: file)
+    }
+}

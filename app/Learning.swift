@@ -410,7 +410,7 @@ final class CorrectionLedger {
         var replaces: Bool { kind != .hint }
     }
 
-    private struct State: Codable {
+    private struct State: VersionedFormat {
         var version = 1
         var learningEnabled = true
         var evidence: [Evidence] = []
@@ -421,11 +421,6 @@ final class CorrectionLedger {
 
     let directory: URL
     let dictionary: DictionaryStore
-    /// The lexicon for the ordinary-words guard (see `CorrectionFilter`): the dictionary store's, so it is injected once, where the store is built.
-    var isCommonWord: ((String) -> Bool)? {
-        get { dictionary.isCommonWord }
-        set { dictionary.isCommonWord = newValue }
-    }
     private var state = State()
     private var file: URL { directory.appendingPathComponent(Self.fileName) }
 
@@ -436,17 +431,11 @@ final class CorrectionLedger {
     }
 
     func reload() throws {
-        try PrivateFiles.prepareDirectory(directory)
-        guard let data = try PrivateFiles.read(file) else { state = State(); return }
-        let decoded = try JSONDecoder().decode(State.self, from: data)
-        guard decoded.version == 1 else { throw StoreError("Unsupported ledger version") }
-        state = decoded
+        state = try PrivateFiles.readVersioned(State.self, in: directory, file: file, unsupported: "Unsupported ledger version") ?? State()
     }
 
     private func save() throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        try PrivateFiles.write(try encoder.encode(state), to: file)
+        try PrivateFiles.writeVersioned(state, to: file)
     }
 
 
@@ -524,7 +513,7 @@ final class CorrectionLedger {
                 var verdict = CandidateVerdict.rejected(.notRespelling)
                 for target in change.targets {
                     verdict = CorrectionFilter.evaluate(source: change.source, target: target,
-                                                        manualPreferred: manualPreferredKeys(), isCommonWord: isCommonWord)
+                                                        manualPreferred: manualPreferredKeys(), isCommonWord: dictionary.isCommonWord)
                     if case .accepted = verdict { break }
                 }
                 switch verdict {
@@ -582,7 +571,7 @@ final class CorrectionLedger {
                     state.evidence.removeAll { $0.pair == pair }
                 } else if let latest = settled.max(by: { $0.correction.observedAt < $1.correction.observedAt }) {
                     if case .rejected = CorrectionFilter.evaluate(source: latest.correction.source, target: latest.correction.target,
-                                                                   manualPreferred: manualPreferredKeys(), isCommonWord: isCommonWord) {
+                                                                   manualPreferred: manualPreferredKeys(), isCommonWord: dictionary.isCommonWord) {
                         state.evidence.removeAll { $0.pair.source == pair.source }
                         continue
                     }

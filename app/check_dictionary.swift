@@ -260,7 +260,7 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
             let session = UUID()
             try dict.add(preferred: "clouddev", variants: [])
             try check(ledger.record(obs(session, "cloud", "clouddev")) == .provisional, "old candidate recorded")
-            ledger.isCommonWord = { $0 == "cloud" }
+            dict.isCommonWord = { $0 == "cloud" }
             try check(ledger.settle(sessionID: session).isEmpty && learned(dict).isEmpty, "old unsafe candidate is not promoted")
         }
 
@@ -509,7 +509,7 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
             let d = dir.appendingPathComponent("case-tiers")
             let dict = try DictionaryStore(directory: d)
             let ledger = try CorrectionLedger(directory: d, dictionary: dict)
-            ledger.isCommonWord = { ["call", "the"].contains($0) }
+            dict.isCommonWord = { ["call", "the"].contains($0) }
             let first = UUID(); try ledger.record(obs(first, "call jira", "call Jira")); try ledger.settle(sessionID: first)
             check(learned(dict).map(\.preferred) == ["Jira"] && learned(dict)[0].variants == ["jira"], "case fix: one fix adds the variant")
             check(dict.apply(to: "open jira now") == "open Jira now", "case fix applies")
@@ -578,7 +578,7 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
         // The ledger passes its lexicon to the filter: an ordinary-word swap is still never learned.
         do {
             let (dict, ledger) = try fresh("lexicon")
-            ledger.isCommonWord = { ["lunch", "launch"].contains($0) }
+            dict.isCommonWord = { ["lunch", "launch"].contains($0) }
             let s = UUID()
             try check(try ledger.record(obs(s, "lunch", "launch")) == .rejected(.ordinaryWords), "ledger uses lexicon")
             try check(ledger.settle(sessionID: s).isEmpty && learned(dict).isEmpty, "ordinary-word swap rejected under one-fix learning")
@@ -587,11 +587,11 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
         // History, October 2026: one fix of a garbled name in pasted text.
         do {
             let (dict, ledger) = try fresh("garbled")
-            ledger.isCommonWord = { ["errors", "across", "the", "or", "codex", "app", "latest", "version"].contains($0) }
+            dict.isCommonWord = { ["errors", "across", "the", "or", "codex", "app", "latest", "version"].contains($0) }
             let s = UUID()
             try ledger.record(obs(s, "errors across the ChadJuT or Codex app", "errors across the ChatGPT or Codex app"))
             try check(try ledger.settle(sessionID: s).map(\.preferred) == ["ChatGPT"], "ChadJuT fix learned from one edit")
-            check(dict.apply(to: "the ChadJuT app", isCommonWord: ledger.isCommonWord) == "the ChatGPT app", "learned form replaced")
+            check(dict.apply(to: "the ChadJuT app", isCommonWord: dict.isCommonWord) == "the ChatGPT app", "learned form replaced")
         }
 
         // Learning off records nothing.

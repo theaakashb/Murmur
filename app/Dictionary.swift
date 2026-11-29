@@ -87,7 +87,7 @@ final class DictionaryStore {
     private(set) var entries: [DictionaryEntry] = []
     private var file: URL { directory.appendingPathComponent(Self.fileName) }
 
-    private struct FileFormat: Codable {
+    private struct FileFormat: VersionedFormat {
         var version = 1
         var entries: [DictionaryEntry]
     }
@@ -103,17 +103,11 @@ final class DictionaryStore {
 
     /// Re-reads from disk; an absent file means an empty dictionary (e.g. after Delete all data).
     func reload() throws {
-        try PrivateFiles.prepareDirectory(directory)
-        guard let data = try PrivateFiles.read(file) else { entries = []; return }
-        let decoded = try JSONDecoder().decode(FileFormat.self, from: data)
-        guard decoded.version == 1 else { throw StoreError("Unsupported dictionary version") }
-        entries = decoded.entries
+        entries = try PrivateFiles.readVersioned(FileFormat.self, in: directory, file: file, unsupported: "Unsupported dictionary version")?.entries ?? []
     }
 
     private func save() throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        try PrivateFiles.write(try encoder.encode(FileFormat(entries: entries)), to: file)
+        try PrivateFiles.writeVersioned(FileFormat(entries: entries), to: file)
     }
 
     @discardableResult
