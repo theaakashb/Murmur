@@ -7,7 +7,7 @@ extension AppController {
     /// The shared flow for one model; the transcription, dictionary and live-words models refuse while dictating.
     private func flow(_ slot: ReferenceWritableKeyPath<AppController, ModelSlot>, gated: Bool = true, ready: ModelReady.Kind? = nil) -> ModelFlow<AppController> {
         var flow = ModelFlow(owner: self, slot: slot)
-        if let ready, !preview {
+        if let ready, environment.sendsNotifications {
             flow.askToNotify = { [weak self] in self?.readyNotifier.requestPermission() }
             flow.announceReady = { [weak self] in
                 guard let self else { return }
@@ -15,8 +15,8 @@ extension AppController {
             }
         }
         if gated {
-            flow.downloadGate = { [weak self] in self.flatMap { ModelGate.downloadRefusal(isBusy: $0.isBusy, preview: $0.preview, downloading: $0[keyPath: slot].inFlight) } }
-            flow.removeGate = { [weak self] in self.flatMap { ModelGate.removeRefusal(isBusy: $0.isBusy, preview: $0.preview, downloading: $0[keyPath: slot].inFlight) } }
+            flow.downloadGate = { [weak self] in self.flatMap { ModelGate.downloadRefusal(isBusy: $0.isBusy, downloadsEnabled: $0.environment.downloadsModels, downloading: $0[keyPath: slot].inFlight) } }
+            flow.removeGate = { [weak self] in self.flatMap { ModelGate.removeRefusal(isBusy: $0.isBusy, downloadsEnabled: $0.environment.downloadsModels, downloading: $0[keyPath: slot].inFlight) } }
         }
         return flow
     }
@@ -73,7 +73,7 @@ extension AppController {
     /// Checks the live folder's hashes once per launch, then loads the model once with no audio, so
     /// its first compile (about 10 s) happens now rather than in a recording. Off the main thread.
     func prepareLiveWords() {
-        guard !preview, !liveWordsVerified, !preparingLiveWords, liveWordsSlot.row.isReady, let folder = liveWordsSlot.downloader?.target,
+        guard environment.runsHelper, !liveWordsVerified, !preparingLiveWords, liveWordsSlot.row.isReady, let folder = liveWordsSlot.downloader?.target,
               let helper = BundledModels.helper, let manifest = BundledModels.pins else { return }
         preparingLiveWords = true
         DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -90,7 +90,7 @@ extension AppController {
     func startLiveWords() {
         stopLiveWords()
         guard LiveWordsFacts.starts(enabled: liveWords, ready: liveWordsVerified, cloudTranscription: dictation.transcriber != nil, onCloud: liveWordsOnCloud),
-              !preview, let capture, let rate = capture.recordingFormat?.sampleRate,
+              environment.runsHelper, let capture, let rate = capture.recordingFormat?.sampleRate,
               let helper = BundledModels.helper, let folder = liveWordsSlot.downloader?.target else { return }
         let token = generation
         liveText = ""

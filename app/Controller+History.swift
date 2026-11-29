@@ -116,8 +116,7 @@ extension AppController {
         lastDictationText = nil; setupTestTranscript = ""
         dictation.destination = nil; dictation.transcriber = nil
         let locations = MurmurDataLocations.standard(base: base)
-        // Preview and the developer probe never touch the login Keychain.
-        let removeKeys: () throws -> [String] = preview ? { [] } : {
+        let removeKeys: () throws -> [String] = !environment.usesKeychain ? { [] } : {
             try KeychainCredentialStore().deleteAll()
             return ProviderID.allCases.map(\.rawValue)
         }

@@ -239,15 +239,15 @@ enum ModelGate {
         return nil
     }
 
-    static func downloadRefusal(isBusy: Bool, preview: Bool, downloading: Bool) -> String? {
-        if preview { return "Model download is disabled in preview." }
+    static func downloadRefusal(isBusy: Bool, downloadsEnabled: Bool, downloading: Bool) -> String? {
+        if !downloadsEnabled { return "Model download is disabled in preview." }
         if downloading { return ModelDownloadError.busy.userMessage }
         if isBusy { return "Finish the current dictation before downloading the model." }
         return nil
     }
 
-    static func removeRefusal(isBusy: Bool, preview: Bool, downloading: Bool) -> String? {
-        if preview { return "Removing the model is disabled in preview." }
+    static func removeRefusal(isBusy: Bool, downloadsEnabled: Bool, downloading: Bool) -> String? {
+        if !downloadsEnabled { return "Removing the model is disabled in preview." }
         if downloading { return "Cancel the download before removing the model." }
         if isBusy { return "Finish the current dictation before removing the model." }
         return nil

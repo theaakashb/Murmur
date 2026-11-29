@@ -83,7 +83,7 @@ extension NSPanel {
         _ = WindowType.display(64); _ = WindowType.body(14)
         precondition(NSFont(name: "InstrumentSerif-Regular", size: 64) != nil)
         precondition(NSFont(name: "DMSans-9ptRegular", size: 14) != nil)
-        let controller = AppController(preview: true)
+        let controller = AppController(environment: .fixture())
         controller.dictationLanguages = ["en"]
         if let flag = args.firstIndex(of: "--dictation-languages"), args.indices.contains(flag + 1) {
             controller.dictationLanguages = args[flag + 1].split(separator: ",").map(String.init)

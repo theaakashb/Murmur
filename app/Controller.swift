@@ -180,9 +180,9 @@ enum ScreenRequest: Equatable {
     var retry: RetryAudio?
     var processing: ProcessingCoordinator?
     var appliedRoutes: RouteSettings
-    // Preview and the developer probe never touch the login Keychain.
+    // The fixture and the developer probe never touch the login Keychain (`AppEnvironment`).
     let professionalHint = ProfessionalHint(defaults: .standard)
-    lazy var credentials: CredentialStore = preview ? InMemoryCredentialStore() : KeychainCredentialStore()
+    lazy var credentials: CredentialStore = environment.makeCredentials()
     let cloudRequest = CloudRequest()
     var cloudDone: (() -> Void)?
     var cloudStage: ProcessingStage?
@@ -226,9 +226,8 @@ enum ScreenRequest: Equatable {
     private var statusShown = UUID()
     private var applyScheduled = false
     private var folderWatch: AnyCancellable?
-    var preview = false
+    let environment: AppEnvironment
     let readyNotifier = ModelReadyNotifier()
-    private var previewDirectory: URL?
     private lazy var session: CaptureSession = {
         let session = CaptureSession(store: retry!, start: { [weak self] url in
             guard let self else { throw CaptureError("Application stopped") }
@@ -293,7 +292,7 @@ enum ScreenRequest: Equatable {
     var meetingPanelChanged: (() -> Void)?
     lazy var meetingConsent = MeetingConsentPresenter()
 
-    init(preview: Bool = false) {
+    init(environment: AppEnvironment = .live()) {
         let defaults = UserDefaults.standard
         let home = FileManager.default.homeDirectoryForCurrentUser, pins = BundledModels.pins
         modelSlot = ModelSlot(.batch, pins: pins, home: home)
@@ -315,11 +314,10 @@ enum ScreenRequest: Equatable {
         let routes = RouteSettings.load(from: defaults)
         transcriptionRoute = routes.transcription; cleanupChoice = routes.cleanup
         customAPIBaseURL = routes.customAPIBaseURL; customTranscriptionAPIBaseURL = routes.customTranscriptionAPIBaseURL; customAPIModel = routes.customAPIModel; customTranscriptionModel = routes.customTranscriptionModel; customAPIReasoningEffort = routes.customAPIReasoningEffort; appliedRoutes = routes
-        self.preview = preview
+        self.environment = environment
         loadSettings(from: defaults)
         do {
-            let base = preview ? FileManager.default.temporaryDirectory.appendingPathComponent("Dictation-preview-" + UUID().uuidString) : MurmurDataLocations.applicationSupport
-            if preview { previewDirectory = base }
+            let base = environment.dataDirectory
             dataDirectory = base
             let locations = MurmurDataLocations.standard(base: base)
             store = try makeHistoryStore(locations.history)
@@ -355,7 +353,7 @@ enum ScreenRequest: Equatable {
             else { self[keyPath: slot].message = ModelReady.updateRowMessage }
         }
         warm.onDictionaryStatus = { [weak self] failed in DispatchQueue.main.async { self?.dictionarySupportFailed = failed } }
-        if !preview {
+        if environment.usesKeychain {
             do { try RouteSettings.migrateCustomAPI(in: defaults, credentials: credentials) }
             catch {
                 keyMessages[.customTranscription] = KeyText.storeFailed
@@ -376,8 +374,8 @@ enum ScreenRequest: Equatable {
         started = true; prewarm(); if liveWords { prepareLiveWords() }
         noNap = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Respond to the dictation shortcut without delay")
         refreshPermissions()
-        if !preview { configureShortcut() }
-        if !preview {
+        if environment.listensForShortcut { configureShortcut() }
+        if environment.checksForUpdates {
             updateStatus = sparkleUpdater.start(checksEnabled: updateChecksEnabled)
             if Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") != nil {
                 updateChecksEnabled = sparkleUpdater.automaticallyChecksForUpdates
@@ -392,7 +390,7 @@ enum ScreenRequest: Equatable {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.refreshPermissions()
-                if !self.preview && self.listener == nil && CGPreflightListenEventAccess() { self.configureShortcut(); if self.listener != nil { self.message = "Input Monitoring allowed. The shortcut is ready." } }
+                if self.environment.listensForShortcut && self.listener == nil && CGPreflightListenEventAccess() { self.configureShortcut(); if self.listener != nil { self.message = "Input Monitoring allowed. The shortcut is ready." } }
             }
         }
         monitor = Timer.scheduledTimer(withTimeInterval: MeetingLimits.tickInterval, repeats: true) { [weak self] _ in
@@ -400,7 +398,7 @@ enum ScreenRequest: Equatable {
                 guard let self else { return }
                 self.voiceLevel = self.capture?.currentLevel ?? 0
                 self.meetingRecorder.tick()
-                if !self.preview { self.callOffers.tick(); self.tips.tick() }
+                if self.environment.showsTipsAndCallOffers { self.callOffers.tick(); self.tips.tick() }
                 for (audio, job) in self.chunkJobs where !FileManager.default.fileExists(atPath: audio.path) { job.discard(); self.chunkJobs[audio] = nil }
                 for slot in self.modelSlots where self[keyPath: slot].inFlight {
                     if let status = self[keyPath: slot].downloader?.status(), status != self[keyPath: slot].status { self[keyPath: slot].status = status }
@@ -435,21 +433,21 @@ enum ScreenRequest: Equatable {
     }
     var sessionAvailable: Bool { retry != nil && store != nil }
     func setOpenAtLogin(_ on: Bool) {
-        guard !preview else { openAtLogin = on; return }
+        guard environment.managesLoginItem else { openAtLogin = on; return }
         do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
         catch { message = on ? "Murmur could not be added to Login Items. Add it in System Settings → General → Login Items." : "Murmur could not be removed from Login Items. Remove it in System Settings → General → Login Items." }
         openAtLogin = SMAppService.mainApp.status == .enabled
     }
     func refreshPermissions() {
         // Login Items can be changed in System Settings; this runs whenever Murmur is reactivated.
-        if !preview { openAtLogin = SMAppService.mainApp.status == .enabled }
+        if environment.managesLoginItem { openAtLogin = SMAppService.mainApp.status == .enabled }
         permissionsSummary = "Microphone: \(permission().rawValue) · Accessibility: \(AXIsProcessTrusted() ? "allowed" : "needed") · Input Monitoring: \(CGPreflightListenEventAccess() ? "allowed" : "needed")"
     }
     func requestMicrophone() {
         AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in DispatchQueue.main.async { self?.refreshPermissions() } }
     }
     func requestPermission(_ permission: Permission) {
-        guard !preview else { return }
+        guard environment.promptsForPermissions else { return }
         switch permission {
         case .microphone:
             if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined { requestMicrophone() }
@@ -463,7 +461,7 @@ enum ScreenRequest: Equatable {
     }
 
     func openPermissionSettings(_ permission: Permission) {
-        guard !preview else { return }
+        guard environment.promptsForPermissions else { return }
         let pane = switch permission { case .inputMonitoring: "Privacy_ListenEvent"; case .microphone: "Privacy_Microphone"; case .accessibility: "Privacy_Accessibility" }
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") { NSWorkspace.shared.open(url) }
     }
@@ -486,7 +484,7 @@ enum ScreenRequest: Equatable {
     }
     func refreshPermissionsAndShortcut() {
         refreshPermissions()
-        if !preview, listener == nil, !isBusy, CGPreflightListenEventAccess() { configureShortcut() }
+        if environment.listensForShortcut, listener == nil, !isBusy, CGPreflightListenEventAccess() { configureShortcut() }
     }
     func applySettings() {
         guard !isBusy else { message = "Finish the current dictation before changing settings."; return }
@@ -530,14 +528,14 @@ enum ScreenRequest: Equatable {
             next.screenContext = screenContext
             do { try processing.update(next) } catch { setPhase(.error, "Could not save cleanup and learning settings.") }
         }
-        if !preview { sparkleUpdater.setPreferences(checks: updateChecksEnabled, installs: installUpdatesAutomatically) }
+        if environment.checksForUpdates { sparkleUpdater.setPreferences(checks: updateChecksEnabled, installs: installUpdatesAutomatically) }
         // Unrelated switches must not scan disk and recompute Insights during their animation.
         if retentionChanged {
             do { try store?.purge(retention: appliedRetention); meetingRecorder.purge(cutoff: appliedRetention.cutoff()); try enforceHistoryCap() }
             catch { setPhase(.error, "Could not apply history retention.") }
         }
         if retentionChanged || historyChanged { refreshHistory() }
-        refreshPermissions(); if !preview { configureShortcut() }
+        refreshPermissions(); if environment.listensForShortcut { configureShortcut() }
         if phase == .ready { message = idleMessage }
         updateMenu?()
     }
@@ -610,7 +608,7 @@ enum ScreenRequest: Equatable {
         guard !isBusy else { message = "Finish the current dictation before recording a shortcut."; return false }
         removeShortcut(); return true
     }
-    func resumeShortcutAfterRecorder() { if !preview && listener == nil { configureShortcut() } }
+    func resumeShortcutAfterRecorder() { if environment.listensForShortcut && listener == nil { configureShortcut() } }
     var shortcutName: String { ShortcutBinding(stored: shortcut).displayName }
     private func removeShortcut() {
         shortcutGeneration = UUID()
@@ -829,7 +827,7 @@ enum ScreenRequest: Equatable {
     private enum Cue: String { case start = "Tink", stop = "Pop" }
     /// Measured October 15, 2026: both cues mixed at full level into a recording added no words,
     /// and a recording of only the cues transcribed as empty, so the stop cue can play at release.
-    private func cue(_ cue: Cue) { if recordingSounds && !preview { NSSound(named: cue.rawValue)?.play() } }
+    private func cue(_ cue: Cue) { if recordingSounds && environment.playsSounds { NSSound(named: cue.rawValue)?.play() } }
     /// Escape or Cancel during a cloud request cancels its Task (and HTTP request); nothing from
     /// this session is inserted. Audio is deleted, as for a canceled recording; a transcript that
     /// was already saved stays in History.
@@ -1160,7 +1158,7 @@ enum ScreenRequest: Equatable {
         }
         lastDictationText = processed
         professionalHint.consider(entryID: entry.id, raw: text, professionalActive: cleanupProfessional && cleanupChoice.runsModelLevels)
-        if !preview { tips.recordDictation(final: processed, seconds: entry.seconds) }
+        if environment.showsTipsAndCallOffers { tips.recordDictation(final: processed, seconds: entry.seconds) }
         if dictation.insert {
             // Murmur never pastes into itself, but a text view in its own window (the Report an Issue box) takes the text directly.
             if NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid(), let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isEditable, !editor.isFieldEditor {
@@ -1247,7 +1245,7 @@ enum ScreenRequest: Equatable {
     /// next dictation does not wait for a model load.
     func prewarm() {
         let model = requiredSpeechModel
-        guard !preview, let runtime = helperRuntime, let path = speechModelPath(for: model),
+        guard environment.runsHelper, let runtime = helperRuntime, let path = speechModelPath(for: model),
               model == .parakeetEnglish || requiredSpeechSlot.row.isReady else { return }
         let warm = warm
         runtime.launch(models: URL(fileURLWithPath: path), model: model, qos: .utility) { launch in
@@ -1283,7 +1281,7 @@ enum ScreenRequest: Equatable {
     // MARK: Update checks
 
     func checkForUpdates() {
-        guard !preview else { return }
+        guard environment.checksForUpdates else { return }
         updateStatus = sparkleUpdater.checkForUpdates()
     }
 
@@ -1306,6 +1304,6 @@ enum ScreenRequest: Equatable {
         }
         warm.stopNow(); meetingWarm.stopNow()
         bubble.hide()
-        if let previewDirectory { try? FileManager.default.removeItem(at: previewDirectory) }
+        if environment.deletesDataOnQuit, let dataDirectory { try? FileManager.default.removeItem(at: dataDirectory) }
     }
 }

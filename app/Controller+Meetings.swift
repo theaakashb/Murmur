@@ -10,7 +10,7 @@ extension AppController {
         let recorder = meetingRecorder
         // Without the helper and manifest (the UI fixture, or a build without them) the recorder cannot transcribe.
         var local: MeetingRecorder.LocalTranscription?
-        if !preview, let runtime = helperRuntime {
+        if environment.runsHelper, let runtime = helperRuntime {
             // Each chunk reads the meeting model now: a change applies from the next chunk.
             let helperFor: @MainActor (AppController) -> (URL, DictationLanguages.LocalModel, WarmRunner)? = { controller in
                 let model = controller.meetingSpeechModel
@@ -63,7 +63,7 @@ extension AppController {
             local: local))
         recorder.onLiveChange = { [weak self] in self?.updateMenu?(); self?.meetingPanelChanged?() }
         recorder.onNotesChoiceNeeded = { [weak self] in self?.screenRequest = .meetings; self?.openSettings?() }
-        speakerSettings.attach(recorder, preview: preview) { [weak self] in self?.isBusy ?? true }
+        speakerSettings.attach(recorder, runsHelper: environment.runsHelper, downloadsModels: environment.downloadsModels) { [weak self] in self?.isBusy ?? true }
     }
     /// The disclosure, volume and cost note for Cloud, or nil when no cloud transcriber is configured.
     var meetingCloudNote: (disclosure: String, note: String)? {

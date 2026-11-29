@@ -141,7 +141,7 @@ import AVFoundation
         print("Controller probe ownership checks passed (multi-buffer copy, private mode, original preserved, failed-copy cleanup).")
     }
     @MainActor static func checkDismissal() throws {
-        let warning = AppController(preview: true)
+        let warning = AppController(environment: .fixture())
         warning.recordCleanup(outcome: .localRules, fallback: .cleanerFailed)
         precondition(warning.cleanupWarning)
         warning.recordCleanup(outcome: .localRules, fallback: .unexplainedDeletion)
@@ -181,7 +181,7 @@ import AVFoundation
         let manager = FileManager.default
         let temp = manager.temporaryDirectory
         let before = Set(try manager.contentsOfDirectory(atPath: temp.path))
-        let controller = AppController(preview: true)
+        let controller = AppController(environment: .fixture())
         defer { controller.shutdown() }
         controller.useFaithfulTranscription()
         controller.cleanupChoice = .localRules

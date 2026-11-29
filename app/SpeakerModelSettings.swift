@@ -32,7 +32,7 @@ extension ModelFacts {
     private var verified = false, verifying = false, fixture = false
     private weak var recorder: MeetingRecorder?
     private var isBusy: () -> Bool = { false }
-    private var preview = false
+    private var runsHelper = true, downloadsModels = true
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -42,8 +42,8 @@ extension ModelFacts {
         slot.status = slot.downloader?.status() ?? .notDownloaded
     }
 
-    func attach(_ recorder: MeetingRecorder, preview: Bool, isBusy: @escaping () -> Bool) {
-        self.recorder = recorder; self.preview = preview; self.isBusy = isBusy
+    func attach(_ recorder: MeetingRecorder, runsHelper: Bool, downloadsModels: Bool, isBusy: @escaping () -> Bool) {
+        self.recorder = recorder; self.runsHelper = runsHelper; self.downloadsModels = downloadsModels; self.isBusy = isBusy
         refresh()
     }
 
@@ -58,7 +58,7 @@ extension ModelFacts {
 
     /// Hashes the folder once (off the main thread), then hands it to the recorder while enabled.
     func refresh() {
-        guard let recorder, !preview else { return }
+        guard let recorder, runsHelper else { return }
         recorder.speakerModel = enabled && verified ? slot.downloader?.target : nil
         recorder.separateRoomSpeakers = enabled && separateRoom
         let wanted = enabled && (row.isReady || slot.inFlight)
@@ -79,9 +79,9 @@ extension ModelFacts {
 
     private var flow: ModelFlow<SpeakerModelSettings> {
         var flow = ModelFlow(owner: self, slot: \.slot)
-        flow.downloadGate = { [weak self] in self.flatMap { ModelGate.downloadRefusal(isBusy: $0.isBusy(), preview: $0.preview, downloading: $0.slot.inFlight) } }
+        flow.downloadGate = { [weak self] in self.flatMap { ModelGate.downloadRefusal(isBusy: $0.isBusy(), downloadsEnabled: $0.downloadsModels, downloading: $0.slot.inFlight) } }
         flow.removeGate = { [weak self] in
-            self.flatMap { ModelGate.removeRefusal(isBusy: $0.isBusy(), preview: $0.preview, downloading: $0.slot.inFlight)
+            self.flatMap { ModelGate.removeRefusal(isBusy: $0.isBusy(), downloadsEnabled: $0.downloadsModels, downloading: $0.slot.inFlight)
                 ?? ($0.recorder?.separating.isEmpty == false ? "Speakers are being separated now. Remove the model when that finishes, or Skip it." : nil) }
         }
         flow.willDownload = { [weak self] in self?.verified = false; self?.refresh() }

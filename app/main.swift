@@ -7,7 +7,7 @@ import Combine
     let controller: AppController
     init(options: LaunchOptions) {
         self.options = options
-        controller = AppController(preview: options.preview || options.testAudio != nil)
+        controller = AppController(environment: options.preview || options.testAudio != nil ? .fixture() : .live())
         super.init()
     }
     var window: NSWindow?
@@ -30,7 +30,7 @@ import Combine
         meetingPanel.onPlacement = { [weak self] in self?.refreshMenu() }
         meetingClock = controller.meetingRecorder.$elapsed.sink { [weak self] seconds in self?.showMeetingClock(seconds) }
         // Open at login is on by default once; after that the Settings toggle decides.
-        if !options.preview && options.testAudio == nil && !UserDefaults.standard[Prefs.openAtLoginDefaulted] {
+        if controller.environment.managesLoginItem && !UserDefaults.standard[Prefs.openAtLoginDefaulted] {
             controller.setOpenAtLogin(true); UserDefaults.standard[Prefs.openAtLoginDefaulted] = true
         }
         // A login-item launch starts quietly; any launch the user makes opens Settings.
@@ -38,7 +38,7 @@ import Combine
         let launchedAtLogin = event?.eventID == kAEOpenApplication
             && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
         controller.start(); refreshMenu()
-        if !options.preview && options.testAudio == nil { controller.announceModelUpdates() }
+        if controller.environment.sendsNotifications { controller.announceModelUpdates() }
         if let audio = options.testAudio, let expectedApp = options.expectedApp {
             controller.checkSavedAudio(URL(fileURLWithPath: audio), expectedApp: expectedApp) { NSApp.terminate(nil) }
         } else if options.preview || !launchedAtLogin { showWindow() }
