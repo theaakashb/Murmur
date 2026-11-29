@@ -28,7 +28,9 @@ deps() {
     local_cleanup) echo "$cloud Routes DictationLanguages CloudAudio AppleCleanup LocalCleanup" ;;
     providers) echo "$providers" ;;
     voice_edit) echo "$providers CleanupLexicon CleanupGuard RuleCleaner EditPrompt" ;;
-    voice_edit_trigger) echo "Shortcut EditTrigger EditShortcut" ;;
+    voice_edit_trigger) echo "Log Shortcut EditTrigger EditShortcut" ;;
+    shortcut) echo "Shortcut Log" ;;
+    observation) echo "Observation" ;;
     insights) echo "Insights" ;;
     professional_hint) echo "CleanupText CleanupLexicon ProfessionalHint" ;;
     tips) echo "Insights SettingsPanes Tips" ;;
