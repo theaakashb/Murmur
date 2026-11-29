@@ -480,16 +480,14 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         check(migratedSpeech.customAPIBaseURL == "https://openrouter.ai/api/v1", "selected legacy speech server migrates to editable settings")
         check(speechKeys.exists(.customTranscription) && speechDefaults.string(forKey: CustomAPIKeyBinding.preference(.customTranscription)) == nil, "migrated speech key remains unbound")
         let echo = HTTPResult(status: 401, body: Data("{\"error\":{\"message\":\"API key not valid: \(secret)\",\"code\":401}}".utf8))
-        for provider in [ProviderID.localServer, .customAPI, .customTranscription, .customCleanup] {
+        for provider in [ProviderID.customAPI, .customTranscription, .customCleanup] {
             let message = await KeyCheck.run(provider, key: testKey, apiBaseURL: "http://localhost:11434", transport: MockTransport(echo))
             let errorProvider: ProviderID = provider == .customTranscription || provider == .customCleanup ? .customAPI : provider
             check(!message.contains(secret) && message == ProviderError.authentication(errorProvider).userMessage, "validate \(provider.rawValue) message has no key")
         }
         let ok = MockTransport(HTTPResult(status: 200, body: Data("{\"data\":[{\"id\":\"llama3.2\"}],\"object\":\"list\"}".utf8)))
-        await checkA(await KeyCheck.run(.openrouter, key: testKey, apiBaseURL: "", transport: ok) == ProviderError.invalidConfiguration(.openrouter).userMessage, "legacy OpenRouter key cannot be validated")
-        await checkA(await KeyCheck.run(.customAPI, key: testKey, apiBaseURL: "https://api.example.com/v1", transport: ok) == KeyText.validated(.customAPI), "custom API validates its configured endpoint")
-        await checkA(await KeyCheck.run(.customAPI, key: nil, apiBaseURL: "https://api.example.com/v1", transport: ok) == KeyText.validated(.customAPI), "custom API validates without a key when the endpoint permits it")
-        await checkA(await KeyCheck.run(.localServer, key: nil, apiBaseURL: "http://localhost:11434", transport: ok) == KeyText.validated(.localServer), "local server validates without a key")
+        await checkA(await KeyCheck.run(.customAPI, key: testKey, apiBaseURL: "https://api.example.com/v1", transport: ok) == KeyText.validated, "custom API validates its configured endpoint")
+        await checkA(await KeyCheck.run(.customAPI, key: nil, apiBaseURL: "https://api.example.com/v1", transport: ok) == KeyText.validated, "custom API validates without a key when the endpoint permits it")
         let refused = RefusingTransport()
         for provider in [ProviderID.customAPI, .customTranscription, .customCleanup] {
             await checkA(await KeyCheck.run(provider, key: nil, apiBaseURL: "http://localhost:11434", transport: refused) == "No local model server is running at localhost:11434. Start it, or check the address in Settings.", "\(provider.rawValue) validation on a refused loopback address says the server is not running")
@@ -581,7 +579,7 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         let key = APIKey("shape-key")!
         let apple: CleanupProvider = AppleCleanupProvider(), local: CleanupProvider = LocalModelCleanupProvider()
         check(apple.shape == CleanupShape(contextCaps: .init(selected: 400, clipboard: 400, window: 1_000), sectionTarget: 400) && apple.modelID == nil, "Apple: capped context, 400-word sections, no model id")
-        check(local.shape == CleanupShape(takesContext: true, sectionTarget: 150, keepsCorrectionsAttached: true) && local.modelID == LocalCleanupIdentity.modelID, "local model: context and presets, 150-word sections kept with corrections")
+        check(local.shape == CleanupShape(sectionTarget: 150, keepsCorrectionsAttached: true) && local.modelID == LocalCleanupIdentity.modelID, "local model: context and presets, 150-word sections kept with corrections")
         let custom = try? OpenAICompatibleCleanupProvider(baseURL: "https://api.example.com/v1", model: "m", apiKey: key, provider: .customAPI)
         check(custom?.shape == CleanupShape() && custom?.modelID == "m" && (custom?.forMeetingNotes() as? OpenAICompatibleCleanupProvider)?.timeout == OpenAICompatibleCleanupProvider.maximumTimeout, "custom cleanup: its model id, the longest notes wait")
         check(apple.forMeetingNotes() is AppleCleanupProvider, "providers without a longer wait are unchanged for notes")

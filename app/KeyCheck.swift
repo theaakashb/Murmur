@@ -13,35 +13,20 @@ enum KeyText {
     static let missing = "Save a key first."
     static let unreadable = "The saved key could not be read from the Keychain."
 
-    /// Only active provider credentials appear in Settings; legacy accounts remain available for migration.
+    /// Only active provider credentials appear in Settings.
     static let providers: [ProviderID] = [.customTranscription, .customCleanup]
 
-    static func validated(_ provider: ProviderID) -> String {
-        provider == .localServer ? "The local model server answered." : "The custom API endpoint answered."
-    }
+    static let validated = "The custom API endpoint answered."
 }
 
 enum KeyCheck {
     /// One validation request (no tokens used). Returns a message with no key or response body.
     static func run(_ provider: ProviderID, key: APIKey?, apiBaseURL: String, transport: HTTPTransport? = nil) async -> String {
         do {
-            switch provider {
-            case .customAPI, .customTranscription, .customCleanup:
-                var p = try OpenAICompatibleCleanupProvider(baseURL: apiBaseURL, model: "validation", apiKey: key, provider: .customAPI)
-                if let transport { p.transport = transport }
-                try await p.validate()
-            case .localServer:
-                var p = try OpenAICompatibleCleanupProvider(baseURL: apiBaseURL, model: "validation", apiKey: key); if let transport { p.transport = transport }
-                try await p.validate()
-            case .appleIntelligence:
-                return AppleCleanupProvider().status()?.userMessage ?? "Apple Intelligence is ready."
-            case .localModel:
-                return LocalModelCleanupProvider().status()?.userMessage ?? "The local cleanup model is ready."
-            case .cerebras, .openrouter:
-                // Legacy key accounts only; the migration copies them to the custom endpoint.
-                return ProviderError.invalidConfiguration(provider).userMessage
-            }
-            return KeyText.validated(provider)
+            var p = try OpenAICompatibleCleanupProvider(baseURL: apiBaseURL, model: "validation", apiKey: key, provider: .customAPI)
+            if let transport { p.transport = transport }
+            try await p.validate()
+            return KeyText.validated
         } catch let error as ProviderError {
             return error.userMessage
         } catch {

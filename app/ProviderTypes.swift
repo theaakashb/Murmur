@@ -237,8 +237,6 @@ enum ProviderLimits {
 
 /// How shared cleanup code must shape a request for one provider. A provider declares it; callers never test for a concrete type.
 struct CleanupShape: Sendable, Equatable {
-    /// False: a fixed prompt that takes no screen context or style notes (the managed local model).
-    var takesContext = true
     /// Character caps on screen context, for a small context window; nil sends it whole.
     var contextCaps: ContextCaps? = nil
     /// Words per section when long text is cleaned in parallel, each guarded on its own; nil sends the text whole.

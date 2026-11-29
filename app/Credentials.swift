@@ -159,10 +159,8 @@ struct KeychainCredentialStore: CredentialStore {
         guard status == errSecSuccess || status == errSecItemNotFound else { throw CredentialError.keychain(status: status) }
     }
 
-    /// Deletes known provider accounts, then any remaining generic passwords under this
-    /// service. The loop is bounded because macOS file keychains may delete one match per call.
+    /// Deletes every generic password under this service. The loop is bounded because macOS file keychains may delete one match per call.
     func deleteAll() throws {
-        for provider in ProviderID.allCases { try delete(provider) }
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
         for _ in 0..<64 {
             let status = SecItemDelete(query as CFDictionary)

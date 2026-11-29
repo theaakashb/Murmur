@@ -239,10 +239,10 @@ final class ProcessingCoordinator {
         if cleaner?.id.runsProfessional == false { options.professional = false }
         if onEngine, let id = cleaner?.id { evidence.engine = id }
         evidence.terms = terms; evidence.cleanupInput = prepared.text == raw ? nil : prepared.text
-        var context = style.context, instructions = style.instructions
-        // The provider declares what it takes (CleanupShape): a fixed prompt gets no context or style notes (rewrite presets fall back below), a small window gets capped context.
+        var context = style.context
+        let instructions = style.instructions
+        // The provider declares what it takes (CleanupShape): a small window gets capped context.
         if let shape = cleaner?.shape {
-            if !shape.takesContext { context = nil; instructions = "" }
             if let caps = shape.contextCaps, var c = context {
                 c.selected = String(c.selected.prefix(caps.selected)); c.clipboard = String(c.clipboard.prefix(caps.clipboard)); c.window = String(c.window.prefix(caps.window))
                 context = c
