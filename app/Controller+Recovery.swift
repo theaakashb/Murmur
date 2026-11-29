@@ -62,7 +62,7 @@ extension AppController {
         }
         modeRecovery = ModeRecovery(entryID: entry.id, raw: entry.rawText, inserted: inserted, changes: changes, anchor: anchor)
         modeRecovery?.mine = mine; modeRecovery?.usedMode = entry.writingModeID != nil
-        bubble.showRecovery(screen: destinationScreen)
+        bubble.showRecovery(screen: dictation.screen)
     }
     /// ⌃⌘Z and the card's "Use raw": puts the raw transcript back over exactly the inserted text. Anything
     /// unreadable or changed since insertion leaves the field alone.

@@ -114,7 +114,7 @@ extension AppController {
         warm.stop()
         generation = UUID()
         lastDictationText = nil; setupTestTranscript = ""
-        destination = nil; sessionTranscriber = nil
+        dictation.destination = nil; dictation.transcriber = nil
         let locations = MurmurDataLocations.standard(base: base)
         // Preview and the developer probe never touch the login Keychain.
         let removeKeys: () throws -> [String] = preview ? { [] } : {

@@ -87,7 +87,7 @@ extension AppController {
     }
     func startLiveWords() {
         stopLiveWords()
-        guard LiveWordsFacts.starts(enabled: liveWords, ready: liveWordsVerified, cloudTranscription: sessionTranscriber != nil, onCloud: liveWordsOnCloud),
+        guard LiveWordsFacts.starts(enabled: liveWords, ready: liveWordsVerified, cloudTranscription: dictation.transcriber != nil, onCloud: liveWordsOnCloud),
               !preview, let capture, let rate = capture.recordingFormat?.sampleRate,
               let helper = BundledModels.helper, let folder = liveWordsSlot.downloader?.target else { return }
         let token = generation
@@ -98,7 +98,7 @@ extension AppController {
         }) else { return }
         live = stream
         capture.setTee { stream.feed($0) }
-        bubble.show(phase: phase, message: message, screen: destinationScreen)
+        bubble.show(phase: phase, message: message, screen: dictation.screen)
     }
     /// Keeps the last text up until the Processing bubble replaces it; the next start clears it.
     func stopLiveWords() {

@@ -143,7 +143,7 @@ extension AppController {
         }
     }
     func announceLearned(_ entry: DictionaryEntry) {
-        bubble.showLearned(entry.preferred, entryID: entry.id, screen: destinationScreen)
+        bubble.showLearned(entry.preferred, entryID: entry.id, screen: dictation.screen)
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: "Added \(entry.preferred) to your dictionary.", .priority: NSAccessibilityPriorityLevel.medium.rawValue])
     }
     /// The learned notice's Undo: the replacement stops and is tombstoned (see `CorrectionLedger.undoLearned`).

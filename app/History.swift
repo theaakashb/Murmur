@@ -55,10 +55,11 @@ struct HistoryEntry: Codable, Identifiable, RetainedHistoryItem {
     /// A voice edit: the selection before the edit (`rawText` is the spoken instruction, `finalText` the result). Local only; expires with the entry.
     var editOriginal: String? = nil
 
-    /// The same dictation with new text and status; the recording facts carry over.
+    /// The same dictation with new text and status; the recording facts, including why cleanup fell back, carry over unless given.
     func with(finalText: String, status: InsertionStatus? = nil, fallback: String? = nil, rejected: String? = nil) -> HistoryEntry {
         var next = self
-        next.finalText = finalText; if let status { next.insertionStatus = status.rawValue }; next.cleanupFallback = fallback; next.cleanupRejectedOutput = rejected
+        next.finalText = finalText; if let status { next.insertionStatus = status.rawValue }
+        if let fallback { next.cleanupFallback = fallback }; if let rejected { next.cleanupRejectedOutput = rejected }
         return next
     }
 }

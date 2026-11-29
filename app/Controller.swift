@@ -192,22 +192,9 @@ enum ScreenRequest: Equatable {
     var voiceEditPressedAt: TimeInterval = 0
     /// `EditTrigger.sameKey`: the dictation key, when text is selected. Otherwise a recorded `CustomShortcut`.
     @Published var voiceEditShortcut = Prefs.voiceEditShortcut.fallback
-    /// This session's cloud transcriber, chosen at start; nil means local Parakeet.
-    var sessionTranscriber: TranscriptionProvider?
-    private var sessionLanguages = DictationLanguages.english
     var capture: Capture?
-    /// The field focused when recording started. Clearing it ends the session's mode and context too.
-    var destination: FocusSnapshot? { didSet { if destination == nil { sessionMode = nil; sessionContext = nil } } }
-    /// The app or website mode matched when recording started (a trigger word can still override it).
-    /// Only the mode is kept: the page URL is read once at start and never stored or logged.
-    private var sessionMode: WritingMode?
-    /// Screen text captured at start, in memory only, for AI cleanup when the resolved mode allows it.
-    private var sessionContext: ScreenContext?
-    var destinationScreen: NSScreen?
-    private var insertThisSession = true
-    // Uptime marks for timing logs only: when the key was released, and when cleanup began.
-    private var finishedAt = 0.0, cleanupStartedAt = 0.0, transcribeStartedAt = 0.0
-    private var leadingSpaceThisSession = false
+    /// The dictation in progress or last finished; a new one replaces it at start (`DictationSession.swift`).
+    var dictation = DictationSession()
     private var shortcutGeneration = UUID()
     var listener: ShortcutListener?
     private var source: CFRunLoopSource?
@@ -233,11 +220,8 @@ enum ScreenRequest: Equatable {
     private var monitor: Timer?
     private var expiry: Timer?
     private var runner: Process?
-    private var recordingFailed = false
     var generation = UUID()
     var appliedRetention: HistoryRetention
-    private var activeModelDirectory = ""
-    private var listeningStarted = Date()
     private var phaseBeforeEarly: (Phase, String)?
     private var statusShown = UUID()
     private var applyScheduled = false
@@ -254,13 +238,13 @@ enum ScreenRequest: Equatable {
         }, stop: { [weak self] in
             guard let self else { return false }
             self.capture?.stop()
-            self.recordingFailed = self.recordingFailed || self.capture?.failed == true
+            self.dictation.recordingFailed = self.dictation.recordingFailed || self.capture?.failed == true
             let hasAudio = (self.capture?.frames ?? 0) > 0
             self.capture = nil
             return hasAudio
         }, process: { [weak self] url, done in
             guard let self else { done(); return }
-            if self.recordingFailed {
+            if self.dictation.recordingFailed {
                 self.chunkJobs.removeValue(forKey: url)?.discard()
                 self.setPhase(.error, "Recording was interrupted. Partial audio is saved for retry.")
                 done()
@@ -427,7 +411,7 @@ enum ScreenRequest: Equatable {
                    (!capture.engine.isRunning && !capture.restart()) || capture.failed {
                     let running = capture.engine.isRunning, writeFailed = capture.failed
                     timingLog.notice("capture-interrupted engine-running=\(running, privacy: .public) write-error=\(writeFailed, privacy: .public)")
-                    self.recordingFailed = true; self.stopRecording()
+                    self.dictation.recordingFailed = true; self.stopRecording()
                 }
             }
         }
@@ -665,46 +649,46 @@ enum ScreenRequest: Equatable {
             if plan.usesLocalModel, let refusal = ModelGate.startRefusal(modelAvailable: available, runtimeAvailable: BundledModels.helper != nil, downloadingActiveModel: slot.inFlight && (languages.localModel != .parakeetEnglish || !usesCustomModelFolder)) {
                 refuse(refusal, done: done); return
             }
-            sessionLanguages = languages
-            sessionTranscriber = plan.transcriber; processing?.cloudCleaner = plan.cleaner; processing?.engineCleaner = engineProvider()
+            var next = DictationSession(languages: languages, transcriber: plan.transcriber)
+            processing?.cloudCleaner = plan.cleaner; processing?.engineCleaner = engineProvider()
             (plan.cleaner as? LocalModelCleanupProvider)?.prewarm()
-            destination = try? captureFocus()
-            if destination?.secure == true { refuse("Password fields cannot receive dictation.", done: done); return }
-            if destination?.pid == getpid() { destination = nil }
-            insertThisSession = automaticInsertion; leadingSpaceThisSession = intelligentLeadingSpace; activeModelDirectory = modelPath ?? modelDirectory
-            listeningStarted = Date(); generation = UUID(); recoveryEntryID = nil; recordingFailed = false
+            next.destination = try? captureFocus()
+            if next.destination?.secure == true { refuse("Password fields cannot receive dictation.", done: done); return }
+            if next.destination?.pid == getpid() { next.destination = nil }
+            next.insert = automaticInsertion; next.leadingSpace = intelligentLeadingSpace; next.modelDirectory = modelPath ?? modelDirectory
+            generation = UUID(); recoveryEntryID = nil
             voiceEdit = pendingVoiceEdit.map { var edit = $0; edit.generation = generation; return edit }; pendingVoiceEdit = nil
-            destinationScreen = screenForDestination(destination)
+            next.screen = screenForDestination(next.destination)
+            dictation = next
             if languages == .english { captureModeAndContext(aiCleanup: plan.cleaner != nil && voiceEdit == nil) }
-            else { sessionMode = nil; sessionContext = nil }
         }
         let wasListening = session.state == .listening
         if wasListening, action == .finish {
             let now = ProcessInfo.processInfo.systemUptime
-            finishedAt = Self.holdRelease.take().flatMap { now - $0 < 3 ? $0 : nil } ?? now
-            session.releasedAt = finishedAt
+            dictation.finishedAt = Self.holdRelease.take().flatMap { now - $0 < 3 ? $0 : nil } ?? now
+            session.releasedAt = dictation.finishedAt
         }
         // An early capture already played its start sound when it began (onQueuedPress).
         let adoptsEarly = session.early != nil
         session.receive(action, completed: done)
         if action == .start, session.state == .listening, !adoptsEarly { cue(.start) }
-        if action == .start, session.state == .listening, sessionLanguages == .english { startLiveWords() }
+        if action == .start, session.state == .listening, dictation.languages == .english { startLiveWords() }
         if session.state != .listening { stopLiveWords() }
         if wasListening, action == .finish || (action == .cancel && listener?.cancelIsExplicit == true) { cue(.stop) }
         // Show processing at release, not after the release tail, so the stop feels immediate.
         if wasListening, action == .finish, session.state == .processing { setPhase(.processing, "Finishing recording…") }
-        if action == .start, session.state == .listening, sessionTranscriber == nil, sessionLanguages.localModel == .parakeetEnglish, let capture, let audio = session.audio { attachChunks(capture, audio: audio) }
+        if action == .start, session.state == .listening, dictation.transcriber == nil, dictation.languages.localModel == .parakeetEnglish, let capture, let audio = session.audio { attachChunks(capture, audio: audio) }
         if action == .cancel {
-            destination = nil
+            dictation.destination = nil
             if undo.isOpen {
                 setPhase(.ready, "Recording canceled. Undo is available for \(Int(undo.lifetime)) seconds.")
-                bubble.showUndo(screen: destinationScreen)
+                bubble.showUndo(screen: dictation.screen)
                 DispatchQueue.main.asyncAfter(deadline: .now() + undo.lifetime) { [weak self] in if self?.undo.isOpen == false { self?.undo.discard() } }
             } else { setPhase(.ready, "Recording canceled."); bubble.hide() }
         }
         else if action == .start && session.state == .idle { setPhase(.error, "The microphone could not start. Check the selected input device.") }
         else if action == .finish && session.state == .idle && phase == .listening {
-            destination = nil; setPhase(.error, "No audio was captured. Check your microphone and try again.")
+            dictation.destination = nil; setPhase(.error, "No audio was captured. Check your microphone and try again.")
         }
     }
     /// Writing mode for the app (and page) focused at start, and screen context when an AI route will
@@ -712,37 +696,37 @@ enum ScreenRequest: Equatable {
     /// mode lists a website, and is used here and dropped. Screen text is read only with screen context
     /// on (globally or in a mode), never under Secure Input or in a secure field, and stays in memory.
     private func captureModeAndContext(aiCleanup: Bool) {
-        sessionMode = nil; sessionContext = nil
+        dictation.mode = nil; dictation.context = nil
         let front = NSWorkspace.shared.frontmostApplication
-        let pid = destination?.pid ?? front?.processIdentifier
+        let pid = dictation.destination?.pid ?? front?.processIdentifier
         guard let pid, pid != getpid() else { return }
         let modes = writingModes
         if modes.contains(where: \.enabled) {
-            let url = WritingModes.needsURL(modes) ? focusedPageURL(pid: pid, from: destination?.element) : nil
-            sessionMode = WritingModes.match(modes, bundleID: destination?.bundleID ?? front?.bundleIdentifier, url: url)
+            let url = WritingModes.needsURL(modes) ? focusedPageURL(pid: pid, from: dictation.destination?.element) : nil
+            dictation.mode = WritingModes.match(modes, bundleID: dictation.destination?.bundleID ?? front?.bundleIdentifier, url: url)
         }
         // Read only if this dictation could use it: the start mode (or the global setting) has it on,
         // or a mode that a trigger word could still pick does.
         guard aiCleanup || processing?.engineCleaner != nil, let settings = processing?.settings,
-              DictationStyle.needsScreenContext(mode: sessionMode, modes: modes, settings: settings, cleanup: processing?.cloudCleaner?.shape),
-              !IsSecureEventInputEnabled(), destination?.secure != true else { return }
+              DictationStyle.needsScreenContext(mode: dictation.mode, modes: modes, settings: settings, cleanup: processing?.cloudCleaner?.shape),
+              !IsSecureEventInputEnabled(), dictation.destination?.secure != true else { return }
         let pasteboard = NSPasteboard.general
         let types = pasteboard.types?.map(\.rawValue) ?? []
         // Never read the string of an item marked as a password or otherwise private.
         let clipboard = types.contains(where: ScreenContext.privateTypes.contains) ? nil : pasteboard.string(forType: .string)
-        let selected = destination.flatMap { focusedSelectedText($0.element) }
+        let selected = dictation.destination.flatMap { focusedSelectedText($0.element) }
         let token = generation
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let window = focusedWindowText(pid: pid, limit: ScreenContext.windowLimit)
             DispatchQueue.main.async {
                 guard let self, self.generation == token else { return }
-                self.sessionContext = ScreenContext.make(selected: selected, clipboard: clipboard, clipboardTypes: types, window: window,
-                                                         secureInput: IsSecureEventInputEnabled(), secureField: self.destination?.secure == true)
+                self.dictation.context = ScreenContext.make(selected: selected, clipboard: clipboard, clipboardTypes: types, window: window,
+                                                            secureInput: IsSecureEventInputEnabled(), secureField: self.dictation.destination?.secure == true)
             }
         }
     }
     private func attachChunks(_ capture: Capture, audio: URL) {
-        let models = URL(fileURLWithPath: activeModelDirectory)
+        let models = URL(fileURLWithPath: dictation.modelDirectory)
         guard let runtime = helperRuntime else { return }
         let warm = warm
         let job = ChunkJob { url, boundary, done in
@@ -803,19 +787,15 @@ enum ScreenRequest: Equatable {
     /// A canceled recording kept for Undo: 16 kHz mono samples in memory, never on disk,
     /// plus what its start captured, so Undo processes it as if it had finished normally.
     private struct Canceled {
-        let samples: [Float]
-        let destination: FocusSnapshot?, mode: WritingMode?, context: ScreenContext?, screen: NSScreen?
-        let transcriber: TranscriptionProvider?, cleaner: CleanupProvider?
-        let languages: DictationLanguages
-        let insert: Bool, leadingSpace: Bool, modelDirectory: String, started: Date
+        let session: DictationSession, samples: [Float]
+        /// The session's cleanup provider lives on the coordinator, not in the session.
+        let cleaner: CleanupProvider?
     }
     private let undo = UndoWindow<Canceled>()
     /// Only a cancel the user asked for (Escape, the menu) can be undone; a lone tap records nothing.
     private func holdForUndo(_ url: URL) {
         guard listener?.cancelIsExplicit == true, let samples = Self.samples16k(url), !samples.isEmpty else { return }
-        undo.hold(Canceled(samples: samples, destination: destination, mode: sessionMode, context: sessionContext, screen: destinationScreen,
-                           transcriber: sessionTranscriber, cleaner: processing?.cloudCleaner, languages: sessionLanguages, insert: insertThisSession,
-                           leadingSpace: leadingSpaceThisSession, modelDirectory: activeModelDirectory, started: listeningStarted))
+        undo.hold(Canceled(session: dictation, samples: samples, cleaner: processing?.cloudCleaner))
     }
     /// The recording as 16 kHz mono floats, the helper's input rate (a five-minute recording is about 19 MB).
     static func samples16k(_ url: URL) -> [Float]? {
@@ -840,11 +820,8 @@ enum ScreenRequest: Equatable {
         guard let listener, listener.machine.state == .idle, sessionAvailable, !isBusy, let item = undo.take() else { bubble.hide(); return }
         _ = listener.runAsProcessing { [weak self] done in
             guard let self else { done(); return }
-            self.destination = item.destination; self.sessionMode = item.mode; self.sessionContext = item.context
-            self.destinationScreen = item.screen; self.sessionTranscriber = item.transcriber; self.processing?.cloudCleaner = item.cleaner; self.processing?.engineCleaner = self.engineProvider()
-            self.insertThisSession = item.insert; self.leadingSpaceThisSession = item.leadingSpace
-            self.sessionLanguages = item.languages
-            self.activeModelDirectory = item.modelDirectory; self.listeningStarted = item.started
+            self.dictation = item.session; self.dictation.finishedAt = 0
+            self.processing?.cloudCleaner = item.cleaner; self.processing?.engineCleaner = self.engineProvider()
             self.generation = UUID(); self.recoveryEntryID = nil
             self.transcribe(nil, held: item.samples, done: done)
         }
@@ -861,7 +838,7 @@ enum ScreenRequest: Equatable {
         generation = UUID(); cloudRequest.cancel(); cloudDone = nil
         let stage = cloudStage; cloudStage = nil
         if stage == .transcription, let audio = session.audio { try? FileManager.default.removeItem(at: audio) }
-        destination = nil
+        dictation.destination = nil
         let editing = voiceEdit != nil; voiceEdit = nil
         setPhase(.ready, editing && stage != .transcription ? "Edit canceled. Your text was not changed." : stage == .transcription ? CloudTranscription.message(.cancelled) ?? "Canceled." : "Canceled. The raw transcript is saved in History and was not inserted.")
         bubble.hide(); historySaved(); done()
@@ -894,11 +871,9 @@ enum ScreenRequest: Equatable {
         recoveryAudio = phase == .error && sessionAvailable && session.state == .processing ? session.audio.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil } : nil
         refreshRecoveryAudio()
         updateMenu?()
-        bubble.show(phase: phase, message: message, screen: destinationScreen)
+        bubble.show(phase: phase, message: message, screen: dictation.screen)
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: announcement ?? message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
     }
-    /// This dictation's recording length, kept with its History entry for Insights.
-    private var sessionSeconds: Double?
     nonisolated private static func audioSeconds(_ url: URL) -> Double? {
         guard let file = try? AVAudioFile(forReading: url), file.fileFormat.sampleRate > 0 else { return nil }
         return Double(file.length) / file.fileFormat.sampleRate
@@ -906,15 +881,15 @@ enum ScreenRequest: Equatable {
     /// `held`: an undone cancel's samples, in memory only. There is then no file: no chunks,
     /// no one-shot fallback and no retry audio.
     private func transcribe(_ audio: URL?, held: [Float]? = nil, done: @escaping () -> Void) {
-        sessionSeconds = held.map { Double($0.count) / Double(AudioFormat.sampleRate) } ?? audio.flatMap(Self.audioSeconds)
-        transcribeStartedAt = ProcessInfo.processInfo.systemUptime
-        if let provider = sessionTranscriber { transcribeInCloud(audio, held: held, with: provider, done: done); return }
+        dictation.seconds = held.map { Double($0.count) / Double(AudioFormat.sampleRate) } ?? audio.flatMap(Self.audioSeconds)
+        dictation.transcribeStartedAt = ProcessInfo.processInfo.systemUptime
+        if let provider = dictation.transcriber { transcribeInCloud(audio, held: held, with: provider, done: done); return }
         setPhase(.processing, "Transcribing on this Mac…")
-        let token = generation; let models = URL(fileURLWithPath: activeModelDirectory)
+        let token = generation; let models = URL(fileURLWithPath: dictation.modelDirectory)
         guard let runtime = helperRuntime, let store = records else { setPhase(.error, "The model runtime is unavailable. Audio is saved for retry."); done(); return }
-        let timestamp = listeningStarted
+        let timestamp = dictation.started
         let began = ProcessInfo.processInfo.systemUptime
-        runtime.launch(models: models, model: sessionLanguages.localModel, qos: .userInitiated) { [weak self] launch in
+        runtime.launch(models: models, model: dictation.languages.localModel, qos: .userInitiated) { [weak self] launch in
             let helper = runtime.helper
             defer { timingLog.notice("model-verify took=\(ProcessInfo.processInfo.systemUptime - began, format: .fixed(precision: 3))") }
             guard let launch
@@ -986,6 +961,14 @@ enum ScreenRequest: Equatable {
         }
     }
     nonisolated private static let heldDiscarded = "The canceled recording was discarded."
+    /// A transcript's first History entry, saved before cleanup so nothing is lost; the audio is dropped once it is saved.
+    nonisolated private static func saveTranscript(_ text: String, at timestamp: Date, audio: URL?, store: HistoryRouter<HistoryEntry>, provider: TranscriptionProvider? = nil, detail: TranscriptionDetail? = nil) throws -> HistoryEntry {
+        var entry = HistoryEntry(id: UUID().uuidString, recordedAt: timestamp, rawText: text, finalText: text, insertionStatus: InsertionStatus.savedNotInserted.rawValue)
+        if let provider { entry.transcriptionProvider = provider.id.rawValue; entry.transcriptionModel = provider.modelID; entry.transcription = detail }
+        try store.save(entry)
+        if let audio { try? FileManager.default.removeItem(at: audio) }
+        return entry
+    }
     /// Shared by the warm and one-shot helpers: parse the last JSON line, save, then deliver. Runs off main.
     nonisolated private func handleTranscript(_ result: Result<Data, Error>, audio: URL?, store: HistoryRouter<HistoryEntry>, timestamp: Date, token: UUID, done: @escaping () -> Void) {
         do {
@@ -994,9 +977,7 @@ enum ScreenRequest: Equatable {
                   let text = HelperWire.Answer(line: Data(last.utf8))?.text else { throw CaptureError("No usable transcript") }
             // The model ran and answered, but heard nothing; audio stays until the retry window ends.
             guard text.contains(where: { $0.isLetter || $0.isNumber }) else { throw NoSpeech() }
-            let savedEntry = HistoryEntry(id: UUID().uuidString, recordedAt: timestamp, rawText: text, finalText: text, insertionStatus: InsertionStatus.savedNotInserted.rawValue)
-            try store.save(savedEntry)
-            if let audio { try? FileManager.default.removeItem(at: audio) }
+            let savedEntry = try Self.saveTranscript(text, at: timestamp, audio: audio, store: store)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == token else { return }
                 self.runner = nil
@@ -1013,11 +994,11 @@ enum ScreenRequest: Equatable {
     /// The result then follows the local path: history save, processing, insertion.
     private func transcribeInCloud(_ audio: URL?, held: [Float]?, with provider: TranscriptionProvider, done: @escaping () -> Void) {
         guard let store = records else { setPhase(.error, "Private storage is unavailable. \(audio == nil ? Self.heldDiscarded : "Audio is saved for retry.")"); done(); return }
-        let token = generation; let timestamp = listeningStarted
+        let token = generation; let timestamp = dictation.started
         let began = ProcessInfo.processInfo.systemUptime
         cloudStage = .transcription; cloudDone = done
         let heldWAV = held.map { WAVAudio.encodePCM16($0, sampleRate: AudioFormat.sampleRate) }
-        let languages = sessionLanguages
+        let languages = dictation.languages
         cloudRequest.start({
             if let heldWAV { return await CloudTranscription.runDetailed(provider: provider, audioData: heldWAV, languages: languages) }
             guard let audio else { return await CloudTranscription.runDetailed(provider: provider, audioData: Data(), languages: languages) }
@@ -1039,11 +1020,9 @@ enum ScreenRequest: Equatable {
                 if case .noSpeech = outcome { self.setPhase(.error, message, quick: true) } else { self.setPhase(.error, message) }
                 done(); return
             }
-            var entry = HistoryEntry(id: UUID().uuidString, recordedAt: timestamp, rawText: text, finalText: text, insertionStatus: InsertionStatus.savedNotInserted.rawValue)
-            entry.transcriptionProvider = provider.id.rawValue; entry.transcriptionModel = provider.modelID
-            entry.transcription = Self.transcriptionDetail(result.detail)
-            do { try store.save(entry) } catch { self.setPhase(.error, "Could not save the transcript. \(audio == nil ? Self.heldDiscarded : "Audio is saved for retry for up to \(RetryWindow.text).")"); done(); return }
-            if let audio { try? FileManager.default.removeItem(at: audio) }
+            let entry: HistoryEntry
+            do { entry = try Self.saveTranscript(text, at: timestamp, audio: audio, store: store, provider: provider, detail: Self.transcriptionDetail(result.detail)) }
+            catch { self.setPhase(.error, "Could not save the transcript. \(audio == nil ? Self.heldDiscarded : "Audio is saved for retry for up to \(RetryWindow.text).")"); done(); return }
             self.deliver(entry, store: store, token: token, done: done)
         }
         setPhase(.processing, "Transcribing with \(provider.id.displayName)…")
@@ -1052,21 +1031,20 @@ enum ScreenRequest: Equatable {
     /// any other cleanup route makes one provider call in a cancellable Task (no local fallback).
     private func deliver(_ savedEntry: HistoryEntry, store: HistoryRouter<HistoryEntry>, token: UUID, done: @escaping () -> Void) {
         if let edit = voiceEdit, edit.generation == token { runVoiceEdit(edit, instruction: savedEntry.rawText, entry: savedEntry, store: store, done: done); return }
-        cleanupStartedAt = ProcessInfo.processInfo.systemUptime
+        dictation.cleanupStartedAt = ProcessInfo.processInfo.systemUptime
         // Saved with the next write of this entry; no extra disk write before insertion.
-        var savedEntry = savedEntry; savedEntry.seconds = sessionSeconds
-        savedEntry.timing = StageTiming(transcription: cleanupStartedAt - transcribeStartedAt)
+        var savedEntry = savedEntry; savedEntry.seconds = dictation.seconds
+        savedEntry.timing = StageTiming(transcription: dictation.cleanupStartedAt - dictation.transcribeStartedAt)
         // finishedAt is 0 until a key release is seen (a History retry, Undo): no release stage then.
-        if finishedAt > 0 {
-            let waited = max(0, transcribeStartedAt - finishedAt)
+        if dictation.finishedAt > 0 {
+            let waited = max(0, dictation.transcribeStartedAt - dictation.finishedAt)
             savedEntry.timing?.capture = waited
             timingLog.notice("release-to-transcribe took=\(waited, format: .fixed(precision: 3))")
         }
         recoveryEntryID = savedEntry.id
-        if sessionLanguages != .english {
-            sessionContext = nil
-            savedEntry.transcriptionProvider = sessionTranscriber?.id.rawValue ?? "local"
-            savedEntry.transcriptionModel = sessionTranscriber?.modelID ?? sessionLanguages.localModel.facts.repository
+        stampTranscription(&savedEntry)
+        if dictation.languages != .english {
+            dictation.context = nil
             let text = processing?.dictionary.apply(to: savedEntry.rawText, manualVariantsOnly: true) ?? savedEntry.rawText
             complete(ProcessingResult(outcome: .insert(text), cleanupPath: .off), entry: savedEntry, store: store, done: done)
             return
@@ -1074,18 +1052,16 @@ enum ScreenRequest: Equatable {
         // A trigger word beats the app or website matched at start; it is cut from the text, not from History's raw transcript.
         let trigger = WritingModes.trigger(writingModes, in: savedEntry.rawText)
         let text = trigger?.text ?? savedEntry.rawText
-        let style = processing.map { DictationStyle(mode: trigger?.mode ?? sessionMode, settings: $0.settings, context: sessionContext) }
-        sessionContext = nil
+        let style = processing.map { DictationStyle(mode: trigger?.mode ?? dictation.mode, settings: $0.settings, context: dictation.context) }
+        dictation.context = nil
         // Provenance: identifiers and settings only, never text, context or keys.
-        let mode = trigger?.mode ?? sessionMode, info = Bundle.main.infoDictionary
+        let mode = trigger?.mode ?? dictation.mode, info = Bundle.main.infoDictionary
         savedEntry.cleanupOptions = style?.options; savedEntry.writingModeID = mode?.id.uuidString; savedEntry.writingModeName = mode?.name
-        savedEntry.transcriptionProvider = sessionTranscriber?.id.rawValue ?? "local"
-        savedEntry.transcriptionModel = sessionTranscriber == nil ? ModelFacts.batch.repository : sessionTranscriber?.modelID
         savedEntry.appVersion = (info?["CFBundleShortVersionString"] as? String).map { v in (info?["CFBundleVersion"] as? String).map { "\(v) (\($0))" } ?? v }
         // Counts and the app only, never the screen text; `complete` keeps them only when the result says the context was sent.
         var detail = CleanupDetail(contextUsed: false)
         if let context = style?.context {
-            detail.contextApp = destination?.bundleID
+            detail.contextApp = dictation.destination?.bundleID
             detail.contextChars = ["selected": context.selected.count, "clipboard": context.clipboard.count, "window": context.window.count]
         }
         savedEntry.cleanup = detail
@@ -1099,6 +1075,11 @@ enum ScreenRequest: Equatable {
             self.complete(outcome, entry: savedEntry, store: store, done: done)
         }
         setPhase(.processing, "Cleaning up with \(processing.cloudCleaner?.id.displayName ?? "the cleanup provider")…")
+    }
+    /// Which transcriber heard this dictation: identifiers only.
+    private func stampTranscription(_ entry: inout HistoryEntry) {
+        entry.transcriptionProvider = dictation.transcriber?.id.rawValue ?? "local"
+        entry.transcriptionModel = dictation.transcriber?.modelID ?? dictation.languages.localModel.facts.repository
     }
     private static func transcriptionDetail(_ detail: CloudTranscriptionDetail) -> TranscriptionDetail {
         TranscriptionDetail(
@@ -1121,10 +1102,10 @@ enum ScreenRequest: Equatable {
         let outcome = result.outcome
         var entry = savedEntry
         // Consumed here for every outcome, so a later retry never measures from an old key release.
-        let released = finishedAt; finishedAt = 0
+        let released = dictation.finishedAt; dictation.finishedAt = 0
         entry.cleanupOutcome = result.cleanupPath
         entry.cues = result.cues > 0 ? result.cues : nil
-        entry.timing?.cleanup = ProcessInfo.processInfo.systemUptime - cleanupStartedAt
+        entry.timing?.cleanup = ProcessInfo.processInfo.systemUptime - dictation.cleanupStartedAt
         if processing != nil {
             var detail = entry.cleanup ?? CleanupDetail()
             detail.contextUsed = result.contextUsed
@@ -1134,9 +1115,9 @@ enum ScreenRequest: Equatable {
             detail.providerError = result.providerError?.kind
             entry.cleanup = detail
         }
-        timingLog.notice("cleanup took=\(ProcessInfo.processInfo.systemUptime - self.cleanupStartedAt, format: .fixed(precision: 3)) path=\(result.cleanupPath?.rawValue ?? "none", privacy: .public)")
+        timingLog.notice("cleanup took=\(ProcessInfo.processInfo.systemUptime - self.dictation.cleanupStartedAt, format: .fixed(precision: 3)) path=\(result.cleanupPath?.rawValue ?? "none", privacy: .public)")
         // A writing-mode dictation ran on the AI engine, whatever the cleanup route is.
-        if sessionLanguages == .english {
+        if dictation.languages == .english {
             entry.cleanupProvider = result.engine?.rawValue ?? (processing?.settings.route == .local ? "local-rules" : processing?.cloudCleaner?.id.rawValue)
             entry.cleanupModel = result.engine != nil ? processing?.engineCleaner?.modelID : processing?.cloudCleaner?.modelID
         }
@@ -1180,7 +1161,7 @@ enum ScreenRequest: Equatable {
         lastDictationText = processed
         professionalHint.consider(entryID: entry.id, raw: text, professionalActive: cleanupProfessional && cleanupChoice.runsModelLevels)
         if !preview { tips.recordDictation(final: processed, seconds: entry.seconds) }
-        if insertThisSession {
+        if dictation.insert {
             // Murmur never pastes into itself, but a text view in its own window (the Report an Issue box) takes the text directly.
             if NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid(), let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isEditable, !editor.isFieldEditor {
                 editor.insertText(processed, replacementRange: editor.selectedRange())
@@ -1194,7 +1175,7 @@ enum ScreenRequest: Equatable {
             // Insert where the cursor is now, even if focus moved while recording or processing.
             let target = (try? captureFocus()).flatMap { $0.pid == getpid() ? nil : $0 }
             // Persist uncertainty before the one permitted delivery attempt.
-            let insertionText = textWithLeadingSpace(processed, value: target?.value, selection: target?.selection, enabled: leadingSpaceThisSession)
+            let insertionText = textWithLeadingSpace(processed, value: target?.value, selection: target?.selection, enabled: dictation.leadingSpace)
             entry = entry.with(finalText: insertionText, fallback: fallback, rejected: rejected)
             let delivery = Delivery.deliver(&entry, status: \.insertionStatus, pending: InsertionStatus.insertionPending.rawValue, save: { try store.save($0) }) { entry in
                 // The text appearing is the signal; insertion's verification waits block the main
@@ -1205,7 +1186,7 @@ enum ScreenRequest: Equatable {
                 // custom text view, no accessible focus) gets a plain paste.
                 let readable = target.map { insertionTextRole($0.role) && $0.value != nil && $0.selection != nil } ?? false
                 let cleanupTook = entry.timing?.cleanup ?? 0
-                entry.timing?.handoff = inserting - (cleanupStartedAt + cleanupTook)
+                entry.timing?.handoff = inserting - (dictation.cleanupStartedAt + cleanupTook)
                 let insertion = readable ? insertText(entry.finalText, into: target!) : pasteIntoFrontmostApp(entry.finalText)
                 timingLog.notice("insert app=\(target?.bundleID ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none", privacy: .public) role=\(target?.role ?? "none", privacy: .public) status=\(insertion.status.rawValue, privacy: .public) took=\(ProcessInfo.processInfo.systemUptime - inserting, format: .fixed(precision: 3)) detail=\(insertion.detail, privacy: .public)")
                 let inserted = ProcessInfo.processInfo.systemUptime
@@ -1228,7 +1209,7 @@ enum ScreenRequest: Equatable {
             switch delivery {
             case .delivered(let insertion):
                 // An expansion is the user's stored text, not a dictation to learn spellings from.
-                if sessionLanguages == .english, entry.cues == nil { watchCorrections(insertion, text: entry.finalText, entryID: entry.id, at: target?.selection?.location, pid: target?.pid ?? NSWorkspace.shared.frontmostApplication?.processIdentifier) }
+                if dictation.languages == .english, entry.cues == nil { watchCorrections(insertion, text: entry.finalText, entryID: entry.id, at: target?.selection?.location, pid: target?.pid ?? NSWorkspace.shared.frontmostApplication?.processIdentifier) }
                 showInsertionResult(insertion, entryID: entry.id, text: entry.finalText)
                 if insertion.status != .failed { offerModeRecovery(entry: entry, inserted: entry.finalText, insertion: insertion, target: target) }
                 // A provider failure is not silent: a bad key or quota would otherwise degrade every dictation.
@@ -1248,7 +1229,7 @@ enum ScreenRequest: Equatable {
         endDictation(done)
     }
     /// The end of every path through `complete`: nothing is pending for this dictation's field, History is current, the press is released.
-    private func endDictation(_ done: () -> Void) { destination = nil; historySaved(); done() }
+    private func endDictation(_ done: () -> Void) { dictation.destination = nil; historySaved(); done() }
     // Keep the warning visible until a later dictation confirms recovery or uses an intentional local route.
     @Published private(set) var cleanupWarning = false
     func recordCleanup(outcome: CleanupPath?, fallback: CleanupFailureReason?, error: ProviderError? = nil) {
@@ -1280,11 +1261,11 @@ enum ScreenRequest: Equatable {
             do { try processing.update(local, persist: false) }
             catch { fputs("app-check=refused local-settings-failed\n", stderr); completion(); return }
         }
-        sessionLanguages = .english
-        sessionTranscriber = nil; processing?.cloudCleaner = nil; processing?.engineCleaner = nil
-        destination = focused; insertThisSession = true; leadingSpaceThisSession = intelligentLeadingSpace
-        activeModelDirectory = modelDirectory; listeningStarted = Date(); generation = UUID()
-        destinationScreen = screenForDestination(focused); recoveryEntryID = nil
+        processing?.cloudCleaner = nil; processing?.engineCleaner = nil
+        var probe = DictationSession(languages: .english, transcriber: nil)
+        probe.destination = focused; probe.leadingSpace = intelligentLeadingSpace; probe.modelDirectory = modelDirectory
+        probe.screen = screenForDestination(focused)
+        dictation = probe; generation = UUID(); recoveryEntryID = nil
         transcribe(ownedAudio) { [weak self] in
             print("app-check=complete state=\(self?.phase.rawValue ?? "unknown")")
             fflush(stdout)
