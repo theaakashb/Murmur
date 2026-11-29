@@ -1,6 +1,6 @@
 import Foundation
 
-// Deterministic checks for Dictionary.swift, Learning.swift and Retention.swift over a temp directory.
+// Deterministic checks for Dictionary.swift, Learning.swift, HistoryCap.swift and DataLocations.swift over a temp directory.
 
 private var failures = 0
 private var passes = 0

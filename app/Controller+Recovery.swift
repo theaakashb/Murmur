@@ -27,7 +27,7 @@ extension AppController {
         return range.location >= 0 && NSMaxRange(range) <= ns.length && ns.substring(with: range) == inserted
     }
     func clearModeRecovery() {
-        recoveryRequest.cancel(); modeRecovery = nil
+        modeRecovery = nil
         bubble.hideRecovery()
     }
     /// Where the audio and the text went: "Local" or the route's name. Cleanup is judged by what happened, not

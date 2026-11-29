@@ -50,7 +50,7 @@ struct HistoryEntry: Codable, Identifiable, RetainedHistoryItem {
     var cleanup: CleanupDetail? = nil
     var afterPaste: AfterPaste? = nil
     var timing: StageTiming? = nil
-    /// File name in `history/recordings` when "Keep recordings for diagnostics" was on; purged after 7 days.
+    /// File name in `history/recordings` from the removed "Keep recordings for diagnostics" setting; read only, purged after 7 days.
     var recordingFile: String? = nil
     /// A voice edit: the selection before the edit (`rawText` is the spoken instruction, `finalText` the result). Local only; expires with the entry.
     var editOriginal: String? = nil

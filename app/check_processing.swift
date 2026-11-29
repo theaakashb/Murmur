@@ -99,26 +99,19 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         if failures > 0 { exit(1) }
     }
 
-    /// Off keeps nothing, so the caller deletes the audio exactly as before; on keeps an owner-only copy for 7 days.
+    /// Recordings kept by earlier versions stay out of the History size cap and are purged after 7 days.
     static func recordingChecks(_ history: URL) throws {
-        let audio = history.deletingLastPathComponent().appendingPathComponent("retry-\(UUID()).wav")
-        try FileManager.default.createDirectory(at: history, withIntermediateDirectories: true)
-        try Data("RIFF".utf8).write(to: audio)
-        let recordings = DiagnosticRecordings(), id = UUID().uuidString
-        check(recordings.keep(audio, entryID: id) == nil && !FileManager.default.fileExists(atPath: DiagnosticRecordings.directory(inHistory: history).path), "off keeps nothing and creates nothing")
-        recordings.directory = DiagnosticRecordings.directory(inHistory: history)
-        let name = recordings.keep(audio, entryID: id)
-        let kept = DiagnosticRecordings.directory(inHistory: history).appendingPathComponent(id + ".wav")
-        let mode = (try? FileManager.default.attributesOfItem(atPath: kept.path)[.posixPermissions] as? NSNumber)?.intValue
-        check(name == id + ".wav" && FileManager.default.fileExists(atPath: audio.path) && mode == 0o600, "on copies the audio, owner-only, and leaves the original for the caller")
-        check(recordings.keep(audio, entryID: "../x") == nil, "only entry ids name recordings")
+        let id = UUID().uuidString
+        let folder = DiagnosticRecordings.directory(inHistory: history)
+        let kept = folder.appendingPathComponent(id + ".wav")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("RIFF".utf8).write(to: kept)
         let usage = try HistoryCap.usage(directory: history)
         check(usage == 0, "recordings do not count toward the History size cap")
         try DiagnosticRecordings.purge(history: history, now: Date().addingTimeInterval(6 * 86400))
         check(FileManager.default.fileExists(atPath: kept.path), "kept for 7 days")
         try DiagnosticRecordings.purge(history: history, now: Date().addingTimeInterval(8 * 86400))
         check(!FileManager.default.fileExists(atPath: kept.path), "purged after 7 days")
-        try? FileManager.default.removeItem(at: audio)
     }
 
     static func settingsChecks(_ defaults: UserDefaults) throws {

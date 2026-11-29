@@ -66,8 +66,6 @@ enum ScreenRequest: Equatable {
     @Published var pressToToggle = Prefs.pressToToggle.fallback
     /// Short system sounds when recording starts and stops; none on insertion.
     @Published var recordingSounds = Prefs.recordingSounds.fallback
-    /// Diagnostic recordings: removed from Settings, so always off; see `DiagnosticRecordings`.
-    @Published var keepRecordings = Prefs.keepRecordings.fallback
     /// Live words in the bubble while recording; needs the optional download.
     @Published var liveWords = Prefs.liveWords.fallback
     /// Live words also while transcription runs in the cloud; off by default (user, Oct 15, 2026).
@@ -214,12 +212,6 @@ enum ScreenRequest: Equatable {
     private var insertThisSession = true
     // Uptime marks for timing logs only: when the key was released, and when cleanup began.
     private var finishedAt = 0.0, cleanupStartedAt = 0.0, transcribeStartedAt = 0.0
-    /// Where kept recordings go; nil while the setting is off or History is.
-    private let recordings = DiagnosticRecordings()
-    /// Kept only while History is saved: a diagnostic recording must not outlive History's own switch.
-    private func applyRecordingSetting() {
-        recordings.directory = keepRecordings && appliedHistoryMode.persistsTranscripts && !preview ? store.map { DiagnosticRecordings.directory(inHistory: $0.directory) } : nil
-    }
     private var leadingSpaceThisSession = false
     private var shortcutGeneration = UUID()
     var listener: ShortcutListener?
@@ -312,7 +304,6 @@ enum ScreenRequest: Equatable {
         }
     }
     @Published var modeRecovery: ModeRecovery?
-    let recoveryRequest = CloudRequest()
     /// Latest insertable dictation, including verified deliveries, kept in memory for ⌃⌘V.
     var lastDictationText: String?
     var watch: Watch?
@@ -354,7 +345,6 @@ enum ScreenRequest: Equatable {
             let locations = MurmurDataLocations.standard(base: base)
             store = try makeHistoryStore(locations.history)
             if let store { records = HistoryRouter(disk: historyDisk(store), persists: appliedHistoryMode.persistsTranscripts) }
-            applyRecordingSetting()
             retry = try RetryAudio(directory: locations.retryAudio)
             // Chunk files live only while their recording is transcribed; any left by a crash go now.
             try? FileManager.default.removeItem(at: locations.chunks)
@@ -548,7 +538,7 @@ enum ScreenRequest: Equatable {
         if meetingRecorder.persists != historyMode.persistsTranscripts { meetingRecorder.persists = historyMode.persistsTranscripts; meetingRecorder.reload() }
         let defaults = UserDefaults.standard
         defaults[Prefs.modelDirectory] = modelDirectory; saveSettings(to: defaults)
-        applyRecordingSetting(); if liveWords { prepareLiveWords() }
+        if liveWords { prepareLiveWords() }
         Capture.preferredInputUID = inputDeviceUID.isEmpty ? nil : inputDeviceUID
         if let processing {
             if !learningEnabled || (learningRequiresReadableField && watch?.keys != nil) {
@@ -1009,8 +999,7 @@ enum ScreenRequest: Equatable {
                   let text = helperAnswer(Data(last.utf8))?["text"] as? String else { throw CaptureError("No usable transcript") }
             // The model ran and answered, but heard nothing; audio stays until the retry window ends.
             guard text.contains(where: { $0.isLetter || $0.isNumber }) else { throw NoSpeech() }
-            var savedEntry = HistoryEntry(id: UUID().uuidString, recordedAt: timestamp, rawText: text, finalText: text, insertionStatus: InsertionStatus.savedNotInserted.rawValue)
-            if let audio { savedEntry.recordingFile = recordings.keep(audio, entryID: savedEntry.id) }
+            let savedEntry = HistoryEntry(id: UUID().uuidString, recordedAt: timestamp, rawText: text, finalText: text, insertionStatus: InsertionStatus.savedNotInserted.rawValue)
             try store.save(savedEntry)
             if let audio { try? FileManager.default.removeItem(at: audio) }
             DispatchQueue.main.async { [weak self] in
@@ -1058,7 +1047,6 @@ enum ScreenRequest: Equatable {
             var entry = HistoryEntry(id: UUID().uuidString, recordedAt: timestamp, rawText: text, finalText: text, insertionStatus: InsertionStatus.savedNotInserted.rawValue)
             entry.transcriptionProvider = provider.id.rawValue; entry.transcriptionModel = provider.modelID
             entry.transcription = Self.transcriptionDetail(result.detail)
-            if let audio { entry.recordingFile = self.recordings.keep(audio, entryID: entry.id) }
             do { try store.save(entry) } catch { self.setPhase(.error, "Could not save the transcript. \(audio == nil ? Self.heldDiscarded : "Audio is saved for retry for up to \(RetryWindow.text).")"); done(); return }
             if let audio { try? FileManager.default.removeItem(at: audio) }
             self.deliver(entry, store: store, token: token, done: done)

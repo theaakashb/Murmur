@@ -4,18 +4,18 @@
 # Foundation-only (those checks also build on Linux). "app" means every app source (macOS only).
 set -u
 . "$(dirname "$0")/sources.sh"
-text="CleanupTypes CleanupText CleanupGuard RuleCleaner PrivateFiles Dictionary Learning Retention"
+text="CleanupTypes CleanupText CleanupGuard RuleCleaner PrivateFiles Dictionary Learning HistoryCap DataLocations"
 providers="AudioFormat CleanupTypes CleanupText CleanupGuard CleanupPrompt RuleCleaner ProviderTypes ProviderHTTP OpenAICompatible Credentials"
 cloud="AudioFormat $text Cleanup Settings CleanupPrompt ProviderTypes ProviderHTTP OpenAICompatible Credentials VoiceCues Processing WritingModes"
-meetings="AudioFormat Retention CleanupText CallApps Meetings MeetingStore MeetingExport MeetingNotes MeetingSpeakers"
+meetings="AudioFormat HistoryCap CleanupText CallApps Meetings MeetingStore MeetingExport MeetingNotes MeetingSpeakers"
 models="Digests ModelManifest ModelDownload"
 deps() {
   case "$1" in
     launch) echo "LaunchOptions" ;;
-    history) echo "CleanupTypes CleanupText Retention History ModelFiles ModelText DictationLanguages $models" ;;
+    history) echo "CleanupTypes CleanupText HistoryCap History ModelFiles ModelText DictationLanguages $models" ;;
     controller) echo "app ../spike/InsertionChecks" ;;
     meeting_start) echo "app" ;;
-    recording) echo "AudioFormat Retention Shortcut Capture Session" ;;
+    recording) echo "AudioFormat HistoryCap Shortcut Capture Session" ;;
     speaker_flow) echo "Capture CleanupTypes History ModelFiles ModelText DictationLanguages ModelFlow $models $meetings MeetingCapture MeetingRecorder SpeakerModelSettings" ;;
     delivery) echo "Delivery" ;;
     diagnostics) echo "Diagnostics" ;;
@@ -36,7 +36,7 @@ deps() {
     call_detection) echo "CallApps CallDetection" ;;
     model_ready) echo "ModelReady" ;;
     model_download) echo "$models ModelText DictationLanguages" ;;
-    app_services) echo "Retention $models ModelText DictationLanguages HistoryRouter WelcomeGuide SettingsPanes AppUpdater" ;;
+    app_services) echo "HistoryCap DataLocations $models ModelText DictationLanguages HistoryRouter WelcomeGuide SettingsPanes AppUpdater" ;;
     boost_filter) echo "../module-one/models/Runner/Sources/ModelBench/BoostFilter" ;;
     worddiff) echo "WordDiff" ;;
     cleanup) echo "Cleanup CleanupTypes CleanupText CleanupGuard CleanupPrompt RuleCleaner" ;;
