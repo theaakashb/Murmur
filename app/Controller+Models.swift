@@ -21,6 +21,13 @@ extension AppController {
         return flow
     }
 
+    /// A speech or dictionary model's removal: the helpers stop first, releasing their open model files before they are deleted.
+    private func removeFlow(_ slot: ReferenceWritableKeyPath<AppController, ModelSlot>) -> ModelFlow<AppController> {
+        var flow = flow(slot)
+        flow.release = { [weak self] go in self?.warm.stopNow(); self?.meetingWarm.stopNow(); go() }
+        return flow
+    }
+
     func downloadModel() {
         var flow = flow(\.modelSlot, ready: .speech)
         flow.didDownload = { [weak self] result in
@@ -32,11 +39,7 @@ extension AppController {
         flow.download()
     }
     func cancelModelDownload() { modelSlot.downloader?.cancel() }
-    func removeModel() {
-        var flow = flow(\.modelSlot)
-        flow.release = { [weak self] go in self?.warm.stopNow(); self?.meetingWarm.stopNow(); go() } // Release the helper's open model files before deleting them.
-        flow.remove()
-    }
+    func removeModel() { removeFlow(\.modelSlot).remove() }
     func downloadDictionaryModel() {
         var flow = flow(\.dictionarySlot)
         flow.willDownload = { [weak self] in self?.dictionarySupportFailed = false }
@@ -45,8 +48,7 @@ extension AppController {
     }
     func cancelDictionaryModelDownload() { dictionarySlot.downloader?.cancel() }
     func removeDictionaryModel() {
-        var flow = flow(\.dictionarySlot)
-        flow.release = { [weak self] go in self?.warm.stopNow(); self?.meetingWarm.stopNow(); go() }
+        var flow = removeFlow(\.dictionarySlot)
         flow.didRemove = { [weak self] in self?.dictionarySupportFailed = false; self?.prewarm() }
         flow.remove()
     }
@@ -177,15 +179,11 @@ extension AppController {
     func cancelMeetingSpeechModel() { meetingSpeechSlot.downloader?.cancel() }
     func removeMeetingSpeechModel() {
         if meetingSpeechModel == .parakeetEnglish { removeModel(); return }
-        var flow = flow(speechModelSlot(for: meetingSpeechModel))
-        flow.release = { [weak self] go in self?.warm.stopNow(); self?.meetingWarm.stopNow(); go() }
-        flow.remove()
+        removeFlow(speechModelSlot(for: meetingSpeechModel)).remove()
     }
 
     func removeRequiredSpeechModel() {
         if requiredSpeechModel == .parakeetEnglish { removeModel(); return }
-        var flow = flow(speechModelSlot(for: requiredSpeechModel))
-        flow.release = { [weak self] go in self?.warm.stopNow(); self?.meetingWarm.stopNow(); go() }
-        flow.remove()
+        removeFlow(speechModelSlot(for: requiredSpeechModel)).remove()
     }
 }
