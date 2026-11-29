@@ -4,8 +4,8 @@
 # Foundation-only (those checks also build on Linux). "app" means every app source (macOS only).
 set -u
 . "$(dirname "$0")/sources.sh"
-text="CleanupTypes CleanupText CleanupGuard RuleCleaner PrivateFiles Dictionary Learning HistoryCap DataLocations"
-providers="AudioFormat CleanupTypes CleanupText CleanupGuard CleanupPrompt RuleCleaner ProviderTypes ProviderHTTP OpenAICompatible Credentials"
+text="CleanupTypes CleanupText CleanupLexicon CleanupGuard RuleCleaner PrivateFiles Dictionary Learning HistoryCap DataLocations"
+providers="AudioFormat CleanupTypes CleanupText CleanupLexicon CleanupGuard CleanupPrompt RuleCleaner ProviderTypes ProviderHTTP OpenAICompatible Credentials"
 cloud="AudioFormat $text Cleanup Settings CleanupPrompt ProviderTypes ProviderHTTP OpenAICompatible Credentials VoiceCues Processing WritingModes"
 meetings="AudioFormat HistoryCap CleanupText CallApps Meetings MeetingStore MeetingExport MeetingNotes MeetingSpeakers"
 models="Digests ModelManifest ModelDownload"
@@ -20,7 +20,7 @@ deps() {
     delivery) echo "Delivery" ;;
     diagnostics) echo "Diagnostics" ;;
     dictionary) echo "$text" ;;
-    voice_cues) echo "CleanupTypes CleanupText CleanupGuard RuleCleaner PrivateFiles Dictionary Learning VoiceCues" ;;
+    voice_cues) echo "CleanupTypes CleanupText CleanupLexicon CleanupGuard RuleCleaner PrivateFiles Dictionary Learning VoiceCues" ;;
     processing) echo "$cloud Observation" ;;
     modes) echo "$cloud" ;;
     apple_cleanup) echo "$cloud Routes DictationLanguages CloudAudio AppleCleanup LocalCleanup" ;;
@@ -32,7 +32,7 @@ deps() {
     shortcut) echo "Shortcut Log" ;;
     observation) echo "Observation" ;;
     insights) echo "Insights" ;;
-    professional_hint) echo "ProfessionalHint" ;;
+    professional_hint) echo "CleanupText CleanupLexicon ProfessionalHint" ;;
     tips) echo "Insights SettingsPanes Tips" ;;
     meetings|speakers) echo "$meetings" ;;
     call_detection) echo "CallApps CallDetection" ;;
@@ -41,7 +41,7 @@ deps() {
     app_services) echo "HistoryCap DataLocations $models ModelText DictationLanguages HistoryRouter WelcomeGuide SettingsPanes AppUpdater" ;;
     boost_filter) echo "../module-one/models/Runner/Sources/ModelBench/BoostFilter" ;;
     worddiff) echo "WordDiff" ;;
-    cleanup) echo "Cleanup CleanupTypes CleanupText CleanupGuard CleanupPrompt RuleCleaner" ;;
+    cleanup) echo "Cleanup CleanupTypes CleanupText CleanupLexicon CleanupGuard CleanupPrompt RuleCleaner" ;;
     *) return 1 ;;
   esac
 }

@@ -45,19 +45,6 @@ enum CleanupGuard {
     static let polishFillers: Set<String> = ["yeah", "yep", "yup", "basically", "literally"]
     static let polishFillerPairs: Set<[String]> = [["you", "know"], ["i", "mean"]]
     static let meaningfulLikeAfter: Set<String> = ["i", "you", "we", "they", "he", "she", "it", "who", "people", "would", "i'd", "you'd", "we'd", "they'd", "to", "it's", "that's", "looks", "look", "looked", "seems", "sounds", "feel", "feels", "felt", "just"]
-    /// Closed-class words a polish grammar fix may add or drop. Not negations, numbers or modals.
-    static let grammarWords: Set<String> = CleanupText.functionWords.union([
-        "as", "more", "most", "just", "really", "also", "up", "out", "about", "into", "i'm", "you", "going", "gonna",
-    ])
-    /// Grammar words polish may drop: not pronouns or the joins and, or, but, if ("salt and pepper").
-    static let droppableGrammarWords = grammarWords.subtracting(persons.reduce(into: Set<String>()) { $0.formUnion($1) }).subtracting(["and", "or", "but", "if"])
-    static let modals: Set<String> = ["can", "could", "should", "shall", "may", "might", "must", "will", "would"]
-    /// A grammar fix may change a pronoun's case ("him" -> "he") but not whom it refers to.
-    static let persons: [Set<String>] = [
-        ["i", "me", "my", "mine", "i'm", "i've", "i'll", "i'd"], ["you", "your", "yours", "you're", "you've", "you'll", "you'd"],
-        ["he", "him", "his", "he's"], ["she", "her", "hers", "she's"], ["it", "its", "it's"],
-        ["we", "us", "our", "ours", "we're", "we've"], ["they", "them", "their", "theirs", "they're", "they've"],
-    ]
     /// Words that differ only by an opposite prefix ("increase"/"decrease", "include"/"exclude", "like"/"dislike").
     static func polarityFlip(_ x: String, _ y: String) -> Bool {
         let common = zip(x.reversed(), y.reversed()).prefix { $0 == $1 }.count
@@ -68,13 +55,11 @@ enum CleanupGuard {
     }
     /// A polish replacement: a respelling or misheard word, never a different modal or person.
     static func polishSwap(_ heard: String, _ written: String) -> Bool {
-        if modals.contains(heard) && modals.contains(written) { return false }
-        let a = persons.firstIndex { $0.contains(heard) }, b = persons.firstIndex { $0.contains(written) }
+        if CleanupLexicon.modals.contains(heard) && CleanupLexicon.modals.contains(written) { return false }
+        let a = CleanupLexicon.persons.firstIndex { $0.contains(heard) }, b = CleanupLexicon.persons.firstIndex { $0.contains(written) }
         if a != nil || b != nil { return a == b }
         return CleanupText.similarity(heard, written) >= 0.5
     }
-    /// The rule engine's cues plus "actually no", which the rules reach through "actually" and "no" separately.
-    static let correctionCues: [[String]] = RuleCleaner.cuePatterns.map(\.0) + [["actually", "no"]]
 
     static func words(_ s: String) -> [Word] {
         let tokens = CleanupText.tokenize(s.replacingOccurrences(of: "\u{2019}", with: "'"))
@@ -136,11 +121,6 @@ enum CleanupGuard {
         }.count
     }
 
-    /// Cues professional accepts without a comma: unambiguous, unlike "sorry", "no" or "I mean".
-    /// "I mean" only before a determiner ("by 5 I mean the quarterly one"), never "I mean business".
-    static let looseCorrectionCues: [[String]] = correctionCues.filter { !commaRequiredCues.contains($0) }
-    /// The ordinary words that are corrections only after a comma (or dash).
-    static let commaRequiredCues: Set<[String]> = [["sorry"], ["actually"], ["no"]]
     /// "no" before one of these quantifies it ("no one", "no longer") and is not a correction cue.
     /// After a cue these make it a statement, not a repair: "I meant it", "I mean business", "what I meant was".
     static let declarativeAfterCue: Set<String> = ["it", "business", "well", "to", "was", "is"]
@@ -148,7 +128,7 @@ enum CleanupGuard {
 
     /// Raw word indices that a spoken correction could legitimately delete: the cue itself plus up
     /// to eight preceding words in the same sentence (whole sentence for "scratch that"). With
-    /// `loose`, a `looseCorrectionCues` cue needs no comma, but then covers only the preceding words
+    /// `loose`, a `CleanupLexicon.looseCorrectionCues` cue needs no comma, but then covers only the preceding words
     /// whose content words all recur in the next eight words ("we are not going, wait no I meant he
     /// is not going"), so it never frees an unrelated name, number or negation.
     static func correctionWindow(_ raw: String, loose: Bool = false, commaFreeOnly: Bool = false) -> Set<Int> {
@@ -160,14 +140,14 @@ enum CleanupGuard {
         }
         var window = Set<Int>()
         for (wi, ti) in tokenOfWord.enumerated() {
-            for cue in correctionCues {
+            for cue in CleanupLexicon.correctionCues {
                 guard wi + cue.count <= tokenOfWord.count else { continue }
                 let match = (0..<cue.count).allSatisfy { tokens[tokenOfWord[wi + $0]].lower == cue[$0] }
                 guard match else { continue }
                 guard let p = CleanupText.prevNonSpace(tokens, ti) else { continue }
                 let scratch = cue == ["scratch", "that"]
                 let commaFree = !(tokens[p].isComma || tokens[p].isDash || (scratch && tokens[p].isTerminal))
-                guard !commaFree || (loose && looseCorrectionCues.contains(cue) && tokens[p].kind == .word) else { continue }
+                guard !commaFree || (loose && CleanupLexicon.looseCorrectionCues.contains(cue) && tokens[p].kind == .word) else { continue }
                 if commaFreeOnly && !commaFree { continue }
                 if commaFree && cue == ["i", "mean"] {
                     guard wi + 2 < tokenOfWord.count, ["the", "a", "an", "this", "that"].contains(tokens[tokenOfWord[wi + 2]].lower) else { continue }
@@ -185,7 +165,7 @@ enum CleanupGuard {
                         || declarativeAfterCue.union(["that", "by", "for"]).contains(after) { continue }
                     // A bare "I meant" repairs only right after a cue word ("wait no I meant", "actually I meant"),
                     // never in a nested clause ("I told him I meant he told me").
-                    if cue == ["i", "meant"] && !["wait", "no", "know", "oh", "sorry", "actually", "um", "uh"].contains(before) { continue }
+                    if cue == ["i", "meant"] && !CleanupLexicon.bareIMeantLeaders.contains(before) { continue }
                 }
                 // A repair must follow the cue before the sentence ends.
                 let lastCueToken = tokenOfWord[wi + cue.count - 1]
@@ -220,31 +200,31 @@ enum CleanupGuard {
                     // ("actually I meant every word when I said I was serious" is not a repair).
                     let repair = (wi + cue.count)..<min(tokenOfWord.count, wi + cue.count + 4)
                     // Interregnum words, including "know" misheard for "no" ("wait I know I meant"), do not count.
-                    func interregnum(_ w: String) -> Bool { ["wait", "no", "know", "oh", "ah", "sorry", "actually"].contains(w) || CleanupText.hesitations.contains(w) }
+                    func interregnum(_ w: String) -> Bool { CleanupLexicon.commaFreeInterregnum.contains(w) || CleanupText.hesitations.contains(w) }
                     // Restated means the same word, an inflection of it, or the same kind of word
                     // ("Friday" -> "Monday"); never a merely similar spelling ("mad" / "said").
                     func restates(_ x: String, _ y: String) -> Bool {
-                        let kinds = [RuleCleaner.weekdays, RuleCleaner.monthsAndMay, RuleCleaner.relativeTimes, RuleCleaner.colors]
+                        let kinds = [CleanupLexicon.weekdays, CleanupLexicon.monthsAndMay, CleanupLexicon.relativeTimes, CleanupLexicon.colors]
                         return x == y || zip(x, y).prefix { $0 == $1 }.count >= 4
                             || kinds.contains { $0.contains(x) && $0.contains(y) }
                             || (CleanupText.numberValue(x) != nil && CleanupText.numberValue(y) != nil)
                     }
                     func recurs(_ w: String) -> Bool {
-                        grammarWords.contains(w) || repair.contains { restates(w, tokens[tokenOfWord[$0]].lower) }
+                        CleanupLexicon.grammarWords.contains(w) || repair.contains { restates(w, tokens[tokenOfWord[$0]].lower) }
                     }
                     limit = 0
                     var reach = 8, restated = false
                     while limit < reach, wi - 1 - limit >= 0 {
                         let w = tokens[tokenOfWord[wi - 1 - limit]].lower
                         if interregnum(w) { reach += 1 } else if !recurs(w) { break }
-                        else if !grammarWords.contains(w) && !["what", "which", "who", "how", "when", "where", "why"].contains(w) { restated = true }
+                        else if !CleanupLexicon.grammarWords.contains(w) && !["what", "which", "who", "how", "when", "where", "why"].contains(w) { restated = true }
                         limit += 1
                     }
                     // Remove only as many words before the restated word as the repair puts before it:
                     // "we are not ... I meant he is not" takes "we are"; "I was wrong actually I meant wrong"
                     // keeps "I was".
                     func word(_ x: Int) -> String { tokens[tokenOfWord[x]].lower }
-                    let content = ((wi - limit)..<wi).filter { !grammarWords.contains(word($0)) && !interregnum(word($0)) }
+                    let content = ((wi - limit)..<wi).filter { !CleanupLexicon.grammarWords.contains(word($0)) && !interregnum(word($0)) }
                     if let e = content.first(where: { x in repair.contains { restates(word(x), word($0)) } }),
                        let r = repair.first(where: { p in content.contains { restates(word($0), word(p)) } }) {
                         limit = wi - max(wi - limit, e - (r - repair.lowerBound))
@@ -302,9 +282,6 @@ enum CleanupGuard {
         return CleanupText.render(CleanupText.normalize(t))
     }
 
-    /// "No I mean" / "No I meant" prefix the ordinary cues; "actually no" and "scratch that" are shared; "let me start again" is its own.
-    static let explicitRepairCues: [[String]] = [["i", "mean"], ["i", "meant"]].map { ["no"] + $0 }
-        + correctionCues.filter { [["actually", "no"], ["scratch", "that"]].contains($0) } + [["let", "me", "start", "again"]]
 
     /// Polish and Professional: `raw` with each explicitly cued repair applied ("um what time is it no I mean
     /// what day is it" -> "um what day is it"). The cue goes with the whole clause before it, back to the
@@ -320,12 +297,12 @@ enum CleanupGuard {
         let tokenOfWord = tokens.indices.filter { tokens[$0].kind == .word }
         func word(_ x: Int) -> String { tokens[tokenOfWord[x]].lower }
         func between(_ x: Int, _ y: Int, _ test: (CleanupToken) -> Bool) -> Bool { tokens[(tokenOfWord[x] + 1)..<tokenOfWord[y]].contains(where: test) }
-        let interregnum = CleanupText.hesitations.union(["wait", "oh", "no", "actually", "sorry"])
+        let interregnum = CleanupLexicon.explicitRepairInterregnum
         let openers = CleanupText.hesitations.union(["hey", "okay", "ok", "well", "oh", "so", "yeah", "alright"])
         var cuts: [ClosedRange<Int>] = [], wi = 0
         while wi < tokenOfWord.count {
             defer { wi += 1 }
-            guard let cue = explicitRepairCues.first(where: { cue in wi + cue.count <= tokenOfWord.count
+            guard let cue = CleanupLexicon.explicitRepairCues.first(where: { cue in wi + cue.count <= tokenOfWord.count
                 && (0..<cue.count).allSatisfy { word(wi + $0) == cue[$0] } && !(wi..<(wi + cue.count - 1)).contains { between($0, $0 + 1, \.isTerminal) } }) else { continue }
             var start = wi, end = wi + cue.count
             while start > (cuts.last?.upperBound ?? -1) + 1, interregnum.contains(word(start - 1)), !between(start - 1, start, \.isTerminal) { start -= 1 }
@@ -351,7 +328,7 @@ enum CleanupGuard {
             func name(_ x: Int) -> Bool { tokens[tokenOfWord[x]].text.first?.isUppercase == true && x > 0 && !between(x - 1, x, \.isTerminal) && !word(x).hasPrefix("i'") && word(x) != "i" }
             guard !clause.isEmpty, repairEnd + 1 - end >= clause.count,
                   count(clause, number) <= count(end..<(repairEnd + 1), number), count(clause, name) <= count(end..<(repairEnd + 1), name),
-                  clause.contains(where: { x in !grammarWords.contains(word(x)) && repair.contains { word($0) == word(x) || zip(word($0), word(x)).prefix { $0 == $1 }.count >= 4 } }) else { continue }
+                  clause.contains(where: { x in !CleanupLexicon.grammarWords.contains(word(x)) && repair.contains { word($0) == word(x) || zip(word($0), word(x)).prefix { $0 == $1 }.count >= 4 } }) else { continue }
             cuts.append(s...(end - 1)); wi = end - 1
         }
         for cut in cuts.reversed() { tokens.removeSubrange(tokenOfWord[cut.lowerBound]...tokenOfWord[cut.upperBound]) }
@@ -361,8 +338,6 @@ enum CleanupGuard {
     /// Trusted output that lost substance: under 60% of the spoken words, a vanished tail of 3+ content words,
     /// or every negation gone. Self-corrections (the correction window) may drop words, and numbers.
     /// shortcut: length and tail floors, not a semantic check; a same-length meaning change passes, upgrade with a verifier.
-    /// Cues that open a sentence correcting the one before it ("…on Tuesday. Actually, I mean Wednesday.").
-    static let sentenceRepairCues: [[String]] = [["actually"], ["no"], ["wait"], ["sorry"], ["i", "mean"], ["i", "meant"], ["scratch", "that"], ["rather"], ["or", "rather"], ["let", "me", "rephrase"], ["let", "me", "start"]]
 
     /// Words of each sentence that the following sentence replaces, for the trusted path's truncation check only.
     /// `cued`: the next sentence opens with a repair cue and repeats one of this sentence's content words.
@@ -373,7 +348,7 @@ enum CleanupGuard {
     static func replacedSentences(_ r: [Word]) -> (cued: Set<Int>, restated: Set<Int>, cuts: [ClosedRange<Int>]) {
         let starts = r.indices.filter { $0 == 0 || r[$0].sentenceStart } + [r.count]
         func content(_ range: Range<Int>) -> Set<String> {
-            Set(range.map { r[$0].lower }.filter { !grammarWords.contains($0) && !CleanupText.hesitations.contains($0) }.map { String($0.prefix(5)) })
+            Set(range.map { r[$0].lower }.filter { !CleanupLexicon.grammarWords.contains($0) && !CleanupText.hesitations.contains($0) }.map { String($0.prefix(5)) })
         }
         var cued = Set<Int>(), restated = Set<Int>(), cuts: [ClosedRange<Int>] = []
         for k in starts.indices.dropLast(2) {
@@ -382,7 +357,7 @@ enum CleanupGuard {
             while open < second.upperBound, CleanupText.hesitations.contains(r[open].lower) { open += 1 }
             // Cues may stack ("Actually, I mean …").
             var after = open
-            while let c = sentenceRepairCues.first(where: { c in after + c.count < second.upperBound && c.indices.allSatisfy { r[after + $0].lower == c[$0] } }) { after += c.count }
+            while let c = CleanupLexicon.sentenceRepairCues.first(where: { c in after + c.count < second.upperBound && c.indices.allSatisfy { r[after + $0].lower == c[$0] } }) { after += c.count }
             let was = content(first), now = content(after..<second.upperBound), shared = was.intersection(now).count
             if after > open { if shared >= 1 { cued.formUnion(first); cuts.append(first.lowerBound...(after - 1)) }; continue }
             let sameOpening = first.count >= 2 && second.count >= 2 && r[first.lowerBound].lower == r[second.lowerBound].lower && r[first.lowerBound + 1].lower == r[second.lowerBound + 1].lower
@@ -419,7 +394,7 @@ enum CleanupGuard {
         let kept = Set(b.map { String($0.prefix(5)) })
         var tail = 0, k = a.count - 1
         while k >= 0, !matched.contains(k) { k -= 1 }
-        for i in (k + 1)..<a.count where !window.contains(i) && !grammarWords.contains(a[i]) && !CleanupText.hesitations.contains(a[i]) && !kept.contains(String(a[i].prefix(5))) { tail += 1 }
+        for i in (k + 1)..<a.count where !window.contains(i) && !CleanupLexicon.grammarWords.contains(a[i]) && !CleanupText.hesitations.contains(a[i]) && !kept.contains(String(a[i].prefix(5))) { tail += 1 }
         if tail >= 3 { return true }
         // A restriction connector ("unless QA signs off") outside a correction must survive somewhere.
         for i in a.indices where !window.contains(i) {
@@ -558,7 +533,7 @@ enum CleanupGuard {
         // ("I mean the quarterly one") drops alone.
         var cueSpans: [Range<Int>] = []
         for i in a.indices {
-            for cue in correctionCues where i + cue.count <= a.count && Array(a[i..<(i + cue.count)]) == cue && (i..<(i + cue.count)).allSatisfy(window.contains) {
+            for cue in CleanupLexicon.correctionCues where i + cue.count <= a.count && Array(a[i..<(i + cue.count)]) == cue && (i..<(i + cue.count)).allSatisfy(window.contains) {
                 cueSpans.append(i..<(i + cue.count))
             }
         }
@@ -635,13 +610,13 @@ enum CleanupGuard {
         func announced(_ i: Int) -> Bool {
             var start = i
             while start > 0, !rawWords[start].sentenceStart { start -= 1 }
-            if (start..<i).contains(where: { RuleCleaner.strongListCues.contains(a[$0]) }) { return true }
+            if (start..<i).contains(where: { CleanupLexicon.strongListCues.contains(a[$0]) }) { return true }
             guard start > 0 else { return false }
             if !rawWords[start - 1].endAfter { return true }
             guard start == i else { return false }
             var lead = start - 1
             while lead > 0, !rawWords[lead].sentenceStart { lead -= 1 }
-            return (lead..<start).contains { RuleCleaner.strongListCues.contains(a[$0]) }
+            return (lead..<start).contains { CleanupLexicon.strongListCues.contains(a[$0]) }
         }
         // Professional also takes digits, as speech recognition often writes them ("item 1 milk").
         func spokenMarker(_ i: Int) -> Int? {
@@ -654,7 +629,7 @@ enum CleanupGuard {
             guard let n = CleanupText.ordinals[a[i]] else { return nil }
             if i + 1 < a.count, !rawWords[i].commaAfter, ordinalPhraseNouns.contains(a[i + 1]) { return nil }
             // A date's day ("May first", "June second") is never a list marker.
-            if i > 0, RuleCleaner.monthsAndMay.contains(a[i - 1]) { return nil }
+            if i > 0, CleanupLexicon.monthsAndMay.contains(a[i - 1]) { return nil }
             return n
         }
         // A marker counts inside a counted sequence ("first ... second") that starts at an announced first
@@ -703,7 +678,7 @@ enum CleanupGuard {
             let determiners: Set<String> = ["the", "this", "that", "which", "each", "every", "another", "a", "any"]
             guard options.professional, a[i] == "one", i > 0,
                   determiners.contains(a[i - 1]) || (i > 1 && determiners.contains(a[i - 2]) && CleanupText.numberValue(a[i - 1]) == nil) else { return false }
-            return i + 1 == a.count || grammarWords.contains(a[i + 1]) || CleanupText.isNegation(a[i + 1])
+            return i + 1 == a.count || CleanupLexicon.grammarWords.contains(a[i + 1]) || CleanupText.isNegation(a[i + 1])
         }
         // Numbers: nothing new; drops only inside a correction or as a list marker.
         var rawNumbers: [String: Int] = [:], outNumbers: [String: Int] = [:], allowedNumberDrops: [String: Int] = [:]
@@ -762,8 +737,8 @@ enum CleanupGuard {
                 // but closer: similarity 0.7 or `soundsLike`, so "priya" -> "Shreya" and "team" -> "Tim" (0.5) fail.
                 // A capitalized antonym is not a respelling ("include" -> "Exclude").
                 func letters(_ s: String) -> String { String(s.filter(\.isLetter)) }
-                guard options.polish, let i = gap(j).first(where: { x in !consumedRaw.contains(x) && !rawWords[x].isName && !grammarWords.contains(a[x])
-                    && !persons.contains { $0.contains(a[x]) } && CleanupText.numberValue(a[x]) == nil && !CleanupText.isNegation(a[x]) && !polarityFlip(a[x], w.lower)
+                guard options.polish, let i = gap(j).first(where: { x in !consumedRaw.contains(x) && !rawWords[x].isName && !CleanupLexicon.grammarWords.contains(a[x])
+                    && !CleanupLexicon.persons.contains { $0.contains(a[x]) } && CleanupText.numberValue(a[x]) == nil && !CleanupText.isNegation(a[x]) && !polarityFlip(a[x], w.lower)
                     && (CleanupText.similarity(a[x], w.lower) >= 0.7 || soundsLike(letters(a[x]), letters(w.lower))) }) else { return .fail(.nameAdded) }
                 consumedRaw.insert(i); continue
             }
@@ -789,7 +764,7 @@ enum CleanupGuard {
             // ("open and close" -> "close and open").
             func coordinated(_ i: Int) -> Bool {
                 let joins: Set<String> = ["and", "or"]
-                func pronoun(_ w: String) -> Bool { persons.contains { $0.contains(w) } }
+                func pronoun(_ w: String) -> Bool { CleanupLexicon.persons.contains { $0.contains(w) } }
                 func pairs(_ ws: [String], _ k: Int) -> Bool {
                     (joins.contains(ws[k]) && ((k > 0 && pronoun(ws[k - 1])) || (k + 1 < ws.count && pronoun(ws[k + 1]))))
                         || (k > 1 && joins.contains(ws[k - 1]) && pronoun(ws[k - 2]))
@@ -875,7 +850,7 @@ enum CleanupGuard {
                 let w = outWords[j].lower
                 // A name is never swapped, whatever dictionary terms explained earlier.
                 if let i = gap(j).first(where: { deleted.contains($0) && !rawWords[$0].isName && polishSwap(a[$0], w) }) { deleted.remove(i); continue }
-                if !grammarWords.contains(w) { return .fail(.insertedWords) }
+                if !CleanupLexicon.grammarWords.contains(w) { return .fail(.insertedWords) }
             }
             // Removed words: fillers (with the fillers option), grammar words, or a false start that the
             // speaker restates within the next four words (with the corrections option).
@@ -892,9 +867,9 @@ enum CleanupGuard {
                 while end + 1 < dropped.count, dropped[end + 1] == dropped[end] + 1 { end += 1 }
                 let run = dropped[k...end], after = (run.last! + 1)..<min(a.count, run.last! + 5)
                 // Every content word of the dropped phrase must come back, not just a shared "the".
-                let content = run.filter { !grammarWords.contains(a[$0]) }
+                let content = run.filter { !CleanupLexicon.grammarWords.contains(a[$0]) }
                 let restated = !content.isEmpty && content.allSatisfy { i in after.contains { CleanupText.similarity(a[i], a[$0]) >= 0.5 && !polarityFlip(a[i], a[$0]) } }
-                if !run.allSatisfy({ droppableGrammarWords.contains(a[$0]) }) && !(options.corrections && restated) { return .fail(.unexplainedDeletion) }
+                if !run.allSatisfy({ CleanupLexicon.droppableGrammarWords.contains(a[$0]) }) && !(options.corrections && restated) { return .fail(.unexplainedDeletion) }
                 k = end + 1
             }
             return .pass
@@ -927,7 +902,7 @@ enum CleanupGuard {
                 let rawAfter = (i + 1)..<(k + 1 < pairedRaw.count ? pairedRaw[k + 1] : a.count)
                 let outAfter = (j + 1)..<(k + 1 < pairedOut.count ? pairedOut[k + 1] : b.count)
                 func crosses(_ from: Range<Int>, _ to: Range<Int>) -> Bool {
-                    from.contains { x in !grammarWords.contains(a[x]) && !filler(x) && to.contains { CleanupText.similarity(a[x], b[$0]) >= 0.5 } }
+                    from.contains { x in !CleanupLexicon.grammarWords.contains(a[x]) && !filler(x) && to.contains { CleanupText.similarity(a[x], b[$0]) >= 0.5 } }
                 }
                 if crosses(rawBefore, outAfter) || crosses(rawAfter, outBefore) { return .fail(.numberAdded) }
             }
@@ -937,7 +912,7 @@ enum CleanupGuard {
             // Names keep their order ("Alice paid Bob" never becomes "Bob paid Alice"), counting a capitalized
             // sentence start that is not a grammar word. Every occurrence counts, whatever its case: a sentence
             // start said again in lowercase ("Send it. Then send it again") is the same word, not a moved name.
-            let nameSet = Set(rawWords.filter { $0.isName || ($0.capitalized && !grammarWords.contains($0.lower)) }.map(\.lower))
+            let nameSet = Set(rawWords.filter { $0.isName || ($0.capitalized && !CleanupLexicon.grammarWords.contains($0.lower)) }.map(\.lower))
             let rawNames = rawWords.map(\.lower).filter(nameSet.contains)
             var rest = rawNames[...]
             for n in outWords.map(\.lower) where nameSet.contains(n) {
@@ -945,7 +920,7 @@ enum CleanupGuard {
                 rest = rest[(k + 1)...]
             }
             // Pronoun persons keep their order ("I told him" never becomes "he told me"); "it" may come and go.
-            func personSequence(_ ws: [String]) -> [Int] { ws.compactMap { w in persons.firstIndex { $0.contains(w) } }.filter { $0 != 4 } }
+            func personSequence(_ ws: [String]) -> [Int] { ws.compactMap { w in CleanupLexicon.persons.firstIndex { $0.contains(w) } }.filter { $0 != 4 } }
             var restPersons = personSequence(rawWords.indices.filter { !dropAllowed($0) && !filler($0) }.map { a[$0] })[...]
             for person in personSequence(b) {
                 guard let k = restPersons.firstIndex(of: person) else { return .fail(.unexplainedDeletion) }
@@ -954,7 +929,7 @@ enum CleanupGuard {
             // Removed words: fillers (with that option), droppable grammar words, a pronoun replaced in the
             // same person ("me" -> "I"), or a content word replaced by a similar new word ("table" -> "tables").
             // A dissimilar replacement is refused: a lowercase name ("sam") or an antonym looks the same.
-            var replacements = polishInserted.filter { !grammarWords.contains(b[$0]) }, dropped = 0
+            var replacements = polishInserted.filter { !CleanupLexicon.grammarWords.contains(b[$0]) }, dropped = 0
             for i in unexplained {
                 if rawWords[i].isName { return .fail(.nameDropped) }
                 if filler(i) { if options.fillers { continue } else { return .fail(.unexplainedDeletion) } }
@@ -973,12 +948,12 @@ enum CleanupGuard {
                 // Particles carry meaning ("turn it up", "take it off"); they are never dropped.
                 if ["up", "off", "out", "more", "most", "down", "over", "back", "away", "too", "very"].contains(a[i]) { return .fail(.unexplainedDeletion) }
                 // Informal forms the rewrite spells out ("gotta" -> "have to").
-                if droppableGrammarWords.contains(a[i]) || ["gotta", "wanna", "kinda", "sorta"].contains(a[i]) || pronounOne(i) { continue }
+                if CleanupLexicon.droppableGrammarWords.contains(a[i]) || ["gotta", "wanna", "kinda", "sorta"].contains(a[i]) || pronounOne(i) { continue }
                 // A sentence-opening interjection ("hey do you know" -> "Do you know").
                 if rawWords[i].sentenceStart, ["hey", "okay", "ok", "well", "oh", "alright", "anyway"].contains(a[i]) { continue }
                 // A join dropped where the rewrite ends a sentence ("by Thursday, and I" -> "by Thursday. I").
                 if ["and", "so", "but", "because", "anyway"].contains(a[i]), let k = pairedRaw.lastIndex(where: { $0 < i }), outWords[pairedOut[k]].endAfter { continue }
-                if let person = persons.first(where: { $0.contains(a[i]) }) {
+                if let person = CleanupLexicon.persons.first(where: { $0.contains(a[i]) }) {
                     if outWords.indices.contains(where: { !matchedOut.contains($0) && person.contains(outWords[$0].lower) }) { continue }
                     return .fail(.unexplainedDeletion)
                 }
@@ -994,7 +969,7 @@ enum CleanupGuard {
             // "is going to" -> "be"): "Alice approved" never becomes "Alice has approved", nor "likes" "also likes".
             // ...of the same kind: an auxiliary or modal for an auxiliary, modal or informal form, a join for a join;
             // an adverb is never added ("has approved" -> "also approved", "really likes" -> "also likes").
-            let auxiliaries: Set<String> = modals.union(["has", "have", "had", "been", "be", "is", "are", "was", "were", "am", "do", "does", "did", "going", "gonna", "gotta", "wanna"])
+            let auxiliaries: Set<String> = CleanupLexicon.modals.union(["has", "have", "had", "been", "be", "is", "are", "was", "were", "am", "do", "does", "did", "going", "gonna", "gotta", "wanna"])
             let joins: Set<String> = ["and", "but", "or", "so", "if", "then", "than"]
             let adverbs: Set<String> = ["also", "just", "really", "very", "too", "more", "most", "only", "even", "still", "already"]
             for j in polishInserted {
@@ -1006,12 +981,12 @@ enum CleanupGuard {
             // A bare pronoun is new only as a same-person swap in its place ("me" -> "I"), never an added
             // object ("Alice approves it today").
             for j in polishInserted where !b[j].contains("'") {
-                guard let person = persons.first(where: { $0.contains(b[j]) }) else { continue }
+                guard let person = CleanupLexicon.persons.first(where: { $0.contains(b[j]) }) else { continue }
                 if !nearGap(j).contains(where: { unexplained.contains($0) && person.contains(a[$0]) }) { return .fail(.insertedWords) }
             }
             // An inflection of a dropped word in the same place also counts ("do" -> "doing"); a contraction
             // ("he's") is the only free word, never a bare pronoun ("approves it today").
-            if replacements.contains(where: { j in !(b[j].contains("'") && persons.contains { $0.contains(b[j]) })
+            if replacements.contains(where: { j in !(b[j].contains("'") && CleanupLexicon.persons.contains { $0.contains(b[j]) })
                 && !gap(j).contains { unexplained.contains($0) && inflection(a[$0], b[j]) } }) { return .fail(.insertedWords) }
             return dropped > max(4, a.count / 4) ? .fail(.unexplainedDeletion) : .pass
         }
@@ -1039,7 +1014,7 @@ enum TransformGuard {
                 .contains { CleanupText.basicNegations.contains(String($0)) || $0 == "without" || $0.hasSuffix("n't") || $0.hasSuffix("n\u{2019}t") }
         }
         // A correction cue's "no" ("actually no, make it Monday") is not a negation the rewrite must keep.
-        let said = input.replacingOccurrences(of: #"(?i)\b(actually|oh|wait|sorry),? no\b|\bno,? (wait|sorry|i mean|i meant|actually|scratch that)\b"#, with: " ", options: .regularExpression)
+        let said = input.replacingOccurrences(of: CleanupLexicon.cueNegationPattern, with: " ", options: .regularExpression)
         return !negates(said) || negates(out)
     }
 }

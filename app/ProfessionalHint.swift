@@ -10,9 +10,7 @@ enum ProfessionalSignal {
     static let runOnWords = 35, longRunOnWords = 70
     static let fillerShare = 0.08
 
-    private static let correctionCues = ["no i mean", "i mean", "scratch that", "or rather", "wait no", "no wait", "actually no", "sorry i meant"]
     private static let listWords: Set<String> = ["first", "second", "third", "firstly", "secondly", "thirdly", "finally", "lastly"]
-    private static let fillers: Set<String> = ["um", "uh", "er", "erm", "ah", "hmm", "umm", "uhh"]
 
     static func words(_ text: String) -> [String] {
         text.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "'" }.map(String.init)
@@ -33,9 +31,9 @@ enum ProfessionalSignal {
         var found: [Reason] = []
         let run = longestRun(raw)
         if run >= runOnWords { found.append(.runOn) }
-        if correctionCues.contains(where: { joined.contains(" \($0) ") }) { found.append(.correction) }
+        if CleanupLexicon.hintCorrectionPhrases.contains(where: { joined.contains(" \($0) ") }) { found.append(.correction) }
         if w.filter({ listWords.contains($0) }).count >= 2 { found.append(.list) }
-        let filler = w.filter { fillers.contains($0) }.count
+        let filler = w.filter { CleanupLexicon.hintFillers.contains($0) }.count
         if filler >= 3, Double(filler) / Double(max(w.count, 1)) >= fillerShare { found.append(.fillers) }
         return found.count >= 2 || run >= longRunOnWords ? found : []
     }
