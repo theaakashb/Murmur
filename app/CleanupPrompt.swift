@@ -3,32 +3,6 @@ import Foundation
 // Prompts sent to cleanup models: the cleanup messages and the mode-transform contract.
 
 
-/// The typed request behind a built prompt, for the managed local model, which builds its own prompt.
-struct CleanupInput: Equatable, Sendable {
-    /// The transcript after Professional's comma-free corrections, before spoken commands: what the local model takes.
-    var raw: String
-    var options: CleanupOptions
-    /// The dictionary terms as given.
-    var terms: [String]
-    /// Screen context, nil when none was given or it is empty.
-    var context: ScreenContext? = nil
-}
-
-struct CleanupMessages: Equatable, Sendable {
-    var system: String
-    var user: String
-    /// Set only by `CleanupPrompt.build`; nil for rewrite presets and meeting notes.
-    var input: CleanupInput? = nil
-    /// Set only by `TransformPrompt.build`: the typed preset request, for the managed local model.
-    var preset: PresetInput? = nil
-}
-
-struct PresetInput: Equatable, Sendable {
-    var kind: ModeTransform
-    var transcript: String
-    var terms: [String]
-}
-
 enum CleanupPrompt {
     /// Where the per-call tails start in a cleanup system prompt. `Processing.promptHash` cuts at these, so the
     /// prompt is built from the same strings and rewording one cannot silently change every hash.

@@ -42,7 +42,7 @@ enum CleanupPipeline {
     static func process(raw: String, options: CleanupOptions, cleaner: Cleaner, allowedTerms: [String] = []) -> CleanupOutcome {
         if !options.anyEnabled || raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .unchanged(raw) }
         let cleaned: String
-        do { cleaned = try cleaner.clean(raw, options: options) } catch { return .heldForRecovery(raw: raw, reason: .cleanerFailed) }
+        do { cleaned = try cleaner.clean(raw, options: options) } catch { return .rejected(reason: .cleanerFailed) }
         return judge(raw: raw, cleaned: cleaned, options: options, allowedTerms: allowedTerms)
     }
 
@@ -109,11 +109,11 @@ enum CleanupPipeline {
                 : CleanupGuard.answers(raw: raw, cleaned: output) ? .answerPattern
                 : Double(output.count) > Double(raw.count) * 2 + 10 ? .lengthRatio
                 : CleanupGuard.truncated(raw: CleanupGuard.applyExplicitRepairs(raw), cleaned: output) ? .unexplainedDeletion : nil
-            return reason.map { .heldForRecovery(raw: raw, reason: $0) } ?? .cleaned(output)
+            return reason.map { .rejected(reason: $0) } ?? .cleaned(output)
         }
         switch CleanupGuard.check(raw: raw, cleaned: output, options: options, allowedTerms: allowedTerms, soundsLike: soundsLike) {
         case .pass: return .cleaned(output)
-        case .fail(let reason): return .heldForRecovery(raw: raw, reason: reason)
+        case .fail(let reason): return .rejected(reason: reason)
         }
     }
 }

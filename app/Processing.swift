@@ -158,7 +158,7 @@ final class ProcessingCoordinator {
         options.trustModel = false // Trust is for the AI model, never local rules.
         switch CleanupPipeline.process(raw: text, options: options, cleaner: cleaner, allowedTerms: terms) {
         case .cleaned(let cleaned), .unchanged(let cleaned): return (cleaned, nil)
-        case .heldForRecovery(_, let reason): return (text, reason)
+        case .rejected(let reason): return (text, reason)
         }
     }
 
@@ -355,7 +355,7 @@ final class ProcessingCoordinator {
         switch verdict {
         case .cleaned(let text): return CloudAttempt(text: text, reason: nil, error: nil, accepted: output, verdict: .cleaned, promptHash: hash)
         case .unchanged(let text): return CloudAttempt(text: text, reason: nil, error: nil, accepted: output, verdict: .unchanged, promptHash: hash)
-        case .heldForRecovery(_, let why): reason = why
+        case .rejected(let why): reason = why
         }
         // Transfer punctuation onto the full local cleanup, so rejecting the model's rewrite never
         // skips the enabled local operations (fillers, corrections, lists, spoken commands).

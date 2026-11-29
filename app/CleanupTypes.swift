@@ -187,12 +187,38 @@ enum CleanupGuardResult: Equatable, Sendable {
 }
 
 
+/// The typed request behind a built prompt, for the managed local model, which builds its own prompt.
+struct CleanupInput: Equatable, Sendable {
+    /// The transcript after Professional's comma-free corrections, before spoken commands: what the local model takes.
+    var raw: String
+    var options: CleanupOptions
+    /// The dictionary terms as given.
+    var terms: [String]
+    /// Screen context, nil when none was given or it is empty.
+    var context: ScreenContext? = nil
+}
+
+struct CleanupMessages: Equatable, Sendable {
+    var system: String
+    var user: String
+    /// Set only by `CleanupPrompt.build`; nil for rewrite presets and meeting notes.
+    var input: CleanupInput? = nil
+    /// Set only by `TransformPrompt.build`: the typed preset request, for the managed local model.
+    var preset: PresetInput? = nil
+}
+
+struct PresetInput: Equatable, Sendable {
+    var kind: ModeTransform
+    var transcript: String
+    var terms: [String]
+}
+
 enum CleanupOutcome: Equatable, Sendable {
     /// Cleanup ran and passed the guard; insert this text.
     case cleaned(String)
     /// All options are off (or the transcript is blank); insert the raw text.
     case unchanged(String)
-    /// Save raw text, show recovery, insert only after an explicit raw-text action.
-    case heldForRecovery(raw: String, reason: CleanupFailureReason)
+    /// The edit was rejected; the caller keeps the raw text.
+    case rejected(reason: CleanupFailureReason)
 }
 

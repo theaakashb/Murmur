@@ -5,7 +5,7 @@
 set -u
 . "$(dirname "$0")/sources.sh"
 text="CleanupTypes CleanupText CleanupLexicon CleanupGuard RuleCleaner PrivateFiles Dictionary Learning HistoryCap DataLocations"
-providers="AudioFormat CleanupTypes CleanupText CleanupLexicon CleanupGuard CleanupPrompt RuleCleaner ProviderTypes ProviderHTTP OpenAICompatible Credentials"
+providers="AudioFormat CleanupTypes CleanupText ProviderTypes ProviderHTTP OpenAICompatible Credentials"
 cloud="AudioFormat $text Cleanup Settings CleanupPrompt ProviderTypes ProviderHTTP OpenAICompatible Credentials VoiceCues Processing WritingModes"
 meetings="AudioFormat HistoryCap CleanupText CallApps Meetings MeetingStore MeetingExport MeetingNotes MeetingSpeakers"
 models="Digests ModelManifest ModelDownload"
@@ -27,10 +27,8 @@ deps() {
     routes) echo "$cloud Routes DictationLanguages CloudAudio KeyCheck AppleCleanup LocalCleanup AIEngine" ;;
     local_cleanup) echo "$cloud Routes DictationLanguages CloudAudio AppleCleanup LocalCleanup" ;;
     providers) echo "$providers" ;;
-    voice_edit) echo "$providers EditPrompt" ;;
-    voice_edit_trigger) echo "Log Shortcut EditTrigger EditShortcut" ;;
-    shortcut) echo "Shortcut Log" ;;
-    observation) echo "Observation" ;;
+    voice_edit) echo "$providers CleanupLexicon CleanupGuard RuleCleaner EditPrompt" ;;
+    voice_edit_trigger) echo "Shortcut EditTrigger EditShortcut" ;;
     insights) echo "Insights" ;;
     professional_hint) echo "CleanupText CleanupLexicon ProfessionalHint" ;;
     tips) echo "Insights SettingsPanes Tips" ;;
