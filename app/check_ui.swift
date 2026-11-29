@@ -95,7 +95,8 @@ extension AppController {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: compact ? 880 : 1000, height: compact ? 680 : args.contains("--tall") ? 1100 : 680), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = "Murmur UI Check"; window.titleVisibility = .hidden; window.titlebarAppearsTransparent = true; window.backgroundColor = Palette.paperNS
         window.contentView = NSHostingView(rootView: SettingsView(controller: controller,
-            editingModeID: args.contains("--mode-editor") ? WritingMode.presets[0].id : nil).environment(\.utilityOpaquePreview, opaque))
+            editingModeID: args.contains("--mode-editor") ? WritingMode.presets[0].id : nil,
+            meetingsTab: args.contains("--transcript") ? .transcript : args.contains("--lecture-notes") ? .lecture : .notes).environment(\.utilityOpaquePreview, opaque))
         window.contentMinSize = NSSize(width: 880, height: 680)
         window.isReleasedWhenClosed = false
         window.center(); window.makeKeyAndOrderFront(nil)
@@ -341,8 +342,6 @@ extension AppController {
                 recorder.showFixture([call, solo], live: args.contains("--meeting-live") ? live : nil, leftovers: [solo.id: 2], separating: args.contains("--separating") ? [call.id] : [], unsaved: args.contains("--unsaved") ? [solo.id] : [])
                 if args.contains("--consent") { recorder.consentPending = .everything }
                 if args.contains("--notes-choice") { recorder.notesChoicePending = call.id }
-                if args.contains("--transcript") { MeetingsPage.initialTab = .transcript }
-                if args.contains("--lecture-notes") { MeetingsPage.initialTab = .lecture }
                 controller.screenRequest = .meetings
                 fixtureMeetingPanel = panel
             }

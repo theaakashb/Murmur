@@ -99,6 +99,7 @@ struct SettingsView: View {
     @State var keyDraft = ""
     @State private var checkedSetup = false
     @State var editingModeID: UUID?
+    var meetingsTab = MeetingsPage.DetailTab.notes
     @AppStorage(Prefs.sidebarCollapsed.key) var sidebarCollapsed = Prefs.sidebarCollapsed.fallback
     @AppStorage(Prefs.showDetailedSettingsInfo.key) var showDetailedSettingsInfo = Prefs.showDetailedSettingsInfo.fallback
     /// API address and model apply when editing ends (Return or leaving the field), not per keystroke.
@@ -126,7 +127,7 @@ struct SettingsView: View {
                             switch screen {
                             case .home: home
                             case .insights: insightsView
-                            case .meetings: MeetingsPage(controller: controller, recorder: controller.meetingRecorder)
+                            case .meetings: MeetingsPage(controller: controller, recorder: controller.meetingRecorder, tab: meetingsTab)
                             case .settings: settings.environment(\.editorialSurface, true).environment(\.settingsSurface, true)
                             default: history
                             }
