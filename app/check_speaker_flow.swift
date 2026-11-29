@@ -132,7 +132,8 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
         check(try store.meetings().allSatisfy { $0.id != expired.id }, "retention removes the record, with its speaker names, from disk")
         let beforeForever = Set(recorder.meetings.map(\.id))
         recorder.purge(cutoff: nil)
-        check(Set(recorder.meetings.map(\.id)) == beforeForever && Set(try store.meetings().map(\.id)).isSuperset(of: beforeForever), "Forever expires nothing")
+        let onDisk = Set(try store.meetings().map(\.id))
+        check(Set(recorder.meetings.map(\.id)) == beforeForever && onDisk.isSuperset(of: beforeForever), "Forever expires nothing")
 
         let bulkA = try pending(), bulkB = try pending()
         recorder.reload()

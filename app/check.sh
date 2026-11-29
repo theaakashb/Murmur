@@ -17,7 +17,7 @@ deps() {
     controller) echo "app" ;;
     meeting_start) echo "app" ;;
     recording) echo "PrivateFiles AudioFormat HistoryCap Log Shortcut Capture Session" ;;
-    speaker_flow) echo "Log PrivateFiles Capture CleanupTypes History ModelFiles ModelText DictationLanguages ModelFlow $models $meetings MeetingCapture MeetingRecorder SpeakerModelSettings" ;;
+    speaker_flow) echo "Log PrivateFiles Capture CleanupTypes History ModelFiles ModelText DictationLanguages ModelFlow $models $meetings MeetingCapture MeetingRecorder SpeakerModelSettings DesignSystem" ;;
     delivery) echo "Delivery" ;;
     diagnostics) echo "Diagnostics" ;;
     dictionary) echo "$text" ;;
