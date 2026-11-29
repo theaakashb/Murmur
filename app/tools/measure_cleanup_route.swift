@@ -79,7 +79,6 @@ func quantile(_ xs: [Double], _ q: Double) -> Double { let s = xs.sorted(); retu
             var protectedEdits = 0, corrN = 0, corrExact = 0, ambN = 0, ambKept = 0
             var listMade = 0, listMadeOK = 0, listWanted = 0, listWantedMade = 0
             var reasons: [String: Int] = [:], errorKinds: [String: Int] = [:]
-            if route == "apple" { (inner as? AppleCleanupProvider)?.prewarm() }
             for e in corpus {
                 var o = e.options
                 o.polish = style != "strict"; o.professional = style == "professional"

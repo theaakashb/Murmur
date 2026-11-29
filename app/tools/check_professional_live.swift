@@ -1,5 +1,5 @@
 // Synthetic live cleanup benchmark. Reads only configured endpoint/model and its bound Keychain key.
-// Compile with the sources listed in tools/measure_cleanup_route.swift, replacing its final file.
+// Build: app/tools/build.sh check_professional_live
 // Usage: /tmp/pl [runs=3] [--runs N] [--model ID] [--prompt baseline|concise|intent] [--candidate PATH]
 //   [--mode professional|polish|strict] [--context on|off] [--cases 0,3,19] [--json PATH]
 //   [--reasoning none|low|medium|high] [--list-models] [--endpoint cleanup|transcription|apple] [--trust on|off] [--corrections on|off] [--retries 0|1|2] [--delay SECONDS] [--timeout SECONDS] [--self-check]
@@ -195,6 +195,7 @@ func errorKind(_ error: Error) -> String {
     case .invalidConfiguration: return "invalidConfiguration"
     case .serverNotRunning: return "serverNotRunning"
     case .modelUnavailable: return "modelUnavailable"
+    case .outputTruncated: return "outputTruncated"
     case .cancelled: return "cancelled"
     }
 }
@@ -419,7 +420,7 @@ var provider: CleanupProvider, model: String
 if flags.endpoint == "apple" {
     let apple = AppleCleanupProvider()
     if let reason = apple.status() { print("Apple Intelligence unavailable: \(reason.userMessage)"); exit(2) }
-    apple.prewarm(); provider = apple; model = "apple-on-device"
+    provider = apple; model = "apple-on-device"
 } else {
 let endpointKey = flags.endpoint == "cleanup" ? "customAPIBaseURL" : "customTranscriptionAPIBaseURL"
 let modelKey = flags.endpoint == "cleanup" ? "customAPIModel" : "customTranscriptionModel"
