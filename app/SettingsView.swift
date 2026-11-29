@@ -79,8 +79,8 @@ struct SettingsView: View {
     @State var editingTextID: String?
     @State var textDraft = ""
     @State var searchText = ""
-    @State private var settingsQuery = ""
-    @State private var settingsSearchOpen = false
+    @State var settingsQuery = ""
+    @State var settingsSearchOpen = false
     @State private var settingsTarget = "top"
     @State private var settingsNavigationID = UUID()
     @FocusState private var settingsSearchFocused: Bool
@@ -166,9 +166,6 @@ struct SettingsView: View {
         guard let request = controller.screenRequest else { return }
         controller.screenRequest = nil
         switch request {
-        case .settingsSearch:
-            screen = .settings; section = .general
-            settingsQuery = "meeting"; settingsSearchOpen = true
         case .guide: replayGuide()
         case .insights: screen = .insights
         case .meetings: screen = .meetings

@@ -6,7 +6,7 @@ import SwiftUI
 @MainActor final class ProfessionalHint: ObservableObject {
     static let stateKey = "professionalHintState", enabledKey = "professionalHints"
 
-    @Published private(set) var state: ProfessionalHintState
+    @Published var state: ProfessionalHintState
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
@@ -14,7 +14,10 @@ import SwiftUI
         state = defaults.data(forKey: Self.stateKey).flatMap { try? JSONDecoder().decode(ProfessionalHintState.self, from: $0) } ?? ProfessionalHintState()
     }
 
-    var enabled: Bool { defaults.object(forKey: Self.enabledKey) as? Bool ?? true }
+    var enabled: Bool {
+        get { defaults.object(forKey: Self.enabledKey) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Self.enabledKey) }
+    }
 
     private func save() { defaults.set(try? JSONEncoder().encode(state), forKey: Self.stateKey) }
 
@@ -25,8 +28,6 @@ import SwiftUI
     /// The user turned Professional on: the hint has done its job.
     func finish() { state.acted = true; close() }
     private func close() { state.offerID = nil; save() }
-    /// Fixture only: opens an offer without the gate.
-    func offer(_ id: String) { state.offerID = id }
 }
 
 struct ProfessionalHintLine: View {

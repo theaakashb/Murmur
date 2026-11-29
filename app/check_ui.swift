@@ -18,6 +18,19 @@ extension AppController {
     }
 }
 
+extension ProfessionalHint {
+    /// Opens an offer without the gate.
+    func offer(_ id: String) { state.offerID = id }
+}
+
+extension TipPresenter {
+    func writeSnapshot(to url: URL) {
+        guard let view = panel.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+    }
+}
+
 @MainActor final class FixtureDelegate: NSObject, NSApplicationDelegate {
     var controller: AppController?
     @objc func quit() { NSApp.terminate(nil) }
@@ -94,7 +107,11 @@ extension AppController {
         let opaque = CommandLine.arguments.contains("--opaque")
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: compact ? 880 : 1000, height: compact ? 680 : args.contains("--tall") ? 1100 : 680), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = "Murmur UI Check"; window.titleVisibility = .hidden; window.titlebarAppearsTransparent = true; window.backgroundColor = Palette.paperNS
-        window.contentView = NSHostingView(rootView: SettingsView(controller: controller,
+        // Opens the settings search over General with a synthetic query.
+        let searching = args.contains("--settings-search")
+        if searching { UserDefaults.standard[Prefs.settingsSection] = SettingsPane.general.rawValue }
+        window.contentView = NSHostingView(rootView: SettingsView(controller: controller, screen: searching ? .settings : .home,
+            settingsQuery: searching ? "meeting" : "", settingsSearchOpen: searching,
             editingModeID: args.contains("--mode-editor") ? WritingMode.presets[0].id : nil,
             meetingsTab: args.contains("--transcript") ? .transcript : args.contains("--lecture-notes") ? .lecture : .notes).environment(\.utilityOpaquePreview, opaque))
         window.contentMinSize = NSSize(width: 880, height: 680)
@@ -203,7 +220,6 @@ extension AppController {
             controller.meetingLanguages = args.contains("--meeting-setup") ? [] : args.firstIndex(of: "--meeting-languages").map { args[$0 + 1].split(separator: ",").map(String.init) } ?? ["en"]
             if args.contains("--meeting-setup") { controller.screenRequest = .meetings }
             if args.contains("--meeting-settings") { controller.meetingsUseCustomProvider = args.contains("--cloud"); controller.screenRequest = .settingsPane(.meetings) }
-            if args.contains("--settings-search") { controller.screenRequest = .settingsSearch }
             controller.voiceLevel = 0.6
             controller.phase = CommandLine.arguments.contains("--processing") ? .processing : CommandLine.arguments.contains("--listening") ? .listening : CommandLine.arguments.contains("--saved") ? .saved : .error
             controller.message = CommandLine.arguments.contains("--credential-warning")

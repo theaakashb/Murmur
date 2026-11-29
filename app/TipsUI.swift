@@ -17,7 +17,7 @@ import SwiftUI
     private var pending: Card?
     private var shownAt: TimeInterval = 0
     private(set) weak var controller: AppController?
-    private let panel = FloatingPanel(title: "Murmur tip")
+    let panel = FloatingPanel(title: "Murmur tip")
 
     init(controller: AppController) { self.controller = controller }
 
@@ -72,12 +72,7 @@ import SwiftUI
     func show(_ next: Card) {
         pending = nil; card = next; shownAt = ProcessInfo.processInfo.systemUptime
         Tips.shown(now: Date())
-        let frame = BubbleGeometry(screen: nil).frame
-        let width = min(340, max(220, frame.width - 32))
-        let host = NSHostingView(rootView: TipCard(card: next, presenter: self).frame(width: width))
-        panel.contentView = host
-        panel.setFrame(NSRect(x: frame.midX - width / 2, y: frame.minY + 24, width: width, height: host.fittingSize.height), display: true)
-        panel.orderFrontRegardless()
+        panel.showCard(TipCard(card: next, presenter: self))
         announce(Self.spoken(next, controller: controller), priority: .medium)
     }
     func hide() { card = nil; panel.orderOut(nil) }
@@ -90,12 +85,6 @@ import SwiftUI
         hide()
         controller?.screenRequest = card == .voiceEdit ? .settingsPane(.recording) : .home
         controller?.openSettings?()
-    }
-
-    func writeSnapshot(to url: URL) {
-        guard let view = panel.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
-        view.cacheDisplay(in: view.bounds, to: rep)
-        try? rep.representation(using: .png, properties: [:])?.write(to: url)
     }
 
     static func spoken(_ card: Card, controller: AppController?) -> String {

@@ -16,10 +16,8 @@ import SwiftUI
             self?.panel?.orderOut(nil); self?.panel = nil
             done(acknowledged)
         })
-        next.contentView = host
-        next.setContentSize(host.fittingSize); next.center()
         panel = next
-        NSApp.activate(ignoringOtherApps: true); next.makeKeyAndOrderFront(nil)
+        next.present(host)
     }
 }
 

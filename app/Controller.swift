@@ -21,7 +21,7 @@ enum Phase: String { case ready = "Ready", listening = "Listening", processing =
 
 /// A screen the window should show, asked for by a menu item, a controller flow or the UI fixture.
 enum ScreenRequest: Equatable {
-    case home, guide, insights, meetings, history, settings, settingsSearch
+    case home, guide, insights, meetings, history, settings
     case settingsPane(SettingsPane)
     case historyEntry(String)
 }

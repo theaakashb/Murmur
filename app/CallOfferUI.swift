@@ -48,12 +48,7 @@ import SwiftUI
         offer = found; shownAt = ProcessInfo.processInfo.systemUptime
         // Content-free: which app, never what it is doing.
         meetingLog.notice("call-offer app=\(found.app.bundleID, privacy: .public)")
-        let frame = BubbleGeometry(screen: nil).frame
-        let width = min(340, max(220, frame.width - 32))
-        let host = NSHostingView(rootView: CallOfferCard(offer: found, presenter: self).frame(width: width))
-        panel.contentView = host
-        panel.setFrame(NSRect(x: frame.midX - width / 2, y: frame.minY + 24, width: width, height: host.fittingSize.height), display: true)
-        panel.orderFrontRegardless()
+        panel.showCard(CallOfferCard(offer: found, presenter: self))
         announce("\(found.text) \(found.question)", priority: .medium)
     }
 
