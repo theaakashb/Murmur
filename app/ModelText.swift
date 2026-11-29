@@ -262,8 +262,8 @@ extension DictationLanguages.LocalModel {
     var runnerFlag: String? {
         switch self {
         case .parakeetEnglish: return nil
-        case .parakeetTDT: return "--parakeet-tdt"
-        case .whisperTurbo: return "--whisper-turbo"
+        case .parakeetTDT: return HelperWire.parakeetTDT
+        case .whisperTurbo: return HelperWire.whisperTurbo
         }
     }
 

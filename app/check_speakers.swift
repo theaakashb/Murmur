@@ -165,6 +165,13 @@ func segment(_ speaker: String, _ start: Double, _ end: Double) -> SpeakerSegmen
             let saved = String(decoding: try JSONEncoder().encode(meeting), as: UTF8.self)
             check(!saved.contains("embedding") && !saved.contains("speakerDatabase") && !saved.contains("S1"), "the saved meeting holds no embedding, database or raw speaker id")
             check(MeetingSpeakers.segments(Data("not json".utf8)) == nil, "a broken reply is a failure, not an empty result")
+            // The helper wire: request lines round-trip, and the bytes are the ones the helper has always read.
+            let requests: [(HelperWire.Request, String)] = [(.path("/a b/c.wav"), "/a b/c.wav"), (.samples("AAAA"), #"{"samples":"AAAA"}"#),
+                (.timed("/t/x.wav"), #"{"timed":"\/t\/x.wav"}"#), (.boundary("/t/x.wav"), #"{"boundary":"\/t\/x.wav"}"#)]
+            for (request, line) in requests { check(request.line == line && HelperWire.Request(line: line) == request, "wire request \(line)") }
+            check(HelperWire.Request(line: #"{"other":"x"}"#) == nil && HelperWire.Request(line: "{broken") == nil, "an unknown or broken request line does not decode")
+            let answer = HelperWire.Answer(line: Data(#"{"text":"hi","words":[[0,1.5]],"replacements":[{"from":"a","to":"b"}],"ready":true,"vocabulary_error":true,"load_seconds":1}"#.utf8))
+            check(answer?.text == "hi" && answer?.words == [[0, 1.5]] && answer?.replacements?.first?.to == "b" && answer?.ready == true && answer?.vocabularyError == true, "wire answer keys")
         }
 
         // Kept Them audio: one 16 kHz mono 16-bit WAV, written at chunk times, gone after 24 h or when not pending.

@@ -9,30 +9,30 @@ import Foundation
 
     static func main() async throws {
         var arguments = Array(CommandLine.arguments.dropFirst())
-        if let engine = arguments.last, engine == "--parakeet-tdt" || engine == "--whisper-turbo" {
+        if let engine = arguments.last, engine == HelperWire.parakeetTDT || engine == HelperWire.whisperTurbo {
             arguments.removeLast()
             try await multilingual(engine, arguments: arguments); return
         }
         // Dictionary support: the pinned CTC model rescores the transcript toward the vocabulary.
         var ctc: URL?, vocabulary: URL?
-        if let index = arguments.firstIndex(of: "--ctc"), index + 3 < arguments.count,
-           arguments[index + 2] == "--vocabulary" {
+        if let index = arguments.firstIndex(of: HelperWire.ctc), index + 3 < arguments.count,
+           arguments[index + 2] == HelperWire.vocabulary {
             ctc = URL(fileURLWithPath: arguments[index + 1]); vocabulary = URL(fileURLWithPath: arguments[index + 3])
             arguments.removeSubrange(index...(index + 3))
         }
-        guard arguments.contains("--ctc") == false, arguments.contains("--vocabulary") == false else {
+        guard arguments.contains(HelperWire.ctc) == false, arguments.contains(HelperWire.vocabulary) == false else {
             throw NSError(domain: usage, code: 1)
         }
-        if arguments.count == 3 && arguments[1] == "--stream", let rate = Double(arguments[2]), rate >= 8_000, rate <= 192_000, ctc == nil {
+        if arguments.count == 3 && arguments[1] == HelperWire.stream, let rate = Double(arguments[2]), rate >= 8_000, rate <= 192_000, ctc == nil {
             try await stream(models: URL(fileURLWithPath: arguments[0]), sampleRate: rate); return
         }
-        if arguments.count == 4 && arguments[1] == "--diarize", let threshold = Double(arguments[3]), threshold > 0, threshold < 2, ctc == nil {
+        if arguments.count == 4 && arguments[1] == HelperWire.diarize, let threshold = Double(arguments[3]), threshold > 0, threshold < 2, ctc == nil {
             try await Diarize.run(models: URL(fileURLWithPath: arguments[0]), audio: URL(fileURLWithPath: arguments[2]), threshold: threshold); return
         }
-        if arguments.count == 2 && arguments[1] == "--serve" {
+        if arguments.count == 2 && arguments[1] == HelperWire.serve {
             try await serve(models: URL(fileURLWithPath: arguments[0]), ctc: ctc, vocabulary: vocabulary); return
         }
-        let single = arguments.count == 3 && arguments[2] == "--single"
+        let single = arguments.count == 3 && arguments[2] == HelperWire.single
         guard arguments.count == 2 || single else { throw NSError(domain: usage, code: 1) }
         let manager = UnifiedAsrManager()
         let start = Date()
@@ -57,11 +57,9 @@ import Foundation
 
     /// Loads the model once, prints {"ready":true}, then answers one JSON line per audio path read
     /// from stdin until stdin closes. A failed request answers {"error":…} and the server keeps going.
-    /// A line `{"boundary": PATH}` (a clip spanning a cut between two recording chunks) answers
-    /// {"replacements":[{"from":…,"to":…}]}: the dictionary replacements kept in that clip, so the
-    /// app can repair a term the cut split. Without dictionary support it answers none.
-    /// A line `{"samples": BASE64}` (16 kHz mono little-endian Float32, from memory: an undone
-    /// cancel, which is never written to disk) answers like an audio path.
+    /// Requests are `HelperWire.Request`. A boundary clip answers {"replacements":[{"from":…,"to":…}]}:
+    /// the dictionary replacements kept in that clip, so the app can repair a term the cut split.
+    /// Without dictionary support it answers none. A samples request answers like an audio path.
     static func serve(models: URL, ctc: URL?, vocabulary: URL?) async throws {
         let manager = UnifiedAsrManager()
         let start = Date()
@@ -69,25 +67,24 @@ import Foundation
         let (dictionary, vocabularyError) = await Dictionary.load(ctc: ctc, vocabulary: vocabulary)
         try emit(["ready": true, "load_seconds": Date().timeIntervalSince(start), "vocabulary_terms": dictionary?.terms ?? 0, "vocabulary_error": vocabularyError])
         while let line = readLine() {
-            if line.hasPrefix("{") {
-                let request = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any]
-                if let encoded = request?["samples"] as? String {
-                    guard let data = Data(base64Encoded: encoded), !data.isEmpty, data.count % 4 == 0,
-                          let text = try? await transcribe(floats(data), manager, dictionary)
-                    else { try emit(["error": "transcription failed"]); continue }
-                    try emit(["text": text]); continue
-                }
-                if let timed = request?["timed"] as? String {
-                    guard let samples = try? readSamples(timed), let answer = try? await transcribeTimed(samples, manager, dictionary)
-                    else { try emit(["error": "transcription failed"]); continue }
-                    try emit(answer); continue
-                }
-                guard let clip = request?["boundary"] as? String else { try emit(["error": "unknown request"]); continue }
+            let path: String
+            switch HelperWire.Request(line: line) {
+            case .path(let line)?: path = line
+            case .samples(let encoded)?:
+                guard let data = Data(base64Encoded: encoded), !data.isEmpty, data.count % 4 == 0,
+                      let text = try? await transcribe(floats(data), manager, dictionary)
+                else { try emit(["error": "transcription failed"]); continue }
+                try emit(["text": text]); continue
+            case .timed(let timed)?:
+                guard let samples = try? readSamples(timed), let answer = try? await transcribeTimed(samples, manager, dictionary)
+                else { try emit(["error": "transcription failed"]); continue }
+                try emit(answer); continue
+            case .boundary(let clip)?:
                 let found = (try? await boundaryReplacements(clip, manager, dictionary)) ?? []
-                try emit(["replacements": found.map { ["from": $0.from, "to": $0.to] }])
-                continue
+                try emit(["replacements": found.map { ["from": $0.from, "to": $0.to] }]); continue
+            case nil:
+                try emit(["error": "unknown request"]); continue
             }
-            let path = line
             let begin = Date()
             do {
                 let samples = try readSamples(path)

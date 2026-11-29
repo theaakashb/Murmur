@@ -24,7 +24,7 @@ extension AppController {
                     guard let self, let (models, model, warm) = helperFor(self) else { done(nil); return }
                     runtime.launch(models: models, model: model, qos: .utility) { launch in
                         guard let launch else { done(nil); return }
-                        warm.transcribe(url, helper: runtime.helper, launch: launch) { done(helperAnswer($0)?["text"] as? String) }
+                        warm.transcribe(url, helper: runtime.helper, launch: launch) { done(HelperWire.Answer(line: $0)?.text) }
                     }
                     }
                 },
@@ -36,13 +36,13 @@ extension AppController {
                         guard let launch else { done(nil); return }
                         // Only Parakeet English gives word times; the multilingual models give whole lines, assigned like cloud lines.
                         guard model == .parakeetEnglish else {
-                            warm.transcribe(url, helper: runtime.helper, launch: launch) { line in done((helperAnswer(line)?["text"] as? String).map { ChunkText(text: $0) }) }
+                            warm.transcribe(url, helper: runtime.helper, launch: launch) { line in done(HelperWire.Answer(line: line)?.text.map { ChunkText(text: $0) }) }
                             return
                         }
                         warm.transcribeTimed(url, helper: runtime.helper, launch: launch) { line in
-                            let answer = helperAnswer(line)
-                            guard let text = answer?["text"] as? String else { done(nil); return }
-                            done(ChunkText(text: text, words: answer?["words"] as? [[Double]]))
+                            let answer = HelperWire.Answer(line: line)
+                            guard let text = answer?.text else { done(nil); return }
+                            done(ChunkText(text: text, words: answer?.words))
                         }
                     }
                     }

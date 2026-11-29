@@ -7,7 +7,7 @@ set -u
 text="CleanupTypes CleanupText CleanupLexicon CleanupGuard RuleCleaner PrivateFiles Dictionary Learning HistoryCap DataLocations"
 providers="AudioFormat CleanupTypes CleanupText ProviderTypes ProviderHTTP OpenAICompatible Credentials"
 cloud="AudioFormat $text Cleanup Settings CleanupPrompt ProviderTypes ProviderHTTP OpenAICompatible Credentials VoiceCues Processing WritingModes"
-meetings="AudioFormat HistoryCap CleanupText CallApps Meetings MeetingStore MeetingExport MeetingNotes MeetingSpeakers"
+meetings="AudioFormat HistoryCap CleanupText CallApps Meetings MeetingStore MeetingExport MeetingNotes MeetingSpeakers ../module-one/models/Runner/Sources/ModelBench/HelperWire"
 models="Digests ModelManifest ModelDownload"
 deps() {
   case "$1" in

@@ -124,10 +124,9 @@ enum MeetingSpeakers {
 
     /// Parses the helper's reply. Anything but ids and times (such as an embedding) is ignored.
     static func segments(_ reply: Data) -> [SpeakerSegment]? {
-        guard let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any],
-              let list = object["segments"] as? [[String: Any]] else { return nil }
+        guard let list = HelperWire.Answer(line: reply)?.segments else { return nil }
         return list.compactMap { item in
-            guard let speaker = item["speaker"] as? String, let start = item["start"] as? Double, let end = item["end"] as? Double,
+            guard let speaker = item.speaker, let start = item.start, let end = item.end,
                   start.isFinite, end.isFinite, end > start else { return nil }
             return SpeakerSegment(speaker: speaker, start: start, end: end)
         }
@@ -254,7 +253,7 @@ final class SpeakerRunner: @unchecked Sendable {
     func run(_ id: String, helper: URL, models: URL, audio: URL, check: @escaping () -> Bool = { true }, threshold: Double, done: @escaping ([SpeakerSegment]?) -> Void) {
         let process = Process(), output = Pipe()
         process.executableURL = helper
-        process.arguments = [models.path, "--diarize", audio.path, String(threshold)]
+        process.arguments = [models.path, HelperWire.diarize, audio.path, String(threshold)]
         process.standardInput = FileHandle.nullDevice; process.standardOutput = output; process.standardError = FileHandle.nullDevice
         lock.withLock { running[id].map(Self.stop); running[id] = process }
         DispatchQueue.global(qos: .utility).async { [self] in

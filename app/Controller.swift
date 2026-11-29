@@ -961,7 +961,7 @@ enum ScreenRequest: Equatable {
     }
     private func launchRunner(_ helper: URL, launch: HelperLaunch, audio: URL, store: HistoryRouter<HistoryEntry>, timestamp: Date, token: UUID, done: @escaping () -> Void) {
         let pipe = Pipe(), output = pipe.fileHandleForReading
-        let task = Process(); task.executableURL = helper; task.arguments = [launch.models.path, audio.path, "--single"] + launch.arguments
+        let task = Process(); task.executableURL = helper; task.arguments = [launch.models.path, audio.path, HelperWire.single] + launch.arguments
         task.standardOutput = pipe; task.standardError = FileHandle.nullDevice
         do { try task.run(); runner = task; try? pipe.fileHandleForWriting.close() } catch { try? output.close(); try? pipe.fileHandleForWriting.close(); setPhase(.error, "Transcription could not start. Audio is saved for retry."); done(); return }
         let timeout = DispatchWorkItem { if task.isRunning { task.terminate(); DispatchQueue.global().asyncAfter(deadline: .now() + 2) { if task.isRunning { kill(task.processIdentifier, SIGKILL) } } } }
@@ -991,7 +991,7 @@ enum ScreenRequest: Equatable {
         do {
             let data = try result.get()
             guard let last = String(data: data, encoding: .utf8)?.split(separator: "\n").last,
-                  let text = helperAnswer(Data(last.utf8))?["text"] as? String else { throw CaptureError("No usable transcript") }
+                  let text = HelperWire.Answer(line: Data(last.utf8))?.text else { throw CaptureError("No usable transcript") }
             // The model ran and answered, but heard nothing; audio stays until the retry window ends.
             guard text.contains(where: { $0.isLetter || $0.isNumber }) else { throw NoSpeech() }
             let savedEntry = HistoryEntry(id: UUID().uuidString, recordedAt: timestamp, rawText: text, finalText: text, insertionStatus: InsertionStatus.savedNotInserted.rawValue)
