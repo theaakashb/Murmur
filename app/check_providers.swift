@@ -350,7 +350,6 @@ extension ProviderChecks {
         check(!G.shouldSkipForSilence(peakLevel: 0.02, durationSeconds: 2), "quiet but present speech sent")
         check(G.shouldSkipForSilence(peakLevel: 0.5, durationSeconds: 0.1), "accidental tap skipped")
         check(G.shouldSkipForSilence(peakLevel: .nan) && G.shouldSkipForSilence(peakLevel: .infinity), "non-finite level skipped")
-        check(!G.shouldSkipForSilence(peakLevel: 0.05, threshold: 0.04) && G.shouldSkipForSilence(peakLevel: 0.03, threshold: 0.04), "custom threshold")
     }
 
     static func checkHostClassification() {

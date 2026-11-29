@@ -10,9 +10,9 @@ enum AudioFormat {
 
     /// Pre-check for the caller: true when the recording should not be sent at all. Sending
     /// silence or noise to a transcriber risks a hallucinated transcript.
-    static func shouldSkipForSilence(peakLevel: Float, durationSeconds: Double? = nil, threshold: Float = silencePeak) -> Bool {
+    static func shouldSkipForSilence(peakLevel: Float, durationSeconds: Double? = nil) -> Bool {
         if let duration = durationSeconds, duration < minimumSpeechSeconds { return true }
         guard peakLevel.isFinite else { return true }
-        return abs(peakLevel) < threshold
+        return abs(peakLevel) < silencePeak
     }
 }

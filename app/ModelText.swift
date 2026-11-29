@@ -148,7 +148,8 @@ struct ModelFacts {
 
 extension ModelManifest {
     init(contentsOf url: URL, _ model: ModelFacts) throws {
-        try self.init(contentsOf: url, repository: model.repository, list: model.list, unpinnedLicense: model.unpinnedLicense)
+        guard let data = try? Data(contentsOf: url) else { throw ModelDownloadError.invalidManifest }
+        try self.init(data: data, repository: model.repository, list: model.list, unpinnedLicense: model.unpinnedLicense)
     }
 }
 

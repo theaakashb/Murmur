@@ -9,7 +9,6 @@ extension CustomShortcut {
     static func editRefusal(keyCode: Int64, modifiers: CGEventFlags, dictation: String) -> String? {
         if let reason = refusal(keyCode: keyCode, modifiers: modifiers) { return reason }
         let flags = modifiers.intersection(relevant)
-        if keyCode == Int64(kVK_ANSI_Z) && flags == [.maskControl, .maskCommand] { return "⌃⌘Z undoes a canceled dictation." }
         if ShortcutBinding(stored: dictation).matches(keyCode: keyCode, modifiers: flags) { return "That is your dictation shortcut. Pick another key." }
         return nil
     }

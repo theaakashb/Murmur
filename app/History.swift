@@ -188,8 +188,7 @@ struct HistoryStore {
         guard UUID(uuidString: entry.id) != nil else { throw RetentionError("Invalid history identifier") }
         let target = directory.appendingPathComponent(entry.id + ".json")
         let temporary = directory.appendingPathComponent(".pending-" + UUID().uuidString)
-        let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
-        guard descriptor >= 0 else { throw RetentionError("Cannot create private history") }
+        guard let descriptor = PrivateFiles.createExclusive(temporary) else { throw RetentionError("Cannot create private history") }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         defer { try? handle.close(); try? FileManager.default.removeItem(at: temporary) }
         try handle.write(contentsOf: JSONEncoder().encode(entry))

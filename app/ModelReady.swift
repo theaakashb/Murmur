@@ -23,8 +23,8 @@ enum ModelReady {
         return "This version of Murmur uses a new \(names). Click to download it in Settings."
     }
 
-    /// Only for a finished download, only with permission, and not while the user is looking at a Murmur window.
-    static func shouldPost(succeeded: Bool, permitted: Bool, appActive: Bool, hasKeyWindow: Bool) -> Bool {
-        succeeded && permitted && !(appActive && hasKeyWindow)
+    /// Only with permission, and not while the user is looking at a Murmur window.
+    static func shouldPost(permitted: Bool, appActive: Bool, hasKeyWindow: Bool) -> Bool {
+        permitted && !(appActive && hasKeyWindow)
     }
 }

@@ -17,7 +17,7 @@ import UserNotifications
         center.getNotificationSettings { settings in
             let permitted = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
             DispatchQueue.main.async { MainActor.assumeIsolated {
-                guard ModelReady.shouldPost(succeeded: true, permitted: permitted, appActive: NSApp.isActive, hasKeyWindow: NSApp.keyWindow != nil) else { return }
+                guard ModelReady.shouldPost(permitted: permitted, appActive: NSApp.isActive, hasKeyWindow: NSApp.keyWindow != nil) else { return }
                 let content = UNMutableNotificationContent()
                 content.title = ModelReady.title; content.body = ModelReady.body(kind, model: model, shortcut: shortcut)
                 center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))

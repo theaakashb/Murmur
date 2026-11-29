@@ -12,11 +12,11 @@ models="Digests ModelManifest ModelDownload"
 deps() {
   case "$1" in
     launch) echo "LaunchOptions" ;;
-    history) echo "CleanupTypes CleanupText HistoryCap History ModelFiles ModelText DictationLanguages $models" ;;
+    history) echo "CleanupTypes CleanupText PrivateFiles HistoryCap History ModelFiles ModelText DictationLanguages $models" ;;
     controller) echo "app" ;;
     meeting_start) echo "app" ;;
-    recording) echo "AudioFormat HistoryCap Log Shortcut Capture Session" ;;
-    speaker_flow) echo "Log Capture CleanupTypes History ModelFiles ModelText DictationLanguages ModelFlow $models $meetings MeetingCapture MeetingRecorder SpeakerModelSettings" ;;
+    recording) echo "PrivateFiles AudioFormat HistoryCap Log Shortcut Capture Session" ;;
+    speaker_flow) echo "Log PrivateFiles Capture CleanupTypes History ModelFiles ModelText DictationLanguages ModelFlow $models $meetings MeetingCapture MeetingRecorder SpeakerModelSettings" ;;
     delivery) echo "Delivery" ;;
     diagnostics) echo "Diagnostics" ;;
     dictionary) echo "$text" ;;

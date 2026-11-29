@@ -8,14 +8,13 @@ import Foundation
         precondition(ModelReady.updateBody(models: ["Murmur Cleanup 2B"]) == "This version of Murmur uses a new Murmur Cleanup 2B. Click to download it in Settings.")
         precondition(ModelReady.updateBody(models: ["A", "B"]).contains("new A and B."))
         precondition(ModelReady.updateBody(models: ["A", "B", "C"]).contains("new A, B and C."))
-        // (succeeded, permitted, appActive, hasKeyWindow) -> posts
-        let cases: [(Bool, Bool, Bool, Bool, Bool)] = [
-            (true, true, false, false, true), (true, true, false, true, true), (true, true, true, false, true),
-            (true, true, true, true, false),   // the user is looking at Murmur
-            (false, true, false, false, false), // failed or cancelled
-            (true, false, false, false, false)  // permission denied or not granted
+        // (permitted, appActive, hasKeyWindow) -> posts
+        let cases: [(Bool, Bool, Bool, Bool)] = [
+            (true, false, false, true), (true, false, true, true), (true, true, false, true),
+            (true, true, true, false),   // the user is looking at Murmur
+            (false, false, false, false)  // permission denied or not granted
         ]
-        for c in cases { precondition(ModelReady.shouldPost(succeeded: c.0, permitted: c.1, appActive: c.2, hasKeyWindow: c.3) == c.4, "\(c)") }
+        for c in cases { precondition(ModelReady.shouldPost(permitted: c.0, appActive: c.1, hasKeyWindow: c.2) == c.3, "\(c)") }
         print("Model ready checks passed: 5 texts and \(cases.count) posting decisions.")
     }
 }

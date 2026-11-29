@@ -1,6 +1,12 @@
 import Foundation
 
-// Owner-only private JSON file IO shared by the dictionary, cues, learning and the controller. Throws `StoreError` (Dictionary.swift).
+// Owner-only private JSON file IO shared by the dictionary, cues, learning and the controller. Throws `StoreError`.
+
+/// A message-carrying error shared by the dictionary, cue, learning and private-file stores; the controller shows its text.
+struct StoreError: Error, CustomStringConvertible {
+    let description: String
+    init(_ description: String) { self.description = description }
+}
 
 /// Owner-only private JSON files with atomic replacement, using FileManager only.
 /// The containing directory is 0700, so the short interval before the file's own 0600
@@ -16,6 +22,13 @@ enum PrivateFiles {
             try fm.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         }
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+    }
+
+    /// Creates a new empty file that must not exist and is not followed through a link, owner-only from the first byte.
+    /// The open descriptor, or nil when it cannot be created.
+    static func createExclusive(_ url: URL) -> Int32? {
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        return fd >= 0 ? fd : nil
     }
 
     static func write(_ data: Data, to url: URL) throws {
