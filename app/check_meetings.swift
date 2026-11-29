@@ -85,9 +85,6 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             let mode = (try FileManager.default.attributesOfItem(atPath: store.directory.appendingPathComponent(new.id + ".json").path)[.posixPermissions] as? NSNumber)?.intValue
             check(mode == 0o600, "meeting file is owner-only")
             check(try store.meetings().first?.lines.first?.text == "Synthetic line.", "lines round-trip")
-            let expired = try store.purge(cutoff: Date().addingTimeInterval(-30 * 86400))
-            check(try expired == [old.id] && (store.meetings()).map(\.id) == [new.id], "30-day retention expires the old meeting")
-            check(try store.purge(cutoff: nil).isEmpty, "Forever expires nothing")
             check((try? store.delete("../escape")) == nil, "ids must be UUIDs")
             check(!listed.contains { $0.id == "not-a-uuid" } && !FileManager.default.fileExists(atPath: forgedFile.path), "invalid loaded identifiers are quarantined before deletion or retention")
 

@@ -3,7 +3,7 @@ import Foundation
 // Meeting notes: the record, echo suppression, the transcription
 // route and shared pump, stream health, limits and consent. Foundation only, so check_meetings.swift
 // builds without audio frameworks. The store is in MeetingStore.swift, export in MeetingExport.swift,
-// the call-app catalog and the stream and source types in CallApps.swift, capture in MeetingCapture.swift.
+// the stream and source types in MeetingSource.swift, the call-app catalog in CallApps.swift, capture in MeetingCapture.swift.
 
 struct MeetingLine: Codable, Equatable, Identifiable {
     let id: Int

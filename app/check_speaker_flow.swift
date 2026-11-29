@@ -129,6 +129,10 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
         check(!kept(deleted) && recorder.meetings.allSatisfy { $0.id != deleted.id }, "deleting a meeting deletes its kept audio")
         recorder.purge(cutoff: Date().addingTimeInterval(-30 * 86400))
         check(!kept(expired) && recorder.meetings.allSatisfy { $0.id != expired.id }, "retention deletes the meeting and its kept audio")
+        check(try store.meetings().allSatisfy { $0.id != expired.id }, "retention removes the record, with its speaker names, from disk")
+        let beforeForever = Set(recorder.meetings.map(\.id))
+        recorder.purge(cutoff: nil)
+        check(Set(recorder.meetings.map(\.id)) == beforeForever && Set(try store.meetings().map(\.id)).isSuperset(of: beforeForever), "Forever expires nothing")
 
         let bulkA = try pending(), bulkB = try pending()
         recorder.reload()

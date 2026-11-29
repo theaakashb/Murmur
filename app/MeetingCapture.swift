@@ -7,9 +7,6 @@ import os
 // app's processes (or every process except Murmur), read through a private aggregate device and
 // converted to 16 kHz mono for the speech model. Also the process list detection and Start use.
 
-/// The meeting subsystem's log: recorder, capture and the call offer; content-free.
-let meetingLog = Logger(subsystem: "cc.clouddev.dictation", category: "meeting")
-
 /// Audio clients Core Audio knows about. Reading them needs no permission.
 enum AudioProcessList {
     struct Client: Equatable { let id: AudioObjectID; let pid: pid_t; let bundleID: String; let input: Bool; let output: Bool }

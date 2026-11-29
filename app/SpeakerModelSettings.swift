@@ -1,6 +1,6 @@
 import AppKit
 
-// Speaker-model download controller for Settings, and the NSAlert helper for destructive prompts.
+// Speaker-model download controller for Settings.
 
 extension ModelFacts {
     /// The meeting speaker model; the credits come from SpeakerFacts.
@@ -97,13 +97,4 @@ extension ModelFacts {
 
     /// UI fixture only (check_ui.swift).
     func showFixture(enabled: Bool, status: ModelStatus) { fixture = true; self.enabled = enabled; slot.status = status }
-}
-
-extension NSAlert {
-    /// Destructive first button, Cancel as the Return default so a stray keypress deletes nothing.
-    func runDestructive() -> NSApplication.ModalResponse {
-        buttons.first?.hasDestructiveAction = true
-        if buttons.count > 1 { buttons[0].keyEquivalent = ""; buttons[1].keyEquivalent = "\r" }
-        return runModal()
-    }
 }

@@ -134,15 +134,6 @@ func segment(_ speaker: String, _ start: Double, _ end: Double) -> SpeakerSegmen
             plain.renameSpeaker(1, to: "Priya")
             check(plain.notes?.outdated == nil && plain.notes?.summary == "Priya spoke.", "a plain rename relabels the notes in place")
 
-            // Names expire with their meeting: they live only in its record.
-            let root = FileManager.default.temporaryDirectory.appendingPathComponent("murmur-speakers-\(UUID().uuidString)")
-            defer { try? FileManager.default.removeItem(at: root) }
-            let store = try MeetingStore(directory: root)
-            var old = meeting
-            old = Meeting(id: old.id, recordedAt: Date().addingTimeInterval(-40 * 86400), seconds: old.seconds, source: old.source, lines: old.lines, speakers: old.speakers)
-            try store.save(old)
-            try store.purge(cutoff: Date().addingTimeInterval(-30 * 86400))
-            check(try store.meetings().isEmpty, "retention removes the meeting and its speaker names together")
         }
 
         // Older records decode without the speaker fields.
