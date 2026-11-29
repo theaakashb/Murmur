@@ -58,7 +58,7 @@ func quantile(_ xs: [Double], _ q: Double) -> Double { let s = xs.sorted(); retu
             inner = apple
         case "custom":
             // Murmur's Custom Provider cleanup settings and endpoint-bound key (development defaults).
-            let d = UserDefaults(suiteName: "cc.clouddev.dictation.development")!
+            let d = UserDefaults(suiteName: "cc.clouddev.murmur")!
             guard let base = d.string(forKey: "customAPIBaseURL"), let model = d.string(forKey: "customAPIModel"),
                   let provider = makeCleanupProvider(.customAPI, key: try CustomAPIKeyBinding.read(at: base, defaults: d, credentials: KeychainCredentialStore(), provider: .customCleanup),
                                                      apiBaseURL: base, model: model) else { print("No Custom Provider cleanup configured"); exit(2) }

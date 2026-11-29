@@ -391,7 +391,7 @@ if let path = flags.replay {
 if let subset = flags.subset, !subset.allSatisfy({ cases.indices.contains($0) }) {
     throw NSError(domain: "benchmark CLI", code: 2, userInfo: [NSLocalizedDescriptionKey: "Case index outside available range 0..<\(cases.count)"])
 }
-let defaults = UserDefaults(suiteName: "cc.clouddev.dictation.development")!
+let defaults = UserDefaults(suiteName: "cc.clouddev.murmur")!
 var provider: CleanupProvider, model: String
 if flags.endpoint == "apple" {
     let apple = AppleCleanupProvider()

@@ -37,6 +37,24 @@ enum MeetingIndicator: String, CaseIterable, Sendable {
     static func menuBarTitle(elapsed: String) -> String { " " + elapsed }
 }
 
+/// Murmur shipped as `cc.clouddev.dictation.development` through 0.3.8. macOS keys settings by bundle
+/// identifier, so the first launch under the new one copies the old settings across, once. Values
+/// already set under the new identifier win. The log subsystem keeps its old name on purpose: the
+/// latency and health tools filter on it.
+enum BundleIDMigration {
+    static let oldIdentifier = "cc.clouddev.dictation.development"
+    static let doneKey = "bundleIDSettingsMigrated"
+    /// Returns true when it copied settings, so the caller can clear the old identifier's permissions.
+    @discardableResult
+    static func run(into defaults: UserDefaults, current: String?, old: [String: Any]?) -> Bool {
+        guard current != oldIdentifier, !defaults.bool(forKey: doneKey) else { return false }
+        defaults.set(true, forKey: doneKey)
+        guard let old, !old.isEmpty else { return false }
+        for (key, value) in old where defaults.object(forKey: key) == nil { defaults.set(value, forKey: key) }
+        return true
+    }
+}
+
 enum Prefs {
     static let cleanupFillers = Setting("cleanupFillers", true)
     static let cleanupCorrections = Setting("cleanupCorrections", true)
