@@ -13,7 +13,7 @@ Murmur for Windows installs and updates through [Velopack](https://velopack.io),
 - Checks at launch and every 4 hours while `updateChecksEnabled` is on; skips while dictating or recording a meeting.
 - Downloads in the background (a delta when one applies). `Updater.UpdateReady` fires; `ReadyVersion` gives the version.
 - `RestartToUpdate()` installs and restarts; quitting Murmur installs it silently without restarting.
-- Source: `GithubSource` for `theaakashb/Murmur`, stable releases only. `MURMUR_UPDATE_FEED=<folder>` switches to a local folder feed for tests.
+- Source: `GithubSource` for `theaakashb/Murmur`, pre-releases included (`prerelease: true` in `Updater.cs`), so every Windows release, stable or rc, reaches installed apps. `MURMUR_UPDATE_FEED=<folder>` switches to a local folder feed for tests.
 - A request carries nothing but the HTTP request for the public feed. Wording: `Updater.Explanation`.
 - Settings/tray wiring (UI worker): bind to `App.Updater` (`ReadyVersion`, `RestartToUpdate()`, `UpdateReady`), `Updater.Explanation`, `LoginItem.IsOn` / `LoginItem.Set`.
 
