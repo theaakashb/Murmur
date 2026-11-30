@@ -67,7 +67,7 @@ extension SettingsView {
             .padding(.top, 28)
             VStack(spacing: 0) {
                 ForEach(Permission.allCases, id: \.self) { permissionRow($0) }
-                permissionRow("Speech model", allowed: modelSatisfied, actionTitle: "Open Transcription") { section = .transcription; screen = .settings }
+                permissionRow("Speech model", allowed: controller.speechModelSatisfied, actionTitle: "Open Transcription") { section = .transcription; screen = .settings }
             }
             .overlay(alignment: .top) { rule }.padding(.top, 8)
 

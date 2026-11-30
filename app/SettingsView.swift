@@ -223,10 +223,8 @@ struct SettingsView: View {
     }
 
     var setupComplete: Bool {
-        controller.microphoneAuthorized && controller.accessibilityAuthorized && controller.inputMonitoringAuthorized && modelSatisfied
+        controller.microphoneAuthorized && controller.accessibilityAuthorized && controller.inputMonitoringAuthorized && controller.speechModelSatisfied
     }
-
-    var modelSatisfied: Bool { controller.requiredSpeechSlot.row.isReady || controller.transcriptionRoute != .local }
 
     @ViewBuilder var sidebar: some View {
         if screen == .settings { settingsSidebar } else { appSidebar }
@@ -407,7 +405,7 @@ struct SettingsView: View {
         if !setupComplete {
             HStack {
                 Text(controller.accessibilityAuthorized && controller.inputMonitoringAuthorized
-                     ? (modelSatisfied ? "Murmur needs the microphone before you can dictate." : "Murmur needs the microphone and its speech model before you can dictate.")
+                     ? (controller.speechModelSatisfied ? "Murmur needs the microphone before you can dictate." : "Murmur needs the microphone and its speech model before you can dictate.")
                      : "Accessibility and Input Monitoring are needed before Murmur can type for you.")
                     .font(WindowType.body(14))
                 Spacer(minLength: 12)

@@ -327,6 +327,10 @@ import AVFoundation
         controller.history = [lunch]
         precondition(controller.editEntryText(lunch, to: "Go to launch") && !controller.dictionaryEntries.contains { $0.source == .learned }, "ordinary-word swap not learned")
         controller.history = []
+        let keptRoute = controller.transcriptionRoute
+        controller.transcriptionRoute = .custom
+        precondition(controller.speechModelSatisfied, "a custom transcription route needs no local speech model")
+        controller.transcriptionRoute = keptRoute
         controller.lastDictationText = "held synthetic text"; controller.setupTestTranscript = "setup synthetic text"
         let chunk = temp.appendingPathComponent(name).appendingPathComponent("chunks/abandoned.wav")
         try Data([4, 5, 6]).write(to: chunk)

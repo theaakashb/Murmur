@@ -146,6 +146,8 @@ extension AppController {
     var requiredSpeechModel: DictationLanguages.LocalModel {
         transcriptionRoute == .local ? chosenSpeechModel : .parakeetEnglish
     }
+    /// Dictation needs the local speech model only on the local route; the welcome guide and the Finish Setup banner both read this.
+    var speechModelSatisfied: Bool { transcriptionRoute != .local || requiredSpeechSlot.row.isReady }
     var requiredSpeechSlot: ModelSlot { self[keyPath: speechModelSlot(for: requiredSpeechModel)] }
 
     func speechModelPath(for model: DictationLanguages.LocalModel) -> String? {
