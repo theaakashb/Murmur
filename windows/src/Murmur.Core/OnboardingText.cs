@@ -3,8 +3,8 @@ namespace Murmur.Core;
 /// <summary>Which model finished downloading.</summary>
 public enum ModelNoticeKind { Speech, Cleanup }
 
-/// <summary>Where a click on the "Murmur is ready" notification goes.</summary>
-public enum ModelNoticeTarget { Welcome, Home }
+/// <summary>Where a click on a model notification goes: the Welcome window or Home after a download, the model's Settings row after an app update.</summary>
+public enum ModelNoticeTarget { Welcome, Home, Models }
 
 /// <summary>The words and the decisions of the Welcome model steps and the download-complete notification, in one place so the copy is easy to change.
 /// Windows only: the Mac has no download notification, and its Speech model step is a "Download…" button plus the size line (app/WelcomeGuideView.swift:25, :192-196).</summary>
@@ -23,6 +23,21 @@ public static class OnboardingText
 
     /// <summary>The Welcome window if it is open, else Home.</summary>
     public static ModelNoticeTarget NoticeTarget(bool welcomeOpen) => welcomeOpen ? ModelNoticeTarget.Welcome : ModelNoticeTarget.Home;
+
+    // ---- the model update notice (app/ModelReady.swift updateTitle/updateBody, app/Controller+Models.swift announceModelUpdates) ----
+    public const string UpdateTitle = "Model update available";
+    public const string UpdateButton = "Open Settings";
+
+    /// <summary>After an app update that pins new models the user had installed: they must download them again.</summary>
+    public static string UpdateBody(IReadOnlyList<string> models)
+    {
+        var names = models.Count < 3 ? string.Join(" and ", models) : string.Join(", ", models.Take(models.Count - 1)) + " and " + models[^1];
+        return $"This version of Murmur uses a new {names}. Click to download it in Settings.";
+    }
+
+    /// <summary>Once per app build: only when the old model is still on disk, the pinned one is not installed and the model is the chosen route.</summary>
+    public static bool AnnouncesUpdate(bool oldModelOnDisk, bool newModelReady, bool chosen, string build, string noticedBuild) =>
+        oldModelOnDisk && !newModelReady && chosen && build != noticedBuild;
 
     // ---- the Welcome "Speech model" step ----
     public static string DownloadButton(string modelName, string size) => size.Length > 0 ? $"Download {modelName} ({size})" : $"Download {modelName}";

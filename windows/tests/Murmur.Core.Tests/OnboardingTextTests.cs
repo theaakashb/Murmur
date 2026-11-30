@@ -35,4 +35,24 @@ public class OnboardingTextTests
         Assert.Equal("Download Parakeet (670.6 MB)", OnboardingText.DownloadButton("Parakeet", "670.6 MB"));
         Assert.Equal("Download Parakeet", OnboardingText.DownloadButton("Parakeet", ""));
     }
+
+    [Fact]
+    public void UpdateNoticeHasTheMacWording()
+    {
+        Assert.Equal("Model update available", OnboardingText.UpdateTitle);
+        Assert.Equal("This version of Murmur uses a new Murmur Cleanup 1.2B. Click to download it in Settings.", OnboardingText.UpdateBody(["Murmur Cleanup 1.2B"]));
+        Assert.Contains("new A and B.", OnboardingText.UpdateBody(["A", "B"]));
+        Assert.Contains("new A, B and C.", OnboardingText.UpdateBody(["A", "B", "C"]));
+    }
+
+    [Fact]
+    public void UpdateNoticePostsOncePerBuildOnlyForAnOutdatedChosenModel()
+    {
+        Assert.True(OnboardingText.AnnouncesUpdate(oldModelOnDisk: true, newModelReady: false, chosen: true, build: "0.3.9", noticedBuild: ""));
+        Assert.False(OnboardingText.AnnouncesUpdate(true, false, true, "0.3.9", "0.3.9"));   // already posted for this build
+        Assert.True(OnboardingText.AnnouncesUpdate(true, false, true, "0.3.10", "0.3.9"));
+        Assert.False(OnboardingText.AnnouncesUpdate(false, false, true, "0.3.9", ""));       // never had the old model
+        Assert.False(OnboardingText.AnnouncesUpdate(true, true, true, "0.3.9", ""));         // the new one is installed
+        Assert.False(OnboardingText.AnnouncesUpdate(true, false, false, "0.3.9", ""));       // cleanup runs on another route
+    }
 }

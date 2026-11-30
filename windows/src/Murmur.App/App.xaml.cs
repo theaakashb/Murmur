@@ -89,6 +89,7 @@ public partial class App : Application
         toast = new ModelToast(queue, () => this.welcome is not null, OpenFromToast);
         var startedByToast = toast.Start();
         controller.ModelDownloadFinished += (kind, model, error) => toast.Finished(kind, model, error, ShortcutSpec.Label(services.Settings.Get(Prefs.Shortcut)));
+        AnnounceModelUpdate();
 
         // Mac parity (main.swift:28): start at login is on after the first launch, then the user's choice.
         if (!services.Settings.Get(Prefs.OpenAtLoginDefaulted)) { if (LoginItem.Set(true)) services.Settings.Set(Prefs.OpenAtLoginDefaulted, true); }
@@ -127,7 +128,8 @@ public partial class App : Application
         var welcome = forced || (string.IsNullOrWhiteSpace(dataDir) && new Murmur.Core.WelcomeGuide(services.Settings).OpensAtLaunch(services.Local.ModelFilesPresent));
         if (welcome) OpenWelcome();
         // Windows only: after Setup.exe a tray-only start looks like a failed install, so the first run opens Home (unless Welcome already shows).
-        else if ((Program.JustInstalled && string.IsNullOrWhiteSpace(dataDir)) || startedByToast) Main().ShowHome();
+        else if (startedByToast is { } target) OpenFromToast(target);
+        else if (Program.JustInstalled && string.IsNullOrWhiteSpace(dataDir)) Main().ShowHome();
         if (launchArgs.Contains("--bubble")) bubble.ShowListening();
         if (launchArgs.Contains("--start-meeting")) controller.StartMeeting();
     }
@@ -155,8 +157,20 @@ public partial class App : Application
     }
 
     /// <summary>A click on the "Murmur is ready" notification: the Welcome window if it is open, else Home; either one is restored if minimized.</summary>
+    /// <summary>Mac parity (Controller+Models.swift announceModelUpdates): once per build, when the update pinned a new local cleanup model the user had
+    /// installed and still uses. Only the cleanup model has retired folders on Windows.</summary>
+    void AnnounceModelUpdate()
+    {
+        var slot = services!.CleanupSlot;
+        bool chosen = RouteSettings.Load(services.Settings).Cleanup == CleanupChoice.LocalModel;
+        if (!OnboardingText.AnnouncesUpdate(slot.RetiredFolders().Count > 0, slot.Status == ModelStatus.Ready, chosen, AppInfo.Version, services.Settings.Get(Prefs.ModelUpdateNoticeBuild))) return;
+        services.Settings.Set(Prefs.ModelUpdateNoticeBuild, AppInfo.Version);
+        toast!.Update([slot.Facts.DisplayName]);
+    }
+
     void OpenFromToast(ModelNoticeTarget target)
     {
+        if (target == ModelNoticeTarget.Models) { var settings = Main(); settings.ShowSettingsPane("Writing", "Cleanup"); BringForward(settings); return; }
         // A notification click hands this process the right to take the foreground; Activate() alone can leave the window behind the app in front.
         if (target == ModelNoticeTarget.Welcome && welcome is not null) { BringForward(welcome); return; }
         var window = Main();

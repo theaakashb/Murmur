@@ -44,6 +44,7 @@ Derived from the Swift app at commit `c70cdb1`. References are `app/<file>:<line
 | dictationIndicator | `notch`/`bottom` | `notch` | Bubble position | Settings.swift:72 | Windows has no notch: values `top`/`bottom`, default open |
 | meetingIndicator | `notch`/`menu-bar` | `notch` | Minimized meeting indicator | Settings.swift:73 | `top`/`tray`, default open |
 | meetingPanelTopRight | [double] | [] | Meeting panel corner | Settings.swift:75 | screen pixels |
+| modelUpdateNoticeBuild | string | `""` | The build that last posted the model update notice | Settings.swift:76, Controller+Models.swift:121-132 | same; the notice is a Windows notification that opens Settings > Writing > Cleanup |
 | openAtLoginDefaulted | bool | false | Start at login set on first launch | Settings.swift:77, main.swift:28-29 | same, with `HKCU\…\Run` |
 | dictionarySuggestionsDismissed | [string] | [] | Dismissed suggestion words; removed by Delete All | Settings.swift:79 | same |
 | shortcut | string | `right-option` | Dictation key preset or `custom:KEYCODE:FLAGS:KEY` | Controller+Settings.swift:8, Shortcut.swift:113-116 | Windows presets and VK codes; default `right-ctrl` |
