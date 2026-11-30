@@ -7,7 +7,7 @@ dotnet build windows/Murmur.App.slnx
 windows\src\Murmur.App\bin\x64\Debug\net10.0-windows10.0.22621.0\win-x64\Murmur.exe
 ```
 
-It starts in the tray with no window. Default dictation key: hold Right Ctrl. Paste the last dictation: Ctrl+Win+Shift+V. `--settings` and `--history` open that window at launch (development aid).
+It starts in the tray with no window. Default dictation key: hold Right Ctrl. Paste the last dictation: Ctrl+Win+Shift+V. Undo a cleanup while the "N changes" chip is up: its Undo button or Ctrl+Win+Z (taken only while the chip is showing). `--settings` and `--history` open that window at launch (development aid).
 
 ## Test hooks (see `windows/spec/test-hooks.md`)
 

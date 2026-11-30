@@ -58,6 +58,34 @@ public sealed class LearningTests(ITestOutputHelper output)
         Assert.Equal("GitHub rocks", observation.Edited);
     }
 
+    [InputFact] // Undo's mechanics: select the recorded span through UI Automation, then paste over exactly it
+    public void SelectingTheSpanAndPastingReplacesExactlyIt()
+    {
+        using var window = ScriptWindow.Open("$t = New-Object Windows.Forms.TextBox; $t.Multiline = $true; $t.Text = 'Start '; $t.Dock = 'Fill'; $f.Controls.Add($t); $f.Add_Shown({ $t.Focus(); $t.SelectionStart = $t.Text.Length })");
+        var target = FocusProbe.LearningTarget.Capture(out _);
+        Assert.NotNull(target);
+        var paste = new ClipboardPaste();
+        Assert.True(paste.Paste("Hello there. ").Pasted);
+        Thread.Sleep(700);
+        var before = target!.Read();
+        Assert.NotNull(before);
+        int at = before!.Selection.Location - 13;
+        Assert.Equal("Start Hello there. ", before.Value);
+
+        Assert.True(target.Select(at, 13));
+        var selected = target.Read();
+        Assert.Equal((at, 13), (selected!.Selection.Location, selected.Selection.Length));
+        Assert.Equal(before.Value, selected.Value);
+
+        Assert.True(paste.Paste("hi there.", stillTarget: () => target.Read() is { Selection.Length: 13 }).Pasted);
+        Thread.Sleep(700);
+        Assert.Equal("Start hi there.", target.Read()!.Value);
+
+        Assert.True(target.Select(3, 0)); // a failed paste puts the caret back instead of leaving a span selected
+        Assert.Equal((3, 0), (target.Read()!.Selection.Location, target.Read()!.Selection.Length));
+        paste.FlushRestore();
+    }
+
     [InputFact] // needs the test window in the foreground; hosted CI can't reliably foreground it (the 0.3.6 release run failed twice here)
     public void PasswordFieldIsNeverCaptured()
     {
