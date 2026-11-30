@@ -484,7 +484,7 @@ internal sealed partial class SettingsView
         Toggle("Format spoken lists", "Turns “one, two, three” into a numbered list.", Prefs.CleanupLists, StyleChanged);
         Toggle("Fix punctuation and capitalization", "Adds commas, periods and capitals.", Prefs.CleanupPunctuation, StyleChanged);
         Toggle("Spoken commands and numbers", "Interprets “comma” and “new paragraph”, and writes spoken numbers as digits.", Prefs.CleanupSpoken, StyleChanged);
-        var screenContext = Toggle("Use screen context", "AI cleanup also gets the selected text, the clipboard and the focused window’s text, as reference for spelling names and terms. Not used by Local rules. Modes can turn it on or off.", Prefs.ScreenContext);
+        var screenContext = Toggle("Use screen context", "AI cleanup also gets the selected text, the clipboard and the focused window’s text, as reference for spelling names and terms. Never read in password fields or from clipboard items marked private. Not used by Local rules. Modes can turn it on or off.", Prefs.ScreenContext);
         Note("Website modes use the focused page in Edge, Chrome, Brave, Vivaldi, Opera, Arc, or Firefox when Windows can read it. App matching still works in other browsers and when the page is unavailable.");
         var (advanced, advancedBody) = AdvancedSection("Cleanup advanced settings", Routes.Cleanup == CleanupChoice.CustomAPI);
         body.Children.Add(advanced);

@@ -134,6 +134,35 @@ internal sealed class AppServices
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { return null; }
     }
 
+    /// <summary>
+    /// Screen context for one dictation (app/Controller.swift captureModeAndContext): the focused field's selection, the clipboard and the focused window's
+    /// text, read once at the start and only when this dictation could use it (<see cref="DictationStyle.NeedsScreenContext"/>: the setting, or a mode that
+    /// turns it on, with a model pass to receive it). Null for a password field, Murmur's own window, an unreadable focus, or when there is no text.
+    /// The text stays in memory: it is never saved to History and never logged.
+    /// </summary>
+    public async Task<ScreenContext?> CaptureScreenContextAsync(Task<FocusInfo?> focusTask, Task<WritingMode?> modeTask, bool localModel, CancellationToken ct)
+    {
+        var focus = await focusTask.ConfigureAwait(false);
+        if (focus is null or { IsPassword: true } or { IsMurmur: true } || ct.IsCancellationRequested) return null;
+        var mode = await ProcessingDeadline.WaitOr(modeTask, ProcessingDeadline.Focus, null).ConfigureAwait(false);
+        List<WritingMode> modes;
+        ProcessingSettings settings;
+        try { modes = WritingModes.Load(Settings); settings = ProcessingSettings.Load(Settings); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or StoreError) { return null; }
+        if (!DictationStyle.NeedsScreenContext(mode, modes, settings.Options, settings.ScreenContext, localModel)) return null;
+        try
+        {
+            return await Task.Run(() =>
+            {
+                var screen = FocusProbe.ReadScreenText(focus, ct);
+                // A secure field (or a focus that left the app) ends the capture: the clipboard is not sent either.
+                if (screen is null || ct.IsCancellationRequested) return null;
+                return ScreenContext.Make(screen.Selected, ClipboardPaste.ReadTextForContext(), [], screen.Window, secureInput: false, secureField: false);
+            }, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { return null; }
+    }
+
     public APIKey? Key(ProviderID provider)
     {
         try { return CustomAPIKeyBinding.ReadKey(provider, RouteSettings.Load(Settings), Settings, Credentials); }
