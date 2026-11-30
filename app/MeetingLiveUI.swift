@@ -172,7 +172,7 @@ let liveDockWidth: CGFloat = 96
     /// The menu bar item's "Show Meeting Panel".
     func expand() { UserDefaults.standard[Prefs.meetingPanelCollapsed] = false; place() }
 
-    private func root(dock: CGSize?) -> LivePanelRoot { LivePanelRoot(recorder: recorder, dock: dock) { [weak self] _ in self?.place() } }
+    private func root(dock: CGSize?) -> LivePanelRoot { LivePanelRoot(recorder: recorder, dock: dock) { [weak self] in self?.place() } }
 
     /// Minimized: the pill right of the notch, or hidden behind the menu bar item. Expanded: the panel with its
     /// top-right corner where it was (or where it was last left).
@@ -210,11 +210,11 @@ let liveDockWidth: CGFloat = 96
 private struct LivePanelRoot: View {
     @ObservedObject var recorder: MeetingRecorder
     let dock: CGSize?
-    let changed: (Bool) -> Void
+    let changed: () -> Void
     @AppStorage(Prefs.meetingPanelCollapsed.key) private var collapsed = Prefs.meetingPanelCollapsed.fallback
     var body: some View {
         MeetingLiveView(recorder: recorder, meter: recorder.meter, collapsed: $collapsed, dock: dock)
-            .onChange(of: collapsed) { changed(collapsed) }
+            .onChange(of: collapsed) { changed() }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
     }
 }

@@ -219,10 +219,10 @@ func segment(_ speaker: String, _ start: Double, _ end: Double) -> SpeakerSegmen
             let runner = SpeakerRunner()
             let done = DispatchSemaphore(value: 0)
             nonisolated(unsafe) var answer: [SpeakerSegment]?
-            runner.run("a", helper: quick, models: dir, audio: dir, threshold: 0.6) { answer = $0; done.signal() }
+            runner.run("a", helper: quick, models: dir, audio: dir, check: { true }, threshold: 0.6) { answer = $0; done.signal() }
             check(done.wait(timeout: .now() + 10) == .success && answer == [segment("0", 0, 1)], "the helper's segments come back")
             nonisolated(unsafe) var called = false
-            runner.run("b", helper: slow, models: dir, audio: dir, threshold: 0.6) { _ in called = true }
+            runner.run("b", helper: slow, models: dir, audio: dir, check: { true }, threshold: 0.6) { _ in called = true }
             Thread.sleep(forTimeInterval: 0.3)
             runner.cancel("b")
             Thread.sleep(forTimeInterval: 0.5)

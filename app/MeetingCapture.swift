@@ -9,7 +9,7 @@ import os
 
 /// Audio clients Core Audio knows about. Reading them needs no permission.
 enum AudioProcessList {
-    struct Client: Equatable { let id: AudioObjectID; let pid: pid_t; let bundleID: String; let input: Bool; let output: Bool }
+    struct Client: Equatable { let id: AudioObjectID; let bundleID: String; let input: Bool; let output: Bool }
 
     private static func value<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ initial: T) -> T? {
         var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
@@ -25,7 +25,7 @@ enum AudioProcessList {
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &ids) == noErr else { return [] }
         return ids.map { id in
             let bundle = value(id, kAudioProcessPropertyBundleID, Unmanaged<CFString>?.none)??.takeRetainedValue() as String? ?? ""
-            return Client(id: id, pid: value(id, kAudioProcessPropertyPID, pid_t(-1)) ?? -1, bundleID: bundle,
+            return Client(id: id, bundleID: bundle,
                           input: value(id, kAudioProcessPropertyIsRunningInput, UInt32(0)) == 1,
                           output: value(id, kAudioProcessPropertyIsRunningOutput, UInt32(0)) == 1)
         }

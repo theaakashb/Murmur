@@ -45,6 +45,7 @@ struct Meeting: Codable, Identifiable, Equatable {
     /// Reuses the cited-item schema under other section names (`NotesKind`).
     var lectureNotes: MeetingNotes? = nil
     func writtenNotes(_ kind: NotesKind) -> MeetingNotes? { kind == .lecture ? lectureNotes : notes }
+    mutating func setWrittenNotes(_ written: MeetingNotes, kind: NotesKind) { if kind == .lecture { lectureNotes = written } else { notes = written } }
     /// Speaker separation: nil when it was off for this meeting.
     var speakers: SpeakerSeparation? = nil
 

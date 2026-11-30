@@ -280,10 +280,10 @@ struct MeetingTranscriber {
     func cancel() {
         guard let meeting = live else { return }
         capture?.stop(); tap?.stop(); capture = nil; tap = nil; folder = nil; livePump = nil
-        pumps.removeValue(forKey: meeting.id)?.stop()
+        forget(meeting.id)
         if let audioRoot { try? FileManager.default.removeItem(at: MeetingAudio.folder(audioRoot, meeting: meeting.id)) }
         deleteKeptAudio(meeting.id)
-        unsaved.remove(meeting.id); erase(meeting.id)
+        erase(meeting.id)
         live = nil; askEnded = false; warning = nil; systemAudioProblem = nil
         onLiveChange?()
     }
@@ -385,8 +385,8 @@ struct MeetingTranscriber {
                     var notes = outcome.notes
                     // Keep ticked action items that were written again word for word.
                     let ticked = Set((meeting.notes?.actions ?? []).filter { $0.done == true }.map(\.text))
-                    for i in notes.actions.indices where kind == .meeting && ticked.contains(notes.actions[i].text) { notes.actions[i].done = true }
-                    if kind == .lecture { meeting.lectureNotes = notes } else { meeting.notes = notes }
+                    for i in notes.actions.indices where kind.keepsTicks && ticked.contains(notes.actions[i].text) { notes.actions[i].done = true }
+                    meeting.setWrittenNotes(notes, kind: kind)
                 }
             case .failure(let error):
                 let reason: String
@@ -573,10 +573,9 @@ struct MeetingTranscriber {
         if persists, let store, store.exists(id) {
             do { try store.delete(id) } catch { message = "Could not delete this meeting."; return }
         }
-        unsaved.remove(id)
-        pumps.removeValue(forKey: id)?.stop(); finishing.remove(id); notesProblem[id] = nil
+        forget(id); notesProblem[id] = nil
         if notesChoicePending == id { notesChoicePending = nil }
-        speakerRunner.cancel(id); separating.remove(id); deleteKeptAudio(id)
+        deleteKeptAudio(id)
         if let audioRoot { try? FileManager.default.removeItem(at: MeetingAudio.folder(audioRoot, meeting: id)) }
         meetings.removeAll { $0.id == id }; refreshLeftovers()
     }
@@ -594,8 +593,7 @@ struct MeetingTranscriber {
     /// Expires meetings with History's retention, and chunk audio after `RetryWindow.text`.
     /// Meetings the History cap already deleted from disk.
     func forget(_ ids: Set<String>) {
-        for id in ids { pumps.removeValue(forKey: id)?.stop(); finishing.remove(id); speakerRunner.cancel(id); separating.remove(id) }
-        unsaved.subtract(ids)
+        for id in ids { forget(id) }
         meetings.removeAll { ids.contains($0.id) }; purgeAudio()
     }
 
@@ -603,15 +601,20 @@ struct MeetingTranscriber {
     func purge(cutoff: Date?) {
         if let cutoff {
             for meeting in meetings where meeting.recordedAt <= cutoff {
-                pumps.removeValue(forKey: meeting.id)?.stop(); finishing.remove(meeting.id)
-                speakerRunner.cancel(meeting.id); separating.remove(meeting.id)
-                unsaved.remove(meeting.id)
+                forget(meeting.id)
                 if persists { erase(meeting.id) }
             }
             meetings.removeAll { $0.recordedAt <= cutoff }
             do { try store?.purgeUnreadable(cutoff: cutoff) } catch { meetingLog.notice("meeting-purge-failed") }
         }
         purgeAudio()
+    }
+
+    /// Stops everything still running for a meeting and drops it from the per-meeting sets. Callers add what
+    /// differs: kept audio, notes state, the file on disk and the entry in `meetings`.
+    private func forget(_ id: String) {
+        pumps.removeValue(forKey: id)?.stop()
+        finishing.remove(id); unsaved.remove(id); separating.remove(id); speakerRunner.cancel(id)
     }
 
     private func purgeAudio() {

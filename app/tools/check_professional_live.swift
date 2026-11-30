@@ -444,13 +444,13 @@ let isolatedDefaults = UserDefaults(suiteName: suite)!
 // No real dictionary, learning ledger, screen, clipboard or history is read.
 defer { try? FileManager.default.removeItem(at: directory); isolatedDefaults.removePersistentDomain(forName: suite) }
 let coordinator = try ProcessingCoordinator(directory: directory, defaults: isolatedDefaults)
-var settings = coordinator.settings; settings.route = .cloud; settings.options = flags.options; settings.learningEnabled = false
+var settings = coordinator.settings; settings.route = .custom; settings.options = flags.options; settings.learningEnabled = false
 try coordinator.update(settings, persist: false)
 var results: [BenchResult] = []
 for (index, c) in cases.enumerated() where (flags.subset?.contains(index) ?? true) && applies(c, flags.mode) {
     for run in 0..<flags.runs {
         if !results.isEmpty && flags.delay > 0 { try await Task.sleep(nanoseconds: UInt64(flags.delay * 1e9)) }
-        let measured = MeasuredProvider(provider, flags); coordinator.cloudCleaner = measured
+        let measured = MeasuredProvider(provider, flags); coordinator.customCleaner = measured
         let context = flags.context && !c.context.isEmpty ? ScreenContext(selected: "", clipboard: "", window: c.context) : nil
         let result1 = await coordinator.processAsync(c.raw, style: DictationStyle(options: flags.options, context: context))
         guard case .insert(let final) = result1.outcome else { fatalError("unexpected non-insertion") }

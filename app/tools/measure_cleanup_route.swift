@@ -74,7 +74,7 @@ func quantile(_ xs: [Double], _ q: Double) -> Double { let s = xs.sorted(); retu
 
         for style in styles {
             let timed = Timed(inner)
-            p.cloudCleaner = timed
+            p.customCleaner = timed
             var used = 0, rejected = 0, errors = 0, insertedExact = 0, modelPassExact = 0
             var protectedEdits = 0, corrN = 0, corrExact = 0, ambN = 0, ambKept = 0
             var listMade = 0, listMadeOK = 0, listWanted = 0, listWantedMade = 0
@@ -82,7 +82,7 @@ func quantile(_ xs: [Double], _ q: Double) -> Double { let s = xs.sorted(); retu
             for e in corpus {
                 var o = e.options
                 o.polish = style != "strict"; o.professional = style == "professional"
-                var s = p.settings; s.route = .cloud; s.options = o
+                var s = p.settings; s.route = .custom; s.options = o
                 try p.update(s, persist: false)
                 if delay > 0 && o.anyEnabled { try await Task.sleep(nanoseconds: UInt64(delay * 1e9)) }
                 let result1 = await p.processAsync(e.input)

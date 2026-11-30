@@ -46,6 +46,15 @@ enum NotesKind {
     var actionsHaveCheckboxes: Bool { self == .meeting }
     var decisionGrounding: NotesGrounding.Kind { self == .lecture ? .point : .decision }
     var actionGrounding: NotesGrounding.Kind { self == .lecture ? .point : .action }
+    /// Meeting notes keep ticked-off action items when notes are rewritten; lecture notes have none.
+    var keepsTicks: Bool { self == .meeting }
+
+    /// The field descriptions Apple Intelligence's notes schema carries.
+    var schemaDescriptions: (owner: String, due: String, task: String, decisions: String, actions: String, points: String) {
+        self == .lecture
+            ? ("Leave empty", "Leave empty", "The perspective expressed", "Examples actually given in the lecture", "Perspectives explicitly expressed in the lecture", "Concepts explained in the lecture")
+            : ("Who took it on, as named in the lines, or Me, or the other side’s speaker label as written in the lines (Them, Speaker 2 or a name)", "When it is due, only if said", "The task", "Choices the group agreed on", "Tasks someone committed to or accepted", "Key points, each a short phrase")
+    }
 }
 
 /// Settings → Meetings → Meeting notes. Nil in preferences means not asked yet: the first

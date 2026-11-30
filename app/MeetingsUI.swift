@@ -367,7 +367,7 @@ struct MeetingsPage: View {
                             ForEach(meeting.lines.filter { showEcho || !$0.isHidden }) { line in
                                 MeetingLineRow(line: line, showEcho: showEcho, label: MeetingSpeakers.label(line, in: meeting),
                                                moveTo: meeting.speakers?.state == .done && line.stream == meeting.source.speakerStream ? { recorder.reassignLine(line.id, to: $0, in: meeting.id) } : nil,
-                                               speakers: MeetingSpeakers.numbers(meeting).map { ($0, meeting.speakers?.names[$0] ?? "Speaker \($0)") }).id(line.id)
+                                               speakers: MeetingSpeakers.numbers(meeting).map { ($0, MeetingSpeakers.label($0, in: meeting)) }).id(line.id)
                                     .padding(.vertical, 2).background(jump == line.id ? Palette.accent16 : Color.clear)
                             }
                         }
@@ -382,7 +382,7 @@ struct MeetingsPage: View {
             TextField("Name", text: $nameDraft)
             Button("Rename") { if let number = renaming { recorder.renameSpeaker(number, to: nameDraft, in: meeting.id) }; renaming = nil }
             Button("Cancel", role: .cancel) { renaming = nil }
-        } message: { Text("The name is kept with this meeting only. Leave it empty to go back to “Speaker \(renaming ?? 0)”.") }
+        } message: { Text("The name is kept with this meeting only. Leave it empty to go back to “\(MeetingSpeakers.defaultLabel(renaming ?? 0))”.") }
     }
 
     /// Notes cannot be written now: they are being written, the transcript is still finishing, or speakers are being separated.
@@ -448,7 +448,7 @@ struct MeetingsPage: View {
         let route = controller.meetingNotesRoute ?? .none
         lede("Lecture notes use concepts, examples and perspectives from the transcript, with citations.")
         lede("Provider: \(route.label). " + controller.meetingNotesDisclosure(route))
-        if let notes = meeting.lectureNotes {
+        if let notes = meeting.writtenNotes(.lecture) {
             if notes.outdated == true { lede("The source changed after these lecture notes were written.") }
             if let summary = notes.summary { Text(summary).textSelection(.enabled) }
             let titles = NotesKind.lecture.titles
@@ -460,7 +460,7 @@ struct MeetingsPage: View {
         }
         if let problem = recorder.notesProblem[meeting.id] { lede(problem) }
         if recorder.notesWriting.contains(meeting.id) { lede("Writing notes…") }
-        Button(meeting.lectureNotes == nil ? "Generate Lecture Notes" : "Update Lecture Notes") {
+        Button(meeting.writtenNotes(.lecture) == nil ? "Generate Lecture Notes" : "Update Lecture Notes") {
             recorder.writeNotes(meeting.id, kind: .lecture)
         }.buttonStyle(InkButtonStyle(kind: .filled))
             .disabled(controller.notesRouteOff || !meeting.finished || notesBusy(meeting) || meeting.lines.allSatisfy(\.isHidden))
@@ -481,12 +481,12 @@ struct MeetingsPage: View {
         if meeting.speakers?.state == .done, !numbers.isEmpty {
             monoLabel("Speakers", size: 11, color: Palette.accentInk).padding(.top, 6)
             FlowRow(numbers.map { number in
-                AnyView(Menu(meeting.speakers?.names[number] ?? "Speaker \(number)") {
+                AnyView(Menu(MeetingSpeakers.label(number, in: meeting)) {
                     Button("Rename…") { nameDraft = meeting.speakers?.names[number] ?? ""; renaming = number }
                     if numbers.count > 1 {
                         Menu("Merge into") {
                             ForEach(numbers.filter { $0 != number }, id: \.self) { other in
-                                Button(meeting.speakers?.names[other] ?? "Speaker \(other)") { recorder.mergeSpeaker(number, into: other, in: meeting.id) }
+                                Button(MeetingSpeakers.label(other, in: meeting)) { recorder.mergeSpeaker(number, into: other, in: meeting.id) }
                             }
                         }
                     }

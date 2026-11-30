@@ -17,11 +17,11 @@ enum MeetingExport {
         out += "- Audio: \(meeting.source.micOnly ? "my microphone only" : "my microphone and \(meeting.source.name)")\n"
         out += "- Transcribed: \(meeting.transcribedBy.map { "by \($0)" } ?? "on this Mac")\n"
         if meeting.speakers?.state == .done {
-            let names = MeetingSpeakers.numbers(meeting).map { meeting.speakers?.names[$0] ?? "Speaker \($0)" }
+            let names = MeetingSpeakers.numbers(meeting).map { MeetingSpeakers.label($0, in: meeting) }
             if !names.isEmpty { out += "- Speakers: \(escape(([MeetingStream.me.label] + names).joined(separator: ", ")))\n" }
         }
         if let notes = meeting.notes, !notes.isEmpty { out += "\n## Notes\n\n" + self.notes(meeting, markdown: true) + "\n" }
-        if meeting.lectureNotes != nil { out += "\n## Lecture notes\n\n" + self.notes(meeting, markdown: true, kind: .lecture) + "\n" }
+        if meeting.writtenNotes(.lecture) != nil { out += "\n## Lecture notes\n\n" + self.notes(meeting, markdown: true, kind: .lecture) + "\n" }
         let mine = meeting.myNotes.trimmingCharacters(in: .whitespacesAndNewlines)
         if !mine.isEmpty { out += "\n## My notes\n\n\(mine)\n" }
         out += "\n## Transcript\n\n"

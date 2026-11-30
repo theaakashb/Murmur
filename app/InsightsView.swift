@@ -61,7 +61,7 @@ extension SettingsView {
                             mono("Longest retained", size: 11, color: Palette.ink70)
                         }
                     }
-                    StreakCalendar(days: s.days, weeks: 5,
+                    StreakCalendar(days: s.days,
                                    cutoff: controller.retention.cutoff())
                 }.frame(maxWidth: .infinity, alignment: .leading).frame(height: 300, alignment: .top)
                 hourlyActivity(s).frame(height: 300, alignment: .top)
@@ -144,7 +144,7 @@ extension SettingsView {
 /// out, since their dictations have expired.
 private struct StreakCalendar: View {
     let days: Set<Date>
-    let weeks: Int
+    let weeks = 5
     let cutoff: Date?
     var body: some View {
         var calendar = Calendar.current; calendar.firstWeekday = 2

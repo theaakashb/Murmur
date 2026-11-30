@@ -36,7 +36,8 @@ enum MeetingSpeakers {
         return label(number, in: meeting)
     }
 
-    static func label(_ number: Int, in meeting: Meeting) -> String { meeting.speakers?.names[number] ?? "Speaker \(number)" }
+    static func defaultLabel(_ number: Int) -> String { "Speaker \(number)" }
+    static func label(_ number: Int, in meeting: Meeting) -> String { meeting.speakers?.names[number] ?? defaultLabel(number) }
 
     /// `text` with every whole-word `label` replaced: "Speaker 2" never matches inside "Speaker 20".
     static func replace(_ label: String, with new: String, in text: String) -> String {
@@ -250,7 +251,7 @@ final class SpeakerRunner: @unchecked Sendable {
     /// `done` runs on a background queue with the segments, or nil when the helper failed or timed out.
     /// It is not called for a run that was cancelled or replaced.
     /// `check` verifies the model files against their pins first, off the main thread.
-    func run(_ id: String, helper: URL, models: URL, audio: URL, check: @escaping () -> Bool = { true }, threshold: Double, done: @escaping ([SpeakerSegment]?) -> Void) {
+    func run(_ id: String, helper: URL, models: URL, audio: URL, check: @escaping () -> Bool, threshold: Double, done: @escaping ([SpeakerSegment]?) -> Void) {
         let process = Process(), output = Pipe()
         process.executableURL = helper
         process.arguments = [models.path, HelperWire.diarize, audio.path, String(threshold)]
