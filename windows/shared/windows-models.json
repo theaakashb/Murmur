@@ -1,34 +1,26 @@
 {
-  "comment": "Models only the Windows app downloads, in the same shape as module-one/models/artifact-pins.json (ModelManifest reads both). The Mac runs Murmur Cleanup 2B through MLX from artifact-pins.json, so this GGUF entry stays Windows-only.",
+  "comment": "Models only the Windows app downloads, in the same shape as module-one/models/artifact-pins.json (ModelManifest reads both). The Mac runs its cleanup model through MLX from artifact-pins.json, so this GGUF entry stays Windows-only.",
   "models": {
-    "clouddevaakash/murmur-cleanup-2b-gguf": {
-      "comment": "Murmur Cleanup 2B (clouddevaakash/murmur-cleanup-2b@73e7882, training run s3-o2-e3-s3410) as GGUF, built by module-one/cleanup/gguf_revision.py (fp16 merge, llama.cpp c7fc509, --no-mtp). Uploaded 2026-11-28; size and SHA-256 checked against the Hugging Face API. The app downloads Q8_0 only (batch_files); Q4_K_M is published for low-memory PCs and is not downloaded.",
+    "clouddevaakash/murmur-cleanup-1.2b-gguf": {
+      "comment": "Murmur Cleanup 1.2B (clouddevaakash/murmur-cleanup-1.2b@af5bdb6, training run lf1-o5-lfm12-s3409) as GGUF Q8_0: fp16 merge of the LoRA into LiquidAI/LFM2.5-1.2B-Instruct, converted with llama.cpp c7fc509 (convert_hf_to_gguf --outtype q8_0, no header patch). TODO: revision is a placeholder until the Hugging Face upload; size and SHA-256 are the local file's, to be checked against the Hugging Face API.",
       "platform": "windows",
-      "revision": "03c2e34f79fe570126b0dc63a61154fc7c425e11",
+      "revision": "0000000000000000000000000000000000000000",
       "files": [
         {
-          "rfilename": "murmur-cleanup-2b-Q8_0.gguf",
-          "size": 2012012320,
+          "rfilename": "murmur-cleanup-1.2b-Q8_0.gguf",
+          "size": 1246257120,
           "lfs": {
-            "sha256": "683aa4dfe3c227b6ff010bbdbda050b9b0baa720bbbb79b1b38d459f52b36b91",
-            "size": 2012012320
-          }
-        },
-        {
-          "rfilename": "murmur-cleanup-2b-Q4_K_M.gguf",
-          "size": 1274396448,
-          "lfs": {
-            "sha256": "1cf03c39c6da63c0b477b4123529dae63ba889b2b75067ff980f89754c5e2722",
-            "size": 1274396448
+            "sha256": "6909965c4a8ff8ab72c9439d35ca5ae395e9fdabad703853dc536ba230882a22",
+            "size": 1246257120
           }
         }
       ],
       "batch_files": [
-        "murmur-cleanup-2b-Q8_0.gguf"
+        "murmur-cleanup-1.2b-Q8_0.gguf"
       ],
       "license": {
-        "name": "Apache-2.0",
-        "url": "https://www.apache.org/licenses/LICENSE-2.0"
+        "name": "LFM Open License v1.0",
+        "url": "https://huggingface.co/clouddevaakash/murmur-cleanup-1.2b/blob/af5bdb64b95242e37a20a12f8f179f720fb8718c/LICENSE"
       }
     },
     "csukuangfj/sherpa-onnx-pyannote-segmentation-3-0": {

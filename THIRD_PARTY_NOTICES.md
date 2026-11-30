@@ -66,12 +66,12 @@ FluidAudio's package includes these targets, which are linked into the FluidAudi
 - **Modified:** words with capital letters, abbreviations and special categories removed, then sorted and gzipped (`windows/tools/lexicon/`). Provenance, SHA-256 and measurements: `windows/shared/lexicon/README.md`.
 - Release duty: ship `windows/shared/lexicon/LICENSE` with the Windows app.
 
-### Murmur Cleanup 2B, GGUF (downloaded at run time on Windows)
+### Murmur Cleanup 1.2B, GGUF (downloaded at run time on Windows)
 
-- Apache-2.0.
-- **Modified:** the Windows files are GGUF conversions of `clouddevaakash/murmur-cleanup-2b@73e7882be2ebfdf9715f9d1f44ed1c7a25541525`, which is `unsloth/Qwen3.5-2B@fffbc0d8711cf87df6d1f97938c5e50ef94aadc7` (a repackaging of `Qwen/Qwen3.5-2B`) fine-tuned with a rank-64 LoRA and merged. Steps: merge in fp16, convert with llama.cpp `c7fc509` (`--no-mtp`), Q8_0 by the converter and Q4_K_M by `llama-quantize` (`module-one/cleanup/gguf_revision.py`).
-- These are not the original Qwen weights, and the Qwen team has not endorsed them.
-- Hosted at https://huggingface.co/clouddevaakash/murmur-cleanup-2b-gguf (revision `03c2e34f79fe570126b0dc63a61154fc7c425e11`), with the Apache-2.0 text and this modification notice. The Windows app downloads the Q8_0 file from there (2,012,012,320 bytes, SHA-256 `683aa4dfe3c227b6ff010bbdbda050b9b0baa720bbbb79b1b38d459f52b36b91`), pinned by revision and SHA-256.
+- LFM Open License v1.0 (inherited from `LiquidAI/LFM2.5-1.2B-Instruct` by Liquid AI). It permits commercial use for organisations under the revenue threshold stated in the licence.
+- **Modified:** the Windows file is a GGUF conversion of `clouddevaakash/murmur-cleanup-1.2b@af5bdb64b95242e37a20a12f8f179f720fb8718c`, which is `LiquidAI/LFM2.5-1.2B-Instruct` fine-tuned with a rank-64 LoRA (training run `lf1-o5-lfm12-s3409`) and merged. Steps: merge in fp16, convert to Q8_0 with llama.cpp `c7fc509` (`convert_hf_to_gguf.py --outtype q8_0`).
+- These are not the original LFM2.5 weights, and Liquid AI has not endorsed them.
+- Hosted at https://huggingface.co/clouddevaakash/murmur-cleanup-1.2b-gguf (revision TODO), with the LFM Open License v1.0 text and this modification notice. The Windows app downloads `murmur-cleanup-1.2b-Q8_0.gguf` from there (1,246,257,120 bytes, SHA-256 `6909965c4a8ff8ab72c9439d35ca5ae395e9fdabad703853dc536ba230882a22`), pinned by revision and SHA-256. Windows 0.3.9 deletes the Murmur Cleanup 2B GGUF folder that earlier releases downloaded.
 
 ### Gemma 3 4B, GGUF (Windows local meeting notes, downloaded at run time)
 

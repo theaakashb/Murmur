@@ -32,7 +32,7 @@ It's a folder of about 360 MB with `Murmur.exe`, `Speech\MurmurSpeech.exe` and `
 ## 3. Models
 
 - **Speech model:** Settings > Models > Parakeet Unified English 0.6B > Download. The license appears before anything downloads. The app verifies every file against its pinned checksum.
-- **Cleanup model:** Settings > Models > Murmur Cleanup 2B > Download (2.01 GB, Apache-2.0). It's pinned to `clouddevaakash/murmur-cleanup-2b-gguf` at revision `03c2e34f`, and the app verifies its SHA-256 (`683aa4df…`). It deletes an older Vedu Scribe folder once the new model is verified.
+- **Cleanup model:** Settings > Models > Murmur Cleanup 1.2B > Download (1.25 GB, LFM Open License v1.0). It's pinned to `clouddevaakash/murmur-cleanup-1.2b-gguf` at revision `TODO`, and the app verifies its SHA-256 (`6909965c…`). It deletes the older Murmur Cleanup 2B and Vedu Scribe folders once the new model is verified.
 - "Local (this PC)" and "Local model (this PC)" are enabled only once their models are installed and verified.
 
 ## Part A: 20 dictations, cloud route (M2 exit)
