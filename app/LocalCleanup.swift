@@ -32,7 +32,7 @@ enum LocalCleanupIdentity {
         func revision(_ name: String, _ prefix: String) -> Int? {
             if name == prefix { return 0 }
             let marker = "\(prefix)-r"
-            guard name.hasPrefix(marker), let revision = Int(name.dropFirst(marker.count)), name == "\(marker)\(revision)" else { return nil }
+            guard name.hasPrefix(marker), let revision = Int(name.dropFirst(marker.count)), revision >= 0, name == "\(marker)\(revision)" else { return nil }
             return revision
         }
         let older = ((try? FileManager.default.contentsOfDirectory(atPath: models.path)) ?? []).filter { name in

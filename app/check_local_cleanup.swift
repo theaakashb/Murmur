@@ -46,7 +46,8 @@ private func alive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
         let current = LocalCleanupIdentity.directory(home: root)
         let higher = (LocalCleanupIdentity.folderRevision + 1...LocalCleanupIdentity.folderRevision + 9).map { "murmur-cleanup-1.2b-r\($0)" }
         let keptDirectories = [current.lastPathComponent, "murmur-cleanup-1.2b-lite", "\(current.lastPathComponent) copy", "murmur-cleanup-2b-lite",
-                               "murmur-cleanup-2b-r6 copy", "parakeet-other", "my-murmur-cleanup-2b", "my-murmur-cleanup-1.2b"] + higher
+                               "murmur-cleanup-2b-r6 copy", "parakeet-other", "my-murmur-cleanup-2b", "my-murmur-cleanup-1.2b",
+                               "murmur-cleanup-2b-r-1", "murmur-cleanup-1.2b-r-1", "murmur-cleanup-2b-r+3", "murmur-cleanup-1.2b-r00"] + higher
         let lower = (0..<LocalCleanupIdentity.folderRevision).map { "murmur-cleanup-1.2b-r\($0)" }
         let expectedRetired = ["murmur-cleanup-1.2b", "murmur-cleanup-2b", "murmur-cleanup-2b-r2", "murmur-cleanup-2b-r6", "murmur-cleanup-2b-r10",
                                "vedu-scribe-0.8b"] + lower
@@ -58,7 +59,7 @@ private func alive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
         FileManager.default.createFile(atPath: models.appendingPathComponent("murmur-cleanup-1.2b-r0.zip").path, contents: Data())
         let retired = LocalCleanupIdentity.retiredFolders(home: root).map(\.lastPathComponent)
         check(Set(retired) == Set(expectedRetired),
-              "the 1.2B base folder and lower revisions, every 2B folder and the old model retire; the current and newer revisions, -lite, copies, files and unrelated folders stay: \(retired)")
+              "the 1.2B base folder and lower revisions, every 2B folder and the old model retire; the current and newer revisions, -lite, copies, signed or padded revisions, files and unrelated folders stay: \(retired)")
         // The pinned revision in artifact-pins.json is the one recorded in History.
         let pinsURL = URL(fileURLWithPath: "module-one/models/artifact-pins.json")
         if let data = FileManager.default.contents(atPath: pinsURL.path),
