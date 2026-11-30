@@ -80,7 +80,7 @@ extension AppController {
         }
         let name = engine == .appleIntelligence ? "Apple Intelligence" : "your Custom Provider"
         let provider = engine.provider(routes: routes, key: key)
-        let cap = (provider?.shape ?? CleanupShape()).selectionLimit
+        let cap = (provider?.shape ?? (engine == .appleIntelligence ? AppleCleanupProvider().shape : CleanupShape())).selectionLimit
         guard selection.count <= cap else { return no("The selection is too long for \(name) (\(cap) characters at most). Select less.", dictates: false) }
         guard let provider else { return no("Voice edit is not set up. Check AI features in Settings.") }
         let onDevice = provider.disclosure.staysOnThisMac
