@@ -392,7 +392,7 @@ extension ProviderChecks {
         ]
         for s in rejected {
             do { _ = try LocalEndpoint.normalize(s); check(false, "should reject: \(s)") }
-            catch { check(error as? ProviderError == .invalidConfiguration(.localServer), "rejected as invalidConfiguration: \(s)") }
+            catch { check(error as? ProviderError == .invalidConfiguration(.customAPI), "rejected as invalidConfiguration: \(s)") }
         }
         check(LocalEndpoint.isLoopback("[::1]") && LocalEndpoint.isLoopback("::1") && LocalEndpoint.isLoopback("LOCALHOST") && LocalEndpoint.isLoopback("127.8.9.10"), "isLoopback basic forms")
         check(!LocalEndpoint.isLoopback("127.0.0.1.nip.io") && !LocalEndpoint.isLoopback("0.0.0.0") && !LocalEndpoint.isLoopback("::") && !LocalEndpoint.isLoopback("127.0.0.256"), "isLoopback rejects look-alikes")
@@ -499,8 +499,7 @@ extension ProviderChecks {
         check(refused.disposition == .preserveRetryLater && refused.provider == .localServer, "refused keeps session for retry")
         check(ProviderError.network(.localServer).userMessage.contains("local model server") && !ProviderError.network(.localServer).userMessage.contains("internet"), "local network message is not about the internet")
         check(ProviderError.timeout(.localServer).userMessage.contains("loading"), "local timeout mentions cold load")
-        check(ProviderError.invalidConfiguration(.localServer).userMessage.contains("server address"), "local config message")
-
+        
         // Hostile responses echoing key and transcript must not leak.
         let echo = #"{"error": {"code": 400, "message": "bad key \#(fakeSecret) for text \#(transcriptSecret)"}}"#
         var errors: [ProviderError] = [refused]

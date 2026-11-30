@@ -454,6 +454,7 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         }
         let ok = MockTransport(HTTPResult(status: 200, body: Data("{\"data\":[{\"id\":\"llama3.2\"}],\"object\":\"list\"}".utf8)))
         await checkA(await KeyCheck.run(.customAPI, key: testKey, apiBaseURL: "https://api.example.com/v1", transport: ok) == KeyText.validated, "custom API validates its configured endpoint")
+        await checkA(await KeyCheck.run(.customAPI, key: testKey, apiBaseURL: "ftp://typo", transport: ok) == "The custom API provider isn't set up. Check the API base URL, model name and key in Settings.", "a mistyped Custom Provider address is a Custom Provider setup error, not the local model server's")
         await checkA(await KeyCheck.run(.customAPI, key: nil, apiBaseURL: "https://api.example.com/v1", transport: ok) == KeyText.validated, "custom API validates without a key when the endpoint permits it")
         let refused = RefusingTransport()
         for provider in [ProviderID.customAPI, .customTranscription, .customCleanup] {

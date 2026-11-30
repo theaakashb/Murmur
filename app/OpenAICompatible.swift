@@ -238,9 +238,9 @@ enum LocalEndpoint {
     /// Validates and normalizes a base URL. Accepts `http(s)://host[:port]`, an optional path
     /// prefix, and an optional trailing `/v1` (stripped, since endpoints are `{base}/v1/...`).
     /// Rejects other schemes, user info, query, fragment, percent-encoded or unusual hosts, and
-    /// unspecified addresses. Throws `invalidConfiguration(.localServer)`.
+    /// unspecified addresses. Throws `invalidConfiguration(.customAPI)`.
     static func normalize(_ raw: String) throws -> URL {
-        let bad = ProviderError.invalidConfiguration(.localServer)
+        let bad = ProviderError.invalidConfiguration(.customAPI)
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= 2048,
               trimmed.unicodeScalars.allSatisfy({ $0.isASCII && $0.value > 0x20 && $0.value < 0x7F }),
@@ -369,7 +369,7 @@ struct OpenAIEndpoint: Sendable {
     /// Optional; sent as `Authorization: Bearer` only when set.
     var apiKey: APIKey?
 
-    /// Throws `invalidConfiguration(.localServer)` for a URL `LocalEndpoint.normalize` rejects.
+    /// Throws `invalidConfiguration(.customAPI)` for a URL `LocalEndpoint.normalize` rejects.
     init(baseURL: String, model: String, apiKey: APIKey? = nil) throws {
         self.baseURL = try LocalEndpoint.normalize(baseURL)
         self.model = model
@@ -418,7 +418,7 @@ struct OpenAICompatibleCleanupProvider: CleanupProvider {
     var reasoningEffort: String?
     var transport: HTTPTransport = URLSessionTransport()
 
-    /// Throws `invalidConfiguration(.localServer)` for a URL `LocalEndpoint.normalize` rejects.
+    /// Throws `invalidConfiguration(.customAPI)` for a URL `LocalEndpoint.normalize` rejects.
     init(baseURL: String, model: String, apiKey: APIKey? = nil) throws {
         server = try OpenAIEndpoint(baseURL: baseURL, model: model, apiKey: apiKey)
     }
