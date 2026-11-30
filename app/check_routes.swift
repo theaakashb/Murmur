@@ -155,7 +155,7 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         check(makeTranscriptionProvider(key: testKey, apiBaseURL: "ftp://x", model: "m") == nil && makeTranscriptionProvider(key: testKey, apiBaseURL: speechURL, model: " ") == nil, "custom transcription rejects a bad URL or a missing model")
         let unset = RouteSettings()
         check(unset.customAPIBaseURL.isEmpty && unset.customTranscriptionAPIBaseURL.isEmpty && unset.customAPIModel.isEmpty && unset.customTranscriptionModel.isEmpty, "a custom provider has no default address or model")
-        check(RoutePlan.make({ var s = unset; s.transcription = .cloud; s.cleanup = .customAPI; return s }(), cleanupSendsText: true) { _ in testKey }.stages.isEmpty, "an unconfigured custom provider has no destination")
+        check(RoutePlan.make({ var s = unset; s.transcription = .custom; s.cleanup = .customAPI; return s }(), cleanupSendsText: true) { _ in testKey }.stages.isEmpty, "an unconfigured custom provider has no destination")
         check(makeCleanupProvider(.localRules, key: testKey, apiBaseURL: "", model: "") == nil, "local rules has no provider")
         check(makeCleanupProvider(.customAPI, key: nil, apiBaseURL: "http://localhost:11434", model: "llama3.2") is OpenAICompatibleCleanupProvider, "local custom API needs no key")
         check(makeCleanupProvider(.customAPI, key: nil, apiBaseURL: "http://localhost:11434", model: " ") == nil, "custom API needs a model")
@@ -180,7 +180,8 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         check(localPlan.refusal == nil && localPlan.stages.isEmpty && localPlan.cleaner?.id == .localModel, "local model needs no key and discloses nothing leaving this Mac")
         check(localPlan.cleaner?.disclosure.summary.contains("nothing leaves this Mac") == true, "local model disclosure says it stays on this Mac")
         check(ProviderID.customAPI.displayName == "Custom Provider" && CleanupChoice.customAPI.displayName == "Custom Provider", "custom provider name matches key and route controls")
-        check(CleanupChoice.localRules.processingRoute == .local && CleanupChoice.customAPI.processingRoute == .cloud, "processing route mapping")
+        check(CleanupChoice.localRules.processingRoute == .local && CleanupChoice.customAPI.processingRoute == .custom, "processing route mapping")
+        check(TranscriptionRoute(rawValue: "cloud") == .custom && CleanupRoute(rawValue: "cloud") == .custom && TranscriptionRoute.custom.rawValue == "cloud", "a stored cloud route value still loads as the Custom Provider")
     }
 
     // MARK: Plans, no fallback
@@ -192,7 +193,7 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         let local = RoutePlan.make(RouteSettings(), cleanupSendsText: true, key: all)
         check(local.usesLocalModel && local.cleaner == nil && local.stages.isEmpty && local.refusal == nil, "defaults are local/local with no disclosure")
 
-        var cloud = RouteSettings(); cloud.transcription = .cloud
+        var cloud = RouteSettings(); cloud.transcription = .custom
         let unconfigured = RoutePlan.make(cloud, cleanupSendsText: true, key: all)
         check(unconfigured.transcriber == nil && !unconfigured.usesLocalModel, "no fallback: an unconfigured cloud route never uses the local model")
         check(unconfigured.refusal == ProviderError.invalidConfiguration(.customAPI).userMessage, "unconfigured cloud route refuses")
@@ -202,7 +203,7 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         check(configured.transcriber != nil && configured.refusal == nil && summary.contains("audio") && summary.contains("speech.example"), "the disclosure names the audio and the host before a key is saved")
 
         var separate = RouteSettings()
-        separate.transcription = .cloud; separate.customTranscriptionModel = "speech-model"
+        separate.transcription = .custom; separate.customTranscriptionModel = "speech-model"
         separate.customTranscriptionAPIBaseURL = "https://speech.example/v1"
         separate.customAPIBaseURL = "https://cleanup.example/v1"
         separate.cleanup = .customAPI; separate.customAPIModel = "cleanup-model"
@@ -239,7 +240,7 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
 
     static func disclosureChecks() {
         let all: (ProviderID) -> APIKey? = { _ in testKey }
-        var settings = RouteSettings(); settings.transcription = .cloud
+        var settings = RouteSettings(); settings.transcription = .custom
         settings.customTranscriptionAPIBaseURL = "https://speech.example/v1"; settings.customTranscriptionModel = "speech-model"
         let first = RoutePlan.make(settings, cleanupSendsText: true, key: all)
         check(first.stages.count == 1 && first.stages[0].stage == .transcription &&
@@ -261,7 +262,7 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
 
     static func settingsChecks(_ defaults: UserDefaults) {
         check(RouteSettings.load(from: defaults) == RouteSettings(), "missing settings load as local defaults")
-        var settings = RouteSettings(); settings.transcription = .cloud
+        var settings = RouteSettings(); settings.transcription = .custom
         settings.cleanup = .customAPI; settings.customAPIBaseURL = "https://api.example.com/v1"; settings.customAPIModel = "qwen"
         settings.save(to: defaults)
         check(RouteSettings.load(from: defaults) == settings, "route settings round-trip")
@@ -403,11 +404,11 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         check((p.process(text)).outcome == .insert("Call Aakash and spaceyboi."), "manual and learned variants correct without ASR hints or cleanup")
         check(!transport.lastBody.contains("name=\"prompt\"") && !transport.lastBody.contains("Shelfmate"), "whole dictionary stays out of custom ASR")
         check((p.process("Send a shelf made report.")).outcome == .insert("Send a shelf made report."), "preferred-only learned entry does not make faithful correction fuzzy")
-        settings.route = .cloud; settings.options = .standard; settings.options.polish = true
+        settings.route = .custom; settings.options = .standard; settings.options.polish = true
         try p.update(settings)
-        p.cloudCleaner = MockCleaner(.success("Send a Shelfmate report."))
+        p.customCleaner = MockCleaner(.success("Send a Shelfmate report."))
         await checkA((await p.processAsync("Send a shelf made report.")).outcome == .insert("Send a Shelfmate report."), "preferred-only learned spelling still corrected by guarded cleanup")
-        p.cloudCleaner = MockCleaner(.failure(.timeout(.customAPI)))
+        p.customCleaner = MockCleaner(.failure(.timeout(.customAPI)))
         await checkA((await p.processAsync(text)).outcome == .insert("Call Aakash and spaceyboi."), "cleanup failure keeps manual and learned exact corrections")
     }
 
@@ -482,14 +483,14 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
     @MainActor static func cleanupChecks(_ directory: URL, _ defaults: UserDefaults) async throws {
         let p = try ProcessingCoordinator(directory: directory, defaults: defaults)
         var settings = p.settings; settings.route = CleanupChoice.customAPI.processingRoute; settings.options = .standard; settings.options.polish = true; try p.update(settings)
-        p.cloudCleaner = MockCleaner(.success("Call Akme."))
+        p.customCleaner = MockCleaner(.success("Call Akme."))
         await checkA((await p.processAsync("Um, call Akme.")).outcome == .insert("Call Akme."), "configured cloud cleanup inserts")
-        p.cloudCleaner = MockCleaner(.failure(.quota(.customAPI)))
+        p.customCleaner = MockCleaner(.failure(.quota(.customAPI)))
         let result6 = await p.processAsync("Um, call Akme.")
         let fellBack = result6.outcome
         check(fellBack == .insert("Call Akme."), "cleanup error uses local rules: \(fellBack)")
         check(result6.providerError == .quota(.customAPI), "provider error kept for the notice")
-        p.cloudCleaner = nil
+        p.customCleaner = nil
         let result7 = await p.processAsync("Um, call Akme.")
         await checkA(result7.outcome == .insert("Call Akme."), "unconfigured cloud cleanup uses local rules")
         check(result7.providerError == nil, "error cleared per call")

@@ -9,7 +9,7 @@ import FoundationNetworking
 // calls (NSAlert, Keychain-backed store, NSSpellChecker) and only acts on these decisions.
 //
 // Rules enforced here:
-// - No fallback. A cloud route that fails or is not configured never runs the local model or
+// - No fallback. A Custom Provider route that fails or is not configured never runs the local model or
 //   another provider; the session ends in the Error phase with its audio or raw text kept.
 // - Each stage that sends data off this Mac is disclosed inline in Settings. A local model
 //   server on a loopback address sends nothing off this Mac and needs none.
@@ -21,10 +21,10 @@ enum TranscriptionRoute: String, CaseIterable, Sendable {
     /// Parakeet through the bundled ModelBench helper. The default.
     case local
     /// A custom OpenAI-compatible endpoint.
-    case cloud
+    case custom = "cloud"
 }
 
-/// The one place a cloud transcriber is constructed: a user-configured OpenAI-compatible audio transcription
+/// The one place a Custom Provider transcriber is constructed: a user-configured OpenAI-compatible audio transcription
 /// endpoint. Custom servers may not require a key.
 func makeTranscriptionProvider(key: APIKey?, apiBaseURL: String, model: String) -> TranscriptionProvider? {
     let name = model.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -53,7 +53,7 @@ enum CleanupChoice: String, CaseIterable, Identifiable, Sendable {
     }
 
     /// ProcessingCoordinator's route: anything but the rule cleaner goes through a provider.
-    var processingRoute: CleanupRoute { self == .localRules ? .local : .cloud }
+    var processingRoute: CleanupRoute { self == .localRules ? .local : .custom }
 
     var providerID: ProviderID? {
         switch self {
@@ -195,7 +195,7 @@ struct RoutePlan {
         var transcriber: TranscriptionProvider?
         switch settings.transcription {
         case .local: break
-        case .cloud:
+        case .custom:
             transcriber = makeTranscriptionProvider(key: key(.customTranscription), apiBaseURL: settings.customTranscriptionAPIBaseURL, model: settings.customTranscriptionModel)
             if transcriber == nil { refusal = ProviderError.invalidConfiguration(.customAPI).userMessage }
             if let disclosure = transcriber?.disclosure, !disclosure.staysOnThisMac { stages.append(disclosure) }

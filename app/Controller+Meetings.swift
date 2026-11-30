@@ -65,12 +65,12 @@ extension AppController {
         recorder.onNotesChoiceNeeded = { [weak self] in self?.screenRequest = .meetings; self?.openSettings?() }
         speakerSettings.attach(recorder, runsHelper: environment.runsHelper, downloadsModels: environment.downloadsModels) { [weak self] in self?.isBusy ?? true }
     }
-    /// The disclosure, volume and cost note for Cloud, or nil when no cloud transcriber is configured.
-    var meetingCloudNote: (disclosure: String, note: String)? {
-        var routes = routeSettings; routes.transcription = .cloud
+    /// The disclosure, volume and cost note for Cloud, or nil when no Custom Provider transcriber is configured.
+    var meetingCustomNote: (disclosure: String, note: String)? {
+        var routes = routeSettings; routes.transcription = .custom
         let plan = RoutePlan.make(routes, cleanupSendsText: false) { _ in nil }
         guard let disclosure = plan.stages.first(where: { $0.stage == .transcription }) else { return nil }
-        return (disclosure.summary, MeetingRoute.cloudNote(provider: disclosure.provider.displayName, host: disclosure.destinationHost))
+        return (disclosure.summary, MeetingRoute.customNote(provider: disclosure.provider.displayName, host: disclosure.destinationHost))
     }
 
     /// The applied routes with transcription on this Mac and cleanup on a notes route's provider, for meeting notes.
@@ -130,9 +130,9 @@ extension AppController {
 
     /// Settings → Meetings → Advanced: one switch sends both meeting transcription and notes to the Custom Provider.
     var meetingsUseCustomProvider: Bool {
-        get { meetingTranscription == .cloud || meetingNotesRoute == .customAPI }
+        get { meetingTranscription == .custom || meetingNotesRoute == .customAPI }
         set {
-            meetingTranscription = newValue ? .cloud : .local
+            meetingTranscription = newValue ? .custom : .local
             meetingNotesRoute = newValue ? .customAPI : (AppleSystemModel.status() == nil ? .appleIntelligence : MeetingNotesRoute.none)
         }
     }
@@ -154,16 +154,16 @@ extension AppController {
 
     /// Start from the Meetings page, Home or the menu bar. Meetings need the local model.
     func startMeeting(_ source: MeetingSource) {
-        var cloud: MeetingTranscriber?
-        if meetingTranscription == .cloud {
-            // The configured cloud transcriber with its existing key; an unconfigured one refuses, never falls back.
-            var routes = appliedRoutes; routes.transcription = .cloud
+        var custom: MeetingTranscriber?
+        if meetingTranscription == .custom {
+            // The configured Custom Provider transcriber with its existing key; an unconfigured one refuses, never falls back.
+            var routes = appliedRoutes; routes.transcription = .custom
             let plan = routePlan(routes, cleanupSendsText: false)
             guard let provider = plan.transcriber else {
                 meetingRecorder.message = (plan.refusal ?? "The cloud transcriber is not set up.") + " Set it up under Advanced in Settings → Transcription, or turn off the Custom Provider in Settings → Meetings."
                 screenRequest = .meetings; openSettings?(); return
             }
-            cloud = MeetingTranscriber(name: provider.id.displayName) { url, done in
+            custom = MeetingTranscriber(name: provider.id.displayName) { url, done in
                 Task {
                     switch await CloudTranscription.run(provider: provider, audioFile: url) {
                     case .transcript(let text): done(.text(text))
@@ -176,7 +176,7 @@ extension AppController {
             meetingRecorder.message = "Meetings transcribe on this Mac. Download \(meetingSpeechSlot.facts.displayName) in Settings → Meetings first."
             screenRequest = .meetings; openSettings?(); return
         }
-        switch meetingRecorder.start(source, cloud: cloud) {
+        switch meetingRecorder.start(source, custom: custom) {
         case .started: break
         case .needsConsent(let pending):
             meetingConsent.show(source: pending) { [weak self] acknowledged in

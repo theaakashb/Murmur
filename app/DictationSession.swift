@@ -3,7 +3,7 @@ import AppKit
 
 struct DictationSession {
     var languages = DictationLanguages.english
-    /// This session's cloud transcriber, chosen at start; nil means local Parakeet.
+    /// This session's Custom Provider transcriber, chosen at start; nil means local Parakeet.
     var transcriber: TranscriptionProvider?
     /// The field focused when recording started. Clearing it ends the session's mode and context too.
     var destination: FocusSnapshot? { didSet { if destination == nil { mode = nil; context = nil } } }

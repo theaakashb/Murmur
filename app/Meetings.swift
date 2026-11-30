@@ -38,7 +38,7 @@ struct Meeting: Codable, Identifiable, Equatable {
     var gaps: [Double] = []
     /// False while recording, so a crash leaves a record that relaunch finishes.
     var finished = false
-    /// The cloud transcriber's name when the meeting used the cloud route; nil means this Mac.
+    /// The Custom Provider transcriber's name when the meeting used the Custom Provider route; nil means this Mac.
     var transcribedBy: String? = nil
     /// Written after Stop by the notes route. Optional, so records still decode.
     var notes: MeetingNotes? = nil
@@ -142,7 +142,7 @@ enum MeetingEcho {
 }
 
 enum MeetingTranscription: String, Codable, CaseIterable {
-    case local, cloud
+    case local, custom = "cloud"
     static let key = "meetingTranscription"
     static func load(_ defaults: UserDefaults) -> MeetingTranscription { MeetingTranscription(rawValue: defaults.string(forKey: key) ?? "") ?? .local }
 }
@@ -154,20 +154,20 @@ struct ChunkText: Equatable {
     var words: [[Double]]? = nil
 }
 
-enum MeetingCloudResult: Equatable { case text(String), noSpeech, failed }
+enum MeetingCustomResult: Equatable { case text(String), noSpeech, failed }
 
 enum MeetingRoute {
     typealias Local = (URL, @escaping (String?) -> Void) -> Void
-    typealias Cloud = (URL, @escaping (MeetingCloudResult) -> Void) -> Void
+    typealias Custom = (URL, @escaping (MeetingCustomResult) -> Void) -> Void
 
     /// The pump's transcriber for one meeting. The route is fixed here, when the meeting starts, so
     /// changing the setting never switches a meeting in progress. A cloud chunk that fails (rate
     /// limit, network, an answer-shaped LLM reply) is transcribed on this Mac and marked; the route
     /// itself never changes, and a local chunk never goes to the cloud.
-    static func transcriber(cloud: Cloud?, local: @escaping Local) -> (URL, @escaping (ChunkText?) -> Void) -> Void {
+    static func transcriber(custom: Custom?, local: @escaping Local) -> (URL, @escaping (ChunkText?) -> Void) -> Void {
         { url, done in
-            guard let cloud else { local(url) { done($0.map { ChunkText(text: $0) }) }; return }
-            cloud(url) { result in
+            guard let custom else { local(url) { done($0.map { ChunkText(text: $0) }) }; return }
+            custom(url) { result in
                 switch result {
                 case .text(let text): done(ChunkText(text: text))
                 case .noSpeech: done(ChunkText(text: ""))
@@ -182,7 +182,7 @@ enum MeetingRoute {
 
     /// The inline note under Cloud. No price is quoted: per-minute prices are not verified for
     /// either route, so the note says the price depends on the provider.
-    static func cloudNote(provider: String, host: String) -> String {
+    static func customNote(provider: String, host: String) -> String {
         "Meetings send all of their audio, including other participants’ voices, to \(provider) at \(host): up to about \(Int((megabytesPerStreamHour * 2).rounded())) MB an hour with both streams. Long meetings can cost significantly; the price depends on the provider and model, so check its pricing before a long call."
             + " If a part fails, it is transcribed on this Mac instead and marked; the meeting stays on the cloud route."
     }

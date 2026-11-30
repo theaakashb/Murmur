@@ -109,7 +109,7 @@ let fixtureNow = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, 
         }
         if args.contains("--local-transcription") { controller.transcriptionRoute = .local }
         if CommandLine.arguments.contains("--custom-transcription") {
-            controller.transcriptionRoute = .cloud
+            controller.transcriptionRoute = .custom
         }
         // Applying an unrelated switch must not reload History on the main thread.
         controller.applySettings()

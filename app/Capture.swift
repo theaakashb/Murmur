@@ -235,7 +235,7 @@ final class Capture {
         unregister()
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
-        // The last chunk is cut here; chunks nobody attached to (a cloud route) are deleted.
+        // The last chunk is cut here; chunks nobody attached to (a Custom Provider route) are deleted.
         queue.sync { file = nil; tee = nil; chunker?.finish(); chunker?.discardUnclaimed() }
         let now = ProcessInfo.processInfo.systemUptime
         let rate = format?.sampleRate ?? 0

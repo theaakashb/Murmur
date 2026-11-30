@@ -75,17 +75,21 @@ extension SettingsView {
                     if same { keyRow(.customTranscription, also: .customCleanup, title: "Custom Provider") }
                     else { keyRow(.customTranscription); keyRow(.customCleanup) }
                     help("Transcription needs POST /v1/audio/transcriptions and notes POST /v1/chat/completions. These are the same Custom Provider settings as in Transcription and Cleanup.")
-                    if let note = controller.meetingCloudNote { disclosure(note.note + "\n\n" + note.disclosure) }
+                    if let note = controller.meetingCustomNote { disclosure(note.note + "\n\n" + note.disclosure) }
                     if controller.meetingNotesSetupProblem(.customAPI) == nil { disclosure(controller.meetingNotesDisclosure(.customAPI)) }
                 }
             }
         }
     }
 
+    private func apiField(_ placeholder: String, _ text: Binding<String>) -> some View {
+        field(placeholder, text: text).focused($apiFieldFocused).onSubmit(controller.settingsChanged)
+    }
+
     private func meetingField(_ label: String, _ placeholder: String, _ text: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(label).font(Font.system(size: 14, weight: .semibold))
-            field(placeholder, text: text).focused($apiFieldFocused).onSubmit(controller.settingsChanged)
+            apiField(placeholder, text)
         }
     }
 
@@ -119,7 +123,7 @@ extension SettingsView {
                 DisclosureGroup("Live preview model", isExpanded: $showLiveModel) {
                     liveWordsModel.padding(.vertical, 10)
                 }.font(.system(size: 13)).padding(.vertical, 12)
-                toggleRow("Show live words on cloud routes", "Off: when transcription runs in the cloud, the bubble shows only the level meter and the extra model does not start. The preview always runs on this Mac.", isOn: $controller.liveWordsOnCloud)
+                toggleRow("Show live words on cloud routes", "Off: when transcription runs in the cloud, the bubble shows only the level meter and the extra model does not start. The preview always runs on this Mac.", isOn: $controller.liveWordsOnCustom)
             }
 
         }
@@ -175,14 +179,14 @@ extension SettingsView {
 
             transcriptionRoutes
 
-            let customOn = controller.transcriptionRoute == .cloud
+            let customOn = controller.transcriptionRoute == .custom
             advancedButton($showAdvanced, locked: customOn).padding(.top, 28).id(SettingsAnchor.transcriptionAdvanced)
             if showAdvanced || customOn {
                 toggleRow("Use a Custom Provider for transcription", "Sends audio to your own OpenAI-compatible endpoint instead of transcribing on this Mac.",
-                          isOn: Binding(get: { customOn }, set: { controller.transcriptionRoute = $0 ? .cloud : .local }))
+                          isOn: Binding(get: { customOn }, set: { controller.transcriptionRoute = $0 ? .custom : .local }))
                     .disabled(controller.speechModelDownloading)
                 if customOn {
-                    cloudTranscriptionSettings
+                    customTranscriptionSettings
                     disclosure(controller.routeDisclosure(.transcription)).padding(.top, 16)
                 }
             }
@@ -222,15 +226,13 @@ extension SettingsView {
         }
     }
 
-    var cloudTranscriptionSettings: some View {
+    var customTranscriptionSettings: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Transcription API base URL").font(Font.system(size: 14, weight: .semibold))
-                field(RouteSettings.placeholderAPIURL, text: $controller.customTranscriptionAPIBaseURL)
-                    .focused($apiFieldFocused).onSubmit(controller.settingsChanged)
+                apiField(RouteSettings.placeholderAPIURL, $controller.customTranscriptionAPIBaseURL)
                 Text("Transcription model name").font(Font.system(size: 14, weight: .semibold))
-                field(RouteSettings.placeholderModel, text: $controller.customTranscriptionModel)
-                    .focused($apiFieldFocused).onSubmit(controller.settingsChanged)
+                apiField(RouteSettings.placeholderModel, $controller.customTranscriptionModel)
                 keyRow(.customTranscription)
                 help("Needs an OpenAI-compatible /v1/audio/transcriptions endpoint. Separate from cleanup.")
             }.padding(.top, 16)
@@ -317,14 +319,11 @@ extension SettingsView {
     var customCleanupSettings: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Cleanup API base URL").font(Font.system(size: 14, weight: .semibold))
-            field(RouteSettings.placeholderAPIURL, text: $controller.customAPIBaseURL)
-                .focused($apiFieldFocused).onSubmit(controller.settingsChanged)
+            apiField(RouteSettings.placeholderAPIURL, $controller.customAPIBaseURL)
             Text("Model name").font(Font.system(size: 14, weight: .semibold)).padding(.top, 4)
-            field(RouteSettings.placeholderModel, text: $controller.customAPIModel)
-                .focused($apiFieldFocused).onSubmit(controller.settingsChanged)
+            apiField(RouteSettings.placeholderModel, $controller.customAPIModel)
             Text("Reasoning effort").font(Font.system(size: 14, weight: .semibold)).padding(.top, 4)
-            field("none sent", text: $controller.customAPIReasoningEffort)
-                .focused($apiFieldFocused).onSubmit(controller.settingsChanged)
+            apiField("none sent", $controller.customAPIReasoningEffort)
             help("Sent as reasoning_effort with each cleanup. Low is fastest on reasoning models. Clear it if your provider rejects the request.")
             keyRow(.customCleanup)
             help("This provider needs OpenAI-compatible POST /v1/chat/completions. Its address and API key are separate from transcription. Enter the provider's exact model ID. A key is sent only over HTTPS; local endpoints can be used without one.")

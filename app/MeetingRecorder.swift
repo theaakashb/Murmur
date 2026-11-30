@@ -3,10 +3,10 @@ import AVFoundation
 import os
 
 
-/// A meeting's cloud transcriber, fixed when it starts: the name goes into the saved meeting.
+/// A meeting's Custom Provider transcriber, fixed when it starts: the name goes into the saved meeting.
 struct MeetingTranscriber {
     var name: String
-    var run: MeetingRoute.Cloud
+    var run: MeetingRoute.Custom
 }
 
 /// Records one meeting at a time: the microphone through a meeting-only Capture,
@@ -177,21 +177,21 @@ struct MeetingTranscriber {
     }
 
     /// Starts recording, or asks for consent first.
-    /// `cloud`: the meeting's cloud transcriber, fixed for this meeting (nil means this Mac).
+    /// `custom`: the meeting's Custom Provider transcriber, fixed for this meeting (nil means this Mac).
     @discardableResult
-    func start(_ source: MeetingSource, cloud: MeetingTranscriber? = nil) -> StartResult {
+    func start(_ source: MeetingSource, custom: MeetingTranscriber? = nil) -> StartResult {
         guard live == nil else { message = "A meeting is already being recorded."; return .alreadyRecording }
         let source = SystemAudioTap.isSupported ? source : .microphoneOnly
         if MeetingConsent.needed(defaults) { consentPending = source; return .needsConsent(source) }
         guard let audioRoot, local != nil else { message = "Meeting notes are unavailable: private storage could not be opened."; return .failed }
         var meeting = Meeting(id: UUID().uuidString, recordedAt: Date(), source: source)
-        meeting.transcribedBy = cloud?.name
+        meeting.transcribedBy = custom?.name
         // Fixed when the meeting starts, like the route: keep the Them stream for diarization.
         if (!source.micOnly || speakerConfig.separateRoom), speakerConfig.model != nil { meeting.speakers = SpeakerSeparation(state: .pending, threshold: MeetingSpeakers.threshold) }
         let folder = MeetingAudio.folder(audioRoot, meeting: meeting.id)
         do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
         catch { message = "Meeting notes could not create private storage."; return .failed }
-        let pump = makePump(meeting.id, cloud: cloud?.run, timed: meeting.speakers != nil && cloud == nil, timedStream: source.speakerStream)
+        let pump = makePump(meeting.id, custom: custom?.run, timed: meeting.speakers != nil && custom == nil, timedStream: source.speakerStream)
         started = ProcessInfo.processInfo.systemUptime; lastVoice = started; lastSave = started
         systemAudioProblem = nil; warning = nil; askEnded = false; behind = false; meter.elapsed = 0; message = nil
         callApp = source.bundleID; callWasUsingMic = false
@@ -297,16 +297,16 @@ struct MeetingTranscriber {
         notesProblem = [:]; notesChoicePending = nil; askOnDone = []
     }
 
-    /// Leftovers are always finished on this Mac (`cloud` nil): nothing falls back to the cloud.
+    /// Leftovers are always finished on this Mac (`custom` nil): nothing falls back to the cloud.
     /// `timed`: Them chunks ask the warm helper for word times too, so a line can be split where the
     /// voice changes. Only on this Mac; cloud lines are assigned whole.
-    private func makePump(_ id: String, cloud: MeetingRoute.Cloud? = nil, timed: Bool = false, timedStream: MeetingStream = .them) -> MeetingPump {
+    private func makePump(_ id: String, custom: MeetingRoute.Custom? = nil, timed: Bool = false, timedStream: MeetingStream = .them) -> MeetingPump {
         let transcribe = local?.transcribe
         let onThisMac: MeetingRoute.Local = { url, done in
             guard let transcribe else { done(nil); return }
             transcribe(url, done)
         }
-        var transcriber = MeetingRoute.transcriber(cloud: cloud, local: onThisMac)
+        var transcriber = MeetingRoute.transcriber(custom: custom, local: onThisMac)
         if timed, let transcribeTimed = local?.transcribeTimed {
             let base = transcriber
             transcriber = { url, done in MeetingAudio.parse(url)?.stream == timedStream ? transcribeTimed(url, done) : base(url, done) }

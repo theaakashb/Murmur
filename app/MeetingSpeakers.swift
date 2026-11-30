@@ -60,7 +60,7 @@ enum MeetingSpeakers {
     }
 
     /// Assigns every Them line to a speaker, splitting a line where the voice changes when its word
-    /// times are known (local transcription). Lines without word times (the cloud route, or a
+    /// times are known (local transcription). Lines without word times (the Custom Provider route, or a
     /// dictionary change of the word count) go whole to the speaker they overlap most.
     /// ponytail: per-word midpoint vote, no smoothing; a one-word interjection becomes its own line.
     /// Speakers are numbered 1, 2… in order of their first line. The first piece of a split line keeps

@@ -18,11 +18,11 @@ extension SettingsView {
             return ("Cleanup", detail, WelcomeGuide.isConfirmed(.cleanup), "", {})
         case .model:
             let slot = controller.requiredSpeechSlot
-            let cloudOnly = controller.transcriptionRoute != .local && controller.meetingTranscription == .cloud
+            let customOnly = controller.transcriptionRoute != .local && controller.meetingTranscription == .custom
             let detail = [slot.facts.displayName, slot.downloader.map { "\(ModelFacts.formatBytes($0.downloadSize)) download" }]
                 .compactMap { $0 }.joined(separator: " · ")
-            return ("Speech model", cloudOnly ? "Dictation and meeting transcription run in the cloud." : detail,
-                    slot.row.isReady || cloudOnly, slot.row.actions.contains(.retry) ? "Retry…" : "Download…", controller.downloadRequiredSpeechModel)
+            return ("Speech model", customOnly ? "Dictation and meeting transcription run in the cloud." : detail,
+                    slot.row.isReady || customOnly, slot.row.actions.contains(.retry) ? "Retry…" : "Download…", controller.downloadRequiredSpeechModel)
         case .tryIt: return ("Find your words.", "Press \(controller.shortcutName) and say a sentence. With this window in front, your words land in the field below instead of another app.", !controller.setupTestTranscript.isEmpty, "", {})
         }
     }

@@ -207,24 +207,24 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             defer { defaults.removePersistentDomain(forName: defaultsSuite) }
             check(MeetingTranscription.load(defaults) == .local, "default is On this Mac")
             defaults.set("cloud", forKey: MeetingTranscription.key)
-            check(MeetingTranscription.load(defaults) == .cloud, "Cloud is remembered")
+            check(MeetingTranscription.load(defaults) == .custom, "a stored \"cloud\" still loads as the Custom Provider")
             defaults.set("bogus", forKey: MeetingTranscription.key)
             check(MeetingTranscription.load(defaults) == .local, "an unknown value means local")
 
             var cloudCalls = 0, localCalls = 0
-            var cloudAnswer = MeetingCloudResult.text("cloud words")
-            let cloud: MeetingRoute.Cloud = { _, done in cloudCalls += 1; done(cloudAnswer) }
+            var cloudAnswer = MeetingCustomResult.text("cloud words")
+            let custom: MeetingRoute.Custom = { _, done in cloudCalls += 1; done(cloudAnswer) }
             let local: MeetingRoute.Local = { _, done in localCalls += 1; done("local words") }
             var got: ChunkText?
             let url = URL(fileURLWithPath: "/x/me-0.wav")
-            let localOnly = MeetingRoute.transcriber(cloud: nil, local: local)
+            let localOnly = MeetingRoute.transcriber(custom: nil, local: local)
             localOnly(url) { got = $0 }
             check(got == ChunkText(text: "local words") && cloudCalls == 0, "On this Mac never calls the cloud")
             cloudAnswer = .failed
             localOnly(url) { got = $0 }
             check(cloudCalls == 0, "a local meeting stays local whatever the cloud would answer")
             // The route is captured when the meeting starts; the setting changing later does not matter.
-            let cloudMeeting = MeetingRoute.transcriber(cloud: cloud, local: local)
+            let cloudMeeting = MeetingRoute.transcriber(custom: custom, local: local)
             defaults.set("local", forKey: MeetingTranscription.key)
             cloudAnswer = .text("cloud words")
             cloudMeeting(url) { got = $0 }
@@ -243,7 +243,7 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             meeting.insert(stream: .me, start: 0, end: 5, text: "Fallback line.", localFallback: true)
             meeting.insert(stream: .me, start: 5, end: 9, text: "Cloud line.")
             check(meeting.lines.map(\.localFallback) == [true, nil], "fallback lines are marked; others carry nothing")
-            let note = MeetingRoute.cloudNote(provider: "Custom Provider", host: "api.example.com")
+            let note = MeetingRoute.customNote(provider: "Custom Provider", host: "api.example.com")
             check(note.contains("other participants") && note.contains("api.example.com") && note.contains("230 MB") && note.contains("cost"), "cloud note names the host, the voices, the volume, cost and Google's storage")
         }
 

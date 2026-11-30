@@ -39,7 +39,7 @@ extension AppController {
         PersistedSetting(Prefs.automaticInsertion, \.automaticInsertion), PersistedSetting(Prefs.pressToToggle, \.pressToToggle),
         PersistedSetting(Prefs.recordingSounds, \.recordingSounds),
         PersistedSetting(Prefs.dictationLanguages, \.dictationLanguages),
-        PersistedSetting(Prefs.liveWords, \.liveWords), PersistedSetting(Prefs.liveWordsOnCloud, \.liveWordsOnCloud),
+        PersistedSetting(Prefs.liveWords, \.liveWords), PersistedSetting(Prefs.liveWordsOnCustom, \.liveWordsOnCustom),
         PersistedSetting(Prefs.retention, \.retention), PersistedSetting(Prefs.historyMode, \.historyMode),
         PersistedSetting(Prefs.updateChecks, \.updateChecksEnabled), PersistedSetting(Prefs.readableLearning, \.learningRequiresReadableField),
         PersistedSetting(Prefs.screenContext, \.screenContext, savedByProcessing: true),

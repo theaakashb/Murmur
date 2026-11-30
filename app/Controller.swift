@@ -63,7 +63,7 @@ enum ScreenRequest: Equatable {
     /// Live words in the bubble while recording; needs the optional download.
     @Published var liveWords = Prefs.liveWords.fallback
     /// Live words also while transcription runs in the cloud; off by default (user, Oct 15, 2026).
-    @Published var liveWordsOnCloud = Prefs.liveWordsOnCloud.fallback
+    @Published var liveWordsOnCustom = Prefs.liveWordsOnCustom.fallback
     @Published var liveWordsSlot: ModelSlot
     var liveWordsActive: Bool { live != nil || liveWordsFixture }
     /// The UI fixture's synthetic preview (check_ui.swift); never set in the app.
@@ -617,7 +617,7 @@ enum ScreenRequest: Equatable {
             undo.discard()
             guard !IsSecureEventInputEnabled() else { refuse("Dictation is unavailable while Secure Input is active.", done: done); return }
             guard permission() == .authorized else { refuse("Allow Microphone access in Settings before dictating.", done: done); return }
-            // An unconfigured cloud route refuses; it never falls back to local.
+            // An unconfigured Custom Provider route refuses; it never falls back to local.
             // A mode may turn cleanup on even when the Cleanup settings have it all off.
             // With the dictation key and a readable selection this recording is a voice edit; with none, it dictates as before.
             if pendingVoiceEdit == nil, let edit = voiceEditForDictationKey() {
@@ -638,7 +638,7 @@ enum ScreenRequest: Equatable {
                 refuse(refusal, done: done); return
             }
             var next = DictationSession(languages: languages, transcriber: plan.transcriber)
-            processing?.cloudCleaner = plan.cleaner; processing?.engineCleaner = engineProvider()
+            processing?.customCleaner = plan.cleaner; processing?.engineCleaner = engineProvider()
             (plan.cleaner as? LocalModelCleanupProvider)?.prewarm()
             next.destination = try? captureFocus()
             if next.destination?.secure == true { refuse("Password fields cannot receive dictation.", done: done); return }
@@ -696,7 +696,7 @@ enum ScreenRequest: Equatable {
         // Read only if this dictation could use it: the start mode (or the global setting) has it on,
         // or a mode that a trigger word could still pick does.
         guard aiCleanup || processing?.engineCleaner != nil, let settings = processing?.settings,
-              DictationStyle.needsScreenContext(mode: dictation.mode, modes: modes, settings: settings, cleanup: processing?.cloudCleaner?.shape),
+              DictationStyle.needsScreenContext(mode: dictation.mode, modes: modes, settings: settings, cleanup: processing?.customCleaner?.shape),
               !IsSecureEventInputEnabled(), dictation.destination?.secure != true else { return }
         let pasteboard = NSPasteboard.general
         let types = pasteboard.types?.map(\.rawValue) ?? []
@@ -783,7 +783,7 @@ enum ScreenRequest: Equatable {
     /// Only a cancel the user asked for (Escape, the menu) can be undone; a lone tap records nothing.
     private func holdForUndo(_ url: URL) {
         guard listener?.cancelIsExplicit == true, let samples = Self.samples16k(url), !samples.isEmpty else { return }
-        undo.hold(Canceled(session: dictation, samples: samples, cleaner: processing?.cloudCleaner))
+        undo.hold(Canceled(session: dictation, samples: samples, cleaner: processing?.customCleaner))
     }
     /// The recording as 16 kHz mono floats, the helper's input rate (a five-minute recording is about 19 MB).
     static func samples16k(_ url: URL) -> [Float]? {
@@ -809,7 +809,7 @@ enum ScreenRequest: Equatable {
         _ = listener.runAsProcessing { [weak self] done in
             guard let self else { done(); return }
             self.dictation = item.session; self.dictation.finishedAt = 0
-            self.processing?.cloudCleaner = item.cleaner; self.processing?.engineCleaner = self.engineProvider()
+            self.processing?.customCleaner = item.cleaner; self.processing?.engineCleaner = self.engineProvider()
             self.generation = UUID(); self.recoveryEntryID = nil
             self.transcribe(nil, held: item.samples, done: done)
         }
@@ -1062,7 +1062,7 @@ enum ScreenRequest: Equatable {
             self.cloudStage = nil; self.cloudDone = nil
             self.complete(outcome, entry: savedEntry, store: store, done: done)
         }
-        setPhase(.processing, "Cleaning up with \(processing.cloudCleaner?.id.displayName ?? "the cleanup provider")…")
+        setPhase(.processing, "Cleaning up with \(processing.customCleaner?.id.displayName ?? "the cleanup provider")…")
     }
     /// Which transcriber heard this dictation: identifiers only.
     private func stampTranscription(_ entry: inout HistoryEntry) {
@@ -1106,8 +1106,8 @@ enum ScreenRequest: Equatable {
         timingLog.notice("cleanup took=\(ProcessInfo.processInfo.systemUptime - self.dictation.cleanupStartedAt, format: .fixed(precision: 3)) path=\(result.cleanupPath?.rawValue ?? "none", privacy: .public)")
         // A writing-mode dictation ran on the AI engine, whatever the cleanup route is.
         if dictation.languages == .english {
-            entry.cleanupProvider = result.engine?.rawValue ?? (processing?.settings.route == .local ? "local-rules" : processing?.cloudCleaner?.id.rawValue)
-            entry.cleanupModel = result.engine != nil ? processing?.engineCleaner?.modelID : processing?.cloudCleaner?.modelID
+            entry.cleanupProvider = result.engine?.rawValue ?? (processing?.settings.route == .local ? "local-rules" : processing?.customCleaner?.id.rawValue)
+            entry.cleanupModel = result.engine != nil ? processing?.engineCleaner?.modelID : processing?.customCleaner?.modelID
         }
         entry.contextUsed = result.contextUsed
         let text = entry.rawText

@@ -87,7 +87,7 @@ extension AppController {
     }
     func startLiveWords() {
         stopLiveWords()
-        guard LiveWordsFacts.starts(enabled: liveWords, ready: liveWordsVerified, cloudTranscription: dictation.transcriber != nil, onCloud: liveWordsOnCloud),
+        guard LiveWordsFacts.starts(enabled: liveWords, ready: liveWordsVerified, customTranscription: dictation.transcriber != nil, onCustom: liveWordsOnCustom),
               environment.runsHelper, let capture, let rate = capture.recordingFormat?.sampleRate,
               let helper = BundledModels.helper, let folder = liveWordsSlot.downloader?.target else { return }
         let token = generation

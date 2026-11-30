@@ -197,7 +197,7 @@ import AVFoundation
         controller.meetingLanguages = ["en", "hi"]
         precondition(controller.meetingSpeechModel == .whisperTurbo && controller.dictationLanguages == ["en"], "meeting languages pick their own model, apart from dictation")
         controller.meetingsUseCustomProvider = true
-        precondition(controller.meetingTranscription == .cloud && controller.meetingNotesRoute == .customAPI, "one switch sends meeting transcription and notes to the Custom Provider")
+        precondition(controller.meetingTranscription == .custom && controller.meetingNotesRoute == .customAPI, "one switch sends meeting transcription and notes to the Custom Provider")
         controller.meetingsUseCustomProvider = false
         precondition(controller.meetingTranscription == .local && controller.meetingNotesRoute != .customAPI, "turning it off returns both to this Mac")
         controller.meetingLanguages = []

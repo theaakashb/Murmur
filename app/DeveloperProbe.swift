@@ -23,7 +23,7 @@ extension AppController {
             do { try processing.update(local, persist: false) }
             catch { fputs("app-check=refused local-settings-failed\n", stderr); completion(); return }
         }
-        processing?.cloudCleaner = nil; processing?.engineCleaner = nil
+        processing?.customCleaner = nil; processing?.engineCleaner = nil
         var probe = DictationSession(languages: .english, transcriber: nil)
         probe.destination = focused; probe.leadingSpace = intelligentLeadingSpace; probe.modelDirectory = modelDirectory
         probe.screen = screenForDestination(focused)

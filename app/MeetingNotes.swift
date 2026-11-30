@@ -65,7 +65,7 @@ enum MeetingNotesRoute: String, CaseIterable, Codable {
 
     /// Characters of numbered lines per map request. Apple's context is 4,096 tokens for the
     /// instructions, the chunk and the reply (TN3193); at about 3 characters a token, 5,000 leaves
-    /// room for both. The cloud routes take far more, so most meetings need a single request.
+    /// room for both. The Custom Provider routes take far more, so most meetings need a single request.
     var chunkCharacters: Int {
         switch self {
         case .appleIntelligence: return 5_000

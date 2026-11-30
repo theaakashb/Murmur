@@ -5,7 +5,7 @@ import Foundation
 //
 // Order: DictionaryStore.apply runs first and in every mode (faithful included), so its
 // preferred spellings are already in the text the cleanup guard compares against. Relevant
-// entries are also passed as allowed terms, and as prompt terms on the cloud route.
+// entries are also passed as allowed terms, and as prompt terms on the Custom Provider route.
 //
 // Cues (VoiceCues.swift) are matched on the raw transcript before any of this. The dictation is cut at
 // each command, every stretch of spoken words takes the path below on its own, and cue text bypasses it.
@@ -17,12 +17,12 @@ import Foundation
 // those, to the dictionary-applied transcript. Every
 // text inserted has passed the guard or is the user's own words. Reasons stay content-free.
 
-/// Where cleanup runs. `.local` is the RuleCleaner. `.cloud` means "through a `CleanupProvider`":
+/// Where cleanup runs. `.local` is the RuleCleaner. `.custom` means "through a `CleanupProvider`":
 /// a custom OpenAI-compatible endpoint, a user-run local model server, or Apple's on-device
 /// model (see `CleanupChoice` in Routes.swift).
 enum CleanupRoute: String, Codable, CaseIterable, Sendable {
     case local
-    case cloud
+    case custom = "cloud"
 }
 
 /// What the controller does with a finished transcript.
@@ -89,9 +89,9 @@ final class ProcessingCoordinator {
     private let defaults: UserDefaults
     /// The local route's cleaner. Tests substitute failing or misbehaving cleaners.
     var localCleaner: Cleaner = RuleCleaner()
-    /// The cloud route's provider. Nil means the cloud route is not configured, so local rules run.
+    /// The Custom Provider route's provider. Nil means the Custom Provider route is not configured, so local rules run.
     /// AppController sets it from `RoutePlan` (selected provider and Keychain key) at each start.
-    var cloudCleaner: CleanupProvider?
+    var customCleaner: CleanupProvider?
     /// The AI engine (AIEngine.swift) that writing-mode dictations use; nil when none is available.
     var engineCleaner: CleanupProvider?
     /// What the punctuation transfer is guarded as: sentence punctuation and capitals, no word changes.
@@ -148,7 +148,7 @@ final class ProcessingCoordinator {
     }
 
     /// Synchronous path, used by the app on the local route. It never calls the network: on the
-    /// cloud route it uses local rules. The app calls `processAsync` whenever the route is not local rules.
+    /// Custom Provider route it uses local rules. The app calls `processAsync` whenever the route is not local rules.
     /// `style` carries a writing mode's overrides; nil uses the settings. Screen context and custom
     /// instructions are never used here: local rules send nothing and take no instructions.
     func process(_ raw: String, style: DictationStyle? = nil) -> ProcessingResult {
@@ -161,8 +161,8 @@ final class ProcessingCoordinator {
         let style = style ?? DictationStyle(mode: nil, settings: settings)
         let prepared = prepare(raw)
         evidence.terms = prepared.terms; evidence.cleanupInput = prepared.text == raw ? nil : prepared.text
-        // Reaching here on the cloud route is a failure only for styles that wanted the model.
-        let wantedModel = settings.route == .cloud && style.usesModel
+        // Reaching here on the Custom Provider route is a failure only for styles that wanted the model.
+        let wantedModel = settings.route == .custom && style.usesModel
         if wantedModel && style.options.anyEnabled { evidence.fallback = .cleanerFailed }
         evidence.cleanupPath = !style.options.anyEnabled ? .off : wantedModel ? .localRules : .localRoute
         evidence.outcome = .insert(toned(localClean(prepared.text, terms: prepared.terms, options: style.options, evidence: &evidence), input: prepared.text, style: style)); return evidence
@@ -175,7 +175,7 @@ final class ProcessingCoordinator {
         return style.tone.apply(text)
     }
 
-    /// Full path including the cloud route. Always inserts: see the failure policy above.
+    /// Full path including the Custom Provider route. Always inserts: see the failure policy above.
     /// Main actor: the dictionary is read on the main thread; only the provider calls run elsewhere.
     @MainActor func processAsync(_ raw: String, style: DictationStyle? = nil) async -> ProcessingResult {
         guard let pieces = VoiceCueText.split(raw, cues: cues.cues) else { return await processSegmentAsync(raw, style: style) }
@@ -212,11 +212,11 @@ final class ProcessingCoordinator {
         var evidence = ProcessingResult(outcome: .insert(raw))
         let style = style ?? DictationStyle(mode: nil, settings: settings)
         // Writing-mode dictations run on the AI engine; the rest use the cleanup route. The Local model rewrites presets itself.
-        let onEngine = style.usesEngine && !(style.transform != nil && cloudCleaner?.shape.fixedPrompt == true)
-        let cleaner = onEngine ? engineCleaner : cloudCleaner
+        let onEngine = style.usesEngine && !(style.transform != nil && customCleaner?.shape.fixedPrompt == true)
+        let cleaner = onEngine ? engineCleaner : customCleaner
         // Natural on the Local model is one Polish model pass; other routes use the model for the rewrite styles and presets only.
-        let naturalOnLocalModel = style.runsNaturalAsModelPass(on: cloudCleaner?.shape)
-        guard settings.route == .cloud || style.usesEngine, style.usesModel || naturalOnLocalModel else { return processSegment(raw, style: style) }
+        let naturalOnLocalModel = style.runsNaturalAsModelPass(on: customCleaner?.shape)
+        guard settings.route == .custom || style.usesEngine, style.usesModel || naturalOnLocalModel else { return processSegment(raw, style: style) }
         let prepared = prepare(raw)
         var options = style.options; let terms = prepared.terms
         if naturalOnLocalModel { options.polish = true }
