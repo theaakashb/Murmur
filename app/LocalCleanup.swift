@@ -21,11 +21,17 @@ enum LocalCleanupIdentity {
         modelsFolder(home: home).appendingPathComponent("\(folderPrefix)-r6")
     }
     static func modelsFolder(home: URL) -> URL { home.appendingPathComponent("Library/Application Support/Dictation/Models") }
-    /// Earlier releases' folders in the app's own Models folder (never a chosen one): every other revision of this model, and the old model.
+    /// Earlier releases' folders in the app's own Models folder (never a chosen one): only directories named exactly the base name or `-r<N>` with N below the current revision, and the old model. Anything else is never touched.
     static func retiredFolders(home: URL) -> [URL] {
-        let models = modelsFolder(home: home), current = directory(home: home).lastPathComponent
-        let older = ((try? FileManager.default.contentsOfDirectory(atPath: models.path)) ?? [])
-            .filter { $0.hasPrefix(folderPrefix) && $0 != current }.sorted()
+        let models = modelsFolder(home: home), marker = "\(folderPrefix)-r"
+        let currentRevision = Int(directory(home: home).lastPathComponent.dropFirst(marker.count)) ?? 0
+        let older = ((try? FileManager.default.contentsOfDirectory(atPath: models.path)) ?? []).filter { name in
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: models.appendingPathComponent(name).path, isDirectory: &isDirectory), isDirectory.boolValue else { return false }
+            if name == folderPrefix { return true }
+            guard name.hasPrefix(marker), let revision = Int(name.dropFirst(marker.count)), name == "\(marker)\(revision)" else { return false }
+            return revision < currentRevision
+        }.sorted()
         return (older + ["vedu-scribe-0.8b"]).map { models.appendingPathComponent($0) }
     }
 }
