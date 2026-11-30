@@ -56,6 +56,11 @@ enum WelcomeGuide {
     static func complete(_ defaults: UserDefaults = .standard) {
         defaults.set(version, forKey: completedKey); defaults.removeObject(forKey: stepKey)
     }
+    /// After the bundle identifier changed, macOS has forgotten every permission. Reopen the guide at its
+    /// first permission step so its Allow buttons ask again; the choices already confirmed stay confirmed.
+    static func reopenForPermissions(_ defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: completedKey); save(.microphone, defaults)
+    }
     /// Replay from the menu starts over; finishing it again records the version again.
     static func replay(_ defaults: UserDefaults = .standard) { defaults.removeObject(forKey: reviewedKey); save(.welcome, defaults) }
 }

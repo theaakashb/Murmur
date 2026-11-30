@@ -47,7 +47,7 @@ nonisolated(unsafe) var lastReplies: [String] = []
             if let reason = apple.status() { print("Apple Intelligence unavailable: \(reason.userMessage)"); exit(2) }
             provider = apple; route = .appleIntelligence
         case "custom":
-            let d = UserDefaults(suiteName: "cc.clouddev.dictation.development")!
+            let d = UserDefaults(suiteName: "cc.clouddev.murmur")!
             guard let base = d.string(forKey: "customAPIBaseURL"), let model = d.string(forKey: "customAPIModel"),
                   let custom = makeCleanupProvider(.customAPI, key: try CustomAPIKeyBinding.read(at: base, defaults: d, credentials: KeychainCredentialStore(), provider: .customCleanup),
                                                    apiBaseURL: base, model: model) else { print("No Custom Provider cleanup configured"); exit(2) }

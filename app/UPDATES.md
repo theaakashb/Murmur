@@ -21,6 +21,8 @@ Back up this signing key securely using Sparkle's `generate_keys -x` export opti
 
 The release repository is `theaakashb/Murmur`. This configuration preserves the existing bundle identifier; choose the intended version and a new build number for each release. Clean the generated `runtime/Murmur.app` output before building a public candidate so stale resources cannot enter the archive.
 
+The bundle identifier is `cc.clouddev.murmur`. Releases through 0.3.8 shipped as `cc.clouddev.dictation.development`. The first launch under the new identifier copies the old settings across once (`BundleIDMigration`) and clears the old identifier's permission grants, so people updating from 0.3.8 or earlier are asked for Microphone, Accessibility and Input Monitoring again, and macOS may ask once before the app reads a saved API key. Sparkle accepts the update because the EdDSA key is unchanged. Do not change the identifier again without the same migration.
+
 ```sh
 export MURMUR_UPDATE_FEED_URL='https://github.com/theaakashb/Murmur/releases/latest/download/appcast.xml'
 export MURMUR_UPDATE_PUBLIC_KEY='OLsVG/pPafKOshla810tZqhA0fOK8Ya88htcW7pc3XE='

@@ -201,6 +201,16 @@ import Combine
     func applicationWillTerminate(_ notification: Notification) { controller.shutdown() }
 }
 MainActor.assumeIsolated {
+    // Before anything reads a setting. Old permission rows would otherwise sit beside the new ones
+    // in System Settings under the same name; tccutil needs no privileges for the user's own grants.
+    if BundleIDMigration.run(into: .standard, current: Bundle.main.bundleIdentifier,
+                             old: UserDefaults.standard.persistentDomain(forName: BundleIDMigration.oldIdentifier)) {
+        let reset = Process(); reset.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+        reset.arguments = ["reset", "All", BundleIDMigration.oldIdentifier]
+        reset.standardOutput = FileHandle.nullDevice; reset.standardError = FileHandle.nullDevice
+        try? reset.run()
+        WelcomeGuide.reopenForPermissions()
+    }
     let options: LaunchOptions
     do { options = try LaunchOptions(arguments: Array(CommandLine.arguments.dropFirst())) }
     catch { fputs("Invalid launch options. Use --preview [--quit-after SECONDS], or --test-audio FILE --expected-app BUNDLE_ID.\n", stderr); exit(2) }
