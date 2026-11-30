@@ -295,3 +295,9 @@ Use a fresh branch from `windows` for each new task.
 - Next revision: `module-one/cleanup/gguf_revision.py` (steps in `windows/CLEANUP-MODEL-SWAP.md`). Mac scratch keeps only `~/murmur-gguf-work/llama.cpp` (c7fc509, `llama-quantize` built); the venv is `~/.venvs/murmur-convert`.
 - r6 checks: tokenizer 1,066/1,066; loads in LLamaSharp 0.30.0; F16 vs fp16 49/50; Q8_0 vs MLX 34/50 (16 mismatches: 15 same meaning, 1 changed). VM latency Q8_0 median 6.8 s.
 - Open: real-PC latency and an in-app download (Star Labs PC, when the user brings it online).
+
+## Windows 0.3.8 stable (2026-11-30)
+- `windows-v0.3.8` (59392d7) is a full release with latest off; `releases/latest` stays the Mac's. Site page https://murmurdictation.com/windows links to it. Adds Undo for a cleanup (chip Undo, Ctrl+Win+Z while the chip shows; PR #126). Gates passed on the Star Labs PC: live-feed update 0.3.7 → rc.1 → 0.3.8 with data unchanged, fresh install, revert in Notepad and Edge, voice edit, per-app modes, uninstall keeps data. `windows-v0.3.8-rc.1` stays published as a pre-release.
+- Tickets, not blockers: a running app finds a new release only at its next scheduled check or a relaunch; Settings → Updates says "You have the latest version" for about 9 s before a check completes; the chip has no Narrator hint for Undo; Undo needs the inserted text unchanged in a UI Automation-readable field.
+- Star Labs PC: 0.3.8 installed on the owner's real data. Worker 753970d9 (workspace wks_d61b34834bb6f756) kept for launch-day checks. Leftovers on T:\: `murmur-gates`, `murmur-bench`, `murmur-bench-dl` (the last two need the owner to delete them; the agent's tool refuses), `Paseo Project\Murmur` (the clone is `...\Murmur\Murmur`, not `\src`; dotnet 10 at `...\Murmur\tools\dotnet`). Clean up and archive only when the launch agent ce6a15bd says so.
+- Contacts: launch ce6a15bd; Mac untangle refactor 505aa734.
