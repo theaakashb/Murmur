@@ -33,15 +33,19 @@ public sealed class InputFactAttribute : FactAttribute
     }
 }
 
-/// <summary>Opens Notepad and waits until it is the foreground window's process.</summary>
+/// <summary>Opens Notepad and waits until it is the foreground window's process. Refuses to run while any other Notepad is open, and closes only the Notepad processes it started.</summary>
 sealed class NotepadWindow : IDisposable
 {
     readonly Process process;
+    readonly HashSet<int> before;
     [DllImport("user32.dll")] static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
 
     public NotepadWindow(string? file = null)
     {
+        // Windows 11 Notepad hands a launch to a running instance (a new tab), so a window someone already has open would be ours to close: never run then.
+        before = Process.GetProcessesByName("notepad").Select(p => p.Id).ToHashSet();
+        if (before.Count > 0) throw new InvalidOperationException("Close every Notepad window first: this test never touches Notepad windows it did not open");
         var start = new ProcessStartInfo("notepad.exe") { UseShellExecute = true };
         if (file is not null) start.ArgumentList.Add(file);
         process = Process.Start(start)!;
@@ -56,7 +60,7 @@ sealed class NotepadWindow : IDisposable
 
     public void Dispose()
     {
-        foreach (var p in Process.GetProcessesByName("notepad")) { try { p.Kill(); } catch (Exception) { } }
+        foreach (var p in Process.GetProcessesByName("notepad").Where(p => !before.Contains(p.Id))) { try { p.Kill(); } catch (Exception) { } }
         process.Dispose();
     }
 }
