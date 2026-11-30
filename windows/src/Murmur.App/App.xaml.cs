@@ -165,7 +165,7 @@ public partial class App : Application
         bool chosen = RouteSettings.Load(services.Settings).Cleanup == CleanupChoice.LocalModel;
         if (!OnboardingText.AnnouncesUpdate(slot.RetiredFolders().Count > 0, slot.Status == ModelStatus.Ready, chosen, AppInfo.Version, services.Settings.Get(Prefs.ModelUpdateNoticeBuild))) return;
         services.Settings.Set(Prefs.ModelUpdateNoticeBuild, AppInfo.Version);
-        toast!.Update([slot.Facts.DisplayName]);
+        toast!.Update(new[] { slot.Facts.DisplayName });   // an array, not a collection expression: CsWinRT1032 rejects those for IReadOnlyList in the published (trimmed) build
     }
 
     void OpenFromToast(ModelNoticeTarget target)
