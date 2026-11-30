@@ -274,16 +274,10 @@ func checkWelcomeGuide() {
     let defaultsSuite = "murmur-guide-check-\(UUID())"
     let defaults = UserDefaults(suiteName: defaultsSuite)!
     defer { defaults.removePersistentDomain(forName: defaultsSuite) }
-    check(WelcomeGuide.opensAtLaunch(defaults, alreadySetUp: false) && WelcomeGuide.resumeStep(defaults) == .welcome, "a new install opens the guide at Welcome")
+    check(WelcomeGuide.opensAtLaunch(defaults) && WelcomeGuide.resumeStep(defaults) == .welcome, "a new install opens the guide at Welcome")
     check(WelcomeGuide.Step.allCases.map(\.phase).reduce(into: [WelcomeGuide.Step.Phase]()) { if $0.last != $1 { $0.append($1) } } == [.welcome, .getReady, .firstWords], "steps group into three ordered phases")
-    defaults.set(WelcomeGuide.Step.meetings.rawValue, forKey: WelcomeGuide.stepKey)
-    check(WelcomeGuide.resumeStep(defaults) == .model && WelcomeGuide.Step.allCases.contains(WelcomeGuide.resumeStep(defaults)), "a saved meetings step resumes at a step that still exists")
     defaults.set(0, forKey: WelcomeGuide.stepKey)
     check(WelcomeGuide.resumeStep(defaults) == .microphone, "an in-progress install keeps its saved microphone step")
-    defaults.set(3, forKey: WelcomeGuide.stepKey)
-    check(WelcomeGuide.resumeStep(defaults) == .model, "the old saved model step remains valid")
-    defaults.set(4, forKey: WelcomeGuide.stepKey)
-    check(WelcomeGuide.resumeStep(defaults) == .tryIt, "the old saved test step remains valid")
     for step in WelcomeGuide.Step.allCases {
         WelcomeGuide.save(step, defaults)
         check(WelcomeGuide.resumeStep(defaults) == step, "every guide step resumes: \(step)")
@@ -292,42 +286,32 @@ func checkWelcomeGuide() {
     WelcomeGuide.confirm(.transcription, defaults)
     check(WelcomeGuide.nextUnconfirmed(defaults) == .cleanup, "cleanup location and style are next")
     WelcomeGuide.confirm(.cleanup, defaults)
-    WelcomeGuide.confirm(.meetings, defaults)
-    check(WelcomeGuide.nextUnconfirmed(defaults) == nil && !WelcomeGuide.isConfirmed(.meetings, defaults), "meetings are not a first-run choice")
+    check(WelcomeGuide.nextUnconfirmed(defaults) == nil, "cleanup is the last first-run choice")
     WelcomeGuide.save(.model, defaults)
     check(WelcomeGuide.resumeStep(defaults) == .model, "quitting mid-guide resumes at the same step")
-    check(WelcomeGuide.opensAtLaunch(defaults, alreadySetUp: true), "permissions granted mid-guide still reopen it until it is finished")
-    defaults.set(42, forKey: WelcomeGuide.stepKey)
-    check(WelcomeGuide.resumeStep(defaults) == .tryIt, "a step past the end clamps to the last")
+    check(WelcomeGuide.opensAtLaunch(defaults), "permissions granted mid-guide still reopen it until it is finished")
     defaults.set(-3, forKey: WelcomeGuide.stepKey)
-    check(WelcomeGuide.resumeStep(defaults) == .welcome, "a negative step clamps to the first")
+    check(WelcomeGuide.resumeStep(defaults) == .welcome, "an unknown saved step starts at Welcome")
     WelcomeGuide.complete(defaults)
-    check(!WelcomeGuide.opensAtLaunch(defaults, alreadySetUp: false) && defaults.integer(forKey: WelcomeGuide.completedKey) == WelcomeGuide.version, "finishing records the version")
+    check(!WelcomeGuide.opensAtLaunch(defaults) && defaults.integer(forKey: WelcomeGuide.completedKey) == WelcomeGuide.version, "finishing records the version")
     check(WelcomeGuide.resumeStep(defaults) == .welcome, "finishing clears the step")
     // A later guide version shows it again to everyone who finished an older one.
     defaults.set(WelcomeGuide.version - 1, forKey: WelcomeGuide.completedKey)
-    check(WelcomeGuide.opensAtLaunch(defaults, alreadySetUp: true), "a newer guide version reopens it")
+    check(WelcomeGuide.opensAtLaunch(defaults), "a newer guide version reopens it")
     WelcomeGuide.complete(defaults)
     WelcomeGuide.save(.inputMonitoring, defaults); WelcomeGuide.replay(defaults)
-    check(WelcomeGuide.resumeStep(defaults) == .welcome && !WelcomeGuide.opensAtLaunch(defaults, alreadySetUp: false), "replay starts over and keeps completion")
+    check(WelcomeGuide.resumeStep(defaults) == .welcome && !WelcomeGuide.opensAtLaunch(defaults), "replay starts over and keeps completion")
     check(WelcomeGuide.nextUnconfirmed(defaults) == .transcription, "replay asks users to confirm choices again")
-    // Installs from before the guide: set up already means version 1 was seen.
-    let upgradedSuite = "murmur-guide-upgrade-\(UUID())"
-    let upgraded = UserDefaults(suiteName: upgradedSuite)!
-    defer { upgraded.removePersistentDomain(forName: upgradedSuite) }
-    check(!WelcomeGuide.opensAtLaunch(upgraded, alreadySetUp: true), "an existing set-up install skips the guide")
-    WelcomeGuide.save(.microphone, upgraded)
-    check(!WelcomeGuide.opensAtLaunch(upgraded, alreadySetUp: true), "the upgrade default survives a saved step")
     let notSetUpSuite = "murmur-guide-new-\(UUID())"
     let regrantSuite = "murmur-guide-regrant-\(UUID().uuidString)", regrant = UserDefaults(suiteName: regrantSuite)!
     defer { regrant.removePersistentDomain(forName: regrantSuite) }
     WelcomeGuide.complete(regrant)
-    check(!WelcomeGuide.opensAtLaunch(regrant, alreadySetUp: true), "a finished guide stays closed")
+    check(!WelcomeGuide.opensAtLaunch(regrant), "a finished guide stays closed")
     WelcomeGuide.reopenForPermissions(regrant)
-    check(WelcomeGuide.opensAtLaunch(regrant, alreadySetUp: true) && WelcomeGuide.resumeStep(regrant) == .microphone, "after the identifier change the guide reopens at the microphone step")
+    check(WelcomeGuide.opensAtLaunch(regrant) && WelcomeGuide.resumeStep(regrant) == .microphone, "after the identifier change the guide reopens at the microphone step")
     let notSetUp = UserDefaults(suiteName: notSetUpSuite)!
     defer { notSetUp.removePersistentDomain(forName: notSetUpSuite) }
-    check(WelcomeGuide.opensAtLaunch(notSetUp, alreadySetUp: false), "an existing install that is not set up sees it")
+    check(WelcomeGuide.opensAtLaunch(notSetUp), "an install that has not finished the guide sees it")
 }
 
 func checkSettingsSearch() {

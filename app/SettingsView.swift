@@ -151,7 +151,7 @@ struct SettingsView: View {
             if !checkedSetup {
                 checkedSetup = true
                 guideStep = WelcomeGuide.resumeStep()
-                if WelcomeGuide.opensAtLaunch(alreadySetUp: setupComplete) { screen = .setup }
+                if WelcomeGuide.opensAtLaunch() { screen = .setup }
             }
             showRequestedScreen()
         }

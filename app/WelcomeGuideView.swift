@@ -6,7 +6,7 @@ import SwiftUI
 extension SettingsView {
     private func guideInfo(_ step: WelcomeGuide.Step) -> (title: String, detail: String, done: Bool, action: String, run: () -> Void) {
         switch step {
-        case .welcome, .meetings: return ("A little room for thought.", "Speak freely. Your voice becomes text, right where you’re writing.", false, "", {})
+        case .welcome: return ("A little room for thought.", "Speak freely. Your voice becomes text, right where you’re writing.", false, "", {})
         case .microphone: return (Permission.microphone.title, "A little access, a clear reason. So Murmur can hear you while the shortcut is held. Audio stays on this Mac unless you choose a cloud route.", isAllowed(.microphone), permissionActionTitle(.microphone), { grant(.microphone) })
         case .accessibility: return (Permission.accessibility.title, "So Murmur can paste into the field you are using. It never presses Return or sends a message.", isAllowed(.accessibility), permissionActionTitle(.accessibility), { grant(.accessibility) })
         case .inputMonitoring: return (Permission.inputMonitoring.title, "So the shortcut works in every app. Murmur listens only for the shortcut, Escape and its two ⌃⌘ chords.", isAllowed(.inputMonitoring), permissionActionTitle(.inputMonitoring), { grant(.inputMonitoring) })

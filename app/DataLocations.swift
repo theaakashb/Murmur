@@ -121,10 +121,9 @@ enum DataBackup {
         ["modelDirectory", "inputDeviceUID"].contains(key) || destinationSettings.contains(key)
             || key.hasPrefix("customAPIKeyEndpoint") || key.hasPrefix("SU") || key.hasPrefix("NSWindow Frame")
     }
-    /// Literal keys keep this file Foundation-only; check_routes ties them to `RouteSettings.Key` and `Prefs`.
+    /// Literal keys keep this file Foundation-only; check_routes ties them to `Prefs`.
     static let destinationSettings: Set<String> = [
-        "transcriptionRoute", "cloudTranscriber", "cleanupChoice", "cleanupRoute",
-        "customAPIBaseURL", "customTranscriptionAPIBaseURL", "localServerURL",
+        "transcriptionRoute", "cleanupChoice", "cleanupRoute", "customAPIBaseURL", "customTranscriptionAPIBaseURL",
     ]
 
     /// Writes to a sibling folder first, so a failed backup never removes the one it replaces.

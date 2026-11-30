@@ -4,12 +4,9 @@ import Security
 #endif
 
 /// Providers that can hold a user-supplied API key. The raw value is the Keychain account name.
-/// `customAPI` uses the OpenAI-compatible chat completions format. `openrouter` and `cerebras` remain only so older
-/// settings can migrate their keys; no client for them exists. `localServer` names a user-run local endpoint's errors
-/// and checks (`LocalEndpoint`, `KeyCheck`), and its key migrates the same way.
+/// `customAPI` uses the OpenAI-compatible chat completions format. `localServer` names a user-run local endpoint's errors
+/// and checks (`LocalEndpoint`, `KeyCheck`).
 enum ProviderID: String, CaseIterable, Codable, Sendable {
-    case openrouter
-    case cerebras
     case customAPI
     case customTranscription
     case customCleanup
@@ -21,8 +18,6 @@ enum ProviderID: String, CaseIterable, Codable, Sendable {
 
     var displayName: String {
         switch self {
-        case .openrouter: return "OpenRouter"
-        case .cerebras: return "Cerebras"
         case .customAPI: return "Custom Provider"
         case .customTranscription: return "Custom transcription"
         case .customCleanup: return "Custom cleanup"

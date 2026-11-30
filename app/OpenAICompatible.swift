@@ -405,8 +405,6 @@ struct OpenAIEndpoint: Sendable {
 /// `.local`, private IPs) is disclosed as leaving it, with an extra warning for plain http.
 /// Redirects are not followed, so a server cannot forward the transcript to another host.
 struct OpenAICompatibleCleanupProvider: CleanupProvider {
-    /// Documented default base URLs (see PROVIDERS.md).
-    static let ollamaDefault = "http://localhost:11434"
     /// Local models can take a long time on a cold load; bounded so a hung server still fails.
     static let defaultTimeout: TimeInterval = 120
     static let maximumTimeout: TimeInterval = 300

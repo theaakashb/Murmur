@@ -251,15 +251,7 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         let migration = UserDefaults(suiteName: migrationSuite)!
         defer { migration.removePersistentDomain(forName: migrationSuite) }
         migration.set(true, forKey: WritingModes.presetsSeededKey)
-        var legacy = Array(WritingMode.presets.prefix(2))
-        legacy[0].name = "AI Prompt"; legacy[0].instructions = ""
-        legacy[1].name = "My mail"; legacy[1].instructions = "Use a warm tone."
-        WritingModes.save(legacy, to: migration)
-        let migrated = WritingModes.load(from: migration)
-        check(migrated.count == 2, "migration does not resurrect deleted presets")
-        check(migrated[0].name == "Prompt Mode" && migrated[0].instructions == TransformPrompt.baseline(.aiPrompt), "old untouched preset receives editable baseline and name")
-        check(migrated[1].name == "My mail" && migrated[1].instructions == "Use a warm tone.", "migration preserves user names and instructions")
-        var cleared = migrated; cleared[0].instructions = ""; cleared.removeLast()
+        var cleared = Array(WritingMode.presets.prefix(2)); cleared[0].instructions = ""; cleared.removeLast()
         WritingModes.save(cleared, to: migration)
         check(WritingModes.load(from: migration) == cleared, "cleared instructions and deleted modes stay changed on reload")
         WritingModes.save([], to: migration)
@@ -285,33 +277,12 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         p.cloudCleaner = spy; p.engineCleaner = p.cloudCleaner
         _ = (await p.processAsync("the draft is ready", style: DictationStyle(mode: savedEmail, settings: p.settings))).outcome
         check(spy.messages.last?.system.contains("Write ready-to-paste email text.") == true && spy.messages.last?.system.contains("Use a warm tone.") == true, "persisted legacy style notes reach the provider with the email contract")
-        var previousPreset = WritingMode.presets[0]
-        previousPreset.instructions = TransformPrompt.previousAIPromptBaseline
-        WritingModes.save([previousPreset], to: migration)
-        let tuned = WritingModes.load(from: migration)
-        check(tuned[0].instructions == TransformPrompt.baseline(.aiPrompt), "an unchanged previous baseline is tuned in saved settings")
-        for (index, previous) in [TransformPrompt.previousStructuredAIPromptBaseline, TransformPrompt.previousStructuredEmailBaseline, TransformPrompt.previousStructuredNotesBaseline].enumerated() {
-            var saved = WritingMode.presets[index]; saved.instructions = previous
-            WritingModes.save([saved], to: migration)
-            check(previous != WritingMode.presets[index].instructions && WritingModes.load(from: migration)[0].instructions == WritingMode.presets[index].instructions, "an unedited preset from before the shorter instructions is upgraded")
-        }
-        var customized = previousPreset
-        customized.instructions += "\nUse my preferred headings."
-        WritingModes.save([customized], to: migration)
-        check(WritingModes.load(from: migration) == [customized], "tuning never replaces customized instructions")
-        let detailPrompt = TransformPrompt.build(.aiPrompt, transcript: "inspect the example first and only then change the scrolling", instructions: tuned[0].instructions)
+        let detailPrompt = TransformPrompt.build(.aiPrompt, transcript: "inspect the example first and only then change the scrolling", instructions: WritingMode.presets[0].instructions)
         check(detailPrompt.system.contains("the kind of request it is") && detailPrompt.system.contains("Only look, don't change anything"), "detail preservation rule reaches the provider prompt")
         check(detailPrompt.system.contains("only, first, before, unless, until and maybe"), "prompt explicitly preserves actions and scoped qualifiers")
-        previousPreset.instructions = TransformPrompt.previousConditionalAIPromptBaseline
-        WritingModes.save([previousPreset], to: migration)
-        let conditional = WritingModes.load(from: migration)
-        check(conditional[0].instructions == TransformPrompt.baseline(.aiPrompt), "the installed detail baseline receives the prompt mode update")
-        customized = previousPreset; customized.instructions += "\nPrefer concise wording."
-        WritingModes.save([customized], to: migration)
-        check(WritingModes.load(from: migration) == [customized], "conditional tuning preserves edits to the detail baseline")
-        check(conditional[0].instructions.contains("\"Do not X unless Y\" never becomes \"If Y, do X\""), "conditional restriction preservation is in the baseline")
+        check(WritingMode.presets[0].instructions.contains("\"Do not X unless Y\" never becomes \"If Y, do X\""), "conditional restriction preservation is in the baseline")
         let conditionalInput = "Suggest an adjustment but do not make it unless the footer is missing."
-        let conditionalPrompt = TransformPrompt.build(.aiPrompt, transcript: conditionalInput, instructions: conditional[0].instructions)
+        let conditionalPrompt = TransformPrompt.build(.aiPrompt, transcript: conditionalInput, instructions: WritingMode.presets[0].instructions)
         check(conditionalPrompt.system.contains("\"Do not X unless Y\" never becomes \"If Y, do X\""), "conditional rule reaches the provider without being truncated")
         check(conditionalPrompt.user.contains(conditionalInput), "conditional wording reaches the model unchanged")
         let ps = WritingMode.presets

@@ -117,7 +117,7 @@ func checkKeychainStore() {
         check((try? store.delete(.customTranscription)) != nil, "deleting missing key succeeds")
         try? store.deleteAll()
         check((try? store.read(.customCleanup)) == .some(nil), "deleteAll removes every key")
-        check(ProviderID.allCases.map(\.rawValue) == ["openrouter", "cerebras", "customAPI", "customTranscription", "customCleanup", "localServer", "appleIntelligence", "local-model"], "Keychain account names are provider ids")
+        check(ProviderID.allCases.map(\.rawValue) == ["customAPI", "customTranscription", "customCleanup", "localServer", "appleIntelligence", "local-model"], "Keychain account names are provider ids")
         check(CredentialError.keychain(status: -25300).description == "Keychain operation failed (status -25300).", "credential error has status only")
     }
 
@@ -410,7 +410,7 @@ extension ProviderChecks {
     }
 
     static func checkLocalProviderRequestAndParsing() {
-        guard let ollama = try? OpenAICompatibleCleanupProvider(baseURL: OpenAICompatibleCleanupProvider.ollamaDefault, model: "llama3.2:latest", provider: .localServer) else { check(false, "Ollama provider builds"); return }
+        guard let ollama = try? OpenAICompatibleCleanupProvider(baseURL: "http://localhost:11434", model: "llama3.2:latest", provider: .localServer) else { check(false, "Ollama provider builds"); return }
         check(ollama.chatCompletionsURL.absoluteString == "http://localhost:11434/v1/chat/completions", "Ollama chat URL")
         for (raw, chat) in [("http://localhost:1234", "http://localhost:1234/v1/chat/completions"),
                             ("http://127.0.0.1:8080", "http://127.0.0.1:8080/v1/chat/completions"),

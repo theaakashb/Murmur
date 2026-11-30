@@ -141,8 +141,7 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
 
         let stored = defaults.dictionaryRepresentation().values.map { "\($0)" }.joined()
         check(!stored.contains(secret), "no key in UserDefaults")
-        typealias K = RouteSettings.Key
-        check(Set([K.transcription, K.legacyCloudTranscriber, K.cleanup, K.customAPIBaseURL, K.customTranscriptionAPIBaseURL, K.legacyServerURL, Prefs.cleanupRoute.key])
+        check(Set([Prefs.transcriptionRoute.key, Prefs.cleanupChoice.key, Prefs.customAPIBaseURL.key, Prefs.customTranscriptionAPIBaseURL.key, Prefs.cleanupRoute.key])
                 == DataBackup.destinationSettings, "every destination setting stays on this Mac when restoring")
         print("\(passes) checks passed, \(failures) failed")
         if failures > 0 { exit(1) }
@@ -266,25 +265,10 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         settings.cleanup = .customAPI; settings.customAPIBaseURL = "https://api.example.com/v1"; settings.customAPIModel = "qwen"
         settings.save(to: defaults)
         check(RouteSettings.load(from: defaults) == settings, "route settings round-trip")
-        defaults.set("cerebras", forKey: RouteSettings.Key.cleanup)
-        defaults.removeObject(forKey: RouteSettings.Key.customAPIBaseURL)
-        defaults.removeObject(forKey: RouteSettings.Key.customAPIModel)
-        let migrated = RouteSettings.load(from: defaults)
-        check(migrated.cleanup == .customAPI && migrated.customAPIBaseURL == "https://api.cerebras.ai/v1" && migrated.customAPIModel == "gpt-oss-120b", "legacy Cerebras route migrates to editable custom API settings")
-        check(RouteSettings.legacyCustomAPIKey(from: "openrouter") == .openrouter && RouteSettings.legacyCustomAPIKey(from: "local-server") == .localServer, "legacy custom-route keys migrate by provider")
-        defaults.set("openrouter-whisper", forKey: RouteSettings.Key.legacyCloudTranscriber)
-        defaults.removeObject(forKey: RouteSettings.Key.customTranscriptionModel)
-        let oldSpeech = RouteSettings.load(from: defaults)
-        check(oldSpeech.customTranscriptionModel == "openai/whisper-large-v3-turbo",
-              "legacy OpenRouter transcription becomes editable custom transcription")
-        check(oldSpeech.customAPIBaseURL == "https://api.cerebras.ai/v1", "migration preserves an existing chosen custom server")
-        defaults.set("gemini", forKey: RouteSettings.Key.legacyCloudTranscriber); defaults.set("gemini", forKey: RouteSettings.Key.cleanup)
+        defaults.set("gemini", forKey: Prefs.cleanupChoice.key)
         check(RouteSettings.load(from: defaults).cleanup == .localRules, "a stored choice that no longer exists loads as local rules")
-        defaults.set("removed-route", forKey: RouteSettings.Key.transcription); defaults.set("removed-route", forKey: RouteSettings.Key.cleanup)
+        defaults.set("removed-route", forKey: Prefs.transcriptionRoute.key); defaults.set("removed-route", forKey: Prefs.cleanupChoice.key)
         check({ let s = RouteSettings.load(from: defaults); return s.transcription == .local && s.cleanup == .localRules }(), "a stored route that no longer exists loads as the local defaults")
-        defaults.set("apple-intelligence", forKey: RouteSettings.Key.cleanup)
-        check(RouteSettings.load(from: defaults).cleanup == .localModel, "a stored Apple Intelligence cleanup choice loads as the Local model")
-        for key in [RouteSettings.Key.transcription, RouteSettings.Key.legacyCloudTranscriber, RouteSettings.Key.cleanup, RouteSettings.Key.customAPIBaseURL, RouteSettings.Key.customAPIModel, RouteSettings.Key.customTranscriptionModel, RouteSettings.Key.legacyServerURL, RouteSettings.Key.legacyServerModel] { defaults.removeObject(forKey: key) }
     }
 
     // MARK: Audio
@@ -457,37 +441,10 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         defer { unmoved.removePersistentDomain(forName: movedSuite + "-old") }
         check(!BundleIDMigration.run(into: unmoved, current: BundleIDMigration.oldIdentifier, old: ["carried": 7]) && unmoved.object(forKey: "carried") == nil, "a build still using the old identifier copies nothing")
         let migration = UserDefaults(suiteName: "murmur-migration-" + UUID().uuidString)!
-        defer { for key in [RouteSettings.Key.cleanup, RouteSettings.Key.customAPIBaseURL, RouteSettings.Key.customTranscriptionAPIBaseURL, RouteSettings.Key.customAPIModel, RouteSettings.Key.customTranscriptionModel, RouteSettings.Key.transcription, RouteSettings.Key.legacyCloudTranscriber, "customAPIKeysSplitMigrationComplete"] { migration.removeObject(forKey: key) } }
-        let keys = InMemoryCredentialStore([.cerebras: testKey, .openrouter: testKey])
-        migration.set("legacy-cloud-route", forKey: "acknowledgedCloudRoutes")
-        migration.set("custom-api", forKey: RouteSettings.Key.cleanup)
-        try! RouteSettings.migrateCustomAPI(in: migration, credentials: keys)
-        check(migration.string(forKey: "acknowledgedCloudRoutes") == nil, "launch migration removes obsolete cloud acknowledgement state")
-        check(!keys.exists(.customAPI), "unselected legacy Cerebras key is not copied to a custom endpoint")
-        migration.removeObject(forKey: "customAPIKeysSplitMigrationComplete")
-        migration.removeObject(forKey: RouteSettings.Key.customAPIBaseURL)
-        migration.set("openrouter", forKey: RouteSettings.Key.cleanup)
-        try! RouteSettings.migrateCustomAPI(in: migration, credentials: keys)
-        check(keys.exists(.customTranscription) && keys.exists(.customCleanup) && RouteSettings.load(from: migration).customAPIBaseURL == "https://openrouter.ai/api/v1", "legacy shared key splits into route-specific keys")
-        do { _ = try CustomAPIKeyBinding.read(at: RouteSettings.load(from: migration).customAPIBaseURL, defaults: migration, credentials: keys, provider: .customCleanup); check(false, "migration must not guess approval") }
-        catch { check(error as? CredentialError == .destinationMismatch, "migrated keys need destination confirmation") }
-        try! keys.delete(.customTranscription); try! keys.delete(.customCleanup)
-        try! RouteSettings.migrateCustomAPI(in: migration, credentials: keys)
-        check(!keys.exists(.customTranscription) && !keys.exists(.customCleanup), "removed split keys stay removed after relaunch")
         let changedKeys = InMemoryCredentialStore([.customCleanup: testKey])
         migration.set("https://other.example", forKey: CustomAPIKeyBinding.preference(.customCleanup))
         do { _ = try CustomAPIKeyBinding.read(at: "https://changed.example/v1", defaults: migration, credentials: changedKeys, provider: .customCleanup); check(false, "changed custom endpoint must not reuse another key") }
         catch { check(error as? CredentialError == .destinationMismatch, "each custom route keeps its own endpoint binding") }
-        let speechSuite = "murmur-speech-migration-" + UUID().uuidString
-        let speechDefaults = UserDefaults(suiteName: speechSuite)!
-        defer { speechDefaults.removePersistentDomain(forName: speechSuite) }
-        speechDefaults.set("cloud", forKey: RouteSettings.Key.transcription)
-        speechDefaults.set("openrouter-whisper", forKey: RouteSettings.Key.legacyCloudTranscriber)
-        let speechKeys = InMemoryCredentialStore([.openrouter: testKey])
-        try! RouteSettings.migrateCustomAPI(in: speechDefaults, credentials: speechKeys)
-        let migratedSpeech = RouteSettings.load(from: speechDefaults)
-        check(migratedSpeech.customAPIBaseURL == "https://openrouter.ai/api/v1", "selected legacy speech server migrates to editable settings")
-        check(speechKeys.exists(.customTranscription) && speechDefaults.string(forKey: CustomAPIKeyBinding.preference(.customTranscription)) == nil, "migrated speech key remains unbound")
         let echo = HTTPResult(status: 401, body: Data("{\"error\":{\"message\":\"API key not valid: \(secret)\",\"code\":401}}".utf8))
         for provider in [ProviderID.customAPI, .customTranscription, .customCleanup] {
             let message = await KeyCheck.run(provider, key: testKey, apiBaseURL: "http://localhost:11434", transport: MockTransport(echo))

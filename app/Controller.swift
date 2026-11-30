@@ -352,13 +352,6 @@ enum ScreenRequest: Equatable {
             else { self[keyPath: slot].message = ModelReady.updateRowMessage }
         }
         warm.onDictionaryStatus = { [weak self] failed in DispatchQueue.main.async { self?.dictionarySupportFailed = failed } }
-        if environment.usesKeychain {
-            do { try RouteSettings.migrateCustomAPI(in: defaults, credentials: credentials) }
-            catch {
-                keyMessages[.customTranscription] = KeyText.storeFailed
-                keyMessages[.customCleanup] = KeyText.storeFailed
-            }
-        }
         refreshKeys()
         // Choose Folder, Use Default and a finished download all change the folder, even with
         // Settings closed; apply each so the folder survives a relaunch.

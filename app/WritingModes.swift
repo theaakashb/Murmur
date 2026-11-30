@@ -83,7 +83,6 @@ enum WritingModes {
     static let defaultsKey = "writingModes"
 
     static let presetsSeededKey = "writingModePresetsSeeded"
-    static let editableBaselinesKey = "writingModeEditableBaselines"
     /// Where an unreadable saved list is kept, so the next save cannot silently replace it with an empty one.
     static let unreadableKey = "writingModesUnreadable"
 
@@ -96,32 +95,6 @@ enum WritingModes {
         if !defaults.bool(forKey: presetsSeededKey) {
             modes += WritingMode.presets.filter { preset in !modes.contains { $0.id == preset.id } }
             save(modes, to: defaults); defaults.set(true, forKey: presetsSeededKey)
-        }
-        if !defaults.bool(forKey: editableBaselinesKey) {
-            for i in modes.indices {
-                guard let preset = WritingMode.presets.first(where: { $0.id == modes[i].id }),
-                      modes[i].transform == preset.transform else { continue }
-                if modes[i].instructions.isEmpty { modes[i].instructions = preset.instructions }
-                if ["AI Prompt", "Prompt Engineer"].contains(modes[i].name) { modes[i].name = "Prompt Mode" }
-            }
-            save(modes, to: defaults)
-            defaults.set(true, forKey: editableBaselinesKey)
-        }
-        if let i = modes.firstIndex(where: { $0.id == WritingMode.presets[0].id && $0.transform == .aiPrompt && [TransformPrompt.previousAIPromptBaseline, TransformPrompt.previousDetailAIPromptBaseline, TransformPrompt.previousConditionalAIPromptBaseline, TransformPrompt.previousStructuredAIPromptBaseline].contains($0.instructions) }) {
-            modes[i].instructions = TransformPrompt.baseline(.aiPrompt)
-            if ["AI Prompt", "Prompt Engineer"].contains(modes[i].name) {
-                modes[i].name = "Prompt Mode"
-                modes[i].triggers = WritingMode.presets[0].triggers
-            }
-            save(modes, to: defaults)
-        }
-        if let i = modes.firstIndex(where: { $0.id == WritingMode.presets[1].id && $0.transform == .email && [TransformPrompt.previousEmailBaseline, TransformPrompt.previousStructuredEmailBaseline].contains($0.instructions) }) {
-            modes[i].instructions = TransformPrompt.baseline(.email)
-            save(modes, to: defaults)
-        }
-        if let i = modes.firstIndex(where: { $0.id == WritingMode.presets[2].id && $0.transform == .notes && [TransformPrompt.previousNotesBaseline, TransformPrompt.previousStructuredNotesBaseline].contains($0.instructions) }) {
-            modes[i].instructions = TransformPrompt.baseline(.notes)
-            save(modes, to: defaults)
         }
         return modes
     }

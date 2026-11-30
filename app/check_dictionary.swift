@@ -543,25 +543,16 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
             check(learned(dict).isEmpty, "legacy promotion decodes and reversal withdraws it")
         }
 
-        // Migration: an old first-tier hint and its settled evidence are not promoted at load or by an
-        // unrelated settle; the next fix of that pair adds the variant, and Undo withdraws only that.
+        // A retired promotion kind in a saved ledger must not make the whole ledger unreadable.
         do {
-            let d = dir.appendingPathComponent("legacy-hint")
+            let d = dir.appendingPathComponent("retired-kind")
             let dict = try DictionaryStore(directory: d)
             let entry = try dict.add(preferred: "Akme", variants: [], source: .learned)
             let old = UUID()
             let legacy = #"{"evidence":[{"correction":{"observedAt":0,"sessionID":"\#(old.uuidString)","source":"Acme","target":"Akme"},"settled":true}],"learningEnabled":true,"promotions":[{"entryID":"\#(entry.id.uuidString)","kind":"hint","pair":{"source":"acme","target":"akme"},"sessions":["\#(old.uuidString)"]}],"suppressed":[],"tombstones":[],"version":1}"#
             try PrivateFiles.write(Data(legacy.utf8), to: d.appendingPathComponent(CorrectionLedger.fileName))
             let ledger = try CorrectionLedger(directory: d, dictionary: dict)
-            check(ledger.evidence.count == 1 && learned(dict)[0].variants.isEmpty && dict.apply(to: "Ask Acme") == "Ask Acme", "old hint not promoted at load")
-            let x = UUID(); try ledger.record(obs(x, "Zorblat", "Zorblatt")); try ledger.settle(sessionID: x)
-            check(dict.apply(to: "Ask Acme") == "Ask Acme", "an unrelated settle does not promote old evidence")
-            let y = UUID(); try ledger.record(obs(y, "Acme", "Akme")); let upgraded = try ledger.settle(sessionID: y)
-            check(upgraded.map(\.id) == [entry.id] && dict.apply(to: "Ask Acme") == "Ask Akme" && ledger.evidence.allSatisfy { $0.target != "Akme" },
-                  "the next fix upgrades the old hint and is announced")
-            try ledger.undoLearned(entryID: entry.id)
-            check(learned(dict).map(\.variants).contains([]) && dict.apply(to: "Ask Acme") == "Ask Acme"
-                  && ledger.tombstones.contains(.init(source: "acme", target: "akme")), "Undo of the upgrade removes and tombstones the variant")
+            check(ledger.evidence.count == 1, "a ledger with a retired promotion kind still loads")
         }
 
         // Manual entry already owns the source: no duplicate learned entry.

@@ -81,6 +81,16 @@ func makeCleanupProvider(_ choice: CleanupChoice, key: APIKey?, apiBaseURL: Stri
     }
 }
 
+extension Prefs {
+    static let transcriptionRoute = Setting("transcriptionRoute", TranscriptionRoute.local)
+    static let cleanupChoice = Setting("cleanupChoice", CleanupChoice.localRules)
+    static let customAPIBaseURL = Setting("customAPIBaseURL", "")
+    static let customTranscriptionAPIBaseURL = Setting("customTranscriptionAPIBaseURL", "")
+    static let customAPIModel = Setting("customAPIModel", "")
+    static let customTranscriptionModel = Setting("customTranscriptionModel", "")
+    static let customAPIReasoningEffort = Setting("customAPIReasoningEffort", "low")
+}
+
 /// Route settings persisted in UserDefaults. Keys are never stored here (they live in the Keychain).
 struct RouteSettings: Equatable, Sendable {
     /// Shown in the empty address and model fields. A custom provider has no default: nothing is sent until the user enters their own.
@@ -107,97 +117,17 @@ struct RouteSettings: Equatable, Sendable {
         }
     }
 
-    enum Key {
-        static let transcription = "transcriptionRoute"
-        static let legacyCloudTranscriber = "cloudTranscriber"
-        static let cleanup = "cleanupChoice"
-        static let customAPIBaseURL = "customAPIBaseURL"
-        static let customTranscriptionAPIBaseURL = "customTranscriptionAPIBaseURL"
-        static let customAPIModel = "customAPIModel"
-        static let customTranscriptionModel = "customTranscriptionModel"
-        static let customAPIReasoningEffort = "customAPIReasoningEffort"
-        static let legacyServerURL = "localServerURL"
-        static let legacyServerModel = "localServerModel"
-    }
-
-    static func legacyCustomAPIKey(from choice: String?) -> ProviderID? {
-        switch choice {
-        case "local-server": return .localServer
-        case "openrouter": return .openrouter
-        case "cerebras": return .cerebras
-        default: return nil
-        }
-    }
-
-    /// Persist migration only after copying the selected route's key, so failure can be retried.
-    static func migrateCustomAPI(in defaults: UserDefaults, credentials: CredentialStore) throws {
-        defaults.removeObject(forKey: "acknowledgedCloudRoutes")
-        if let legacy = legacyCustomAPIKey(from: defaults.string(forKey: Key.cleanup)) ??
-            (defaults.string(forKey: Key.legacyCloudTranscriber) == "openrouter-whisper" ? .openrouter : nil) {
-            if !credentials.exists(.customAPI), let key = try credentials.read(legacy) {
-                // Old keys have no destination proof; edited preferences must not silently approve them.
-                defaults.removeObject(forKey: CustomAPIKeyBinding.preference)
-                try credentials.save(key, for: .customAPI)
-            }
-        }
-        load(from: defaults).save(to: defaults)
-        guard !defaults.bool(forKey: "customAPIKeysSplitMigrationComplete") else { return }
-        let settings = load(from: defaults)
-        if let legacyKey = try credentials.read(.customAPI) {
-            try credentials.save(legacyKey, for: .customTranscription)
-            try credentials.save(legacyKey, for: .customCleanup)
-            if let bound = defaults.string(forKey: CustomAPIKeyBinding.preference),
-               let normalized = settings.apiBaseURL(for: .customCleanup).flatMap({ try? CustomAPIKeyBinding.endpoint($0) }), bound == normalized {
-                defaults.set(bound, forKey: CustomAPIKeyBinding.preference(.customCleanup))
-            }
-            if let bound = defaults.string(forKey: CustomAPIKeyBinding.preference),
-               let normalized = settings.apiBaseURL(for: .customTranscription).flatMap({ try? CustomAPIKeyBinding.endpoint($0) }), bound == normalized {
-                defaults.set(bound, forKey: CustomAPIKeyBinding.preference(.customTranscription))
-            }
-            try credentials.delete(.customAPI)
-            defaults.removeObject(forKey: CustomAPIKeyBinding.preference)
-        }
-        defaults.set(true, forKey: "customAPIKeysSplitMigrationComplete")
-    }
-
-    /// Missing or unknown values fall back to the approved local defaults.
     static func load(from defaults: UserDefaults) -> RouteSettings {
-        var settings = RouteSettings()
-        settings.transcription = defaults.string(forKey: Key.transcription).flatMap(TranscriptionRoute.init(rawValue:)) ?? .local
-        let legacyTranscription = defaults.string(forKey: Key.legacyCloudTranscriber) == "openrouter-whisper"
-        settings.customTranscriptionModel = defaults.string(forKey: Key.customTranscriptionModel) ?? (legacyTranscription ? "openai/whisper-large-v3-turbo" : "")
-        let oldChoice = defaults.string(forKey: Key.cleanup)
-        // Apple Intelligence is meeting notes only now: a stored cleanup choice of it becomes the Local model (local rules clean until it is downloaded).
-        settings.cleanup = (oldChoice == "apple-intelligence" ? .localModel : oldChoice.flatMap(CleanupChoice.init(rawValue:))) ?? (legacyCustomAPIKey(from: oldChoice) == nil ? .localRules : .customAPI)
-        settings.customAPIBaseURL = defaults.string(forKey: Key.customAPIBaseURL) ?? {
-            switch oldChoice {
-            case "cerebras": return "https://api.cerebras.ai/v1"
-            case "openrouter": return "https://openrouter.ai/api/v1"
-            case "local-server": return defaults.string(forKey: Key.legacyServerURL) ?? OpenAICompatibleCleanupProvider.ollamaDefault
-            default: return legacyTranscription ? "https://openrouter.ai/api/v1" : ""
-            }
-        }()
-        settings.customTranscriptionAPIBaseURL = defaults.string(forKey: Key.customTranscriptionAPIBaseURL) ?? settings.customAPIBaseURL
-        settings.customAPIModel = defaults.string(forKey: Key.customAPIModel) ?? {
-            switch oldChoice {
-            case "cerebras": return "gpt-oss-120b"
-            case "openrouter": return "google/gemini-3.5-flash-lite"
-            case "local-server": return defaults.string(forKey: Key.legacyServerModel) ?? ""
-            default: return ""
-            }
-        }()
-        settings.customAPIReasoningEffort = defaults.string(forKey: Key.customAPIReasoningEffort) ?? "low"
-        return settings
+        RouteSettings(transcription: defaults[Prefs.transcriptionRoute], cleanup: defaults[Prefs.cleanupChoice], customAPIBaseURL: defaults[Prefs.customAPIBaseURL],
+                      customTranscriptionAPIBaseURL: defaults[Prefs.customTranscriptionAPIBaseURL], customAPIModel: defaults[Prefs.customAPIModel],
+                      customTranscriptionModel: defaults[Prefs.customTranscriptionModel], customAPIReasoningEffort: defaults[Prefs.customAPIReasoningEffort])
     }
 
     func save(to defaults: UserDefaults) {
-        defaults.set(transcription.rawValue, forKey: Key.transcription)
-        defaults.set(cleanup.rawValue, forKey: Key.cleanup)
-        defaults.set(customAPIBaseURL, forKey: Key.customAPIBaseURL)
-        defaults.set(customTranscriptionAPIBaseURL, forKey: Key.customTranscriptionAPIBaseURL)
-        defaults.set(customAPIModel, forKey: Key.customAPIModel)
-        defaults.set(customTranscriptionModel, forKey: Key.customTranscriptionModel)
-        defaults.set(customAPIReasoningEffort, forKey: Key.customAPIReasoningEffort)
+        defaults[Prefs.transcriptionRoute] = transcription; defaults[Prefs.cleanupChoice] = cleanup
+        defaults[Prefs.customAPIBaseURL] = customAPIBaseURL; defaults[Prefs.customTranscriptionAPIBaseURL] = customTranscriptionAPIBaseURL
+        defaults[Prefs.customAPIModel] = customAPIModel; defaults[Prefs.customTranscriptionModel] = customTranscriptionModel
+        defaults[Prefs.customAPIReasoningEffort] = customAPIReasoningEffort
     }
 }
 
