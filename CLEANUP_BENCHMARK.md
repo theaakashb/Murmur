@@ -5,7 +5,7 @@ The shipped local cleanup model, Murmur Cleanup 1.2B, was evaluated on a fresh h
 - Blind pairwise preference over the cloud route (gpt-oss-120b, production prompts): 67%, on the 290-row selection set.
 - Against the previous local model, Murmur Cleanup 2B revision 6: preferred in 49% of comparisons (Polish 52%, Professional 47%, Email 48%, Notes 57%, Prompt 42%).
 - Hard failures (meaning change, dropped content, executed instructions): 3.4%, before Murmur's on-device guard (2B revision 6: 2.1%).
-- Generation time: median 0.39 s, about 0.62x the 2B's.
+- Speed through Murmur's own runner (290 rows alternated with 2B revision 6 on an Apple M3): about 1.6x faster; median 0.42 s against 0.67 s, p95 1.11 s against 1.72 s; 0.7% of clips over 1.5 s against 9%.
 
 The card has the method and the full results.
 
