@@ -91,8 +91,8 @@ struct MeetingsPage: View {
                         .font(WindowType.body(14)).foregroundStyle(Palette.ink70)
                     DisclosureGroup("Audio and privacy") {
                         lede(controller.speakerSettings.enabled
-                         ? (controller.speakerSettings.separateRoom ? "For calls, the call’s audio is kept until speakers are separated. For microphone-only recordings, microphone audio is kept instead. Both are deleted after separation, at most \(RetryWindow.text)." : "Your microphone as Me and the call’s audio as Them, transcribed on this Mac. Your audio is deleted as soon as it is transcribed; the call’s is kept until its speakers are separated, at most \(RetryWindow.text).")
-                         : "Your microphone as Me and the call’s audio as Them, transcribed on this Mac. Audio is deleted as soon as it is transcribed.")
+                         ? (controller.speakerSettings.separateRoom ? "For calls, the call’s audio is kept until speakers are separated. For microphone-only recordings, microphone audio is kept instead. Both are deleted after separation, at most \(RetryWindow.text)." : "Your microphone as Me and the call’s audio as Them, \(MeetingConsent.transcribedWhere(controller.meetingTranscription)). Your audio is deleted as soon as it is transcribed; the call’s is kept until its speakers are separated, at most \(RetryWindow.text).")
+                         : "Your microphone as Me and the call’s audio as Them, \(MeetingConsent.transcribedWhere(controller.meetingTranscription)). Audio is deleted as soon as it is transcribed.")
                     }
                     .font(WindowType.body(13))
                 }

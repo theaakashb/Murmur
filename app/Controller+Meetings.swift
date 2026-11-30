@@ -179,7 +179,7 @@ extension AppController {
         switch meetingRecorder.start(source, custom: custom) {
         case .started: break
         case .needsConsent(let pending):
-            meetingConsent.show(source: pending) { [weak self] acknowledged in
+            meetingConsent.show(source: pending, body: MeetingConsent.body(transcription: meetingTranscription, notes: meetingNotesRoute)) { [weak self] acknowledged in
                 guard let self else { return }
                 self.meetingRecorder.consentPending = nil
                 if acknowledged { MeetingConsent.acknowledge(.standard); self.startMeeting(pending) }

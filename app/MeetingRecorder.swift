@@ -158,6 +158,9 @@ struct MeetingTranscriber {
         reload()
     }
 
+    /// The notice the live panel copies, for this meeting's transcription route and the notes route now.
+    var consentNotice: String { MeetingConsent.notice(transcription: live?.transcribedBy == nil ? .local : .custom, notes: notesRoute()) }
+
     func reload() {
         // With History off, finished meetings live only in memory, until Murmur quits.
         if persists {

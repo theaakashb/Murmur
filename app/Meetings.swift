@@ -320,11 +320,31 @@ enum MeetingConsent {
     static func acknowledge(_ defaults: UserDefaults) { defaults.set(version, forKey: key) }
 
     static let title = "Before your first meeting notes"
-    static let body = "Murmur records your microphone and the audio of the call or apps you choose, and transcribes both on this Mac. Recording other people may require their consent where you or they are. You are responsible for letting participants know."
+    /// What the meeting's routes do with the audio and transcript; local routes say nothing leaves this Mac.
+    static func body(transcription: MeetingTranscription, notes: MeetingNotesRoute?) -> String {
+        let custom = "your custom API provider"
+        let first = transcription == .custom ? "sends both to \(custom) to transcribe them" : "transcribes both on this Mac"
+        let second = notes == .customAPI ? (transcription == .custom ? " It also sends the transcript there to write notes." : " When you stop, it sends the transcript to \(custom) to write notes.") : ""
+        return "Murmur records your microphone and the audio of the call or apps you choose, and \(first)." + second
+            + " Recording other people may require their consent where you or they are. You are responsible for letting participants know."
+    }
     static let acknowledgement = "I'll let participants know"
     static let reminder = "Let others know you're taking notes."
     /// Copied for the user to paste into the call chat. Murmur never sends it.
-    static let notice = "Heads up: I'm taking notes on this call with Murmur, which transcribes the audio on my Mac."
+    static func notice(transcription: MeetingTranscription, notes: MeetingNotesRoute?) -> String {
+        let clause: String
+        switch (transcription, notes == .customAPI) {
+        case (.local, false): clause = "transcribes the audio on my Mac"
+        case (.local, true): clause = "transcribes the audio on my Mac and sends the transcript to a custom API provider to write notes"
+        case (.custom, false): clause = "sends the audio to a custom API provider to transcribe it"
+        case (.custom, true): clause = "sends the audio and transcript to a custom API provider"
+        }
+        return "Heads up: I'm taking notes on this call with Murmur, which \(clause)."
+    }
+    /// The Meetings page's note on where the two streams are transcribed.
+    static func transcribedWhere(_ transcription: MeetingTranscription) -> String {
+        transcription == .custom ? "sent to your custom API provider to be transcribed" : "transcribed on this Mac"
+    }
 }
 
 /// What quitting now would cost a meeting, for the confirmation Quit shows; nil when nothing is at risk.

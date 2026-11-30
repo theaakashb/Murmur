@@ -305,6 +305,13 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             check(!MeetingConsent.needed(defaults), "acknowledged once")
             defaults.set(MeetingConsent.version - 1, forKey: MeetingConsent.key)
             check(MeetingConsent.needed(defaults), "an older acknowledgement asks again")
+            let local = MeetingConsent.body(transcription: .local, notes: .appleIntelligence), plain = MeetingConsent.body(transcription: .local, notes: nil)
+            check(local == plain && local.contains("transcribes both on this Mac") && !local.contains("custom API"), "local routes say the audio stays on this Mac")
+            let audioOut = MeetingConsent.body(transcription: .custom, notes: .none), notesOut = MeetingConsent.body(transcription: .local, notes: .customAPI), bothOut = MeetingConsent.body(transcription: .custom, notes: .customAPI)
+            check(audioOut.contains("sends both to your custom API provider") && !audioOut.contains("on this Mac"), "custom transcription says the audio goes to the custom API provider")
+            check(notesOut.contains("transcribes both on this Mac") && notesOut.contains("sends the transcript to your custom API provider"), "custom notes say the transcript goes to the custom API provider")
+            check(bothOut.contains("sends both to your custom API provider") && bothOut.contains("sends the transcript there"), "custom for both says both leave")
+            check(MeetingConsent.notice(transcription: .local, notes: nil).hasSuffix("transcribes the audio on my Mac.") && MeetingConsent.notice(transcription: .custom, notes: nil).contains("custom API provider") && !MeetingConsent.notice(transcription: .custom, notes: .customAPI).contains("my Mac"), "the pasted notice follows the route")
         }
 
         // Export: hidden echo left out; transcript text cannot become Markdown structure.

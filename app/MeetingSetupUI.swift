@@ -39,7 +39,7 @@ struct MeetingsSetup: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 Text("Set up meetings").font(WindowType.body(28, weight: .bold))
-                lede("Murmur transcribes meetings on this Mac and can write notes when you stop. Meetings can use different languages from dictation, for example when you speak one language and the other person another.")
+                lede("Murmur \(controller.meetingTranscription == .custom ? "sends meeting audio to your custom API provider to transcribe it" : "transcribes meetings on this Mac") and can write notes when you stop. Meetings can use different languages from dictation, for example when you speak one language and the other person another.")
                 DictationLanguagePicker(languages: $languages, onDevice: true, title: "What languages do you take meetings in?")
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Meeting transcription").font(WindowType.body(16, weight: .semibold))
