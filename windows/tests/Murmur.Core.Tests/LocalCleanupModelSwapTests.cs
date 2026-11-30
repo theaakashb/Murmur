@@ -16,8 +16,8 @@ public static class PlainModel
 /// <summary>The shipped profile, which has the Mac's model's capabilities, for the tests that compare with the Mac's goldens and behavior.</summary>
 public static class MacLikeModel
 {
-    // shortcut: the goldens were generated from this branch's Mac code, which still records Murmur Cleanup 2B (same capabilities); drop the ModelId override when they are regenerated after the Mac's 1.2B swap is merged into windows.
-    public static readonly LocalCleanupModel Profile = LocalCleanupModels.MurmurCleanup1_2B with { ModelId = "clouddevaakash/murmur-cleanup-2b@73e7882" };
+    // shortcut: the goldens were generated from this branch's Mac code, which still records Murmur Cleanup 2B (same capabilities); drop the Name and ModelId override when they are regenerated after the Mac's 1.2B swap is merged into windows.
+    public static readonly LocalCleanupModel Profile = LocalCleanupModels.MurmurCleanup1_2B with { Name = "Murmur Cleanup 2B", ModelId = "clouddevaakash/murmur-cleanup-2b@73e7882" };
     public static IDisposable Use() => LocalCleanupModels.Use(Profile);
     /// <summary>The tests ported from the Mac (and its goldens) describe the Mac's model; the swap tests choose theirs with <see cref="LocalCleanupModels.Use"/>.</summary>
     [System.Runtime.CompilerServices.ModuleInitializer]
