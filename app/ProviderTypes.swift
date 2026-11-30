@@ -50,11 +50,6 @@ struct TranscriptSegment: Sendable, Equatable {
     var dropped = false
 }
 
-/// A transcriber that returns segment detail too; `transcribe` stays its text.
-protocol DetailedTranscriber: TranscriptionProvider {
-    func transcribeDetailed(_ audio: AudioPayload) async throws -> TranscriptionResult
-}
-
 enum ProcessingStage: String, Sendable { case transcription, cleanup }
 
 /// What leaves the device for one route. Show it before the first cloud use.
@@ -264,12 +259,18 @@ protocol TranscriptionProvider: Sendable {
     var modelID: String? { get }
     /// One request, no retry. Throws `ProviderError`; `.cancelled` if the calling Task is cancelled.
     func transcribe(_ audio: AudioPayload) async throws -> String
+    /// `transcribe` with the segments the model returned, for History. Defaults to the text alone.
+    func transcribeDetailed(_ audio: AudioPayload) async throws -> TranscriptionResult
+    /// True when the recording's level says it should not be sent. Defaults to never.
+    func shouldSkip(peakLevel: Float, durationSeconds: Double?) -> Bool
     /// Minimal authenticated call that consumes no tokens. Throws `ProviderError`.
     func validate() async throws
 }
 
 extension TranscriptionProvider {
     var modelID: String? { nil }
+    func transcribeDetailed(_ audio: AudioPayload) async throws -> TranscriptionResult { TranscriptionResult(text: try await transcribe(audio)) }
+    func shouldSkip(peakLevel: Float, durationSeconds: Double?) -> Bool { false }
 }
 
 protocol CleanupProvider: Sendable {

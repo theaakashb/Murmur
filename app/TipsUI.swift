@@ -42,7 +42,7 @@ import SwiftUI
             if case .stats(let s) = controller.insights { return (s.words, s.secondsSaved ?? 0, s.days.min()) }
             return (0, 0, nil)
         }
-        let milestone = Tips.record(words: Insights.words(final).count, secondsSaved: Tips.secondsSaved(final: final, seconds: seconds), now: Date(), seed: seed)
+        let milestone = Tips.record(words: Insights.words(final).count, secondsSaved: Insights.secondsSaved(final: final, seconds: seconds), now: Date(), seed: seed)
         changed()
         guard let milestone else { return }
         queue(.milestone(milestone))

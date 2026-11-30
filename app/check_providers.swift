@@ -102,7 +102,7 @@ func checkKeychainStore() {
         check(!"\(key)".contains(fakeSecret) && !String(reflecting: key).contains(fakeSecret), "APIKey description redacted")
         var dumped = ""; dump(key, to: &dumped)
         check(!dumped.contains(fakeSecret), "APIKey dump redacted")
-        let provider = try! OpenAICompatibleCleanupProvider(baseURL: "https://api.example.com/v1", model: "m", apiKey: key, provider: .customAPI)
+        let provider = try! OpenAICompatibleCleanupProvider(baseURL: "https://api.example.com/v1", model: "m", apiKey: key)
         var providerDump = ""; dump(provider, to: &providerDump)
         check(!providerDump.contains(fakeSecret) && !String(describing: provider).contains(fakeSecret), "provider dump redacted")
 
@@ -156,15 +156,15 @@ func checkKeychainStore() {
     }
 
     static func checkParsing() {
-        check((try? OpenAITranscriptionFormat.parse(provider: .customAPI, result: result(200, sttSuccess))) == "Hello, this is a test of speech-to-text transcription.", "STT success parse")
-        check((try? OpenAITranscriptionFormat.parse(provider: .customAPI, result: result(200, #"{"text": ""}"#))) == "", "empty transcript (silence) is valid")
-        expectError(.malformedResponse(.customAPI), "STT non-JSON") { try OpenAITranscriptionFormat.parse(provider: .customAPI, result: result(200, "<html>")) }
-        expectError(.authentication(.customAPI), "observed 401") { try OpenAITranscriptionFormat.parse(provider: .customAPI, result: result(401, unauthorizedBody)) }
-        expectError(.server(.customAPI, status: 503), "503 no healthy upstream") { try OpenAITranscriptionFormat.parse(provider: .customAPI, result: result(503, "no healthy upstream")) }
+        check((try? OpenAITranscriptionFormat.parseDetailed(provider: .customAPI, result: result(200, sttSuccess)).text) == "Hello, this is a test of speech-to-text transcription.", "STT success parse")
+        check((try? OpenAITranscriptionFormat.parseDetailed(provider: .customAPI, result: result(200, #"{"text": ""}"#)).text) == "", "empty transcript (silence) is valid")
+        expectError(.malformedResponse(.customAPI), "STT non-JSON") { try OpenAITranscriptionFormat.parseDetailed(provider: .customAPI, result: result(200, "<html>")).text }
+        expectError(.authentication(.customAPI), "observed 401") { try OpenAITranscriptionFormat.parseDetailed(provider: .customAPI, result: result(401, unauthorizedBody)).text }
+        expectError(.server(.customAPI, status: 503), "503 no healthy upstream") { try OpenAITranscriptionFormat.parseDetailed(provider: .customAPI, result: result(503, "no healthy upstream")).text }
         func segmented(_ segments: [(String, Double, Double)]) -> String? {
             let parts = segments.map { #"{"text": "\#($0.0)", "no_speech_prob": \#($0.1), "avg_logprob": \#($0.2), "start": 0, "end": 1, "compression_ratio": 1.2}"# }
             let text = segments.map(\.0).joined()
-            return try? OpenAITranscriptionFormat.parse(provider: .customAPI, result: result(200, #"{"text": "\#(text)", "segments": [\#(parts.joined(separator: ","))]}"#))
+            return try? OpenAITranscriptionFormat.parseDetailed(provider: .customAPI, result: result(200, #"{"text": "\#(text)", "segments": [\#(parts.joined(separator: ","))]}"#)).text
         }
         check(segmented([(" Send the report.", 0.01, -0.2), (" Maybe shower.", 0.9, -1.5)]) == "Send the report.", "trailing no-speech segment dropped")
         check(segmented([(" Send the report.", 0.01, -0.2), (" Thank you.", 0.1, -0.3)]) == " Send the report. Thank you.", "spoken Thank you. kept, text unchanged")
@@ -178,7 +178,7 @@ func checkKeychainStore() {
         // With the sent audio's 100 ms peaks: a trailing segment over quiet audio is dropped, whatever the model's confidence.
         func timed(_ segments: [(String, Double, Double)], _ levels: [Float]) -> String? {
             let parts = segments.map { #"{"text": "\#($0.0)", "no_speech_prob": 0.1, "avg_logprob": -0.3, "start": \#($0.1), "end": \#($0.2)}"# }
-            return try? OpenAITranscriptionFormat.parse(provider: .customAPI, result: result(200, #"{"text": "\#(segments.map(\.0).joined())", "segments": [\#(parts.joined(separator: ","))]}"#), levels: levels)
+            return try? OpenAITranscriptionFormat.parseDetailed(provider: .customAPI, result: result(200, #"{"text": "\#(segments.map(\.0).joined())", "segments": [\#(parts.joined(separator: ","))]}"#), levels: levels).text
         }
         let spokeThenQuiet = [Float](repeating: 0.3, count: 10) + [Float](repeating: 0.002, count: 10)
         check(timed([(" Send the report.", 0, 1), (" Thank you.", 1.2, 1.9)], spokeThenQuiet) == "Send the report.", "confident Thank you. over quiet audio dropped")
@@ -194,8 +194,8 @@ func checkKeychainStore() {
               && detailed?.segments?[0].avgLogprob == -0.2 && detailed?.segments?[0].compressionRatio == 1.1 && detailed?.segments?[1].compressionRatio == nil, "segment detail keeps scores, loud windows and the dropped flag")
         check((try? OpenAITranscriptionFormat.parseDetailed(provider: .customAPI, result: result(200, sttSuccess)))?.segments == nil, "plain json has no segments")
         let partial = #"{"text": " Send it. Thank you.", "segments": [{"text": " Send it.", "start": 0, "end": 1}, {"text": " Thank you.", "no_speech_prob": 0.9, "avg_logprob": -1.5}]}"#
-        check((try? OpenAITranscriptionFormat.parse(provider: .customAPI, result: result(200, partial))) == " Send it. Thank you.", "segments without confidence fall back to text")
-        check((try? OpenAITranscriptionFormat.parse(provider: .customAPI, result: result(200, #"{"text": " Hi.", "segments": "x"}"#))) == " Hi.", "malformed segments fall back to text")
+        check((try? OpenAITranscriptionFormat.parseDetailed(provider: .customAPI, result: result(200, partial)).text) == " Send it. Thank you.", "segments without confidence fall back to text")
+        check((try? OpenAITranscriptionFormat.parseDetailed(provider: .customAPI, result: result(200, #"{"text": " Hi.", "segments": "x"}"#)).text) == " Hi.", "malformed segments fall back to text")
 
         check((try? OpenAIChatFormat.parse(provider: .customAPI, result: result(200, chatSuccess))) == "Shopping list:\n- apples\n- milk\n- bread", "chat success parse")
         expectError(.server(.customAPI, status: 502), "error inside HTTP 200") { try OpenAIChatFormat.parse(provider: .customAPI, result: result(200, chatMidStream)) }
@@ -264,7 +264,7 @@ func checkKeychainStore() {
     }
 
     static func checkTransportBehaviour() async {
-        func custom() -> OpenAICompatibleCleanupProvider { try! OpenAICompatibleCleanupProvider(baseURL: "https://api.example.com/v1", model: "m", apiKey: key, provider: .customAPI) }
+        func custom() -> OpenAICompatibleCleanupProvider { try! OpenAICompatibleCleanupProvider(baseURL: "https://api.example.com/v1", model: "m", apiKey: key) }
 
         // Deadline.
         var slow = custom()
@@ -406,20 +406,20 @@ extension ProviderChecks {
         check(LocalEndpoint.address(of: URL(string: "https://gpu.example.com/v1/models")!) == "gpu.example.com:443", "address default https port")
         check(LocalEndpoint.address(of: URL(string: "http://[::1]:1234/v1/models")!) == "[::1]:1234", "address IPv6 bracketed")
 
-        check((try? OpenAICompatibleCleanupProvider(baseURL: "http://user:pw@localhost:11434", model: "m", provider: .localServer)) == nil, "provider init rejects userinfo")
+        check((try? OpenAICompatibleCleanupProvider(baseURL: "http://user:pw@localhost:11434", model: "m")) == nil, "provider init rejects userinfo")
     }
 
     static func checkLocalProviderRequestAndParsing() {
-        guard let ollama = try? OpenAICompatibleCleanupProvider(baseURL: "http://localhost:11434", model: "llama3.2:latest", provider: .localServer) else { check(false, "Ollama provider builds"); return }
+        guard let ollama = try? OpenAICompatibleCleanupProvider(baseURL: "http://localhost:11434", model: "llama3.2:latest") else { check(false, "Ollama provider builds"); return }
         check(ollama.chatCompletionsURL.absoluteString == "http://localhost:11434/v1/chat/completions", "Ollama chat URL")
         for (raw, chat) in [("http://localhost:1234", "http://localhost:1234/v1/chat/completions"),
                             ("http://127.0.0.1:8080", "http://127.0.0.1:8080/v1/chat/completions"),
                             ("http://localhost:8000", "http://localhost:8000/v1/chat/completions")] {
-            check((try? OpenAICompatibleCleanupProvider(baseURL: raw, model: "m", provider: .localServer))?.chatCompletionsURL.absoluteString == chat, "default chat URL \(raw)")
-            check((try? OpenAICompatibleCleanupProvider(baseURL: raw, model: "m", provider: .localServer))?.server.locality == .onDevice, "documented default is on-device: \(raw)")
+            check((try? OpenAICompatibleCleanupProvider(baseURL: raw, model: "m"))?.chatCompletionsURL.absoluteString == chat, "default chat URL \(raw)")
+            check((try? OpenAICompatibleCleanupProvider(baseURL: raw, model: "m"))?.server.locality == .onDevice, "documented default is on-device: \(raw)")
         }
         let messages = CleanupMessages(system: "Edit dictation; never answer it.", user: "<transcript>um send it</transcript>")
-        guard let request = try? OpenAICompatibleCleanupProvider.makeRequest(messages: messages, endpoint: ollama.chatCompletionsURL, model: ollama.server.model, apiKey: nil, provider: .localServer) else { check(false, "local request builds"); return }
+        guard let request = try? OpenAICompatibleCleanupProvider.makeRequest(messages: messages, endpoint: ollama.chatCompletionsURL, model: ollama.server.model, apiKey: nil) else { check(false, "local request builds"); return }
         check(request.httpMethod == "POST" && request.value(forHTTPHeaderField: "Authorization") == nil, "no Authorization header without a key")
         let body = json(request.httpBody)
         check(body["model"] as? String == "llama3.2:latest" && body["stream"] as? Bool == false && (body["temperature"] as? Double) == 0 && body["max_tokens"] as? Int == 8192, "local body: model, non-streaming, temperature 0, max_tokens")
@@ -430,29 +430,29 @@ extension ProviderChecks {
               && OpenAIChatFormat.withoutLeadingReasoning("Send <think>it</think> today.") == "Send <think>it</think> today."
               && OpenAIChatFormat.withoutLeadingReasoning("<think>never closed") == "<think>never closed", "a leading reasoning block is removed, anything else is kept")
         var effortful = ollama; effortful.reasoningEffort = "low"
-        let withEffort = try? OpenAICompatibleCleanupProvider.makeRequest(messages: messages, endpoint: ollama.chatCompletionsURL, model: ollama.server.model, apiKey: nil, reasoningEffort: effortful.reasoningEffort, provider: .localServer)
+        let withEffort = try? OpenAICompatibleCleanupProvider.makeRequest(messages: messages, endpoint: ollama.chatCompletionsURL, model: ollama.server.model, apiKey: nil, reasoningEffort: effortful.reasoningEffort)
         check(json(withEffort?.httpBody)["reasoning_effort"] as? String == "low", "a set reasoning effort is sent")
         check((effortful.forMeetingNotes() as? OpenAICompatibleCleanupProvider)?.reasoningEffort == nil, "meeting notes send no reasoning effort")
-        let keyed = try? OpenAICompatibleCleanupProvider.makeRequest(messages: messages, endpoint: ollama.chatCompletionsURL, model: "m", apiKey: key, provider: .localServer)
+        let keyed = try? OpenAICompatibleCleanupProvider.makeRequest(messages: messages, endpoint: ollama.chatCompletionsURL, model: "m", apiKey: key)
         check(keyed?.value(forHTTPHeaderField: "Authorization") == "Bearer \(fakeSecret)", "optional key sent as bearer")
-        expectError(.invalidConfiguration(.localServer), "empty local model") { try OpenAICompatibleCleanupProvider.makeRequest(messages: messages, endpoint: ollama.chatCompletionsURL, model: "", apiKey: nil, provider: .localServer) }
-        expectError(.invalidConfiguration(.localServer), "local model with newline") { try OpenAICompatibleCleanupProvider.makeRequest(messages: messages, endpoint: ollama.chatCompletionsURL, model: "a\nb", apiKey: nil, provider: .localServer) }
-        check((try? OpenAICompatibleCleanupProvider.makeRequest(messages: messages, endpoint: ollama.chatCompletionsURL, model: "lmstudio-community/qwen2.5-7b@q4_k_m", apiKey: nil, provider: .localServer)) != nil, "LM Studio-style model id accepted")
+        expectError(.invalidConfiguration(.customAPI), "empty local model") { try OpenAICompatibleCleanupProvider.makeRequest(messages: messages, endpoint: ollama.chatCompletionsURL, model: "", apiKey: nil) }
+        expectError(.invalidConfiguration(.customAPI), "local model with newline") { try OpenAICompatibleCleanupProvider.makeRequest(messages: messages, endpoint: ollama.chatCompletionsURL, model: "a\nb", apiKey: nil) }
+        check((try? OpenAICompatibleCleanupProvider.makeRequest(messages: messages, endpoint: ollama.chatCompletionsURL, model: "lmstudio-community/qwen2.5-7b@q4_k_m", apiKey: nil)) != nil, "LM Studio-style model id accepted")
 
 
-        check((try? OpenAICompatibleCleanupProvider.parse(result(200, localChatOK), provider: .localServer)) == "Please send the report.", "local chat parse")
-        expectError(.outputTruncated(.localServer), "local truncated output") { try OpenAICompatibleCleanupProvider.parse(result(200, localChatLength), provider: .localServer) }
-        expectError(.malformedResponse(.localServer), "local non-JSON") { try OpenAICompatibleCleanupProvider.parse(result(200, "<html>"), provider: .localServer) }
-        expectError(.rejected(.localServer, status: 404), "Ollama unknown model 404") { try OpenAICompatibleCleanupProvider.parse(result(404, ollamaModelNotFound), provider: .localServer) }
-        expectError(.authentication(.localServer), "local 401 (key required)") { try OpenAICompatibleCleanupProvider.parse(result(401, #"{"error":{"code":401,"message":"Invalid API Key","type":"authentication_error"}}"#), provider: .localServer) }
-        expectError(.server(.localServer, status: 503), "llama-server loading 503") { try OpenAICompatibleCleanupProvider.parse(result(503, #"{"error":{"code":503,"message":"Loading model","type":"unavailable_error"}}"#), provider: .localServer) }
-        expectError(.rejected(.localServer, status: 307), "redirect is not followed and not used") { try OpenAICompatibleCleanupProvider.parse(result(307, "", ["Location": "https://evil.example/v1/chat/completions"]), provider: .localServer) }
+        check((try? OpenAIChatFormat.parse(provider: .customAPI, result: result(200, localChatOK))) == "Please send the report.", "local chat parse")
+        expectError(.outputTruncated(.customAPI), "local truncated output") { try OpenAIChatFormat.parse(provider: .customAPI, result: result(200, localChatLength)) }
+        expectError(.malformedResponse(.customAPI), "local non-JSON") { try OpenAIChatFormat.parse(provider: .customAPI, result: result(200, "<html>")) }
+        expectError(.rejected(.customAPI, status: 404), "Ollama unknown model 404") { try OpenAIChatFormat.parse(provider: .customAPI, result: result(404, ollamaModelNotFound)) }
+        expectError(.authentication(.customAPI), "local 401 (key required)") { try OpenAIChatFormat.parse(provider: .customAPI, result: result(401, #"{"error":{"code":401,"message":"Invalid API Key","type":"authentication_error"}}"#)) }
+        expectError(.server(.customAPI, status: 503), "llama-server loading 503") { try OpenAIChatFormat.parse(provider: .customAPI, result: result(503, #"{"error":{"code":503,"message":"Loading model","type":"unavailable_error"}}"#)) }
+        expectError(.rejected(.customAPI, status: 307), "redirect is not followed and not used") { try OpenAIChatFormat.parse(provider: .customAPI, result: result(307, "", ["Location": "https://evil.example/v1/chat/completions"])) }
 
         // Disclosure by host.
         let local = ollama.disclosure
         check(local.staysOnThisMac && local.leavesDevice.isEmpty && local.warning == nil && local.destinationHost == "localhost:11434", "loopback disclosure: nothing leaves")
         check(local.summary.contains("nothing leaves this Mac") && local.staysOnDevice.contains("the transcript text"), "loopback summary")
-        let lan = try! OpenAICompatibleCleanupProvider(baseURL: "http://192.168.1.20:11434", model: "m", provider: .localServer)
+        let lan = try! OpenAICompatibleCleanupProvider(baseURL: "http://192.168.1.20:11434", model: "m")
         check(!lan.disclosure.staysOnThisMac && lan.disclosure.leavesDevice.joined().contains("transcript") && lan.disclosure.summary.contains("to 192.168.1.20"), "LAN disclosure: transcript leaves to host")
         check(lan.disclosure.warning?.contains("not encrypted") == true && lan.disclosure.summary.contains("not encrypted") && !(lan.disclosure.warning ?? "").contains("API key"), "plain http to LAN warns (no key mentioned without key)")
         var lanKeyed = lan; lanKeyed.server.apiKey = key
@@ -464,15 +464,15 @@ extension ProviderChecks {
         let plainLAN = URL(string: "http://192.168.1.5:8080/v1/chat/completions")!
         check(((try? OpenAIChatFormat.makeRequest(endpoint: plainLAN, bearer: key, model: "m", messages: CleanupMessages(system: "s", user: "u"), maxTokens: nil))?.value(forHTTPHeaderField: "Authorization")) == nil
               && OpenAITranscriptionFormat.makeRequest(endpoint: plainLAN, apiKey: key, model: "m", audio: AudioPayload(data: Data([1])), boundary: "b").value(forHTTPHeaderField: "Authorization") == nil, "request builders drop a key bound for plain http off this Mac")
-        var lanTLS = try! OpenAICompatibleCleanupProvider(baseURL: "https://192.168.1.20:11434", model: "m", provider: .localServer); lanTLS.server.apiKey = key
+        var lanTLS = try! OpenAICompatibleCleanupProvider(baseURL: "https://192.168.1.20:11434", model: "m"); lanTLS.server.apiKey = key
         check(lanTLS.server.makeGetRequest(lanTLS.server.modelsURL).value(forHTTPHeaderField: "Authorization") == "Bearer \(fakeSecret)", "https to LAN sends the key")
         var loopKeyed = ollama; loopKeyed.server.apiKey = key
         check(loopKeyed.server.makeGetRequest(loopKeyed.server.modelsURL).value(forHTTPHeaderField: "Authorization") == "Bearer \(fakeSecret)", "http to loopback sends the key (it never leaves this Mac)")
-        let dotLocal = try! OpenAICompatibleCleanupProvider(baseURL: "http://studio.local:1234", model: "m", provider: .localServer)
+        let dotLocal = try! OpenAICompatibleCleanupProvider(baseURL: "http://studio.local:1234", model: "m")
         check(dotLocal.disclosure.summary.contains("to studio.local"), ".local disclosed as leaving")
-        let remote = try! OpenAICompatibleCleanupProvider(baseURL: "https://gpu.example.com", model: "m", provider: .localServer)
+        let remote = try! OpenAICompatibleCleanupProvider(baseURL: "https://gpu.example.com", model: "m")
         check(remote.disclosure.warning == nil && remote.disclosure.summary.contains("gpu.example.com"), "https remote: disclosed, no unencrypted warning")
-        let trick = try! OpenAICompatibleCleanupProvider(baseURL: "http://127.0.0.1.evil.com:11434", model: "m", provider: .localServer)
+        let trick = try! OpenAICompatibleCleanupProvider(baseURL: "http://127.0.0.1.evil.com:11434", model: "m")
         check(!trick.disclosure.staysOnThisMac && trick.disclosure.warning != nil, "127.0.0.1.evil.com is not on-device")
     }
 
@@ -511,14 +511,14 @@ extension ProviderChecks {
             let texts = [error.userMessage, error.description, String(reflecting: error)]
             check(!texts.contains { $0.contains(fakeSecret) || $0.contains("Nightingale") }, "local error redacted: \(error)")
         }
-        var keyed = try! OpenAICompatibleCleanupProvider(baseURL: "http://localhost:11434", model: "m", provider: .localServer); keyed.server.apiKey = key
+        var keyed = try! OpenAICompatibleCleanupProvider(baseURL: "http://localhost:11434", model: "m"); keyed.server.apiKey = key
         var dumped = ""; dump(keyed, to: &dumped)
         check(!dumped.contains(fakeSecret) && !String(describing: keyed).contains(fakeSecret), "local provider dump redacted")
     }
 
     static func checkLocalTransportBehaviour() async {
         let messages = CleanupMessages(system: "s", user: "u")
-        var provider = try! OpenAICompatibleCleanupProvider(baseURL: "http://localhost:11434", model: "llama3.2:latest", provider: .localServer)
+        var provider = try! OpenAICompatibleCleanupProvider(baseURL: "http://localhost:11434", model: "llama3.2:latest")
         let ok = MockTransport(.success(result(200, localChatOK)))
         provider.transport = ok
         let cleaned = try? await provider.cleanup(messages)
@@ -536,14 +536,14 @@ extension ProviderChecks {
         let failing = MockTransport(.success(result(503, #"{"error":{"code":503,"message":"Loading model"}}"#)))
         provider.timeout = 120; provider.transport = failing
         do { _ = try await provider.cleanup(messages); check(false, "503 should throw") }
-        catch { check(error as? ProviderError == .server(.localServer, status: 503), "local 503 surfaces") }
+        catch { check(error as? ProviderError == .server(.customAPI, status: 503), "local 503 surfaces") }
         check(failing.requests.count == 1, "no retry, no fallback")
 
         let refused = MockTransport(.failure(URLError(.cannotConnectToHost)))
         provider.transport = refused
         do { _ = try await provider.cleanup(CleanupMessages(system: "s", user: transcriptSecret)); check(false, "refused should throw") }
         catch {
-            check(error as? ProviderError == .serverNotRunning(.localServer, address: "localhost:11434"), "refused through provider → serverNotRunning, got \(error)")
+            check(error as? ProviderError == .serverNotRunning(.customAPI, address: "localhost:11434"), "refused through provider → serverNotRunning, got \(error)")
             check(!"\(error)".contains("Nightingale"), "refused message has no transcript")
         }
         check(refused.requests.count == 1, "refused: one attempt")

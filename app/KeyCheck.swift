@@ -23,7 +23,7 @@ enum KeyCheck {
     /// One validation request (no tokens used). Returns a message with no key or response body.
     static func run(_ provider: ProviderID, key: APIKey?, apiBaseURL: String, transport: HTTPTransport? = nil) async -> String {
         do {
-            var p = try OpenAICompatibleCleanupProvider(baseURL: apiBaseURL, model: "validation", apiKey: key, provider: .customAPI)
+            var p = try OpenAICompatibleCleanupProvider(baseURL: apiBaseURL, model: "validation", apiKey: key)
             if let transport { p.transport = transport }
             try await p.validate()
             return KeyText.validated

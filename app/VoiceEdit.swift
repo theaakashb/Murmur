@@ -19,6 +19,12 @@ struct VoiceEditSession {
 }
 
 extension AppController {
+    /// Why the dictation shortcut can't be this key: it is the separate voice edit shortcut.
+    func voiceEditConflict(keyCode: Int64, modifiers: CGEventFlags) -> String? {
+        ShortcutBinding(stored: voiceEditShortcut).matches(keyCode: keyCode, modifiers: modifiers) && voiceEditShortcut != EditTrigger.sameKey
+            ? "That is your voice edit shortcut. Pick another key." : nil
+    }
+
     /// The separate shortcut was pressed on a selection (the tap captured it): starts a voice edit, or finishes the one listening.
     func voiceEditPressed() {
         guard sessionAvailable, let listener else { return }

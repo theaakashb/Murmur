@@ -84,7 +84,7 @@ private func verboseJSON(_ segments: [(text: String, start: Double, end: Double,
 }
 
 /// Runs the real verbose_json parser on the audio levels the route computes. No network.
-private final class VerboseJSONStub: DetailedTranscriber, @unchecked Sendable {
+private final class VerboseJSONStub: TranscriptionProvider, @unchecked Sendable {
     let id = ProviderID.customAPI
     let json: String
     init(_ json: String) { self.json = json }
@@ -547,7 +547,7 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         let apple: CleanupProvider = AppleCleanupProvider(), local: CleanupProvider = LocalModelCleanupProvider()
         check(apple.shape == CleanupShape(contextCaps: .init(selected: 400, clipboard: 400, window: 1_000), sectionTarget: 400, trustsModel: false, runsProfessional: false, selectionLimit: 3_000) && apple.modelID == nil, "Apple: capped context, 400-word sections, full guard, no Professional, 3,000-character voice-edit selection, no model id")
         check(local.shape == CleanupShape(sectionTarget: 150, keepsCorrectionsAttached: true, fixedPrompt: true, naturalIsModelPass: true) && local.modelID == LocalCleanupIdentity.modelID, "local model: context and presets, 150-word sections kept with corrections")
-        let custom = try? OpenAICompatibleCleanupProvider(baseURL: "https://api.example.com/v1", model: "m", apiKey: key, provider: .customAPI)
+        let custom = try? OpenAICompatibleCleanupProvider(baseURL: "https://api.example.com/v1", model: "m", apiKey: key)
         check(custom?.shape == CleanupShape() && custom?.shape.trustsModel == true && custom?.shape.runsProfessional == true && custom?.shape.selectionLimit == 8_000 && custom?.shape.fixedPrompt == false && custom?.shape.naturalIsModelPass == false && custom?.modelID == "m" && (custom?.forMeetingNotes() as? OpenAICompatibleCleanupProvider)?.timeout == OpenAICompatibleCleanupProvider.maximumTimeout, "custom cleanup: its model id, the longest notes wait")
         check(apple.forMeetingNotes() is AppleCleanupProvider, "providers without a longer wait are unchanged for notes")
     }

@@ -48,10 +48,6 @@ enum OpenAITranscriptionFormat {
     /// `segments`, trailing segments are dropped when the model itself marks them as no speech, or when
     /// `levels` shows the audio under them is quiet (Whisper invents "Thank you." on silent tails); the
     /// words are never inspected. Partial segment data keeps `text`.
-    static func parse(provider: ProviderID, result: HTTPResult, levels: [Float]? = nil) throws -> String {
-        try parseDetailed(provider: provider, result: result, levels: levels).text
-    }
-
     /// Median and 90th-percentile of the clip's window peaks, for the log and for History.
     static func peakPercentiles(_ levels: [Float]) -> (p50: Float, p90: Float)? {
         guard !levels.isEmpty else { return nil }
@@ -173,7 +169,7 @@ enum OpenAIChatFormat {
 
 
 /// Uses the same endpoint validation and credential transport policy as custom cleanup.
-struct OpenAICompatibleTranscriptionProvider: DetailedTranscriber {
+struct OpenAICompatibleTranscriptionProvider: TranscriptionProvider {
     let server: OpenAIEndpoint
     let id = ProviderID.customAPI
     var transport: HTTPTransport = URLSessionTransport()
@@ -181,7 +177,7 @@ struct OpenAICompatibleTranscriptionProvider: DetailedTranscriber {
     static let uploadLimitBytes = 25_000_000
 
     init(baseURL: String, model: String, apiKey: APIKey? = nil) throws {
-        try OpenAIEndpoint.requireLocalModel(model, provider: .customAPI)
+        try OpenAIEndpoint.requireLocalModel(model)
         server = try OpenAIEndpoint(baseURL: baseURL, model: model, apiKey: apiKey)
     }
 
@@ -207,6 +203,10 @@ struct OpenAICompatibleTranscriptionProvider: DetailedTranscriber {
                                              audio: audio, boundary: boundary)
     }
     func transcribe(_ audio: AudioPayload) async throws -> String { try await transcribeDetailed(audio).text }
+    /// Whisper-style models invent "Thank you." or "Okay." for silence, so silent clips are not sent.
+    func shouldSkip(peakLevel: Float, durationSeconds: Double?) -> Bool {
+        AudioFormat.shouldSkipForSilence(peakLevel: peakLevel, durationSeconds: durationSeconds)
+    }
     func transcribeDetailed(_ audio: AudioPayload) async throws -> TranscriptionResult {
         guard audio.data.count <= Self.uploadLimitBytes else { throw ProviderError.payloadTooLarge(id, limitBytes: Self.uploadLimitBytes) }
         let result = try await ProviderHTTP(provider: id, transport: transport, deadline: 75).execute(makeRequest(audio))
@@ -384,9 +384,9 @@ struct OpenAIEndpoint: Sendable {
 
     /// Model ids may contain characters such as `@` or `:` (LM Studio, Ollama tags). They are only
     /// sent inside the JSON body, so any printable ASCII up to 200 characters is accepted.
-    static func requireLocalModel(_ model: String, provider: ProviderID) throws {
+    static func requireLocalModel(_ model: String) throws {
         guard !model.isEmpty, model.count <= 200, model.unicodeScalars.allSatisfy({ $0.value > 0x20 && $0.value < 0x7F })
-        else { throw ProviderError.invalidConfiguration(provider) }
+        else { throw ProviderError.invalidConfiguration(.customAPI) }
     }
 
     func makeGetRequest(_ url: URL) -> URLRequest {
@@ -409,7 +409,7 @@ struct OpenAICompatibleCleanupProvider: CleanupProvider {
     static let defaultTimeout: TimeInterval = 120
     static let maximumTimeout: TimeInterval = 300
 
-    let id: ProviderID
+    let id = ProviderID.customAPI
     var server: OpenAIEndpoint
     /// Clamped to 1...`maximumTimeout` when used.
     var timeout: TimeInterval = OpenAICompatibleCleanupProvider.defaultTimeout
@@ -419,9 +419,8 @@ struct OpenAICompatibleCleanupProvider: CleanupProvider {
     var transport: HTTPTransport = URLSessionTransport()
 
     /// Throws `invalidConfiguration(.localServer)` for a URL `LocalEndpoint.normalize` rejects.
-    init(baseURL: String, model: String, apiKey: APIKey? = nil, provider: ProviderID) throws {
+    init(baseURL: String, model: String, apiKey: APIKey? = nil) throws {
         server = try OpenAIEndpoint(baseURL: baseURL, model: model, apiKey: apiKey)
-        id = provider
     }
 
     var chatCompletionsURL: URL { URL(string: server.baseURL.absoluteString + "/v1/chat/completions")! }
@@ -445,16 +444,14 @@ struct OpenAICompatibleCleanupProvider: CleanupProvider {
         }
     }
 
-    static func makeRequest(messages: CleanupMessages, endpoint: URL, model: String, apiKey: APIKey?, maxTokens: Int? = ProviderLimits.maxOutputTokens, reasoningEffort: String? = nil, provider: ProviderID) throws -> URLRequest {
-        try OpenAIEndpoint.requireLocalModel(model, provider: provider)
+    static func makeRequest(messages: CleanupMessages, endpoint: URL, model: String, apiKey: APIKey?, maxTokens: Int? = ProviderLimits.maxOutputTokens, reasoningEffort: String? = nil) throws -> URLRequest {
+        try OpenAIEndpoint.requireLocalModel(model)
         return try OpenAIChatFormat.makeRequest(endpoint: endpoint, bearer: apiKey, model: model, messages: messages, maxTokens: maxTokens, reasoningEffort: reasoningEffort)
     }
 
-    static func parse(_ result: HTTPResult, provider: ProviderID) throws -> String { try OpenAIChatFormat.parse(provider: provider, result: result) }
-
     func cleanup(_ messages: CleanupMessages) async throws -> String {
-        let request = try Self.makeRequest(messages: messages, endpoint: chatCompletionsURL, model: server.model, apiKey: server.sendableKey, maxTokens: maxTokens, reasoningEffort: reasoningEffort, provider: id)
-        return try Self.parse(try await ProviderHTTP(provider: id, transport: transport, deadline: effectiveTimeout).execute(request), provider: id)
+        let request = try Self.makeRequest(messages: messages, endpoint: chatCompletionsURL, model: server.model, apiKey: server.sendableKey, maxTokens: maxTokens, reasoningEffort: reasoningEffort)
+        return try OpenAIChatFormat.parse(provider: id, result: try await ProviderHTTP(provider: id, transport: transport, deadline: effectiveTimeout).execute(request))
     }
 
     /// Confirms a server answers `GET /v1/models` (and accepts the key, if one is set).

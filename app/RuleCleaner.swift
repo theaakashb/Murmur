@@ -439,14 +439,6 @@ struct RuleCleaner: Cleaner {
 
 
 extension RuleCleaner {
-    /// Dictated marks and layout. "dash" is an em dash between words; "hyphen" joins its neighbors.
-    static let markCommands: [([String], String)] = [
-        (["new", "paragraph"], "\n\n"), (["new", "line"], "\n"), (["question", "mark"], "?"), (["exclamation", "mark"], "!"),
-        (["exclamation", "point"], "!"), (["full", "stop"], "."), (["period"], "."), (["comma"], ","), (["colon"], ":"),
-        (["semicolon"], ";"), (["hyphen"], "-"), (["dash"], "\u{2014}"),
-    ]
-    /// Spoken forms of "@", before a handle; `Dictionary` targets them too.
-    static let atPhrases: [[String]] = [["at", "the", "rate"], ["at", "sign"]]
     /// A word before a command that makes it an ordinary noun: "a period", "the colon", "notice period", "a new line".
     static let commandBlockersBefore: Set<String> = [
         "a", "an", "the", "this", "that", "these", "those", "my", "your", "his", "her", "our", "their", "its", "of", "per",
@@ -530,7 +522,7 @@ extension RuleCleaner {
         let t = CleanupText.tokenize(text)
         let lowerWords = t.filter { $0.kind == .word }.map(\.lower)
         // A command said on its own writes just the mark.
-        if let (_, mark) = markCommands.first(where: { $0.0 == lowerWords }), !t.contains(where: { $0.kind == .punct && ["\"", "\u{201C}", "\u{201D}"].contains($0.text) }) {
+        if let (_, mark) = CleanupLexicon.markCommands.first(where: { $0.0 == lowerWords }), !t.contains(where: { $0.kind == .punct && ["\"", "\u{201C}", "\u{201D}"].contains($0.text) }) {
             return mark
         }
         let mask = CleanupText.quotedMask(t)
@@ -604,7 +596,7 @@ extension RuleCleaner {
             let tok = t[i]
             guard tok.kind == .word, let w = word(i) else { emit(tok); i += 1; continue }
 
-            if let (ws, mark) = markCommands.first(where: { phrase(i, $0.0) != nil }), let e = phrase(i, ws) {
+            if let (ws, mark) = CleanupLexicon.markCommands.first(where: { phrase(i, $0.0) != nil }), let e = phrase(i, ws) {
                 let prev = prevWord(), next = after(e).flatMap(word)
                 let isDash = mark == "-" || mark == "\u{2014}"
                 var allowed = prev != nil && !commandBlockersBefore.contains(prev!) && !(next.map { commandBlockersAfter.contains($0) || CleanupText.cardinals[$0] != nil || Int($0) != nil } ?? false)
@@ -640,7 +632,7 @@ extension RuleCleaner {
             }
             // "at the rate KV" / "at sign KV" -> "@KV"; "name at the rate gmail dot com" -> "name@gmail.com".
             // Not "at the rate of", "at the rate we're going" or "at the rate things are going".
-            if w == "at", let e = atPhrases.lazy.compactMap({ phrase(i, $0) }).first, let x = after(e), let handle = word(x),
+            if w == "at", let e = CleanupLexicon.atPhrases.lazy.compactMap({ phrase(i, $0) }).first, let x = after(e), let handle = word(x),
                handle != "of", !CleanupLexicon.grammarWords.contains(handle), !CleanupLexicon.persons.contains(where: { $0.contains(handle) }),
                !CleanupLexicon.modals.contains(handle), CleanupText.numberValue(handle) == nil {
                 var parts = [t[x]], end = x

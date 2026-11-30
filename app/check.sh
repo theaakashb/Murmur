@@ -7,7 +7,7 @@ set -u
 wire="../module-one/models/Runner/Sources/ModelBench/HelperWire"
 text="CleanupTypes CleanupText CleanupLexicon CleanupGuard RuleCleaner PrivateFiles Dictionary Learning HistoryCap DataLocations"
 providers="AudioFormat Log CleanupTypes CleanupText ProviderTypes ProviderHTTP OpenAICompatible Credentials"
-pipeline="AudioFormat Log $text Cleanup Settings CleanupPrompt ProviderTypes ProviderHTTP OpenAICompatible Credentials VoiceCues Processing WritingModes"
+pipeline="AudioFormat Log $text Cleanup Settings CleanupPrompt ProviderTypes ProviderHTTP OpenAICompatible Credentials VoiceCues Processing WritingModes EditPrompt"
 meetings="AudioFormat HistoryCap CleanupText CallApps MeetingSource Meetings MeetingStore MeetingCap MeetingAudio MeetingExport MeetingNotes MeetingSpeakers $wire"
 models="Digests ModelManifest ModelDownload"
 table="launch|LaunchOptions
@@ -26,7 +26,7 @@ apple_cleanup|$pipeline Routes DictationLanguages CloudAudio AppleCleanup LocalC
 routes|$pipeline Routes DictationLanguages CloudAudio KeyCheck AppleCleanup LocalCleanup AIEngine
 local_cleanup|$pipeline Routes DictationLanguages CloudAudio AppleCleanup LocalCleanup ../module-one/cleanup/Runner/Sources/LocalCleanupRunner/PromptHeader
 providers|$providers
-voice_edit|$providers CleanupLexicon CleanupGuard RuleCleaner EditPrompt
+voice_edit|$providers CleanupLexicon EditPrompt
 voice_edit_trigger|Log Shortcut EditTrigger EditShortcut
 shortcut|Shortcut Log
 observation|Observation

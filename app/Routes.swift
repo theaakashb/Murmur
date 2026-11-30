@@ -74,7 +74,7 @@ func makeCleanupProvider(_ choice: CleanupChoice, key: APIKey?, apiBaseURL: Stri
     case .customAPI:
         let name = model.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return nil }
-        var provider = try? OpenAICompatibleCleanupProvider(baseURL: apiBaseURL, model: name, apiKey: key, provider: .customAPI)
+        var provider = try? OpenAICompatibleCleanupProvider(baseURL: apiBaseURL, model: name, apiKey: key)
         let effort = reasoningEffort.trimmingCharacters(in: .whitespacesAndNewlines)
         provider?.reasoningEffort = effort.isEmpty ? nil : effort
         return provider
@@ -213,18 +213,6 @@ struct RoutePlan {
 
 
 
-/// A transcriber that can tell from the recording's level that it should not be called.
-protocol SilencePrecheckedTranscriber: TranscriptionProvider {
-    func shouldSkip(peakLevel: Float, durationSeconds: Double?) -> Bool
-}
-
-/// Whisper-style models invent "Thank you." or "Okay." for silence, so silent clips are not sent.
-extension OpenAICompatibleTranscriptionProvider: SilencePrecheckedTranscriber {
-    func shouldSkip(peakLevel: Float, durationSeconds: Double?) -> Bool {
-        AudioFormat.shouldSkipForSilence(peakLevel: peakLevel, durationSeconds: durationSeconds)
-    }
-}
-
 enum CloudTranscriptionOutcome: Equatable, Sendable {
     case transcript(String)
     /// Silence was skipped before sending (`skipped`), or the provider heard nothing.
@@ -240,7 +228,7 @@ struct CloudTranscriptionDetail: Sendable, Equatable {
     var peakP50: Float? = nil, peakP90: Float? = nil
     /// The pre-check's level (second-highest 100 ms peak); nil when the audio was not decoded.
     var silencePeak: Float? = nil
-    /// `.unchecked` when the provider has no pre-check or no level.
+    /// `.unchecked` when the audio was not decoded (no level).
     var precheck = Precheck.unchecked
     var segments: [TranscriptSegment]? = nil
     /// Why the outcome was no speech.
@@ -277,19 +265,15 @@ enum CloudTranscription {
         let prepared = CloudAudio.prepare(audioData, language: languages.cloudHint)
         var detail = CloudTranscriptionDetail(clipSeconds: prepared.duration, silencePeak: prepared.peak)
         if let peaks = prepared.payload.levels.flatMap(OpenAITranscriptionFormat.peakPercentiles) { detail.peakP50 = peaks.p50; detail.peakP90 = peaks.p90 }
-        if let checker = provider as? SilencePrecheckedTranscriber, let peak = prepared.peak {
-            if checker.shouldSkip(peakLevel: peak, durationSeconds: prepared.duration) { detail.precheck = .skipped; detail.noSpeechReason = .precheck; return (.noSpeech(skipped: true), detail) }
+        if let peak = prepared.peak {
+            if provider.shouldSkip(peakLevel: peak, durationSeconds: prepared.duration) { detail.precheck = .skipped; detail.noSpeechReason = .precheck; return (.noSpeech(skipped: true), detail) }
             detail.precheck = .passed
         }
         if Task.isCancelled { return (.cancelled, detail) }
         do {
-            let text: String
-            if let detailed = provider as? DetailedTranscriber {
-                let result = try await detailed.transcribeDetailed(prepared.payload)
-                text = result.text; detail.segments = result.segments; detail.noSpeechReason = result.noSpeechReason
-            } else {
-                text = try await provider.transcribe(prepared.payload)
-            }
+            let result = try await provider.transcribeDetailed(prepared.payload)
+            let text = result.text
+            detail.segments = result.segments; detail.noSpeechReason = result.noSpeechReason
             if Task.isCancelled { return (.cancelled, detail) }
             // A transcript of only punctuation (" .") is silence too: nothing is pasted.
             if !text.contains(where: { $0.isLetter || $0.isNumber }) {

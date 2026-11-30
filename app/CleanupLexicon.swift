@@ -83,4 +83,26 @@ enum CleanupLexicon {
 
     /// `ProfessionalSignal`'s hesitation count. `CleanupText.hesitations` is the cleanup guard's set; this one adds "ah" and omits "hm", "mm".
     static let hintFillers: Set<String> = ["um", "uh", "er", "erm", "ah", "hmm", "umm", "uhh"]
+
+    // MARK: Assistant and command phrases
+
+    /// Assistant-specific phrases that rarely occur in dictation.
+    static let assistantPhrases = [
+        "as an ai", "as a language model", "i'm an ai", "i am an ai", "i hope this helps", "hope this helps",
+        "happy to help", "i'd be happy", "i would be happy", "i can't help", "i cannot help",
+        "<transcript", "</transcript", "cleaned transcript",
+    ]
+    static let answerPhrases = [
+        "sure,", "sure!", "sure.", "certainly", "of course", "here's", "here is", "here are",
+        "i'm sorry, but", "great question", "absolutely", "the answer is", "let me know if", "transcript:",
+    ] + assistantPhrases
+
+    /// Dictated marks and layout. "dash" is an em dash between words; "hyphen" joins its neighbors.
+    static let markCommands: [([String], String)] = [
+        (["new", "paragraph"], "\n\n"), (["new", "line"], "\n"), (["question", "mark"], "?"), (["exclamation", "mark"], "!"),
+        (["exclamation", "point"], "!"), (["full", "stop"], "."), (["period"], "."), (["comma"], ","), (["colon"], ":"),
+        (["semicolon"], ";"), (["hyphen"], "-"), (["dash"], "\u{2014}"),
+    ]
+    /// Spoken forms of "@", before a handle; `Dictionary` targets them too.
+    static let atPhrases: [[String]] = [["at", "the", "rate"], ["at", "sign"]]
 }

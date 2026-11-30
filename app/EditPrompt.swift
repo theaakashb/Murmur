@@ -31,13 +31,35 @@ enum EditCheck {
         let low = out.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
         let said = (selection + " " + instruction).lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
         let start = String(low.drop { !$0.isLetter && !$0.isNumber })
-        let prefaced = CleanupGuard.answerPhrases.contains { phrase in
+        let prefaced = CleanupLexicon.answerPhrases.contains { phrase in
             let p = String(phrase.drop { !$0.isLetter }), sayStart = String(said.drop { !$0.isLetter && !$0.isNumber })
             return start.hasPrefix(p) && !sayStart.hasPrefix(p)
         }
-        if prefaced || CleanupGuard.assistantPhrases.contains(where: { low.contains($0) && !said.contains($0) }) {
+        if prefaced || CleanupLexicon.assistantPhrases.contains(where: { low.contains($0) && !said.contains($0) }) {
             return .refused("The model answered instead of editing.")
         }
         return .apply(out)
+    }
+}
+
+/// A coarse check for a rewrite, which cannot use the cleanup guard's word-level rules: it must keep
+/// the digits and negations, stay in a sane length range, and not leak the prompt's tags.
+enum TransformGuard {
+    static func accepts(input: String, output: String) -> Bool {
+        let out = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !out.isEmpty, !out.contains("transcript-"), !out.contains("instructions-") else { return false }
+        let inWords = input.split(whereSeparator: \.isWhitespace).count, outWords = out.split(whereSeparator: \.isWhitespace).count
+        guard outWords <= inWords * 2 + 40, inWords < 20 || outWords * 5 >= inWords * 2 else { return false }
+        func digits(_ t: String) -> Set<String> {
+            Set(t.split(whereSeparator: { !$0.isNumber }).map(String.init))
+        }
+        guard digits(input).isSubset(of: digits(out)) else { return false }
+        func negates(_ t: String) -> Bool {
+            t.lowercased().split(whereSeparator: { !$0.isLetter && $0 != "'" && $0 != "\u{2019}" })
+                .contains { CleanupText.basicNegations.contains(String($0)) || $0 == "without" || $0.hasSuffix("n't") || $0.hasSuffix("n\u{2019}t") }
+        }
+        // A correction cue's "no" ("actually no, make it Monday") is not a negation the rewrite must keep.
+        let said = input.replacingOccurrences(of: CleanupLexicon.cueNegationPattern, with: " ", options: .regularExpression)
+        return !negates(said) || negates(out)
     }
 }

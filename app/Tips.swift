@@ -64,11 +64,6 @@ enum Tips {
         d.set(reached, forKey: rungKey)
         return Milestone(words: reached, secondsSaved: max(0, saved))
     }
-    /// Seconds saved by one dictation against typing it, the formula Insights uses.
-    static func secondsSaved(final: String, seconds: Double?) -> Double {
-        guard let seconds, seconds.isFinite, seconds > 0 else { return 0 }
-        return Insights.standardWords(final) / Insights.typingWPM * 60 - seconds
-    }
     static func next(after words: Int) -> Int? { rungs.first { $0 > words } }
     /// Home keeps the latest milestone until it is dismissed there.
     static func homeMilestone(_ d: UserDefaults = .standard) -> Int? {

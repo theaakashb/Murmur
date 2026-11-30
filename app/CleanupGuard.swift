@@ -18,24 +18,13 @@ enum CleanupGuard {
         var isName: Bool { capitalized && !sentenceStart && lower != "i" && !lower.hasPrefix("i'") && !CleanupText.hesitations.contains(lower) }
     }
 
-    /// Assistant-specific phrases that rarely occur in dictation.
-    static let assistantPhrases = [
-        "as an ai", "as a language model", "i'm an ai", "i am an ai", "i hope this helps", "hope this helps",
-        "happy to help", "i'd be happy", "i would be happy", "i can't help", "i cannot help",
-        "<transcript", "</transcript", "cleaned transcript",
-    ]
-    static let answerPhrases = [
-        "sure,", "sure!", "sure.", "certainly", "of course", "here's", "here is", "here are",
-        "i'm sorry, but", "great question", "absolutely", "the answer is", "let me know if", "transcript:",
-    ] + assistantPhrases
-
     /// The output contains an answer phrase the speaker did not say. Compared without punctuation on
     /// the raw side: added punctuation alone ("let's make sure" -> "Let's make sure.") is not an answer.
     static func answers(raw: String, cleaned: String) -> Bool {
         func bare(_ s: String) -> String { String(s.map { $0.isWhitespace ? " " : $0 }).filter { $0.isLetter || $0.isNumber || $0 == "'" || $0 == " " } }
         let rawBare = bare(raw.lowercased().replacingOccurrences(of: "\u{2019}", with: "'"))
         let outLower = cleaned.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
-        return answerPhrases.contains { outLower.contains($0) && !rawBare.contains(bare($0)) }
+        return CleanupLexicon.answerPhrases.contains { outLower.contains($0) && !rawBare.contains(bare($0)) }
     }
 
     /// Nouns that make a preceding ordinal part of a phrase, not a list marker ("first impressions", "second nature").
@@ -993,28 +982,5 @@ enum CleanupGuard {
         if options.polish { return polishCheck(unexplained: unexplained, inserted: polishInserted) }
         return unexplained.isEmpty ? .pass : .fail(.unexplainedDeletion)
 
-    }
-}
-
-
-/// A coarse check for a rewrite, which cannot use the cleanup guard's word-level rules: it must keep
-/// the digits and negations, stay in a sane length range, and not leak the prompt's tags.
-enum TransformGuard {
-    static func accepts(input: String, output: String) -> Bool {
-        let out = output.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !out.isEmpty, !out.contains("transcript-"), !out.contains("instructions-") else { return false }
-        let inWords = input.split(whereSeparator: \.isWhitespace).count, outWords = out.split(whereSeparator: \.isWhitespace).count
-        guard outWords <= inWords * 2 + 40, inWords < 20 || outWords * 5 >= inWords * 2 else { return false }
-        func digits(_ t: String) -> Set<String> {
-            Set(t.split(whereSeparator: { !$0.isNumber }).map(String.init))
-        }
-        guard digits(input).isSubset(of: digits(out)) else { return false }
-        func negates(_ t: String) -> Bool {
-            t.lowercased().split(whereSeparator: { !$0.isLetter && $0 != "'" && $0 != "\u{2019}" })
-                .contains { CleanupText.basicNegations.contains(String($0)) || $0 == "without" || $0.hasSuffix("n't") || $0.hasSuffix("n\u{2019}t") }
-        }
-        // A correction cue's "no" ("actually no, make it Monday") is not a negation the rewrite must keep.
-        let said = input.replacingOccurrences(of: CleanupLexicon.cueNegationPattern, with: " ", options: .regularExpression)
-        return !negates(said) || negates(out)
     }
 }
