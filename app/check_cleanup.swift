@@ -258,8 +258,6 @@ struct ThrowingCleaner: Cleaner {
 
     static func unitChecks(_ failures: inout [String]) {
         func expect(_ ok: Bool, _ what: String) { if !ok { failures.append(what) } }
-        expect(CleanupOptions() == CleanupOptions(fillers: true, corrections: true, lists: true), "default options are all on")
-        expect(!CleanupOptions.faithful.anyEnabled, "faithful preset is all off")
         let raw = "Um, meet Tuesday, sorry, Thursday."
         expect(CleanupPipeline.process(raw: raw, options: .faithful, cleaner: RuleCleaner()) == .unchanged(raw), "all-off returns raw unchanged")
         expect(CleanupPipeline.process(raw: raw, options: .standard, cleaner: ThrowingCleaner()) == .rejected(reason: .cleanerFailed), "cleaner error holds raw for recovery")

@@ -62,7 +62,7 @@ private func key(_ code: Int, down: Bool, flags: CGEventFlags, stamp: UInt64, re
         func refusal(_ code: Int, _ flags: CGEventFlags, _ dictation: String = dictation) -> String? { CustomShortcut.editRefusal(keyCode: Int64(code), modifiers: flags, dictation: dictation) }
         check(refusal(kVK_ANSI_E, .maskControl) == nil, "⌃E is allowed")
         check(refusal(kVK_ANSI_D, [.maskControl, .maskAlternate]) != nil, "the dictation shortcut is refused")
-        check(refusal(kVK_Space, [.maskControl, .maskAlternate], ShortcutBinding.controlOptionSpace == .controlOptionSpace ? "ctrl-option-space" : "") != nil, "the ⌃⌥Space preset is refused")
+        check(refusal(kVK_Space, [.maskControl, .maskAlternate], "ctrl-option-space") != nil, "the ⌃⌥Space preset is refused")
         check(refusal(kVK_ANSI_Z, [.maskControl, .maskCommand]) != nil, "⌃⌘Z is refused")
         check(refusal(kVK_ANSI_V, [.maskControl, .maskCommand]) != nil && refusal(kVK_ANSI_C, [.maskControl, .maskCommand]) != nil, "⌃⌘V and ⌃⌘C are refused")
         check(refusal(kVK_RightOption, []) != nil && refusal(kVK_ANSI_E, []) != nil, "a modifier alone or a bare letter is refused")

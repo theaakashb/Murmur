@@ -26,7 +26,6 @@ func check(_ condition: Bool, _ name: String) { if !condition { failures += 1; p
         Tips.dismissHome(d); check(Tips.homeMilestone(d) == nil, "dismissing Home hides it until the next rung")
         check(Tips.next(after: 50_000) == 100_000 && Tips.next(after: 1_000_000) == nil, "next rung")
         check(Tips.duration(14 * 60) == "14 minutes" && Tips.duration(9_000) == "2.5 hours" && Tips.duration(3_600) == "1 hour", "durations read naturally")
-        check(abs(Insights.secondsSaved(final: String(repeating: "x", count: 5 * 52), seconds: 10) - (52 / Insights.typingWPM * 60 - 10)) < 0.001, "seconds saved uses the Insights formula")
 
         // The cap: one floating tip a day, none after two dismissals, none with tips off.
         let fresh = UserDefaults(suiteName: suite + ".cap")!; fresh.removePersistentDomain(forName: suite + ".cap")

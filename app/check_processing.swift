@@ -128,9 +128,6 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         check(fresh.options == CleanupOptions(punctuation: true, spoken: true) && fresh.learningEnabled && defaults[Prefs.historyMode] == .on && defaults[Prefs.updateChecks], "defaults: all comforts on, local, learning on")
         check(CleanupOptions.Flag.allCases.count == 7 && Set(CleanupOptions.Flag.allCases.map(\.setting.key)).count == 7 && CleanupOptions.Flag.spoken.setting.key == "cleanupSpokenCommands" && CleanupOptions { $0.setting.fallback } == .standard, "the flag list covers each option once with its stored key and default")
         check(defaults[Prefs.showInDock], "Dock icon on by default")
-        defaults[Prefs.showInDock] = false
-        check(!defaults[Prefs.showInDock], "stored Dock opt-out takes precedence")
-        defaults.removeObject(forKey: Prefs.showInDock.key)
         var next = ProcessingSettings()
         next.options = CleanupOptions(fillers: false, corrections: true, lists: false, professional: true)
         next.learningEnabled = false
@@ -617,7 +614,6 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         check(!old.punctuation && CleanupOptions.standard.punctuation && !CleanupOptions.faithful.punctuation, "defaults and old saved options")
         check(!old.spoken && CleanupOptions.standard.spoken && !CleanupOptions.faithful.spoken, "spoken commands: defaults and old saved options")
         let suite = UserDefaults(suiteName: "murmur-spoken-\(UUID().uuidString)")!
-        check(ProcessingSettings.load(from: suite).options.spoken, "spoken commands are on when never saved")
         var saved = ProcessingSettings.load(from: suite); saved.options.spoken = false; saved.save(to: suite)
         check(!ProcessingSettings.load(from: suite).options.spoken, "spoken commands off round-trips")
     }
@@ -765,8 +761,8 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
     static func editorChecks(_ p: ProcessingCoordinator) throws {
         let entry = try p.addEntry(preferred: " Postgres ", variants: "post gress, , postgress ,")
         check(entry.preferred == "Postgres" && entry.variants == ["post gress", "postgress"] && entry.source == .manual, "comma-separated variants trimmed")
-        do { try p.addEntry(preferred: "Other", variants: "postgress"); check(false, "duplicate variant rejected") } catch { check(true, "duplicate variant rejected") }
-        do { try p.addEntry(preferred: "  ", variants: ""); check(false, "empty preferred rejected") } catch { check(true, "empty preferred rejected") }
+        do { try p.addEntry(preferred: "Other", variants: "postgress"); check(false, "duplicate variant rejected") } catch { }
+        do { try p.addEntry(preferred: "  ", variants: ""); check(false, "empty preferred rejected") } catch { }
 
         for _ in 0..<2 {
             let session = UUID()

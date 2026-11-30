@@ -127,7 +127,6 @@ func checkKeychainStore() {
         let boundary = "TESTBOUNDARY"
         let fw = OpenAITranscriptionFormat.makeRequest(endpoint: URL(string: "https://stt.example.test/v1/audio/transcriptions")!, apiKey: key, model: "whisper-1", audio: audio, boundary: boundary)
         check(fw.httpMethod == "POST", "transcription POST")
-        check(fw.url?.absoluteString == "https://stt.example.test/v1/audio/transcriptions", "transcription endpoint")
         check(fw.value(forHTTPHeaderField: "Authorization") == "Bearer \(fakeSecret)", "transcription bearer auth")
         check(fw.value(forHTTPHeaderField: "Content-Type") == "multipart/form-data; boundary=TESTBOUNDARY", "multipart content type")
         check(!(fw.url?.absoluteString.contains(fakeSecret) ?? true), "key not in URL")

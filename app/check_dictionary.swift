@@ -90,8 +90,8 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
         try store.delete(id: kube.id); try store.delete(id: cloud.id)
 
         // Validation, edit, disable, delete.
-        do { try store.add(preferred: "Other", variants: ["acme"]); check(false, "duplicate variant accepted") } catch { check(true, "") }
-        do { try store.add(preferred: "X", variants: ["a,b"]); check(false, "punctuated variant accepted") } catch { check(true, "") }
+        do { try store.add(preferred: "Other", variants: ["acme"]); check(false, "duplicate variant accepted") } catch { }
+        do { try store.add(preferred: "X", variants: ["a,b"]); check(false, "punctuated variant accepted") } catch { }
         var edited = acme
         edited.enabled = false
         try store.update(edited)

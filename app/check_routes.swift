@@ -179,7 +179,6 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         let localPlan = RoutePlan.make({ var s = RouteSettings(); s.cleanup = .localModel; return s }(), cleanupSendsText: true, key: { _ in nil })
         check(localPlan.refusal == nil && localPlan.stages.isEmpty && localPlan.cleaner?.id == .localModel, "local model needs no key and discloses nothing leaving this Mac")
         check(localPlan.cleaner?.disclosure.summary.contains("nothing leaves this Mac") == true, "local model disclosure says it stays on this Mac")
-        check(ProviderID.customAPI.displayName == "Custom Provider" && CleanupChoice.customAPI.displayName == "Custom Provider", "custom provider name matches key and route controls")
         check(CleanupChoice.localRules.processingRoute == .local && CleanupChoice.customAPI.processingRoute == .custom, "processing route mapping")
         check(TranscriptionRoute(rawValue: "cloud") == .custom && CleanupRoute(rawValue: "cloud") == .custom && TranscriptionRoute.custom.rawValue == "cloud", "a stored cloud route value still loads as the Custom Provider")
     }

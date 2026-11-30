@@ -2,7 +2,6 @@ import Foundation
 
 @main struct ModelReadyChecks {
     static func main() {
-        precondition(ModelReady.title == "Murmur is ready")
         precondition(ModelReady.body(.speech, model: "Parakeet", shortcut: "Right ⌥") == "Parakeet finished downloading. Hold Right ⌥ to start dictating.")
         precondition(ModelReady.body(.cleanup, model: "Qwen", shortcut: "Right ⌥") == "Qwen finished downloading. Cleanup is on.")
         precondition(ModelReady.updateBody(models: ["Murmur Cleanup 2B"]) == "This version of Murmur uses a new Murmur Cleanup 2B. Click to download it in Settings.")

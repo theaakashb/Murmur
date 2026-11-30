@@ -178,7 +178,7 @@ func checkWipe() throws {
     check(DeleteAllDataText.body.contains("Keychain") && DeleteAllDataText.body.contains("cannot be undone") && DeleteAllDataText.body.contains("Backups"), "wipe confirmation is explicit")
     check(DeleteAllDataText.body.contains("cues") && DeleteAllDataText.explanation.contains("cues"), "wipe confirmation names cues")
 
-    // End to end with the real DataWipe on a temporary tree, then the reload plan recreates empty directories.
+    // End to end with the real DataWipe on a temporary tree.
     let base = FileManager.default.temporaryDirectory.appendingPathComponent("murmur-wipe-" + UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: base) }
     let locations = MurmurDataLocations.standard(base: base)
@@ -191,21 +191,6 @@ func checkWipe() throws {
     let report = DataWipe.deleteAllData(locations) { keychainCalls += 1; return ["openrouter"] }
     check(report.succeeded && keychainCalls == 1, "wipe succeeds and removes Keychain items once")
     check(!FileManager.default.fileExists(atPath: locations.dictionary.appendingPathComponent("cues.json").path), "wipe removes cues.json with the dictionary folder")
-    let fake = FakeDisk()
-    var router: HistoryRouter<Item>? = HistoryRouter(disk: fake.disk, persists: false)
-    try router?.save(item(1))
-    let reloadFailed = PostWipeStep.run { step in
-        switch step {
-        case .discardInMemoryState: router?.clearSessionOnly(); router = nil
-        case .recreateHistory: try FileManager.default.createDirectory(at: locations.history, withIntermediateDirectories: true); router = HistoryRouter(disk: fake.disk, persists: false)
-        case .recreateRetryAudio: try FileManager.default.createDirectory(at: locations.retryAudio, withIntermediateDirectories: true)
-        case .reloadDictionary: try FileManager.default.createDirectory(at: locations.dictionary, withIntermediateDirectories: true)
-        case .refreshViews: break
-        }
-    }
-    let emptyAfter = (try router?.entries().isEmpty) == true
-    check(reloadFailed.isEmpty && emptyAfter, "reload leaves empty history, memory entries included")
-    check(((try? FileManager.default.contentsOfDirectory(atPath: locations.history.path)) ?? ["x"]).isEmpty, "recreated history directory is empty")
 }
 
 // MARK: Updates

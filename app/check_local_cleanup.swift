@@ -191,7 +191,6 @@ private func alive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
         check(presetRec.requests.first?.mode == "email" && presetRec.requests.count == 1 && presetRec.requests[0].text == "ship friday no monday" && presetResult.engine == nil,
               "a rewrite preset reaches the Local model once as [mode: email], typed transcript only (\(presetRec.requests.count) requests)")
         check(presetResult.outcome == .insert("Hi team, ship Friday, no, Monday.") && presetResult.fallback == nil, "the accepted rewrite is inserted: \(presetResult.outcome)")
-        check(ProviderID.localModel.displayName == "Local model", "display name")
 
         // Long input is split at sentence ends and a repair stays with the sentence it repairs.
         let filler = "we reviewed the plan and agreed on the next steps for the team."

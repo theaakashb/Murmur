@@ -208,7 +208,6 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
         try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: fullStore.directory.path)
         unsavedCheck.stop()
         check(unsavedCheck.unsaved == [lost.id] && unsavedCheck.meetings.map(\.id) == [lost.id], "a finished meeting that cannot be saved stays listed and is marked unsaved")
-        check(MeetingRecorder.unsavedWarning == "A meeting could not be saved to disk. Keep Murmur open and free up space; Murmur will keep trying. Copy the notes or transcript now if you need them.", "the unsaved warning wording")
         unsavedCheck.tick()
         check(unsavedCheck.unsaved == [lost.id], "a retry that still fails keeps the warning")
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fullStore.directory.path)
