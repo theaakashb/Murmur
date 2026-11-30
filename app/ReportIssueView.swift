@@ -53,7 +53,7 @@ struct ReportIssueView: View {
                 Button("Email Report") { open(IssueReport.emailURL(body: report)) }.buttonStyle(InkButtonStyle(kind: .filled)).keyboardShortcut(.defaultAction)
             }
         }
-        .padding(24).frame(width: 560).foregroundStyle(Palette.ink).background(Palette.paper)
+        .modalCard(width: 560)
         .onChange(of: description) { copied = false }
         .onChange(of: details) { copied = false }
         .onChange(of: expanded) { refit() }

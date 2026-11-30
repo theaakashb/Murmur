@@ -44,11 +44,9 @@ extension SettingsView {
 
     private func cueEditor(_ text: Binding<String>, label: String) -> some View {
         TextEditor(text: text).font(WindowType.body(15)).scrollContentBackground(.hidden)
-            .frame(height: 88).padding(8).overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Palette.ink20, lineWidth: 1))
+            .frame(height: 88).padding(8).inputBox()
             .accessibilityLabel(label)
-            .overlay(alignment: .topLeading) {
-                if text.wrappedValue.isEmpty { Text(label).font(WindowType.body(15)).foregroundStyle(Palette.ink64).padding(.horizontal, 13).padding(.vertical, 8).allowsHitTesting(false).accessibilityHidden(true) }
-            }
+            .editorPlaceholder(label, when: text.wrappedValue.isEmpty, size: 15)
     }
 
     private func cueRow(_ cue: VoiceCue) -> some View {
@@ -58,15 +56,10 @@ extension SettingsView {
                 Text(cue.text.replacingOccurrences(of: "\n", with: " ")).font(Font.system(size: 13)).foregroundStyle(Palette.ink70).lineLimit(1)
             }
             Spacer()
-            Button("Edit") {
+            EntryRowButtons(name: cue.phrase, edit: {
                 editCuePhrase = cue.phrase; editCueText = cue.text
                 controller.cueMessage = ""; editingCueID = cue.id
-            }
-            .buttonStyle(.plain).font(Font.system(size: 14, weight: .semibold)).frame(height: 44).accessibilityLabel("Edit \(cue.phrase)")
-            Button { controller.deleteCue(cue) } label: {
-                Text("×").font(Font.system(size: 18)).frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).help("Delete \(cue.phrase)").accessibilityLabel("Delete \(cue.phrase)")
+            }, delete: { controller.deleteCue(cue) })
         }
     }
 
@@ -78,10 +71,7 @@ extension SettingsView {
             HStack(spacing: 8) {
                 help("\(editCueText.count) of \(VoiceCueStore.maxTextLength) characters")
                 Spacer()
-                Button("Save", action: save).buttonStyle(InkButtonStyle(kind: .filled)).fixedSize()
-                    .disabled(cueIsIncomplete(phrase: editCuePhrase, text: editCueText))
-                Button("Cancel") { controller.cueMessage = ""; editingCueID = nil }.buttonStyle(InkButtonStyle(kind: .outline)).fixedSize()
-                    .keyboardShortcut(.cancelAction)
+                SaveCancelButtons(saveDisabled: cueIsIncomplete(phrase: editCuePhrase, text: editCueText), save: save, cancel: { controller.cueMessage = ""; editingCueID = nil })
             }
         }
         .padding(.vertical, 8)

@@ -250,7 +250,7 @@ extension SettingsView {
         if let text {
             Text(text)
                 .font(Font.system(size: 14)).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
-                .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(EditorialPalette.accent16)
+                .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(Palette.accent16)
         }
     }
 
@@ -426,7 +426,7 @@ extension SettingsView {
             TextEditor(text: Binding(get: { mode.wrappedValue.instructions }, set: { mode.wrappedValue.instructions = String($0.prefix(WritingModeLimits.instructions)) }))
                 .font(Font.system(size: 15)).scrollContentBackground(.hidden)
                 .frame(height: m.transform == nil ? 120 : 240).padding(8)
-                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(EditorialPalette.ink20, lineWidth: 1))
+                .inputBox(EditorialPalette.ink20)
                 .accessibilityLabel("Custom instructions").padding(.top, 8)
             help("\(m.instructions.count) of \(WritingModeLimits.instructions) characters. " + (m.transform == nil
                  ? "Sent only to AI cleanup routes. Cleanup still preserves what you said."
@@ -504,7 +504,7 @@ extension SettingsView {
             title: quiet ? AnyView(name.font(Font.system(size: 14, weight: .medium)).fixedSize(horizontal: false, vertical: true))
                 : narrow ? AnyView(name.font(Font.system(size: 18, weight: .semibold)).fixedSize()) : AnyView(name.font(Font.system(size: 18, weight: .semibold))),
             license: slot.license.map(ModelFacts.licenseText),
-            ready: showReady ? AnyView(mono(readyText, color: EditorialPalette.accentInk)) : nil,
+            ready: showReady ? AnyView(mono(readyText, color: Palette.accentInk)) : nil,
             status: { text in
                 quiet ? AnyView(Text(text).font(Font.system(size: 13)).foregroundStyle(EditorialPalette.ink70).fixedSize(horizontal: false, vertical: true))
                     : AnyView(Text(text).font(Font.system(size: 14, weight: .semibold)).fixedSize(horizontal: false, vertical: true))
@@ -584,21 +584,16 @@ extension SettingsView {
             }
             .opacity(entry.enabled ? 1 : 0.45)
             Spacer()
-            mono(entry.source == .learned ? "Learned" : "Manual", size: 11, color: EditorialPalette.accentInk)
-                .padding(.horizontal, 8).padding(.vertical, 3).background(EditorialPalette.accent16)
+            mono(entry.source == .learned ? "Learned" : "Manual", size: 11, color: Palette.accentInk)
+                .padding(.horizontal, 8).padding(.vertical, 3).background(Palette.accent16)
             Toggle(isOn: Binding(get: { entry.enabled }, set: { on in
                 controller.updateDictionaryEntry(entry, preferred: entry.preferred, variants: entry.variants.joined(separator: ", "), enabled: on)
             })) { EmptyView() }
                 .toggleStyle(MurmurToggleStyle()).fixedSize().accessibilityLabel("Use \(entry.preferred)")
-            Button("Edit") {
+            EntryRowButtons(name: entry.preferred, edit: {
                 editPreferred = entry.preferred; editVariants = entry.variants.joined(separator: ", ")
                 controller.dictionaryMessage = ""; editingEntryID = entry.id
-            }
-            .buttonStyle(.plain).font(Font.system(size: 14, weight: .semibold)).frame(height: 44).accessibilityLabel("Edit \(entry.preferred)")
-            Button { controller.deleteDictionaryEntry(entry) } label: {
-                Text("×").font(Font.system(size: 18)).frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).help("Delete \(entry.preferred)").accessibilityLabel("Delete \(entry.preferred)")
+            }, delete: { controller.deleteDictionaryEntry(entry) })
         }
     }
 
@@ -644,10 +639,7 @@ extension SettingsView {
         return HStack(spacing: 8) {
             field("Preferred spelling", text: $editPreferred).frame(minWidth: 100, idealWidth: 160, maxWidth: 220).onSubmit(save)
             field("Heard as, comma-separated (optional)", text: $editVariants).onSubmit(save)
-            Button("Save", action: save).buttonStyle(InkButtonStyle(kind: .filled)).fixedSize()
-                .disabled(editPreferred.isBlank())
-            Button("Cancel") { controller.dictionaryMessage = ""; editingEntryID = nil }.buttonStyle(InkButtonStyle(kind: .outline)).fixedSize()
-                .keyboardShortcut(.cancelAction)
+            SaveCancelButtons(saveDisabled: editPreferred.isBlank(), save: save, cancel: { controller.dictionaryMessage = ""; editingEntryID = nil })
         }
     }
 
@@ -715,7 +707,7 @@ extension SettingsView {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title ?? provider.displayName).font(Font.system(size: 16, weight: .semibold))
-                    mono(has ? "Saved in Keychain ✓" : KeyText.none, color: has ? EditorialPalette.accentInk : EditorialPalette.ink70)
+                    mono(has ? "Saved in Keychain ✓" : KeyText.none, color: has ? Palette.accentInk : EditorialPalette.ink70)
                 }
                 Spacer()
                 if has {
@@ -735,7 +727,7 @@ extension SettingsView {
             if let address {
                 help(needsAddress ? "Enter the server address before adding a key." : "Server address: \(address)")
                 if controller.customAPIKeyNeedsConfirmation(provider) {
-                    help("Save the API key again to confirm this server address. The existing key stays in Keychain and will not be sent until confirmed.", color: EditorialPalette.accentInk)
+                    help("Save the API key again to confirm this server address. The existing key stays in Keychain and will not be sent until confirmed.", color: Palette.accentInk)
                 }
             }
             if let message = controller.keyMessages[provider], !message.isEmpty { help(message) }
@@ -776,7 +768,7 @@ private struct ModeListEditor: View {
             }
             HStack(spacing: 8) {
                 TextField(placeholder, text: $draft).textFieldStyle(.plain).font(WindowType.body(15)).accessibilityLabel(label)
-                    .padding(.horizontal, 12).frame(height: 44).overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Palette.ink20, lineWidth: 1))
+                    .padding(.horizontal, 12).frame(height: 44).inputBox()
                     .onSubmit(add)
                 Button("Add", action: add).buttonStyle(InkButtonStyle(kind: .outline)).fixedSize()
                     .disabled(draft.isBlank())

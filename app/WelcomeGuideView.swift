@@ -67,13 +67,8 @@ extension SettingsView {
             TextEditor(text: $controller.setupTestTranscript)
                 .font(WindowType.body(16)).scrollContentBackground(.hidden)
                 .frame(minHeight: 96).padding(8)
-                .overlay(alignment: .topLeading) {
-                    if controller.setupTestTranscript.isEmpty {
-                        Text("Waiting for your voice…").font(WindowType.body(16)).foregroundStyle(Palette.ink64)
-                            .padding(.top, 8).padding(.leading, 13).allowsHitTesting(false).accessibilityHidden(true)
-                    }
-                }
-                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Palette.ink20, lineWidth: 1))
+                .editorPlaceholder("Waiting for your voice…", when: controller.setupTestTranscript.isEmpty, size: 16)
+                .inputBox()
                 .accessibilityLabel("Test dictation")
             let dictionaryTip = controller.learningEnabled
                 ? "Correct a misheard word within a minute of dictating to teach Murmur its spelling. You can also add names and terms in Dictionary."

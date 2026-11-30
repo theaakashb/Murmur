@@ -172,8 +172,7 @@ struct HomeMilestoneCard: View {
                 }.padding(.top, 4)
             }
             .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background { AccentWash().clipShape(RoundedRectangle(cornerRadius: 10)) }
-            .overlay(alignment: .leading) { UnevenRoundedRectangle(topLeadingRadius: 10, bottomLeadingRadius: 10).fill(Palette.accent).frame(width: 3) }
+            .accentBarCallout()
             .accessibilityElement(children: .contain)
         }
     }
@@ -211,8 +210,7 @@ struct PaneIntro: View {
                 Button("Got It") { tips.finishIntro(pane) }.buttonStyle(InkButtonStyle(kind: .plain)).fixedSize()
             }
             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background { AccentWash().clipShape(RoundedRectangle(cornerRadius: 10)) }
-            .overlay(alignment: .leading) { UnevenRoundedRectangle(topLeadingRadius: 10, bottomLeadingRadius: 10).fill(Palette.accent).frame(width: 3) }
+            .accentBarCallout()
             .padding(.bottom, 20)
             .accessibilityElement(children: .contain)
         }
@@ -230,11 +228,4 @@ struct PaneIntro: View {
 /// The settings sidebar and tabs mark a pane with something new to the user.
 struct ExploreDot: View {
     var body: some View { Circle().fill(Palette.accent).frame(width: 7, height: 7).accessibilityHidden(true) }
-}
-
-/// The accent wash behind in-window tips: the Professional hint's surface, lit from the leading edge.
-private struct AccentWash: View {
-    var body: some View {
-        ZStack { Palette.accent16; LinearGradient(colors: [Palette.accent.opacity(0.14), .clear], startPoint: .leading, endPoint: .trailing) }
-    }
 }

@@ -249,14 +249,14 @@ struct SettingsView: View {
             }
         }
         .padding(.horizontal, 12).frame(height: 44)
-        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Palette.ink20, lineWidth: 1))
+        .inputBox()
     }
 
     func progressBar(_ fraction: Double) -> some View {
         GeometryReader { geometry in
             Rectangle().fill(Palette.accent).frame(width: geometry.size.width * fraction)
         }
-        .frame(height: 8).overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Palette.ink20, lineWidth: 1))
+        .frame(height: 8).inputBox()
         .accessibilityElement().accessibilityLabel("Download progress").accessibilityValue("\(Int(fraction * 100)) percent")
     }
 
@@ -477,6 +477,28 @@ struct SettingsView: View {
         }
     }
 
+    @ViewBuilder private var paneTabs: some View {
+        let tabs = section.tabs
+        if !tabs.isEmpty {
+            HStack(spacing: 0) {
+                ForEach(tabs, id: \.self) { value in
+                    Button { section = value; settingsTarget = SettingsAnchor.top } label: {
+                        HStack(spacing: 5) {
+                            Text(value.name).font(.system(size: 13, weight: .medium))
+                            if controller.tips.dots.contains(value) { ExploreDot() }
+                        }
+                            .foregroundStyle(section == value ? Palette.ink : Palette.ink70)
+                            .padding(.vertical, 12)
+                            .tabUnderline(section == value)
+                            .padding(.horizontal, 12).contentShape(Rectangle()) // whole tab cell is clickable, not just the glyphs
+                    }.buttonStyle(.plain).accessibilityAddTraits(section == value ? .isSelected : [])
+                        .accessibilityLabel(controller.tips.dots.contains(value) ? "\(value.name), new" : value.name)
+                }
+                Spacer(minLength: 0)
+            }.padding(.leading, -12).overlay(alignment: .bottom) { softRule }.padding(.bottom, 24)
+        }
+    }
+
     var settings: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -486,25 +508,7 @@ struct SettingsView: View {
                     Text(section.lede)
                         .font(.system(size: 13)).foregroundStyle(EditorialPalette.ink70)
                         .padding(.top, 6).padding(.bottom, 24)
-                    let tabs = section.tabs
-                    if !tabs.isEmpty {
-                        HStack(spacing: 0) {
-                            ForEach(tabs, id: \.self) { value in
-                                Button { section = value; settingsTarget = SettingsAnchor.top } label: {
-                                    HStack(spacing: 5) {
-                                        Text(value.name).font(.system(size: 13, weight: .medium))
-                                        if controller.tips.dots.contains(value) { ExploreDot() }
-                                    }
-                                        .foregroundStyle(section == value ? Palette.ink : Palette.ink70)
-                                        .padding(.vertical, 12)
-                                        .overlay(alignment: .bottom) { Rectangle().fill(section == value ? Palette.accent : .clear).frame(height: 2) }
-                                        .padding(.horizontal, 12).contentShape(Rectangle()) // whole tab cell is clickable, not just the glyphs
-                                }.buttonStyle(.plain).accessibilityAddTraits(section == value ? .isSelected : [])
-                                    .accessibilityLabel(controller.tips.dots.contains(value) ? "\(value.name), new" : value.name)
-                            }
-                            Spacer(minLength: 0)
-                        }.padding(.leading, -12).overlay(alignment: .bottom) { softRule }.padding(.bottom, 24)
-                    }
+                    paneTabs
                     PaneIntro(pane: section, tips: controller.tips)
                     sectionBody.disabled(controller.isBusy)
                     if controller.isBusy { help("Finish dictating to change settings.", color: EditorialPalette.ink70).padding(.top, 12) }
@@ -516,8 +520,8 @@ struct SettingsView: View {
             }
             .onAppear { DispatchQueue.main.async { proxy.scrollTo(settingsTarget, anchor: .top) } }
             .onChange(of: settingsNavigationID) { DispatchQueue.main.async { proxy.scrollTo(settingsTarget, anchor: .top) } }
-            .background(EditorialPalette.paper)
-            .tint(EditorialPalette.accent)
+            .background(Palette.paper)
+            .tint(Palette.accent)
             .onAppear { controller.tips.opened(section) }
             .id(section)
         }
