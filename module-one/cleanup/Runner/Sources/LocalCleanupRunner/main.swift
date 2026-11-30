@@ -30,6 +30,13 @@ func header(tone: String, mode: String, terms: [String], screen: String) -> Stri
 @main enum Main {
     static func main() async {
         guard CommandLine.arguments.count > 1 else { exit(2) }
+        // The pinned mlx-swift-lm reads LFM2's FFN width only from block_ff_dim, but LFM2.5 configs carry intermediate_size
+        // (fixed upstream in #528, which needs mlx-swift 0.33). Copy it over so the pinned LFM2 loads; drop with the next pin bump.
+        await LLMTypeRegistry.shared.registerModelType("lfm2") { data in
+            var json = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+            if json["block_ff_dim"] == nil { json["block_ff_dim"] = json["intermediate_size"] }
+            return LFM2Model(try JSONDecoder().decode(LFM2Configuration.self, from: JSONSerialization.data(withJSONObject: json)))
+        }
         replacementTokenizers["Qwen3_5Tokenizer"] = "PreTrainedTokenizer"  // Same BPE as the upstream Qwen2/Qwen3 mapping.
         let model: ModelContainer
         do { model = try await LLMModelFactory.shared.loadContainer(configuration: .init(directory: URL(fileURLWithPath: CommandLine.arguments[1]))) }
