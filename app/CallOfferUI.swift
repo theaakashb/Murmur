@@ -62,6 +62,7 @@ import SwiftUI
         guard let offer else { return }
         CallDetectionSettings.addNever(offer.app.bundleID, .standard); never = CallDetectionSettings.never(.standard); hide()
     }
+    func reloadNever() { never = CallDetectionSettings.never(.standard) }
     func removeNever(_ bundleID: String) {
         CallDetectionSettings.removeNever(bundleID, .standard); never = CallDetectionSettings.never(.standard)
     }
