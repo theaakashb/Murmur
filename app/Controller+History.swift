@@ -142,6 +142,8 @@ extension AppController {
                 UserDefaults.standard.removeObject(forKey: Prefs.dismissedSuggestions.key); dictionarySuggestions = []
                 // Milestone totals and tip state are counts from dictations.
                 Tips.allKeys.forEach(UserDefaults.standard.removeObject(forKey:)); tips.reset()
+                // The Professional hint's offer state and the never-detect-calls list come from dictations and meetings.
+                [ProfessionalHint.stateKey, CallDetectionSettings.neverKey].forEach(UserDefaults.standard.removeObject(forKey:)); professionalHint.state = ProfessionalHintState()
                 recoveryEntryID = nil; recoveryAudio = nil; historyCapWarning = nil; historyNotice = nil
             case .recreateHistory:
                 let next = try makeHistoryStore(locations.history)

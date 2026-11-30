@@ -332,6 +332,8 @@ import AVFoundation
         try Data([4, 5, 6]).write(to: chunk)
         let dismissedKey = Prefs.dismissedSuggestions.key, keptDismissed = UserDefaults.standard.object(forKey: dismissedKey)
         UserDefaults.standard[Prefs.dismissedSuggestions] = ["synthetic"]
+        let leftoverKeys = [ProfessionalHint.stateKey, CallDetectionSettings.neverKey], keptLeftovers = leftoverKeys.map { UserDefaults.standard.object(forKey: $0) }
+        leftoverKeys.forEach { UserDefaults.standard.set("synthetic", forKey: $0) }
         controller.phase = .processing
         controller.deleteConfirmedData()
         precondition(UserDefaults.standard[Prefs.dismissedSuggestions] == ["synthetic"], "busy wipe keeps dismissed suggestions")
@@ -341,6 +343,8 @@ import AVFoundation
         precondition(controller.lastDictationText == nil && controller.setupTestTranscript.isEmpty, "wipe clears paste and setup buffers")
         precondition(UserDefaults.standard.object(forKey: dismissedKey) == nil, "wipe removes the words of dismissed dictionary suggestions")
         if let keptDismissed { UserDefaults.standard.set(keptDismissed, forKey: dismissedKey) }
+        precondition(leftoverKeys.allSatisfy { UserDefaults.standard.object(forKey: $0) == nil }, "wipe removes the Professional hint state and the never-detect-calls list")
+        for (key, kept) in zip(leftoverKeys, keptLeftovers) { if let kept { UserDefaults.standard.set(kept, forKey: key) } }
         let invalidRetentionSuite = "murmur-check-retention-\(UUID())"
         let invalidRetention = UserDefaults(suiteName: invalidRetentionSuite)!
         defer { invalidRetention.removePersistentDomain(forName: invalidRetentionSuite) }
