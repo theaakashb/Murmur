@@ -21,7 +21,7 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             lecture.finished = true
             lecture.notes = MeetingNotes(summary: "Meeting preserved", route: "fixture", writtenAt: Date())
             var lectureCalls = 0
-            let lectureResult = try await MeetingNotesWriter.write(lecture, route: .appleIntelligence, routeName: "fixture", lecture: true) { system, _ in
+            let lectureResult = try await MeetingNotesWriter.write(lecture, route: .appleIntelligence, routeName: "fixture", kind: .lecture) { system, _ in
                 lectureCalls += 1
                 check(system.contains("Format: lecture study notes"), "lecture format reaches every request")
                 return "POINT | L1 | Gravity attracts objects.\nDECISION | L1 | A falling apple illustrates gravity."
@@ -37,7 +37,7 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
                 longLecture.insert(stream: .me, start: Double(n * 20), end: Double(n * 20 + 10), text: String(repeating: "Gravity attracts objects. ", count: 130))
             }
             var maps = 0, merges = 0
-            _ = try await MeetingNotesWriter.write(longLecture, route: .appleIntelligence, routeName: "fixture", lecture: true) { system, user in
+            _ = try await MeetingNotesWriter.write(longLecture, route: .appleIntelligence, routeName: "fixture", kind: .lecture) { system, user in
                 check(system.contains("Format: lecture study notes"), "long lecture keeps format")
                 if user.contains("<parts-") { merges += 1 } else { maps += 1 }
                 return "POINT | L1 | Gravity attracts objects."
@@ -49,7 +49,7 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             for lectureKind in [false, true] {
                 for structured in [false, true] {
                     for subject in [lecture, longLecture] {
-                        _ = try await MeetingNotesWriter.write(subject, route: .appleIntelligence, routeName: "fixture", structured: structured, nonce: { "n" }, lecture: lectureKind) { system, user in
+                        _ = try await MeetingNotesWriter.write(subject, route: .appleIntelligence, routeName: "fixture", structured: structured, nonce: { "n" }, kind: lectureKind ? .lecture : .meeting) { system, user in
                             sent += "\(system)\u{0}\(user)\u{1}"; return "POINT | L1 | Gravity attracts objects."
                         }
                     }
@@ -491,7 +491,7 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
                   && MeetingNotesPrompt.merge([Draft(), Draft()], nonce: "n").system.hasSuffix(rulesEnd)
                   && MeetingNotesPrompt.merge([Draft(), Draft()], nonce: "n", speakers: ["Ana"]).system.hasSuffix(rulesEnd), "prompts end with the item caps")
             var lastSystem = ""
-            _ = try await MeetingNotesWriter.write(long2, route: .appleIntelligence, routeName: "Apple Intelligence", lecture: true) { system, _ in lastSystem = system; return "POINT | L1 | x" }
+            _ = try await MeetingNotesWriter.write(long2, route: .appleIntelligence, routeName: "Apple Intelligence", kind: .lecture) { system, _ in lastSystem = system; return "POINT | L1 | x" }
             check(lastSystem.hasSuffix(MeetingNotesLimits.instruction + "\n" + MeetingNotesPrompt.lectureRules), "lecture rules follow the item caps")
             var big = Draft(); big.title = "T"; big.summary = "S"
             big.points = (0..<20).map { Draft.Item(text: "p\($0)", lines: [1]) }

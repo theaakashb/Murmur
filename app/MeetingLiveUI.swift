@@ -48,7 +48,7 @@ struct MeetingLiveView: View {
             HStack(spacing: 8) {
                 Text(MeetingConsent.reminder).font(.system(size: 13, weight: .semibold))
                 Spacer(minLength: 4)
-                Button("Copy Notice", action: recorder.copyNotice).buttonStyle(.link).font(.system(size: 13))
+                Button("Copy Notice") { MeetingActions.copy(MeetingConsent.notice) }.buttonStyle(.link).font(.system(size: 13))
             }
             if !recorder.persists { Text("History is off: this meeting is kept only until Murmur quits.").font(.system(size: 12)).foregroundStyle(Palette.accentInk) }
             if let problem = recorder.systemAudioProblem {

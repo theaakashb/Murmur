@@ -3,6 +3,12 @@ import AVFoundation
 import os
 
 
+/// A meeting's cloud transcriber, fixed when it starts: the name goes into the saved meeting.
+struct MeetingTranscriber {
+    var name: String
+    var run: MeetingRoute.Cloud
+}
+
 /// Records one meeting at a time: the microphone through a meeting-only Capture,
 /// the call's audio through SystemAudioTap, both chunked into one MeetingPump that shares the warm
 /// helper with dictation. Lines are saved as they arrive; audio chunks are deleted once transcribed.
@@ -44,7 +50,7 @@ import os
         /// The notes route in Settings, nil until the first Stop asks.
         var notesRoute: () -> MeetingNotesRoute?
         /// Writes notes with the route chosen now. Throws `NotesFailure`.
-        var notesWriter: (Meeting, Bool) async throws -> MeetingNotesWriter.Outcome
+        var notesWriter: (Meeting, NotesKind) async throws -> MeetingNotesWriter.Outcome
         /// Checks the speaker model folder against its pins (cached by fingerprint); runs off the main thread.
         var verifySpeakerModel: () -> Bool
         /// nil when this Mac cannot transcribe (the fixture, or the helper or manifest is missing): `start` refuses.
@@ -63,7 +69,7 @@ import os
     // Set only by `wire(_:)`; the defaults are the unwired state (the UI fixture).
     private var applyDictionary: (String) -> String = { $0 }
     private var notesRoute: () -> MeetingNotesRoute? = { nil }
-    private var notesWriter: ((Meeting, Bool) async throws -> MeetingNotesWriter.Outcome)?
+    private var notesWriter: ((Meeting, NotesKind) async throws -> MeetingNotesWriter.Outcome)?
     private(set) var verifySpeakerModel: () -> Bool = { false }
     private var local: LocalTranscription?
     /// Called when the notes question waits after a Stop the user clicked, to open the Meetings page.
@@ -99,13 +105,21 @@ import os
     /// The default output device when the tap was built; a change rebuilds the tap.
     private var outputUID: String?
 
-    /// Set by SpeakerModelSettings: the verified diarizer folder while speaker separation is on; nil otherwise.
-    /// Read when a meeting starts, so a change never affects a meeting in progress.
-    var speakerModel: URL?
-    var separateRoomSpeakers = false
-    /// Set by SpeakerModelSettings: false once the switch is off or the model is removed. Finished
-    /// meetings still waiting are then skipped, so their call audio is not kept for nothing.
-    var speakersWanted = true
+    /// Set by SpeakerModelSettings through `configureSpeakers`; read when a meeting starts, so a change never affects a meeting in progress.
+    struct SpeakerConfig: Equatable {
+        /// The verified diarizer folder while speaker separation is on; nil otherwise.
+        var model: URL?
+        var separateRoom = false
+        /// False once the switch is off or the model is removed. Finished meetings still waiting are
+        /// then skipped, so their call audio is not kept for nothing.
+        var wanted = true
+    }
+    private(set) var speakerConfig = SpeakerConfig()
+    func configureSpeakers(_ config: SpeakerConfig) {
+        let dropped = speakerConfig.wanted && !config.wanted
+        speakerConfig = config
+        if dropped { reload() }
+    }
     @Published private(set) var separating: Set<String> = []
     private let speakerRunner = SpeakerRunner()
     /// `retry-audio/speakers`, beside the chunk folder, so Delete All Data's retry-audio step removes it.
@@ -153,22 +167,30 @@ import os
         purgeAudio()
     }
 
-    /// Starts recording, or asks for consent first. Returns false when nothing started.
-    @discardableResult
+    enum StartResult: Equatable {
+        case started, alreadyRecording
+        /// The one-time consent comes first; `consentPending` holds the source to start afterwards.
+        case needsConsent(MeetingSource)
+        /// Nothing started; `message` says why.
+        case failed
+    }
+
+    /// Starts recording, or asks for consent first.
     /// `cloud`: the meeting's cloud transcriber, fixed for this meeting (nil means this Mac).
-    func start(_ source: MeetingSource, cloud: MeetingRoute.Cloud? = nil, cloudName: String? = nil) -> Bool {
-        guard live == nil else { message = "A meeting is already being recorded."; return false }
+    @discardableResult
+    func start(_ source: MeetingSource, cloud: MeetingTranscriber? = nil) -> StartResult {
+        guard live == nil else { message = "A meeting is already being recorded."; return .alreadyRecording }
         let source = SystemAudioTap.isSupported ? source : .microphoneOnly
-        if MeetingConsent.needed(defaults) { consentPending = source; return false }
-        guard let audioRoot, local != nil else { message = "Meeting notes are unavailable: private storage could not be opened."; return false }
+        if MeetingConsent.needed(defaults) { consentPending = source; return .needsConsent(source) }
+        guard let audioRoot, local != nil else { message = "Meeting notes are unavailable: private storage could not be opened."; return .failed }
         var meeting = Meeting(id: UUID().uuidString, recordedAt: Date(), source: source)
-        meeting.transcribedBy = cloud == nil ? nil : cloudName
+        meeting.transcribedBy = cloud?.name
         // Fixed when the meeting starts, like the route: keep the Them stream for diarization.
-        if (!source.micOnly || separateRoomSpeakers), speakerModel != nil { meeting.speakers = SpeakerSeparation(state: .pending, threshold: MeetingSpeakers.threshold) }
+        if (!source.micOnly || speakerConfig.separateRoom), speakerConfig.model != nil { meeting.speakers = SpeakerSeparation(state: .pending, threshold: MeetingSpeakers.threshold) }
         let folder = MeetingAudio.folder(audioRoot, meeting: meeting.id)
         do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
-        catch { message = "Meeting notes could not create private storage."; return false }
-        let pump = makePump(meeting.id, cloud: cloud, timed: meeting.speakers != nil && cloud == nil, timedStream: source.speakerStream)
+        catch { message = "Meeting notes could not create private storage."; return .failed }
+        let pump = makePump(meeting.id, cloud: cloud?.run, timed: meeting.speakers != nil && cloud == nil, timedStream: source.speakerStream)
         started = ProcessInfo.processInfo.systemUptime; lastVoice = started; lastSave = started
         systemAudioProblem = nil; warning = nil; askEnded = false; behind = false; meter.elapsed = 0; message = nil
         callApp = source.bundleID; callWasUsingMic = false
@@ -180,7 +202,7 @@ import os
             live = nil; self.folder = nil; livePump = nil; pumps[meeting.id] = nil; try? FileManager.default.removeItem(at: folder)
             meetingLog.notice("meeting-mic-start-failed error=\(String(describing: error), privacy: .public)")
             message = "The microphone could not start. Check Microphone access in System Settings."
-            return false
+            return .failed
         }
         if !source.micOnly, let error = startTap(source) {
             systemAudioProblem = "The call's audio could not be recorded (\(error)). Allow Murmur under System Audio Recording in System Settings → Privacy & Security, then start again."
@@ -188,7 +210,7 @@ import os
         save(force: true)
         meetingLog.notice("meeting-started mic-only=\(source.micOnly, privacy: .public) all-apps=\(source.allApps, privacy: .public)")
         onLiveChange?()
-        return true
+        return .started
     }
 
     /// Starts (or, after a stall, rebuilds) the microphone stream; its chunks continue the same
@@ -343,14 +365,14 @@ import os
 
     /// Writes (or rewrites: "Update Notes") a finished meeting's notes. Failure keeps the meeting and says why.
     /// Not while its speakers are being separated: the notes would say Them instead of their names.
-    func writeNotes(_ id: String, lecture: Bool = false) {
+    func writeNotes(_ id: String, kind: NotesKind = .meeting) {
         guard let writer = notesWriter, !notesWriting.contains(id), !finishing.contains(id),
               let meeting = meetings.first(where: { $0.id == id }), meeting.speakers?.state != .pending else { return }
         guard meeting.lines.contains(where: { !$0.isHidden }) else { notesProblem[id] = "There is no transcript to write notes from."; return }
         notesWriting.insert(id); notesProblem[id] = nil
         Task { [weak self] in
             let result: Result<MeetingNotesWriter.Outcome, Error>
-            do { result = .success(try await writer(meeting, lecture)) } catch { result = .failure(error) }
+            do { result = .success(try await writer(meeting, kind)) } catch { result = .failure(error) }
             guard let self else { return }
             self.notesWriting.remove(id)
             switch result {
@@ -362,8 +384,8 @@ import os
                     var notes = outcome.notes
                     // Keep ticked action items that were written again word for word.
                     let ticked = Set((meeting.notes?.actions ?? []).filter { $0.done == true }.map(\.text))
-                    for i in notes.actions.indices where !lecture && ticked.contains(notes.actions[i].text) { notes.actions[i].done = true }
-                    if lecture { meeting.lectureNotes = notes } else { meeting.notes = notes }
+                    for i in notes.actions.indices where kind == .meeting && ticked.contains(notes.actions[i].text) { notes.actions[i].done = true }
+                    if kind == .lecture { meeting.lectureNotes = notes } else { meeting.notes = notes }
                 }
             case .failure(let error):
                 let reason: String
@@ -651,7 +673,7 @@ import os
         guard FileManager.default.fileExists(atPath: audio.path), (try? SpeakerAudio.finish(audio)) != nil else {
             finishSeparation(id, nil, reason: "no-call-audio"); return
         }
-        guard let helper = local?.helper, let models = speakerModel else { if !speakersWanted { skipSeparation(id) }; return }
+        guard let helper = local?.helper, let models = speakerConfig.model else { if !speakerConfig.wanted { skipSeparation(id) }; return }
         separating.insert(id)
         meetingLog.notice("speakers-started")
         speakerRunner.run(id, helper: helper, models: models, audio: audio, check: verifySpeakerModel, threshold: meeting.speakers?.threshold ?? MeetingSpeakers.threshold) { [weak self] segments in
@@ -700,19 +722,6 @@ import os
     func renameSpeaker(_ number: Int, to name: String, in id: String) { update(id) { $0.renameSpeaker(number, to: name) } }
     func mergeSpeaker(_ from: Int, into: Int, in id: String) { update(id) { $0.mergeSpeaker(from, into: into) } }
     func reassignLine(_ line: Int, to speaker: Int, in id: String) { update(id) { $0.reassignLine(line, to: speaker) } }
-
-    private func copyToPasteboard(_ text: String) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string) }
-    func copyTranscript(_ meeting: Meeting) { copyToPasteboard(MeetingExport.transcript(meeting)) }
-    func saveMarkdown(_ meeting: Meeting) {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = MeetingExport.fileName(meeting)
-        panel.allowedContentTypes = [.init(filenameExtension: "md") ?? .plainText]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try Data(MeetingExport.markdown(meeting).utf8).write(to: url, options: .atomic) }
-        catch { message = "Could not save the Markdown file." }
-    }
-    func copyNotes(_ meeting: Meeting, lecture: Bool = false) { copyToPasteboard(MeetingExport.notes(meeting, lecture: lecture)) }
-    func copyNotice() { copyToPasteboard(MeetingConsent.notice) }
 
     static func runningCallApps() -> [CallApp] {
         let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))

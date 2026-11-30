@@ -27,7 +27,7 @@ extension ModelFacts {
     @Published var separateRoom: Bool { didSet { defaults.set(separateRoom, forKey: SpeakerFacts.roomKey); refresh() } }
     @Published var slot: ModelSlot
     var row: ModelRowPresentation { ModelRowPresentation.make(slot.downloader == nil && !fixture ? nil : slot.status) }
-    var summary: String { slot.facts.summary(downloadSize: slot.downloader?.downloadSize ?? 21_599_417) }
+    var summary: String { slot.summary }
     private let defaults: UserDefaults
     private var verified = false, verifying = false, fixture = false
     private weak var recorder: MeetingRecorder?
@@ -59,10 +59,8 @@ extension ModelFacts {
     /// Hashes the folder once (off the main thread), then hands it to the recorder while enabled.
     func refresh() {
         guard let recorder, runsHelper else { return }
-        recorder.speakerModel = enabled && verified ? slot.downloader?.target : nil
-        recorder.separateRoomSpeakers = enabled && separateRoom
-        let wanted = enabled && (row.isReady || slot.inFlight)
-        if recorder.speakersWanted != wanted { recorder.speakersWanted = wanted; if !wanted { recorder.reload() } }
+        recorder.configureSpeakers(.init(model: enabled && verified ? slot.downloader?.target : nil, separateRoom: enabled && separateRoom,
+                                         wanted: enabled && (row.isReady || slot.inFlight)))
         guard enabled, !verified, !verifying, !slot.inFlight, row.isReady else { return }
         verifying = true
         let check = verifyModel

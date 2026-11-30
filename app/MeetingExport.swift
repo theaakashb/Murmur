@@ -21,7 +21,7 @@ enum MeetingExport {
             if !names.isEmpty { out += "- Speakers: \(escape(([MeetingStream.me.label] + names).joined(separator: ", ")))\n" }
         }
         if let notes = meeting.notes, !notes.isEmpty { out += "\n## Notes\n\n" + self.notes(meeting, markdown: true) + "\n" }
-        if meeting.lectureNotes != nil { out += "\n## Lecture notes\n\n" + self.notes(meeting, markdown: true, lecture: true) + "\n" }
+        if meeting.lectureNotes != nil { out += "\n## Lecture notes\n\n" + self.notes(meeting, markdown: true, kind: .lecture) + "\n" }
         let mine = meeting.myNotes.trimmingCharacters(in: .whitespacesAndNewlines)
         if !mine.isEmpty { out += "\n## My notes\n\n\(mine)\n" }
         out += "\n## Transcript\n\n"
@@ -32,8 +32,8 @@ enum MeetingExport {
     }
     /// The generated notes for Copy Notes, or the Markdown export's Notes section. Each
     /// item ends with the time of the first line it cites. Model text is escaped like transcript text.
-    static func notes(_ meeting: Meeting, markdown: Bool = false, lecture: Bool = false) -> String {
-        guard let notes = lecture ? meeting.lectureNotes : meeting.notes else { return "" }
+    static func notes(_ meeting: Meeting, markdown: Bool = false, kind: NotesKind = .meeting) -> String {
+        guard let notes = meeting.writtenNotes(kind) else { return "" }
         let times = Dictionary(meeting.lines.map { ($0.id, $0.start) }, uniquingKeysWith: { a, _ in a })
         let text: (String) -> String = markdown ? escape : { $0 }
         func item(_ item: NoteItem, box: Bool) -> String {
@@ -49,10 +49,10 @@ enum MeetingExport {
         if !markdown { sections.append(meeting.title) }
         if let summary = notes.summary { sections.append(text(summary)) }
         let heading = markdown ? "### " : ""
-        let titles = NoteSections.titles(lecture: lecture)
+        let titles = kind.titles
         if !notes.keyPoints.isEmpty { sections.append(heading + titles.keyPoints + "\n" + notes.keyPoints.map { item($0, box: false) }.joined(separator: "\n")) }
         if !notes.decisions.isEmpty { sections.append(heading + titles.decisions + "\n" + notes.decisions.map { item($0, box: false) }.joined(separator: "\n")) }
-        if !notes.actions.isEmpty { sections.append(heading + titles.actions + "\n" + notes.actions.map { item($0, box: !lecture) }.joined(separator: "\n")) }
+        if !notes.actions.isEmpty { sections.append(heading + titles.actions + "\n" + notes.actions.map { item($0, box: kind.actionsHaveCheckboxes) }.joined(separator: "\n")) }
         sections.append("Written by \(notes.route) from the transcript\(notes.outdated == true ? "; out of date" : "").")
         return sections.joined(separator: "\n\n")
     }

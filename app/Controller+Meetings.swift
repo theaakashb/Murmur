@@ -55,9 +55,9 @@ extension AppController {
             persists: appliedHistoryMode.persistsTranscripts,
             applyDictionary: { [weak self] text in self?.processing?.dictionary.apply(to: text) ?? text },
             notesRoute: { [weak self] in self?.meetingNotesRoute },
-            notesWriter: { [weak self] meeting, lecture in
+            notesWriter: { [weak self] meeting, kind in
                 guard let self else { throw NotesFailure.failed("Murmur is closing.") }
-                return try await self.writeMeetingNotes(meeting, lecture: lecture)
+                return try await self.writeMeetingNotes(meeting, kind: kind)
             },
             verifySpeakerModel: speakerSettings.verifyModel,
             local: local))
@@ -138,14 +138,14 @@ extension AppController {
     }
 
     /// Writes notes for a finished meeting on the route chosen now.
-    func writeMeetingNotes(_ meeting: Meeting, lecture: Bool = false) async throws -> MeetingNotesWriter.Outcome {
+    func writeMeetingNotes(_ meeting: Meeting, kind: NotesKind = .meeting) async throws -> MeetingNotesWriter.Outcome {
         let route = meetingNotesRoute ?? .none
         let built = meetingNotesProvider(route)
         guard let provider = built.provider else { throw NotesFailure.failed(built.refusal ?? "Notes could not be written.") }
         let name = route == .appleIntelligence ? "Apple Intelligence (on-device)" : provider.id.displayName
         let structured = route == .appleIntelligence
-        return try await MeetingNotesWriter.write(meeting, route: route, routeName: name, structured: structured, lecture: lecture) { system, user in
-            do { return structured ? try await AppleSystemModel.notes(system: system, user: user, lecture: lecture) : try await provider.cleanup(CleanupMessages(system: system, user: user)) }
+        return try await MeetingNotesWriter.write(meeting, route: route, routeName: name, structured: structured, kind: kind) { system, user in
+            do { return structured ? try await AppleSystemModel.notes(system: system, user: user, kind: kind) : try await provider.cleanup(CleanupMessages(system: system, user: user)) }
             catch ProviderError.payloadTooLarge, ProviderError.outputTruncated { throw NotesFailure.tooLarge }
             catch let error as ProviderError { throw NotesFailure.failed(error.userMessage) }
             catch { throw NotesFailure.failed("Notes could not be written.") }
@@ -154,7 +154,7 @@ extension AppController {
 
     /// Start from the Meetings page, Home or the menu bar. Meetings need the local model.
     func startMeeting(_ source: MeetingSource) {
-        var cloud: MeetingRoute.Cloud?, cloudName: String?
+        var cloud: MeetingTranscriber?
         if meetingTranscription == .cloud {
             // The configured cloud transcriber with its existing key; an unconfigured one refuses, never falls back.
             var routes = appliedRoutes; routes.transcription = .cloud
@@ -163,8 +163,7 @@ extension AppController {
                 meetingRecorder.message = (plan.refusal ?? "The cloud transcriber is not set up.") + " Set it up under Advanced in Settings → Transcription, or turn off the Custom Provider in Settings → Meetings."
                 screenRequest = .meetings; openSettings?(); return
             }
-            cloudName = provider.id.displayName
-            cloud = { url, done in
+            cloud = MeetingTranscriber(name: provider.id.displayName) { url, done in
                 Task {
                     switch await CloudTranscription.run(provider: provider, audioFile: url) {
                     case .transcript(let text): done(.text(text))
@@ -177,16 +176,16 @@ extension AppController {
             meetingRecorder.message = "Meetings transcribe on this Mac. Download \(meetingSpeechSlot.facts.displayName) in Settings → Meetings first."
             screenRequest = .meetings; openSettings?(); return
         }
-        if !meetingRecorder.start(source, cloud: cloud, cloudName: cloudName) {
-            if let pending = meetingRecorder.consentPending {
-                meetingConsent.show(source: pending) { [weak self] acknowledged in
-                    guard let self else { return }
-                    self.meetingRecorder.consentPending = nil
-                    if acknowledged { MeetingConsent.acknowledge(.standard); self.startMeeting(pending) }
-                }
-            } else {
-                screenRequest = .meetings; openSettings?()
+        switch meetingRecorder.start(source, cloud: cloud) {
+        case .started: break
+        case .needsConsent(let pending):
+            meetingConsent.show(source: pending) { [weak self] acknowledged in
+                guard let self else { return }
+                self.meetingRecorder.consentPending = nil
+                if acknowledged { MeetingConsent.acknowledge(.standard); self.startMeeting(pending) }
             }
+        case .alreadyRecording, .failed:
+            screenRequest = .meetings; openSettings?()
         }
     }
 }

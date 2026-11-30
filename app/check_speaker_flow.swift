@@ -31,7 +31,7 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
         /// A recorder's one wiring; each check passes only what it exercises.
         func wiring(store: MeetingStore? = nil, audioRoot: URL? = nil, transcribe: @escaping (URL, @escaping (String?) -> Void) -> Void = { _, done in done(nil) },
                     notesRoute: @escaping () -> MeetingNotesRoute? = { nil },
-                    notesWriter: @escaping (Meeting, Bool) async throws -> MeetingNotesWriter.Outcome = { _, _ in throw NotesFailure.failed("unused") },
+                    notesWriter: @escaping (Meeting, NotesKind) async throws -> MeetingNotesWriter.Outcome = { _, _ in throw NotesFailure.failed("unused") },
                     verify: @escaping () -> Bool = { false }) -> MeetingRecorder.Wiring {
             .init(store: store, audioRoot: audioRoot, persists: true, applyDictionary: { $0 }, notesRoute: notesRoute, notesWriter: notesWriter, verifySpeakerModel: verify,
                   local: .init(transcribe: transcribe, transcribeTimed: { _, done in done(nil) }, helper: helper))
@@ -60,7 +60,7 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
         check(!recorder.hasPendingUpdateWork, "idle meetings allow application updates")
         // Notes are written by the real writer; the stand-in model records what it was sent.
         var prompts: [String: String] = [:], states: [String: SpeakerSeparation.State?] = [:]
-        let writer: (Meeting, Bool) async throws -> MeetingNotesWriter.Outcome = { meeting, _ in
+        let writer: (Meeting, NotesKind) async throws -> MeetingNotesWriter.Outcome = { meeting, _ in
             states[meeting.id] = meeting.speakers?.state
             return try await MeetingNotesWriter.write(meeting, route: .customAPI, routeName: "Stand-in") { _, user in
                 prompts[meeting.id] = user; return "POINT | L1 | First voice"
@@ -85,7 +85,7 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
         try SpeakerAudio.write([Int16](repeating: 1, count: 160_000), at: 0, to: SpeakerAudio.file(speakerRoot, meeting: room.id))
 
         // With the model: separation runs, labels apply and saved, the audio is deleted.
-        recorder.speakerModel = models
+        recorder.configureSpeakers(.init(model: models))
         recorder.reload()
         check(recorder.hasPendingUpdateWork, "speaker separation postpones application updates after Stop")
         spin { recorder.meetings.first { $0.id == waiting.id }?.speakers?.state != .pending }
@@ -118,7 +118,7 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
         check(states[missing.id] == .failed && prompts[missing.id]?.contains("[L1 Them 0:00]") == true, "after a failed separation, notes are written with Me and Them")
 
         // Skip, delete and retention each remove the audio. Without a model nothing runs, so each acts on a waiting meeting.
-        recorder.speakerModel = nil
+        recorder.configureSpeakers(.init())
         let skipped = try pending(), deleted = try pending(), expired = try pending(days: 40)
         recorder.reload()
         recorder.skipSeparation(skipped.id)
@@ -175,8 +175,7 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
         let abandoned = try pending()
         recorder.reload()
         check(kept(abandoned), "still waiting while separation is wanted")
-        recorder.speakersWanted = false
-        recorder.reload()
+        recorder.configureSpeakers(.init(wanted: false))
         check(recorder.meetings.first { $0.id == abandoned.id }?.speakers?.state == .skipped && !kept(abandoned), "switch off: waiting meetings are skipped and their audio deleted")
 
         // Delete All Data stops everything.
@@ -189,12 +188,12 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
         saved.notes = MeetingNotes(summary: "Original meeting", route: "fixture", writtenAt: Date())
         saved.lectureNotes = MeetingNotes(summary: "Original lecture", route: "fixture", writtenAt: Date())
         let preservation = MeetingRecorder()
-        preservation.wire(wiring(notesWriter: { _, lecture in
-            check(lecture, "recorder forwards lecture selection")
+        preservation.wire(wiring(notesWriter: { _, kind in
+            check(kind == .lecture, "recorder forwards lecture selection")
             throw NotesFailure.failed("Synthetic failure")
         }))
         preservation.showFixture([saved], live: nil)
-        preservation.writeNotes(saved.id, lecture: true)
+        preservation.writeNotes(saved.id, kind: .lecture)
         spin(until: { !preservation.notesWriting.contains(saved.id) })
         check(preservation.notesProblem[saved.id]?.contains("Synthetic failure") == true, "lecture failure is reported")
         check(preservation.meetings.first?.notes == saved.notes && preservation.meetings.first?.lectureNotes == saved.lectureNotes, "failed lecture generation preserves both note sets")

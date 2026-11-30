@@ -42,8 +42,9 @@ struct Meeting: Codable, Identifiable, Equatable {
     var transcribedBy: String? = nil
     /// Written after Stop by the notes route. Optional, so records still decode.
     var notes: MeetingNotes? = nil
-    /// Reuses the cited-item schema under other section names (`NoteSections.titles(lecture:)`).
+    /// Reuses the cited-item schema under other section names (`NotesKind`).
     var lectureNotes: MeetingNotes? = nil
+    func writtenNotes(_ kind: NotesKind) -> MeetingNotes? { kind == .lecture ? lectureNotes : notes }
     /// Speaker separation: nil when it was off for this meeting.
     var speakers: SpeakerSeparation? = nil
 
