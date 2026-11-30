@@ -225,6 +225,7 @@ enum ScreenRequest: Equatable {
     private var statusShown = UUID()
     private var applyScheduled = false
     private var folderWatch: AnyCancellable?
+    private var notificationObservers: [NSObjectProtocol] = []
     let environment: AppEnvironment
     let readyNotifier = ModelReadyNotifier()
     private lazy var session: CaptureSession = {
@@ -375,16 +376,16 @@ enum ScreenRequest: Equatable {
             installUpdatesAutomatically = sparkleUpdater.automaticallyDownloadsUpdates
         }
         for name in [AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.refreshInputDevices() } }
+            notificationObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.refreshInputDevices() } })
         }
         // Returning from System Settings reactivates Murmur: re-check grants and start the shortcut once Input Monitoring is allowed.
-        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        notificationObservers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.refreshPermissions()
                 if self.environment.listensForShortcut && self.listener == nil && CGPreflightListenEventAccess() { self.configureShortcut(); if self.listener != nil { self.message = "Input Monitoring allowed. The shortcut is ready." } }
             }
-        }
+        })
         monitor = Timer.scheduledTimer(withTimeInterval: MeetingLimits.tickInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -632,10 +633,8 @@ enum ScreenRequest: Equatable {
             let sendsText = !editing && languages == .english && ((processing?.settings.options.anyEnabled ?? false) || writingModes.contains { $0.enabled && $0.options?.anyEnabled == true })
             let plan = routePlan(appliedRoutes, cleanupSendsText: sendsText)
             if let refusal = plan.refusal { refuse(refusal, done: done); return }
-            let slot = self[keyPath: speechModelSlot(for: languages.localModel)]
             let modelPath = speechModelPath(for: languages.localModel)
-            let available = languages.localModel == .parakeetEnglish ? modelFilesAvailable() : slot.row.isReady
-            if plan.usesLocalModel, let refusal = ModelGate.startRefusal(modelAvailable: available, runtimeAvailable: BundledModels.helper != nil, downloadingActiveModel: slot.inFlight && (languages.localModel != .parakeetEnglish || !usesCustomModelFolder)) {
+            if plan.usesLocalModel, let refusal = ModelGate.startRefusal(modelAvailable: speechModelReady(languages.localModel), runtimeAvailable: BundledModels.helper != nil, downloadingActiveModel: speechModelInFlight(languages.localModel)) {
                 refuse(refusal, done: done); return
             }
             var next = DictationSession(languages: languages, transcriber: plan.transcriber)
@@ -1277,6 +1276,7 @@ enum ScreenRequest: Equatable {
     }
 
     func shutdown() {
+        notificationObservers.forEach(NotificationCenter.default.removeObserver); notificationObservers = []
         undo.discard(); stopLiveWords(); liveWordsSlot.downloader?.cancel()
         generation = UUID(); cloudRequest.cancel(); monitor?.invalidate(); expiry?.invalidate(); removeShortcut()
         watchTick(ending: true)

@@ -38,8 +38,6 @@ extension AppController {
         }
         flow.download()
     }
-    func cancelModelDownload() { modelSlot.downloader?.cancel() }
-    func removeModel() { removeFlow(\.modelSlot).remove() }
     func downloadDictionaryModel() {
         var flow = flow(\.dictionarySlot)
         flow.willDownload = { [weak self] in self?.dictionarySupportFailed = false }
@@ -177,13 +175,16 @@ extension AppController {
         if model == .parakeetEnglish { downloadModel() } else { flow(speechModelSlot(for: model)).download() }
     }
     func cancelMeetingSpeechModel() { meetingSpeechSlot.downloader?.cancel() }
-    func removeMeetingSpeechModel() {
-        if meetingSpeechModel == .parakeetEnglish { removeModel(); return }
-        removeFlow(speechModelSlot(for: meetingSpeechModel)).remove()
-    }
+    func removeMeetingSpeechModel() { removeFlow(speechModelSlot(for: meetingSpeechModel)).remove() }
 
-    func removeRequiredSpeechModel() {
-        if requiredSpeechModel == .parakeetEnglish { removeModel(); return }
-        removeFlow(speechModelSlot(for: requiredSpeechModel)).remove()
+    func removeRequiredSpeechModel() { removeFlow(speechModelSlot(for: requiredSpeechModel)).remove() }
+
+    /// Whether dictation can use this model now. English may live in a folder the user chose, so its files are checked there.
+    func speechModelReady(_ model: DictationLanguages.LocalModel) -> Bool {
+        model == .parakeetEnglish ? modelFilesAvailable() : self[keyPath: speechModelSlot(for: model)].row.isReady
+    }
+    /// Whether this model's own download is running; a custom English folder is not what the English slot downloads.
+    func speechModelInFlight(_ model: DictationLanguages.LocalModel) -> Bool {
+        self[keyPath: speechModelSlot(for: model)].inFlight && (model != .parakeetEnglish || !usesCustomModelFolder)
     }
 }

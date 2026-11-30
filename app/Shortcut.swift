@@ -190,12 +190,7 @@ struct CustomShortcut: Equatable {
         let flags = modifiers.intersection(relevant)
         if modifierKeys.contains(keyCode) { return "A modifier key on its own can’t be recorded. Pick Right Option or Fn above, or add another key." }
         if keyCode == Int64(kVK_Escape) { return "Escape cancels a dictation, so it can’t start one." }
-        if (keyCode == Int64(kVK_ANSI_C) || keyCode == Int64(kVK_ANSI_V)) && flags == [.maskControl, .maskCommand] {
-            return "⌃⌘C and ⌃⌘V copy and paste your last dictation."
-        }
-        if keyCode == Int64(kVK_ANSI_Z) && flags == [.maskControl, .maskCommand] {
-            return "⌃⌘Z puts the raw transcript back after a cleanup."
-        }
+        if let chord = ReservedChord(keyCode: keyCode, flags: flags) { return chord.refusal }
         if flags.intersection([.maskCommand, .maskAlternate, .maskControl]).isEmpty && !functionKeys.contains(keyCode) {
             return "Add ⌘, ⌥ or ⌃, or use an F-key, so the shortcut doesn’t type a character."
         }
@@ -205,6 +200,26 @@ struct CustomShortcut: Equatable {
         }
         if systemChords.contains(where: { $0.0 == keyCode && $0.1 == flags }) { return "macOS uses \(symbols(flags)) with this key." }
         return nil
+    }
+}
+
+/// The chords Murmur keeps for itself: the key with Control and Command exactly, no Option or Shift.
+enum ReservedChord {
+    case copy, paste, revert
+    init?(keyCode: Int64, flags: CGEventFlags) {
+        guard flags.intersection(CustomShortcut.relevant) == [.maskControl, .maskCommand] else { return nil }
+        switch Int(keyCode) {
+        case kVK_ANSI_C: self = .copy
+        case kVK_ANSI_V: self = .paste
+        case kVK_ANSI_Z: self = .revert
+        default: return nil
+        }
+    }
+    var refusal: String {
+        switch self {
+        case .copy, .paste: return "⌃⌘C and ⌃⌘V copy and paste your last dictation."
+        case .revert: return "⌃⌘Z puts the raw transcript back after a cleanup."
+        }
     }
 }
 
@@ -224,7 +239,6 @@ final class ShortcutListener {
     /// ⌃⌘Z puts the raw transcript back; the tap takes the chord only while `revertOffered` says an offer is open.
     var onRevertChord: (() -> Void)?
     var revertOffered: (() -> Bool)?
-    static func isRevertChord(keyCode: Int64, flags: CGEventFlags) -> Bool { isControlCommand(Int64(kVK_ANSI_Z), keyCode, flags) }
     /// Voice edit's own shortcut (a recorded key), or nil when voice edit shares the dictation key. Captured only while
     /// `editSelectionProbe` says text is selected, so a text-editing key such as ⌃E keeps working everywhere else.
     var editBinding: CustomShortcut?
@@ -237,12 +251,6 @@ final class ShortcutListener {
     private var editHeld = false
     /// Timestamps of the events the tap swallowed, so the main thread acts on exactly those.
     private var editStamps = Set<UInt64>()
-    /// ⌃⌘C exactly: Control and Command, no Option or Shift.
-    static func isCopyChord(keyCode: Int64, flags: CGEventFlags) -> Bool { isControlCommand(Int64(kVK_ANSI_C), keyCode, flags) }
-    static func isPasteChord(keyCode: Int64, flags: CGEventFlags) -> Bool { isControlCommand(Int64(kVK_ANSI_V), keyCode, flags) }
-    private static func isControlCommand(_ key: Int64, _ keyCode: Int64, _ flags: CGEventFlags) -> Bool {
-        keyCode == key && flags.intersection([.maskControl, .maskCommand, .maskAlternate, .maskShift]) == [.maskControl, .maskCommand]
-    }
     /// Shortcut presses/releases that arrive while a session is processing. They are replayed into
     /// the machine when processing finishes, so a back-to-back dictation is not dropped.
     /// `onQueuedPress` starts capture at the first one (false drops the press, as before wiring);
@@ -337,10 +345,9 @@ final class ShortcutListener {
     /// flips state to idle; the next fresh Escape press resets it.
     func consumes(_ type: CGEventType, _ event: CGEvent) -> Bool {
         if binding.consumes(type, event) { return true }
-        if type == .keyDown || type == .keyUp, Self.isCopyChord(keyCode: event.getIntegerValueField(.keyboardEventKeycode), flags: event.flags)
-            || Self.isPasteChord(keyCode: event.getIntegerValueField(.keyboardEventKeycode), flags: event.flags) { return true }
-        if type == .keyDown || type == .keyUp, Self.isRevertChord(keyCode: event.getIntegerValueField(.keyboardEventKeycode), flags: event.flags),
-           revertOffered?() == true { return true }
+        if type == .keyDown || type == .keyUp,
+           let chord = ReservedChord(keyCode: event.getIntegerValueField(.keyboardEventKeycode), flags: event.flags),
+           chord != .revert || revertOffered?() == true { return true }
         if consumesEdit(type, event) { return true }
         guard type == .keyDown || type == .keyUp,
               event.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_Escape) else { return false }
@@ -419,14 +426,12 @@ final class ShortcutListener {
             return
         }
         let key = event.getIntegerValueField(.keyboardEventKeycode)
-        if type == .keyDown, Self.isCopyChord(keyCode: key, flags: event.flags), event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
-            onCopyChord?(); return
-        }
-        if type == .keyDown, Self.isPasteChord(keyCode: key, flags: event.flags), event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
-            onPasteChord?(); return
-        }
-        if type == .keyDown, Self.isRevertChord(keyCode: key, flags: event.flags), event.getIntegerValueField(.keyboardEventAutorepeat) == 0, revertOffered?() == true {
-            onRevertChord?(); return
+        if type == .keyDown, let chord = ReservedChord(keyCode: key, flags: event.flags), event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+            switch chord {
+            case .copy: onCopyChord?(); return
+            case .paste: onPasteChord?(); return
+            case .revert: if revertOffered?() == true { onRevertChord?(); return }
+            }
         }
         if (type == .keyDown || type == .keyUp), takeEditStamp(event.timestamp) {
             if type == .keyUp { onEditRelease?() } else if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { onEditPress?() }
