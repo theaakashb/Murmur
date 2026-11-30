@@ -57,3 +57,12 @@ import SwiftUI
         print("Meeting start checks passed (standalone consent, cancel, accept, source replacement, minimized indicator in the notch or the menu bar).")
     }
 }
+
+extension MeetingRecorder {
+    fileprivate func showFixture(_ finished: [Meeting], live: Meeting?, leftovers: [String: Int] = [:], separating: Set<String> = [], unsaved: Set<String> = []) {
+        meetings = finished; self.unsaved = unsaved; self.live = live; self.leftovers = leftovers; self.separating = separating
+        meter.meLevel = 0.55; meter.themLevel = 0.35; meter.elapsed = live?.seconds ?? 0
+        clock?.invalidate(); clock = nil
+        onLiveChange?()
+    }
+}

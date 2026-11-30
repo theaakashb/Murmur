@@ -18,6 +18,20 @@ extension AppController {
     }
 }
 
+extension MeetingRecorder {
+    /// Synthetic meetings, and optionally a synthetic live one; no capture.
+    func showFixture(_ finished: [Meeting], live: Meeting?, leftovers: [String: Int] = [:], separating: Set<String> = [], unsaved: Set<String> = []) {
+        meetings = finished; self.unsaved = unsaved; self.live = live; self.leftovers = leftovers; self.separating = separating
+        meter.meLevel = 0.55; meter.themLevel = 0.35; meter.elapsed = live?.seconds ?? 0
+        clock?.invalidate(); clock = nil // no capture behind the fixture to tick
+        onLiveChange?()
+    }
+}
+
+extension SpeakerModelSettings {
+    func showFixture(enabled: Bool, status: ModelStatus) { self.enabled = enabled; slot.status = status }
+}
+
 extension ProfessionalHint {
     /// Opens an offer without the gate.
     func offer(_ id: String) { state.offerID = id }
@@ -71,6 +85,8 @@ let fixtureNow = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, 
         item.submenu = appMenu; menu.addItem(item); menu.addItem(standardEditMenuItem()); application.mainMenu = menu
         let light = CommandLine.arguments.contains("--light")
         let args = CommandLine.arguments
+        // --scroll-to ID snapshots a settings section below the fold.
+        let scrollTarget = args.firstIndex(of: "--scroll-to").flatMap { args.dropFirst($0 + 1).first } ?? SettingsAnchor.top
         UserDefaults.standard[Prefs.sidebarCollapsed] = args.contains("--sidebar-collapsed")
         // --system-appearance leaves the app's appearance alone, so the bubble shows it follows macOS.
         if !args.contains("--system-appearance") { application.appearance = NSAppearance(named: light ? .aqua : .darkAqua) }
@@ -213,11 +229,11 @@ let fixtureNow = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, 
             if args.contains("--insights") || args.contains("--history-off") { controller.screenRequest = .insights }
             if args.contains("--history") { controller.screenRequest = .history }
             if args.contains("--settings") { controller.screenRequest = .settings }
-            if args.contains("--dictionary") { controller.screenRequest = .settingsPane(.dictionary) }
-            if args.contains("--cues") { controller.screenRequest = .settingsPane(.cues) }
-            if args.contains("--cleanup-pane") { controller.screenRequest = .settingsPane(.cleanup) }
-            if args.contains("--modes-pane") { controller.screenRequest = .settingsPane(.modes) }
-            if args.contains("--transcription-pane") { controller.screenRequest = .settingsPane(.transcription) }
+            if args.contains("--dictionary") { controller.screenRequest = .settingsPane(.dictionary, anchor: scrollTarget) }
+            if args.contains("--cues") { controller.screenRequest = .settingsPane(.cues, anchor: scrollTarget) }
+            if args.contains("--cleanup-pane") { controller.screenRequest = .settingsPane(.cleanup, anchor: scrollTarget) }
+            if args.contains("--modes-pane") { controller.screenRequest = .settingsPane(.modes, anchor: scrollTarget) }
+            if args.contains("--transcription-pane") { controller.screenRequest = .settingsPane(.transcription, anchor: scrollTarget) }
             // --cleanup-style -1|0|1|2: Faithful, Strict, Polish or Professional, with an AI model stored.
             if let flag = args.firstIndex(of: "--cleanup-style"), args.indices.contains(flag + 1), let style = Int(args[flag + 1]) {
                 controller.cleanupChoice = args.contains("--custom-cleanup") ? .customAPI : .localModel; controller.cleanupPolish = style >= 1; controller.cleanupProfessional = style == 2
@@ -235,13 +251,13 @@ let fixtureNow = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, 
                 }
             }
             if let flag = args.firstIndex(of: "--section"), args.indices.contains(flag + 1) {
-                if let pane = Int(args[flag + 1]).flatMap(SettingsPane.init(rawValue:)) { controller.screenRequest = .settingsPane(pane) }
+                if let pane = Int(args[flag + 1]).flatMap(SettingsPane.init(rawValue:)) { controller.screenRequest = .settingsPane(pane, anchor: scrollTarget) }
             }
             if args.contains("--speaker-settings") { controller.speakerSettings.showFixture(enabled: true, status: args.contains("--ready") ? .ready : .notDownloaded) }
             // --meeting-setup shows the Meetings page's first-time setup; --meeting-languages a,b saves meeting languages.
             controller.meetingLanguages = args.contains("--meeting-setup") ? [] : args.firstIndex(of: "--meeting-languages").map { args[$0 + 1].split(separator: ",").map(String.init) } ?? ["en"]
             if args.contains("--meeting-setup") { controller.screenRequest = .meetings }
-            if args.contains("--meeting-settings") { controller.meetingsUseCustomProvider = args.contains("--cloud"); controller.screenRequest = .settingsPane(.meetings) }
+            if args.contains("--meeting-settings") { controller.meetingsUseCustomProvider = args.contains("--cloud"); controller.screenRequest = .settingsPane(.meetings, anchor: scrollTarget) }
             controller.meter.voiceLevel = 0.6
             controller.phase = CommandLine.arguments.contains("--processing") ? .processing : CommandLine.arguments.contains("--listening") ? .listening : CommandLine.arguments.contains("--saved") ? .saved : .error
             controller.message = CommandLine.arguments.contains("--credential-warning")
@@ -307,7 +323,7 @@ let fixtureNow = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, 
             }
             if args.contains("--explore-dots") {
                 UserDefaults.standard.set(fixtureNow.addingTimeInterval(-10 * 86_400), forKey: Tips.firstUseKey)
-                controller.screenRequest = .settingsPane(args.contains("--tab") ? .cues : .general)
+                controller.screenRequest = .settingsPane(args.contains("--tab") ? .cues : .general, anchor: scrollTarget)
             }
             controller.tips.changed() // seeded after the first render
             if args.contains("--tip-milestone") || args.contains("--tip-voice-edit") {
@@ -404,6 +420,8 @@ let fixtureNow = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, 
                     let current = render()
                     if current == previous || attempt == 12 {
                         try? current?.write(to: URL(fileURLWithPath: args[flag + 1]))
+                        controller.meetingRecorder.notesChoicePending = nil
+                        window.attachedSheet.map { window.endSheet($0) }
                         application.terminate(nil)
                     } else {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settle(previous: current, attempt: attempt + 1) }
@@ -458,6 +476,7 @@ let fixtureFlags: [(flag: String, meaning: String)] = [
     ("--insights", "seed timed dictations over 24 days and open Insights"),
     ("--settings", "open Settings"),
     ("--settings-search", "open Settings search with the query \"meeting\""),
+    ("--scroll-to ID", "with a settings pane flag: scroll to that section anchor"),
     ("--section N", "open the Settings pane with raw value N"),
     ("--cleanup-pane", "open Settings, Cleanup pane"),
     ("--modes-pane", "open Settings, Modes pane"),
@@ -471,7 +490,7 @@ let fixtureFlags: [(flag: String, meaning: String)] = [
     ("--local-transcription", "transcription route Local"),
     ("--custom-transcription", "transcription route Custom provider"),
     ("--dictation-languages a,b", "dictation languages to show"),
-    ("--guide N", "open the welcome guide at step 0 to 4 (without it the guide is marked finished)"),
+    ("--guide N", "open the welcome guide at step 0 to 7 (7 is the welcome screen) (without it the guide is marked finished)"),
     ("--home-milestone", "seed a 10,000-word milestone on Home"),
     ("--explore-dots", "seed first use 10 days ago so Settings shows the explore dots"),
     ("--tab", "with --explore-dots: open the Cues pane instead of General"),

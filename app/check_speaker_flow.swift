@@ -231,3 +231,12 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
         exit(failures == 0 ? 0 : 1)
     }
 }
+
+extension MeetingRecorder {
+    fileprivate func showFixture(_ finished: [Meeting], live: Meeting?, leftovers: [String: Int] = [:], separating: Set<String> = [], unsaved: Set<String> = []) {
+        meetings = finished; self.unsaved = unsaved; self.live = live; self.leftovers = leftovers; self.separating = separating
+        meter.meLevel = 0.55; meter.themLevel = 0.35; meter.elapsed = live?.seconds ?? 0
+        clock?.invalidate(); clock = nil
+        onLiveChange?()
+    }
+}

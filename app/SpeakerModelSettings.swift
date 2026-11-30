@@ -26,10 +26,10 @@ extension ModelFacts {
     @Published var enabled: Bool { didSet { defaults.set(enabled, forKey: SpeakerFacts.key); refresh() } }
     @Published var separateRoom: Bool { didSet { defaults.set(separateRoom, forKey: SpeakerFacts.roomKey); refresh() } }
     @Published var slot: ModelSlot
-    var row: ModelRowPresentation { ModelRowPresentation.make(slot.downloader == nil && !fixture ? nil : slot.status) }
+    var row: ModelRowPresentation { ModelRowPresentation.make(slot.downloader == nil ? nil : slot.status) }
     var summary: String { slot.summary }
     private let defaults: UserDefaults
-    private var verified = false, verifying = false, fixture = false
+    private var verified = false, verifying = false
     private weak var recorder: MeetingRecorder?
     private var isBusy: () -> Bool = { false }
     private var runsHelper = true, downloadsModels = true
@@ -92,7 +92,4 @@ extension ModelFacts {
     func download() { flow.download() }
     func cancelDownload() { slot.downloader?.cancel() }
     func remove() { flow.remove() }
-
-    /// UI fixture only (check_ui.swift).
-    func showFixture(enabled: Bool, status: ModelStatus) { fixture = true; self.enabled = enabled; slot.status = status }
 }

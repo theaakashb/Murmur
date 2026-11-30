@@ -13,9 +13,9 @@ struct MeetingTranscriber {
 /// the call's audio through SystemAudioTap, both chunked into one MeetingPump that shares the warm
 /// helper with dictation. Lines are saved as they arrive; audio chunks are deleted once transcribed.
 @MainActor final class MeetingRecorder: ObservableObject {
-    @Published private(set) var live: Meeting? { didSet { syncClock() } }
+    @Published var live: Meeting? { didSet { syncClock() } }
     /// Finished meetings, newest first (from disk, or memory only with History off).
-    @Published private(set) var meetings: [Meeting] = []
+    @Published var meetings: [Meeting] = []
     @Published private(set) var behind = false
     /// The `MeetingLimits.warning` warning, or a stream that stopped; shown in the live view.
     @Published private(set) var warning: String?
@@ -23,14 +23,14 @@ struct MeetingTranscriber {
     @Published private(set) var askEnded = false
     @Published private(set) var finishing: Set<String> = []
     /// Meetings with chunk audio left over (a crash, or a chunk that failed twice).
-    @Published private(set) var leftovers: [String: Int] = [:]
+    @Published var leftovers: [String: Int] = [:]
     @Published var consentPending: MeetingSource?
     /// Why the call's audio could not be recorded; the view offers "Record only my microphone".
     @Published var systemAudioProblem: String?
     @Published var message: String?
     /// Meetings whose last write failed. Their newest text is kept in memory and written again by the
     /// next tick and at quit. Always empty with History off, which is not a failure.
-    @Published private(set) var unsaved: Set<String> = [] { didSet { syncClock() } }
+    @Published var unsaved: Set<String> = [] { didSet { syncClock() } }
     static let unsavedWarning = "A meeting could not be saved to disk. Keep Murmur open and free up space; Murmur will keep trying. Copy the notes or transcript now if you need them."
     @Published private(set) var notesWriting: Set<String> = []
     /// Why notes could not be written, per meeting; the transcript is kept either way.
@@ -120,7 +120,7 @@ struct MeetingTranscriber {
         speakerConfig = config
         if dropped { reload() }
     }
-    @Published private(set) var separating: Set<String> = []
+    @Published var separating: Set<String> = []
     private let speakerRunner = SpeakerRunner()
     /// `retry-audio/speakers`, beside the chunk folder, so Delete All Data's retry-audio step removes it.
     var speakerRoot: URL? { audioRoot?.deletingLastPathComponent().appendingPathComponent("speakers", isDirectory: true) }
@@ -130,7 +130,8 @@ struct MeetingTranscriber {
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
     /// Runs only while a meeting is live or a save waits to be retried. It drives `tick()`: the meters, the clock, the stream watches and the retry.
-    private var clock: Timer?
+    /// Internal so the UI fixture can stop the tick it has no capture for.
+    var clock: Timer?
     private func syncClock() {
         guard live != nil || !unsaved.isEmpty else { clock?.invalidate(); clock = nil; return }
         guard clock == nil else { return }
@@ -643,14 +644,6 @@ struct MeetingTranscriber {
         // A separation still pending runs again at the next launch while its audio is under `RetryWindow.text` old.
         speakerRunner.cancelAll()
         clock?.invalidate(); clock = nil
-    }
-
-    /// UI fixture only (check_ui.swift): synthetic meetings, and optionally a synthetic live one; no capture.
-    func showFixture(_ finished: [Meeting], live: Meeting?, leftovers: [String: Int] = [:], separating: Set<String> = [], unsaved: Set<String> = []) {
-        meetings = finished; self.unsaved = unsaved; self.live = live; self.leftovers = leftovers; self.separating = separating
-        meter.meLevel = 0.55; meter.themLevel = 0.35; meter.elapsed = live?.seconds ?? 0
-        clock?.invalidate(); clock = nil // no capture behind the fixture to tick
-        onLiveChange?()
     }
 
     private func keepAudio(_ id: String, _ job: MeetingPump.Job) {
