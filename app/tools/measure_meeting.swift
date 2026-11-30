@@ -112,7 +112,6 @@ final class Source {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
 
-        // Baseline dictation latency with an idle helper.
         var baseline: [Double] = []
         for _ in 0..<5 {
             let s = Date(), done = DispatchSemaphore(value: 0)

@@ -1,8 +1,6 @@
 import AppKit
 import SwiftUI
 
-// The Home page.
-
 extension SettingsView {
     func page<Content: View>(_ title: String, _ lede: String, @ViewBuilder _ content: () -> Content) -> some View {
         ScrollView {

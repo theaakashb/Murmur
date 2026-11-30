@@ -183,7 +183,6 @@ enum CleanupFailureReason: String, Codable, Equatable, Sendable, CaseIterable {
 
 /// Which path supplied a dictation's final text, recorded in History. Content-free.
 enum CleanupPath: String, Codable, Equatable, Sendable {
-    /// No cleanup operation was enabled.
     case off
     case modelAccepted
     /// The model's words were rejected; its punctuation was applied to the local cleanup.
@@ -205,7 +204,6 @@ struct CleanupInput: Equatable, Sendable {
     /// The transcript after Professional's comma-free corrections, before spoken commands: what the local model takes.
     var raw: String
     var options: CleanupOptions
-    /// The dictionary terms as given.
     var terms: [String]
     /// Screen context, nil when none was given or it is empty.
     var context: ScreenContext? = nil

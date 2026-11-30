@@ -43,7 +43,6 @@ enum Insights: Equatable {
         var wordsChanged = 0
         /// Most words first; ties by bundle ID so the order is stable.
         var apps: [AppCount] = []
-        /// Dictations with no app recorded.
         var withoutApp = 0
         /// Start of each local day with at least one dictation.
         var days: Set<Date> = []

@@ -77,7 +77,6 @@ extension AppController {
         } else { recovery.stage = .copy(text); bubble.restartRecoveryTimer() }
         modeRecovery = recovery
     }
-    /// The chip's click: shows this dictation in History.
     func openRecoveryEntry() {
         guard let id = modeRecovery?.entryID else { return }
         clearModeRecovery()

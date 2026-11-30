@@ -114,12 +114,10 @@ extension View {
         }
     }
 
-    /// The accent underline under the selected tab.
     func tabUnderline(_ selected: Bool) -> some View {
         overlay(alignment: .bottom) { Rectangle().fill(selected ? Palette.accent : Color.clear).frame(height: 2) }
     }
 
-    /// A modal card: padding, fixed width, ink on paper.
     func modalCard(width: CGFloat) -> some View { padding(24).frame(width: width).foregroundStyle(Palette.ink).background(Palette.paper) }
 
     /// The accent wash with a 3 pt accent bar on the leading edge, for in-window tips; the caller sets the padding.

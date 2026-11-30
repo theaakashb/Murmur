@@ -1,7 +1,5 @@
 import Foundation
 
-// Meeting persistence: one JSON file per meeting.
-
 /// One JSON file per meeting in `history/meetings/`, owner-only, written atomically. Inside the
 /// History folder, so Delete All Data removes it with History.
 struct MeetingStore {

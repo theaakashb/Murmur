@@ -564,7 +564,6 @@ struct MeetingLineRow: View {
     }
 }
 
-/// The save-panel actions on a meeting.
 @MainActor enum MeetingActions {
     static func saveMarkdown(_ meeting: Meeting, recorder: MeetingRecorder) {
         let panel = NSSavePanel()

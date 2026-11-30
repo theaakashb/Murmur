@@ -9,7 +9,6 @@ import Foundation
 
 
 
-/// Recorded audio sent to a transcription provider.
 struct AudioPayload: Sendable {
     var data: Data
     var filename: String
@@ -220,7 +219,6 @@ enum OnDeviceModelUnavailable: String, Equatable, Sendable {
     }
 }
 
-/// Limits and deadlines shared by the provider adapters.
 enum ProviderLimits {
     /// Bounds runaway output (a hallucinating model); five minutes of speech is about 1,500 tokens.
     static let maxOutputTokens = 8192
