@@ -45,7 +45,7 @@ cleanup|Cleanup CleanupTypes CleanupText CleanupLexicon CleanupGuard CleanupProm
 http|$providers
 app_updater|AppUpdater"
 deps() { echo "$table" | awk -F'|' -v n="$1" '$1 == n { print $2; found = 1 } END { exit !found }'; }
-script_checks="update_config model_update_note"
+script_checks="update_config model_update_note ui_flags"
 all="$(echo "$table" | cut -d'|' -f1 | tr '\n' ' ') $script_checks"
 if [ "${1:-}" = "--list" ]; then echo $all; exit 0; fi
 out="${TMPDIR:-/tmp}/murmur-checks"; mkdir -p "$out"; cd "$project_root" || exit 1
@@ -55,6 +55,13 @@ run() {
   case "$name" in
     update_config) python3 app/tools/check_update_config.py; return ;;
     model_update_note) python3 -I app/tools/model_update_note.py --check; return ;;
+    ui_flags)
+      # Every "--flag" literal the fixture parses must be a row of its fixtureFlags help table, and the reverse.
+      n="$(grep -n '^let fixtureFlags' app/check_ui.swift | cut -d: -f1)"
+      parsed="$(head -n $((n - 1)) app/check_ui.swift | grep -o '"--[a-z-]*"' | tr -d '"' | sort -u)"
+      table="$(tail -n +"$n" app/check_ui.swift | grep -o '^    ("--[a-z-]*' | tr -d '( "' | sort -u)"
+      [ -n "$parsed" ] && [ "$parsed" = "$table" ] || { diff <(echo "$parsed") <(echo "$table"); return 1; }
+      return ;;
   esac
   list="$(deps "$name")" || { echo "unknown check: $name (try --list)" >&2; return 1; }
   files=()

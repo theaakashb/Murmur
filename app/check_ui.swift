@@ -53,6 +53,9 @@ extension NSPanel {
     func applicationWillTerminate(_ notification: Notification) { controller?.shutdown() }
 }
 
+/// Noon today: every fixture timestamp derives from one instant, so renders do not depend on when the run starts.
+let fixtureNow = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date())!
+
 @main struct UIFixture {
     @MainActor static func main() {
         if CommandLine.arguments.contains("--help") {
@@ -137,17 +140,17 @@ extension NSPanel {
         window.isReleasedWhenClosed = false
         window.center(); window.makeKeyAndOrderFront(nil)
         var entries = [
-            HistoryEntry(id: UUID().uuidString, recordedAt: Date(), rawText: "Synthetic transcript pasted into an unreadable field. Long text wraps for visual inspection.\nSecond synthetic paragraph keeps this fixture free of real transcript content.", finalText: "Synthetic transcript pasted into an unreadable field. Long text wraps for visual inspection.\nSecond synthetic paragraph keeps this fixture free of real transcript content.", insertionStatus: InsertionStatus.unverified.rawValue),
-            { var e = HistoryEntry(id: UUID().uuidString, recordedAt: Date().addingTimeInterval(-1800), rawText: "um so the synthetic meeting is at three pm on tuesday we should uh bring the slides", finalText: "So the synthetic meeting is at 3 PM on Tuesday. We should bring the slides.", insertionStatus: (args.contains("--history-diff") ? InsertionStatus.savedNotInserted : InsertionStatus.verified).rawValue)
+            HistoryEntry(id: UUID().uuidString, recordedAt: fixtureNow, rawText: "Synthetic transcript pasted into an unreadable field. Long text wraps for visual inspection.\nSecond synthetic paragraph keeps this fixture free of real transcript content.", finalText: "Synthetic transcript pasted into an unreadable field. Long text wraps for visual inspection.\nSecond synthetic paragraph keeps this fixture free of real transcript content.", insertionStatus: InsertionStatus.unverified.rawValue),
+            { var e = HistoryEntry(id: UUID().uuidString, recordedAt: fixtureNow.addingTimeInterval(-1800), rawText: "um so the synthetic meeting is at three pm on tuesday we should uh bring the slides", finalText: "So the synthetic meeting is at 3 PM on Tuesday. We should bring the slides.", insertionStatus: (args.contains("--history-diff") ? InsertionStatus.savedNotInserted : InsertionStatus.verified).rawValue)
               e.transcriptionProvider = "local"; e.cleanupProvider = "local-model"; e.cleanupOutcome = .modelAccepted; return e }(),
-            HistoryEntry(id: UUID().uuidString, recordedAt: Date().addingTimeInterval(-3600), rawText: "Synthetic verified transcript.", finalText: "Synthetic verified transcript.", insertionStatus: InsertionStatus.verified.rawValue)
+            HistoryEntry(id: UUID().uuidString, recordedAt: fixtureNow.addingTimeInterval(-3600), rawText: "Synthetic verified transcript.", finalText: "Synthetic verified transcript.", insertionStatus: InsertionStatus.verified.rawValue)
         ]
         entries[0].cleanupOptions = CleanupOptions(professional: true); entries[0].cleanupFallback = CleanupFailureReason.unexplainedDeletion.rawValue
         entries[0].cleanupOutcome = .localRules
         if CommandLine.arguments.contains("--paste-failed") { entries[0].insertionStatus = InsertionStatus.failed.rawValue }
         // --history-edit: a voice edit entry (synthetic selection, instruction and result), opened in History.
         if args.contains("--history-edit") {
-            var e = HistoryEntry(id: UUID().uuidString, recordedAt: Date(), rawText: "make this friendlier and fix the typo", finalText: "Hi Sam, thanks for sending the draft. I made a few small fixes.", insertionStatus: InsertionStatus.edited.rawValue)
+            var e = HistoryEntry(id: UUID().uuidString, recordedAt: fixtureNow, rawText: "make this friendlier and fix the typo", finalText: "Hi Sam, thanks for sending the draft. I made a few small fixes.", insertionStatus: InsertionStatus.edited.rawValue)
             e.writingModeName = "Voice edit"; e.editOriginal = "hi sam, thx for sending the draft. i made a few small fixs"; entries.insert(e, at: 0)
         }
         if CommandLine.arguments.contains("--empty") { entries = [] }
@@ -157,7 +160,7 @@ extension NSPanel {
             let text = "Synthetic dictation about the quarterly plan with um enough words to measure a speaking pace."
             for day in 0..<24 where day % 7 != 5 && day != 9 {
                 for n in 0..<(1 + day % 3) {
-                    var entry = HistoryEntry(id: UUID().uuidString, recordedAt: Date().addingTimeInterval(-Double(day) * 86400 - Double(n) * 1800),
+                    var entry = HistoryEntry(id: UUID().uuidString, recordedAt: fixtureNow.addingTimeInterval(-Double(day) * 86400 - Double(n) * 1800),
                                              rawText: text, finalText: text.replacingOccurrences(of: "um ", with: ""), insertionStatus: InsertionStatus.unverified.rawValue)
                     entry.seconds = 6.5 + Double(n); entry.app = apps[(day + n) % apps.count]
                     entries.append(entry)
@@ -166,16 +169,16 @@ extension NSPanel {
         }
         if CommandLine.arguments.contains("--matrix") && !CommandLine.arguments.contains("--empty") {
             entries += [
-                HistoryEntry(id: UUID().uuidString, recordedAt: Date().addingTimeInterval(-7200), rawText: "Synthetic failed paste before cleanup.", finalText: "Synthetic failed paste.", insertionStatus: InsertionStatus.failed.rawValue),
-                HistoryEntry(id: UUID().uuidString, recordedAt: Date().addingTimeInterval(-10800), rawText: "Synthetic pending delivery. Check the target before recovering this text.\nSecond line for wrapping.", finalText: "Synthetic pending delivery. Check the target before recovering this text.\nSecond line for wrapping.", insertionStatus: InsertionStatus.insertionPending.rawValue),
-                HistoryEntry(id: UUID().uuidString, recordedAt: Date().addingTimeInterval(-14400), rawText: "Synthetic saved output.", finalText: "Synthetic saved output.", insertionStatus: InsertionStatus.savedNotInserted.rawValue),
-                HistoryEntry(id: UUID().uuidString, recordedAt: Date().addingTimeInterval(-18000), rawText: "Synthetic cleanup hold.", finalText: "", insertionStatus: InsertionStatus.heldCleanup.rawValue),
-                HistoryEntry(id: UUID().uuidString, recordedAt: Date().addingTimeInterval(-21600), rawText: "Synthetic transcript hold.", finalText: "", insertionStatus: InsertionStatus.heldTranscript.rawValue)
+                HistoryEntry(id: UUID().uuidString, recordedAt: fixtureNow.addingTimeInterval(-7200), rawText: "Synthetic failed paste before cleanup.", finalText: "Synthetic failed paste.", insertionStatus: InsertionStatus.failed.rawValue),
+                HistoryEntry(id: UUID().uuidString, recordedAt: fixtureNow.addingTimeInterval(-10800), rawText: "Synthetic pending delivery. Check the target before recovering this text.\nSecond line for wrapping.", finalText: "Synthetic pending delivery. Check the target before recovering this text.\nSecond line for wrapping.", insertionStatus: InsertionStatus.insertionPending.rawValue),
+                HistoryEntry(id: UUID().uuidString, recordedAt: fixtureNow.addingTimeInterval(-14400), rawText: "Synthetic saved output.", finalText: "Synthetic saved output.", insertionStatus: InsertionStatus.savedNotInserted.rawValue),
+                HistoryEntry(id: UUID().uuidString, recordedAt: fixtureNow.addingTimeInterval(-18000), rawText: "Synthetic cleanup hold.", finalText: "", insertionStatus: InsertionStatus.heldCleanup.rawValue),
+                HistoryEntry(id: UUID().uuidString, recordedAt: fixtureNow.addingTimeInterval(-21600), rawText: "Synthetic transcript hold.", finalText: "", insertionStatus: InsertionStatus.heldTranscript.rawValue)
             ]
         }
         // --professional-hint: an open Professional offer on a synthetic run-on dictation.
         let hintText = "so I wanted to tell you about the plan for the launch and we should get the designs done and then the copy and then the review and then ship it on Thursday no I mean Friday and also tell the team about the new pricing page and the docs and the changelog and make sure support knows"
-        let hintEntry = HistoryEntry(id: UUID().uuidString, recordedAt: Date().addingTimeInterval(-300), rawText: hintText, finalText: hintText, insertionStatus: InsertionStatus.verified.rawValue)
+        let hintEntry = HistoryEntry(id: UUID().uuidString, recordedAt: fixtureNow.addingTimeInterval(-300), rawText: hintText, finalText: hintText, insertionStatus: InsertionStatus.verified.rawValue)
         if CommandLine.arguments.contains("--professional-hint") { entries.insert(hintEntry, at: 0) }
         let sessionOnlyID = entries.first(where: { $0.status == .savedNotInserted })?.id
         do {
@@ -303,7 +306,7 @@ extension NSPanel {
                 UserDefaults.standard.set(10_000, forKey: Tips.rungKey); controller.screenRequest = .home
             }
             if args.contains("--explore-dots") {
-                UserDefaults.standard.set(Date().addingTimeInterval(-10 * 86_400), forKey: Tips.firstUseKey)
+                UserDefaults.standard.set(fixtureNow.addingTimeInterval(-10 * 86_400), forKey: Tips.firstUseKey)
                 controller.screenRequest = .settingsPane(args.contains("--tab") ? .cues : .general)
             }
             controller.tips.changed() // seeded after the first render
@@ -332,7 +335,7 @@ extension NSPanel {
             UserDefaults.standard[Prefs.meetingPanelCollapsed] = args.contains("--collapsed")
             UserDefaults.standard.removeObject(forKey: Prefs.meetingPanelTopRight.key)
             if args.contains("--meetings") || args.contains("--meeting-live") || args.contains("--consent") {
-                var call = Meeting(id: UUID().uuidString, recordedAt: Date().addingTimeInterval(-7200), source: MeetingSource(name: "Zoom", bundleID: "us.zoom.xos"))
+                var call = Meeting(id: UUID().uuidString, recordedAt: fixtureNow.addingTimeInterval(-7200), source: MeetingSource(name: "Zoom", bundleID: "us.zoom.xos"))
                 call.insert(stream: .them, start: 2, end: 16, text: "Thanks for joining. Let's go over the synthetic launch plan for next week.")
                 call.insert(stream: .me, start: 3, end: 17, text: "Sure. let's go over the synthetic launch plan for next week")
                 call.insert(stream: .me, start: 18, end: 31, text: "I can draft the checklist by Thursday if that works for everyone.")
@@ -354,7 +357,7 @@ extension NSPanel {
                     // With --speakers the notes name the speaker ("Speaker 2"), and the rename below relabels them.
                     let them = MeetingSpeakers.label(call.lines[3], in: call)
                     var notes = MeetingNotes(title: "Synthetic launch checklist plan", summary: "The call went over the synthetic launch plan for next week. Me offered to draft the checklist by Thursday, and \(them) asked for it in the team channel.",
-                                             route: "Apple Intelligence (on-device)", writtenAt: Date())
+                                             route: "Apple Intelligence (on-device)", writtenAt: fixtureNow)
                     notes.keyPoints = [NoteItem(text: "The synthetic launch plan is for next week", lines: [ids[0]])]
                     notes.decisions = [NoteItem(text: "Share the checklist in the team channel", lines: [ids[2], ids[3]])]
                     notes.actions = [NoteItem(text: "Draft the checklist", lines: [ids[2], ids[3]], owner: "Me", due: "Thursday", done: false),
@@ -364,10 +367,10 @@ extension NSPanel {
                     call.notes = notes
                 }
                 if args.contains("--speakers") { call.renameSpeaker(2, to: "Priya") }
-                var solo = Meeting(id: UUID().uuidString, recordedAt: Date().addingTimeInterval(-86400 * 2), source: .microphoneOnly)
+                var solo = Meeting(id: UUID().uuidString, recordedAt: fixtureNow.addingTimeInterval(-86400 * 2), source: .microphoneOnly)
                 solo.insert(stream: .me, start: 0, end: 12, text: "Synthetic voice memo recorded with only the microphone.")
                 solo.finished = true
-                var live = Meeting(id: UUID().uuidString, recordedAt: Date(), source: MeetingSource(name: "Google Chrome", bundleID: "com.google.Chrome"))
+                var live = Meeting(id: UUID().uuidString, recordedAt: fixtureNow, source: MeetingSource(name: "Google Chrome", bundleID: "com.google.Chrome"))
                 live.insert(stream: .them, start: 0, end: 14, text: "Synthetic participant line in a live meeting.")
                 live.insert(stream: .me, start: 14, end: 28, text: "Synthetic reply that wraps onto a second line in the narrow live panel.")
                 live.seconds = 754
@@ -389,14 +392,24 @@ extension NSPanel {
             }
             if CommandLine.arguments.contains("--bubble-only") { window.orderOut(nil) }
             // --snapshot PATH renders the window offscreen to a PNG and quits; works with the screen locked.
+            // Animations (switches, charts) finish at load-dependent times: render every 0.5 s from 2 s until two renders match, so a run under load matches a quiet one.
             if let flag = args.firstIndex(of: "--snapshot"), args.indices.contains(flag + 1) {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                    if let view = args.contains("--report-issue") ? fixtureReportIssue.window?.contentView : args.contains("--meeting-live") ? fixtureMeetingPanel?.view : window.contentView, let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
-                        view.cacheDisplay(in: view.bounds, to: image)
-                        try? image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[flag + 1]))
-                    }
-                    application.terminate(nil)
+                @MainActor func render() -> Data? {
+                    guard let view = args.contains("--report-issue") ? fixtureReportIssue.window?.contentView : args.contains("--meeting-live") ? fixtureMeetingPanel?.view : window.contentView,
+                          let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+                    view.cacheDisplay(in: view.bounds, to: image)
+                    return image.representation(using: .png, properties: [:])
                 }
+                @MainActor func settle(previous: Data?, attempt: Int) {
+                    let current = render()
+                    if current == previous || attempt == 12 {
+                        try? current?.write(to: URL(fileURLWithPath: args[flag + 1]))
+                        application.terminate(nil)
+                    } else {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settle(previous: current, attempt: attempt + 1) }
+                    }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { settle(previous: nil, attempt: 0) }
             }
             print("Fixture content: \(window.contentLayoutRect.size), full window: \(window.frame.size)"); fflush(stdout)
         }
