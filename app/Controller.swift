@@ -35,7 +35,6 @@ enum ScreenRequest: Equatable {
     @Published var modelDirectory: String
     @Published var dictationLanguages = Prefs.dictationLanguages.fallback
     @Published var shortcut = Prefs.shortcut.fallback
-    @Published var voiceLevel = 0.0
     @Published var showMenuBar = Prefs.showMenuBar.fallback
     /// On by default; applies as soon as it changes.
     @Published var showInDock = Prefs.showInDock.fallback
@@ -45,7 +44,7 @@ enum ScreenRequest: Equatable {
     @Published var screenRequest: ScreenRequest?
     /// CoreAudio UID of the chosen microphone; empty means the system default.
     @Published var inputDeviceUID = Prefs.inputDeviceUID.fallback
-    /// Connected microphones, cached: Settings re-renders with every voice-level tick.
+    /// Connected microphones, cached: listing them on every Settings render is a device scan.
     @Published private(set) var inputDevices = Capture.inputDevices()
     func refreshInputDevices() { inputDevices = Capture.inputDevices() }
     /// The system's login item state (SMAppService), not a stored setting; off until the user turns it on.
@@ -65,8 +64,6 @@ enum ScreenRequest: Equatable {
     @Published var liveWords = Prefs.liveWords.fallback
     /// Live words also while transcription runs in the cloud; off by default (user, Oct 15, 2026).
     @Published var liveWordsOnCloud = Prefs.liveWordsOnCloud.fallback
-    /// The running preview transcript. Display only: never saved, logged, learned from or cleaned.
-    @Published var liveText = ""
     @Published var liveWordsSlot: ModelSlot
     var liveWordsActive: Bool { live != nil || liveWordsFixture }
     /// The UI fixture's synthetic preview (check_ui.swift); never set in the app.
@@ -162,6 +159,8 @@ enum ScreenRequest: Equatable {
     lazy var tips = TipPresenter(controller: self)
     /// Meeting notes: its own capture and store, sharing the warm helper.
     let meetingRecorder = MeetingRecorder()
+    /// Voice level and live words, observed only by the bubble. One object with the meeting meters: it is the recorder's, so a meeting's clock needs no controller.
+    var meter: LiveMeter { meetingRecorder.meter }
     /// Settings → Meetings → speaker separation: the switch and its optional download.
     let speakerSettings = SpeakerModelSettings()
     var store: HistoryStore?
@@ -396,8 +395,7 @@ enum ScreenRequest: Equatable {
         monitor = Timer.scheduledTimer(withTimeInterval: MeetingLimits.tickInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.voiceLevel = self.capture?.currentLevel ?? 0
-                self.meetingRecorder.tick()
+                self.meter.voiceLevel = self.capture?.currentLevel ?? 0
                 if self.environment.showsTipsAndCallOffers { self.callOffers.tick(); self.tips.tick() }
                 for (audio, job) in self.chunkJobs where !FileManager.default.fileExists(atPath: audio.path) { job.discard(); self.chunkJobs[audio] = nil }
                 for slot in self.modelSlots where self[keyPath: slot].inFlight {

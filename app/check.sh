@@ -15,7 +15,7 @@ history|CleanupTypes CleanupText PrivateFiles HistoryCap History ModelFiles Mode
 controller|app
 meeting_start|app
 recording|PrivateFiles AudioFormat HistoryCap Log Shortcut Capture Session
-speaker_flow|Log PrivateFiles Capture CleanupTypes History ModelFiles ModelText DictationLanguages ModelFlow $models $meetings MeetingCapture MeetingRecorder SpeakerModelSettings DesignSystem
+speaker_flow|Log PrivateFiles Capture CleanupTypes History ModelFiles ModelText DictationLanguages ModelFlow $models $meetings MeetingCapture LiveMeter MeetingRecorder SpeakerModelSettings DesignSystem
 delivery|Delivery
 diagnostics|Diagnostics
 dictionary|$text

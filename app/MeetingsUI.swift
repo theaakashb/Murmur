@@ -29,6 +29,13 @@ struct MeetingStartMenu: View {
     }
 }
 
+/// Its own view so the page above does not re-render with the clock.
+private struct RecordingClock: View {
+    @ObservedObject var meter: LiveMeter
+    let source: String
+    var body: some View { monoLabel("Recording \(MeetingExport.clock(meter.elapsed)) · \(source)") }
+}
+
 struct MeetingsPage: View {
     @ObservedObject var controller: AppController
     @ObservedObject var recorder: MeetingRecorder
@@ -93,7 +100,7 @@ struct MeetingsPage: View {
                 if let live = recorder.live {
                     HStack(spacing: 8) {
                         Rectangle().fill(Color.red).frame(width: 9, height: 9)
-                        monoLabel("Recording \(MeetingExport.clock(recorder.elapsed)) · \(live.source.name)")
+                        RecordingClock(meter: recorder.meter, source: live.source.name)
                     }
                     Button("Stop", action: recorder.stop).buttonStyle(InkButtonStyle(kind: .filled))
                 } else {

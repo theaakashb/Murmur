@@ -286,7 +286,7 @@ struct MeterScale {
 }
 
 enum MeetingLimits {
-    /// How often the controller's timer calls `MeetingRecorder.tick()` (and the call-offer tick). `MeterScale.decay`
+    /// How often the recorder's own timer calls `MeetingRecorder.tick()`; the controller's timer, which drives the call-offer tick, uses it too. `MeterScale.decay`
     /// is tuned to it; the 1 s and 2 s throttles in `tick()` count real seconds, so they are not.
     static let tickInterval: TimeInterval = 0.15
     static let cap: TimeInterval = 3 * 60 * 60

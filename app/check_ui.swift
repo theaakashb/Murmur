@@ -239,7 +239,7 @@ extension NSPanel {
             controller.meetingLanguages = args.contains("--meeting-setup") ? [] : args.firstIndex(of: "--meeting-languages").map { args[$0 + 1].split(separator: ",").map(String.init) } ?? ["en"]
             if args.contains("--meeting-setup") { controller.screenRequest = .meetings }
             if args.contains("--meeting-settings") { controller.meetingsUseCustomProvider = args.contains("--cloud"); controller.screenRequest = .settingsPane(.meetings) }
-            controller.voiceLevel = 0.6
+            controller.meter.voiceLevel = 0.6
             controller.phase = CommandLine.arguments.contains("--processing") ? .processing : CommandLine.arguments.contains("--listening") ? .listening : CommandLine.arguments.contains("--saved") ? .saved : .error
             controller.message = CommandLine.arguments.contains("--credential-warning")
                 ? "Save the API key again for this server address."
@@ -247,7 +247,7 @@ extension NSPanel {
             if args.contains("--quiet") { controller.dismissStatus() }
             if CommandLine.arguments.contains("--recovery") { controller.hasRecoveryAudio = true }
             if CommandLine.arguments.contains("--live-words") {
-                controller.liveWordsFixture = true; controller.liveText = ("Synthetic live words keep the newest tail of a long dictation on two lines, with only the last word dimm")
+                controller.liveWordsFixture = true; controller.meter.liveText = ("Synthetic live words keep the newest tail of a long dictation on two lines, with only the last word dimm")
             }
             controller.bubble.show(phase: controller.phase, message: controller.message)
             if args.contains("--loop-bubble") {

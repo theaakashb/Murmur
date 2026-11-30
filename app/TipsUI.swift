@@ -21,7 +21,7 @@ import SwiftUI
 
     init(controller: AppController) { self.controller = controller }
 
-    /// Settings re-renders on every voice-level tick, so dots are computed here on change, not per render.
+    /// Computed here on change, not per Settings render.
     @Published private(set) var dots: Set<SettingsPane> = []
     private var intros: [SettingsPane] = []
     /// Settings and Home observe the controller, so a ledger change re-renders them through it.

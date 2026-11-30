@@ -7,6 +7,7 @@ import SwiftUI
 /// notch (drawn here) or to the menu bar item (the panel is hidden then; see `MeetingPanelPresenter`).
 struct MeetingLiveView: View {
     @ObservedObject var recorder: MeetingRecorder
+    @ObservedObject var meter: LiveMeter
     @Binding var collapsed: Bool
     /// The menu-bar band's height when the pill sits beside the notch.
     /// The docked pill's frame size: wider than `liveDockWidth` by the part hidden under the notch.
@@ -25,20 +26,20 @@ struct MeetingLiveView: View {
 
     private func dockedPill(_ size: CGSize) -> some View {
         Button { collapsed = false } label: {
-            HStack(spacing: 8) { dot; monoLabel(MeetingExport.clock(recorder.elapsed), size: 12, color: .white) }
+            HStack(spacing: 8) { dot; monoLabel(MeetingExport.clock(meter.elapsed), size: 12, color: .white) }
                 .frame(width: liveDockWidth, height: size.height).padding(.leading, size.width - liveDockWidth).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .background(Color.black, in: UnevenRoundedRectangle(bottomTrailingRadius: 12))
         .help("Click to show the meeting panel")
-        .accessibilityLabel("Recording meeting notes, \(MeetingExport.clock(recorder.elapsed)). Show the panel")
+        .accessibilityLabel("Recording meeting notes, \(MeetingExport.clock(meter.elapsed)). Show the panel")
     }
 
     private var full: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 dot
-                monoLabel("Recording \(MeetingExport.clock(recorder.elapsed))", size: 12)
+                monoLabel("Recording \(MeetingExport.clock(meter.elapsed))", size: 12)
                 Spacer()
                 if let live = recorder.live { monoLabel((live.source.micOnly ? "Mic only" : live.source.name) + (live.transcribedBy.map { " · " + $0 } ?? ""), size: 11, color: Palette.ink70).lineLimit(1) }
                 Button { collapsed = true } label: { Label("Minimize", systemImage: "arrow.down.right.and.arrow.up.left").labelStyle(.iconOnly).font(.system(size: 13, weight: .semibold)).frame(width: 28, height: 24).contentShape(Rectangle()) }
@@ -65,9 +66,9 @@ struct MeetingLiveView: View {
             if recorder.askEnded {
                 HStack { Text("Call ended?").font(.system(size: 13, weight: .semibold)); Spacer(); Button("Stop", action: recorder.stop) }
             }
-            meter(MeetingStream.me.label, recorder.meLevel)
+            meter(MeetingStream.me.label, meter.meLevel)
             if recorder.live?.source.micOnly == false {
-                meter(MeetingStream.them.label, recorder.themLevel)
+                meter(MeetingStream.them.label, meter.themLevel)
                 if recorder.live?.source.bundleID.flatMap(CallApp.app)?.sharesWebKit == true { Text("Safari plays audio through a shared WebKit process, so Mail and other WebKit apps are recorded too.").font(.system(size: 11)).foregroundStyle(Palette.ink64).fixedSize(horizontal: false, vertical: true) }
                 if recorder.live?.source.allApps == true { Text("All apps: music and notification sounds are recorded too.").font(.system(size: 11)).foregroundStyle(Palette.ink64) }
             }
@@ -212,7 +213,7 @@ private struct LivePanelRoot: View {
     let changed: (Bool) -> Void
     @AppStorage(Prefs.meetingPanelCollapsed.key) private var collapsed = Prefs.meetingPanelCollapsed.fallback
     var body: some View {
-        MeetingLiveView(recorder: recorder, collapsed: $collapsed, dock: dock)
+        MeetingLiveView(recorder: recorder, meter: recorder.meter, collapsed: $collapsed, dock: dock)
             .onChange(of: collapsed) { changed(collapsed) }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
     }

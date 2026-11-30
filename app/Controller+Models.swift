@@ -93,10 +93,10 @@ extension AppController {
               environment.runsHelper, let capture, let rate = capture.recordingFormat?.sampleRate,
               let helper = BundledModels.helper, let folder = liveWordsSlot.downloader?.target else { return }
         let token = generation
-        liveText = ""
+        meter.liveText = ""
         guard let stream = LiveStream(helper: helper, folder: folder, sampleRate: rate, onText: { [weak self] text in
             guard let self, self.generation == token, self.live != nil else { return }
-            self.liveText = text
+            self.meter.liveText = text
         }) else { return }
         live = stream
         capture.setTee { stream.feed($0) }
