@@ -2007,6 +2007,11 @@
       "revision": "af5bdb64b95242e37a20a12f8f179f720fb8718c",
       "files": [
         {
+          "rfilename": "LICENSE",
+          "size": 10644,
+          "git_blob_sha1": "7fb1127cc01c34199fa391322ea59a1d5c8c692e"
+        },
+        {
           "rfilename": "chat_template.jinja",
           "size": 5487,
           "git_blob_sha1": "4bba41b1eea86b9f3725ca30a89bb4656e17e25a"
@@ -2041,6 +2046,7 @@
         }
       ],
       "batch_files": [
+        "LICENSE",
         "chat_template.jinja",
         "config.json",
         "model.safetensors",
