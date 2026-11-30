@@ -224,6 +224,8 @@ enum ScreenRequest: Equatable {
     private var phaseBeforeEarly: (Phase, String)?
     private var statusShown = UUID()
     private var applyScheduled = false
+    /// A settings change arrived while a dictation was running; it applies once the status settles.
+    private var settingsPending = false
     private var folderWatch: AnyCancellable?
     private var notificationObservers: [NSObjectProtocol] = []
     let environment: AppEnvironment
@@ -470,7 +472,8 @@ enum ScreenRequest: Equatable {
         if environment.listensForShortcut, listener == nil, !isBusy, CGPreflightListenEventAccess() { configureShortcut() }
     }
     func applySettings() {
-        guard !isBusy else { message = "Finish the current dictation before changing settings."; return }
+        guard !isBusy else { settingsPending = true; message = "Finish the current dictation before changing settings."; return }
+        settingsPending = false
         let retentionChanged = retention != appliedRetention
         let historyChanged = historyMode != appliedHistoryMode
         let expired: [HistoryEntry]
@@ -850,6 +853,10 @@ enum ScreenRequest: Equatable {
         updateMenu?()
         bubble.show(phase: phase, message: message, screen: dictation.screen)
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: announcement ?? message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        // After the hop the session has gone idle; if it has not, the status dismissal retries.
+        if settingsPending, phase != .listening, phase != .processing {
+            DispatchQueue.main.async { [weak self] in if let self, self.settingsPending, !self.isBusy { self.applySettings() } }
+        }
     }
     nonisolated private static func audioSeconds(_ url: URL) -> Double? {
         guard let file = try? AVAudioFile(forReading: url), file.fileFormat.sampleRate > 0 else { return nil }
