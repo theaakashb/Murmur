@@ -74,7 +74,10 @@ extension AppController {
         }
     }
 
-    func engineProvider() -> CleanupProvider? { aiEngine?.provider(routes: appliedRoutes, key: { (try? self.credentials.read($0)) ?? nil }) }
+    func engineProvider() -> CleanupProvider? {
+        let routes = appliedRoutes
+        return aiEngine?.provider(routes: routes, key: { try? CustomAPIKeyBinding.readKey(for: $0, routes: routes, defaults: .standard, credentials: self.credentials) })
+    }
 
     /// Changes whenever a setting that applies immediately changes; the settings window calls `settingsChanged` on it.
     var immediateSettings: [AnyHashable] { Self.persisted.map { $0.value(self) } + [cleanupOptions, installUpdatesAutomatically] }
