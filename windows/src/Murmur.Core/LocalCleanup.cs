@@ -1,5 +1,5 @@
 // Port of app/LocalCleanup.swift and app/LocalCleanupFacts.swift.
-// Managed local cleanup: the Murmur Cleanup 2B model (Apache-2.0, a GGUF of the Mac's model) run by the bundled Murmur.Cleanup helper over stdin/stdout. No network is used for
+// Managed local cleanup: the Murmur Cleanup 1.2B model (LFM Open License v1.0, a GGUF of the Mac's model) run by the bundled Murmur.Cleanup helper over stdin/stdout. No network is used for
 // inference and no transcript is logged. The model has one fixed system prompt, so this provider reads the typed CleanupInput and ignores the built prompt text;
 // tone, rewrite presets and screen context go as header lines when the installed profile takes them. Custom instructions are not supported on this route.
 using System.Diagnostics;
@@ -8,8 +8,8 @@ using System.Text.Json;
 
 namespace Murmur.Core;
 
-/// <summary>What one managed local cleanup model is and what it can do. The Mac replaced Vedu Scribe 0.8B with Murmur Cleanup 2B (which also takes tone, rewrite presets and screen
-/// context as header lines, and is trusted for Polish and Professional); Windows ships its GGUF. Replacing the model is: add a profile, set
+/// <summary>What one managed local cleanup model is and what it can do. The Mac replaced Murmur Cleanup 2B with Murmur Cleanup 1.2B (same capabilities: tone, rewrite presets and screen
+/// context as header lines, trusted for Polish and Professional); Windows ships its GGUF. Replacing the model is: add a profile, set
 /// <see cref="LocalCleanupModels.Current"/>, pin the GGUF in windows/shared/windows-models.json and list the old folder in <see cref="ModelFacts.Retired"/> (windows/CLEANUP-MODEL-SWAP.md).</summary>
 public sealed record LocalCleanupModel
 {
@@ -36,17 +36,17 @@ public sealed record LocalCleanupModel
 
 public static class LocalCleanupModels
 {
-    /// <summary>The Mac's model as a GGUF (windows/CLEANUP-MODEL-SWAP.md; <c>module-one/cleanup/gguf_revision.py</c> builds it): takes tone, rewrite presets and screen context, and Polish and Professional run on it, held only to malfunctions.</summary>
-    public static readonly LocalCleanupModel MurmurCleanup2B = new()
+    /// <summary>The Mac's model as a GGUF (windows/CLEANUP-MODEL-SWAP.md): takes tone, rewrite presets and screen context, and Polish and Professional run on it, held only to malfunctions.</summary>
+    public static readonly LocalCleanupModel MurmurCleanup1_2B = new()
     {
-        Name = "Murmur Cleanup 2B", ModelId = "clouddevaakash/murmur-cleanup-2b@73e7882",
-        Repository = "clouddevaakash/murmur-cleanup-2b-gguf", FolderName = "murmur-cleanup-2b",
-        RetiredFolderNames = ["vedu-scribe-0.8b"],
+        Name = "Murmur Cleanup 1.2B", ModelId = "clouddevaakash/murmur-cleanup-1.2b@af5bdb6",
+        Repository = "clouddevaakash/murmur-cleanup-1.2b-gguf", FolderName = "murmur-cleanup-1.2b",
+        RetiredFolderNames = ["murmur-cleanup-2b", "vedu-scribe-0.8b"],
         RunsModelLevels = true, RunsProfessional = true, TakesContextAndPresets = true, TrustedLikeCloud = true,
     };
 
     /// <summary>The model this build installs and runs. To replace it, change this line (windows/CLEANUP-MODEL-SWAP.md).</summary>
-    public static readonly LocalCleanupModel Installed = MurmurCleanup2B;
+    public static readonly LocalCleanupModel Installed = MurmurCleanup1_2B;
 
     static readonly AsyncLocal<LocalCleanupModel?> scoped = new();
     /// <summary>The model in effect: <see cref="Installed"/>, or the one a test put in scope with <see cref="Use"/>.</summary>
@@ -109,7 +109,7 @@ public sealed partial record ModelFacts
         Retired = LocalCleanupModels.Installed.RetiredFolderNames,
         ConfirmName = LocalCleanupModels.Installed.Name,
         SummaryLead = LocalCleanupModels.Installed.Name,
-        SummaryTail = ["English", "Apache-2.0"],
+        SummaryTail = ["English", "LFM Open License v1.0"],
         Placement = _ => "Cleanup then runs on this PC without the network.",
         RemoveTitle = "Remove the local cleanup model?",
         RemoveBody = (_, _) => "Cleanup falls back to Local rules until you download it again.",
@@ -171,7 +171,7 @@ public sealed class LocalCleanupRunner
     public static string HelperPath { get; set; } = BundledModels.CleanupHelperPath;
 
     static string? modelDirectory;
-    /// <summary>The model folder, <c>&lt;data root&gt;\Models\murmur-cleanup-2b-&lt;rev7&gt;</c> unless the app sets it.</summary>
+    /// <summary>The model folder, <c>&lt;data root&gt;\Models\murmur-cleanup-1.2b-&lt;rev7&gt;</c> unless the app sets it.</summary>
     public static string ModelDirectory
     {
         get => modelDirectory ??= PinnedManifest is { } manifest ? ModelFacts.LocalCleanup.Directory(MurmurDataLocations.Root, manifest) : Path.Combine(ModelFacts.ModelsRoot(MurmurDataLocations.Root), LocalCleanupIdentity.FolderName);

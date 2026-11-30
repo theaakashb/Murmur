@@ -5,8 +5,8 @@ import re
 SYSTEM = "Clean up this dictation."
 
 
-def chatml(prompt):  # Qwen3.5 chat template, thinking off; the same string Murmur.Cleanup/Program.cs builds
-    return f"<|im_start|>system\n{SYSTEM}<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+def chatml(prompt):  # LFM2.5 chat template without <|startoftext|> (llama.cpp adds BOS); the same string Murmur.Cleanup/Program.cs builds
+    return f"<|im_start|>system\n{SYSTEM}<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n"
 
 
 def prompt_of(row):  # same header as Murmur.Cleanup/Program.cs and MurmurModel common.render_user

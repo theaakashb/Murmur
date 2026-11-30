@@ -4,7 +4,6 @@ using static Murmur.Core.Tests.ModelTestSupport;
 
 namespace Murmur.Core.Tests;
 
-/// <summary>The shipped profile, which has the Mac's Murmur Cleanup 2B capabilities, for the tests that compare with the Mac's goldens and behavior.</summary>
 /// <summary>A local model without levels, tone, presets, context or trust: what the record does when the installed model lacks them.</summary>
 public static class PlainModel
 {
@@ -14,9 +13,11 @@ public static class PlainModel
     };
 }
 
+/// <summary>The shipped profile, which has the Mac's model's capabilities, for the tests that compare with the Mac's goldens and behavior.</summary>
 public static class MacLikeModel
 {
-    public static readonly LocalCleanupModel Profile = LocalCleanupModels.MurmurCleanup2B;
+    // shortcut: the goldens were generated from this branch's Mac code, which still records Murmur Cleanup 2B (same capabilities); drop the ModelId override when they are regenerated after the Mac's 1.2B swap is merged into windows.
+    public static readonly LocalCleanupModel Profile = LocalCleanupModels.MurmurCleanup1_2B with { ModelId = "clouddevaakash/murmur-cleanup-2b@73e7882" };
     public static IDisposable Use() => LocalCleanupModels.Use(Profile);
     /// <summary>The tests ported from the Mac (and its goldens) describe the Mac's model; the swap tests choose theirs with <see cref="LocalCleanupModels.Use"/>.</summary>
     [System.Runtime.CompilerServices.ModuleInitializer]
@@ -38,11 +39,11 @@ public class LocalCleanupModelSwapTests
     };
 
     [Fact]
-    public void TheShippedModelIsMurmurCleanup2B()
+    public void TheShippedModelIsMurmurCleanup1_2B()
     {
-        Assert.Same(LocalCleanupModels.MurmurCleanup2B, LocalCleanupModels.Installed);
-        Assert.Equal("clouddevaakash/murmur-cleanup-2b@73e7882", LocalCleanupModels.Installed.ModelId);
-        Assert.Equal(["vedu-scribe-0.8b"], LocalCleanupModels.Installed.RetiredFolderNames);
+        Assert.Same(LocalCleanupModels.MurmurCleanup1_2B, LocalCleanupModels.Installed);
+        Assert.Equal("clouddevaakash/murmur-cleanup-1.2b@af5bdb6", LocalCleanupModels.Installed.ModelId);
+        Assert.Equal(["murmur-cleanup-2b", "vedu-scribe-0.8b"], LocalCleanupModels.Installed.RetiredFolderNames);
         Assert.True(LocalCleanupModels.Installed is { RunsModelLevels: true, RunsProfessional: true, TakesContextAndPresets: true, TrustedLikeCloud: true });
     }
 
@@ -116,6 +117,9 @@ public class LocalCleanupModelSwapTests
             var installed = ModelSlot.Create(current, root);
             Directory.CreateDirectory(installed.Downloader!.Target);
             Assert.DoesNotContain(installed.Downloader.Target, installed.RetiredFolders());
+            // The shipped facts retire 0.3.8's Murmur Cleanup 2B folder.
+            var twoB = Directory.CreateDirectory(Path.Combine(models, "murmur-cleanup-2b-03c2e34")).FullName;
+            Assert.Contains(twoB, new ModelSlot(ModelFacts.LocalCleanup, null, root).RetiredFolders());
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }

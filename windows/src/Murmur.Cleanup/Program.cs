@@ -15,7 +15,7 @@ using LLama.Sampling;
 if (args.Length < 1) return 2;
 if (args[0] == "--probe") return NotesMode.Probe();
 if (args.Contains("--notes")) return await NotesMode.Run(args, CpuTopology.PhysicalCoreCount());
-const int MaximumInputTokens = 512;   // Murmur Cleanup 2B's cap (its training rows stayed under 400). Over system line + header + text, counted on the plain string as main.swift does.
+const int MaximumInputTokens = 512;   // Murmur Cleanup 1.2B's cap, as on the Mac (its training rows stayed under 400). Over system line + header + text, counted on the plain string as main.swift does.
 const int MaximumOutputTokens = 512;
 const string System_ = "Clean up this dictation.";
 
@@ -38,9 +38,9 @@ static string Header(string tone, string mode, IEnumerable<string> terms, string
     return lines.Count == 0 ? "" : string.Join("\n", lines) + "\n";
 }
 
-// Qwen3.5's chat template with enable_thinking false: an empty think block opens the assistant turn.
+// LFM2.5's chat template without its leading <|startoftext|>: the GGUF sets add_bos_token, so llama.cpp adds BOS when it tokenizes.
 static string Chatml(string prompt) =>
-    $"<|im_start|>system\n{System_}<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
+    $"<|im_start|>system\n{System_}<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n";
 
 // The app passes the model folder (as the Mac's runner does); the folder holds exactly the pinned GGUF.
 var modelPath = Directory.Exists(args[0]) ? Directory.EnumerateFiles(args[0], "*.gguf").FirstOrDefault() ?? args[0] : args[0];

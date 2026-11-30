@@ -27,7 +27,7 @@ if not os.path.exists(hf_path):
     stops = [tok.convert_tokens_to_ids(t) for t in ("<|im_end|>", "<|endoftext|>")]
     with open(hf_path + ".part", "w") as f:
         for q in reqs:
-            ids = tok(chatml(q["prompt"]), return_tensors="pt", add_special_tokens=False).to(device)
+            ids = tok(chatml(q["prompt"]), return_tensors="pt").to(device)  # adds BOS, as llama.cpp does
             out = model.generate(**ids, do_sample=False, max_new_tokens=512, eos_token_id=stops)
             f.write(json.dumps({"id": q["id"], "text": tok.decode(out[0, ids["input_ids"].shape[1]:], skip_special_tokens=True)}, ensure_ascii=False) + "\n")
     os.replace(hf_path + ".part", hf_path)  # a killed run leaves no cache that looks complete
