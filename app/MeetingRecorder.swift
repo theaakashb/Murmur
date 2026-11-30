@@ -76,6 +76,8 @@ struct MeetingTranscriber {
     private var local: LocalTranscription?
     /// Called when the notes question waits after a Stop the user clicked, to open the Meetings page.
     var onNotesChoiceNeeded: (() -> Void)?
+    /// Called when notes would go to the Custom Provider before its consent was given; nothing is sent until `notesConsentGiven`.
+    var onNotesConsentNeeded: ((String, NotesKind) -> Void)?
     /// Meetings stopped by the user, whose notes question may open the Meetings page; automatic stops
     /// (cap, silence) only ask the next time the page is opened.
     private var askOnDone: Set<String> = []
@@ -381,6 +383,8 @@ struct MeetingTranscriber {
         guard let writer = notesWriter, !notesWriting.contains(id), !finishing.contains(id),
               let meeting = meetings.first(where: { $0.id == id }), meeting.speakers?.state != .pending else { return }
         guard meeting.lines.contains(where: { !$0.isHidden }) else { notesProblem[id] = "There is no transcript to write notes from."; return }
+        // The route can become Custom after the meeting's start consent (first-Stop choice, Settings mid-meeting): ask before sending.
+        if notesRoute() == .customAPI, MeetingConsent.needed(defaults, custom: true) { onNotesConsentNeeded?(id, kind); return }
         notesWriting.insert(id); notesProblem[id] = nil
         Task { [weak self] in
             let result: Result<MeetingNotesWriter.Outcome, Error>
@@ -410,6 +414,12 @@ struct MeetingTranscriber {
                 self.notesProblem[id] = reason + " The transcript is saved."
             }
         }
+    }
+
+    /// The Custom Provider consent asked for by `writeNotes` was given.
+    func notesConsentGiven(_ id: String, kind: NotesKind) {
+        MeetingConsent.acknowledge(defaults, custom: true)
+        writeNotes(id, kind: kind)
     }
 
     /// The first-Stop question was answered (or the route changed in Settings).
