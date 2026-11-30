@@ -689,11 +689,7 @@ struct MeetingTranscriber {
         separating.remove(id)
         guard meetings.first(where: { $0.id == id })?.speakers?.state == .pending else { return }
         update(id) { meeting in
-            if let segments {
-                MeetingSpeakers.apply(segments, to: &meeting)
-                // Written before separation (an older version of Murmur): they say Them, not the speakers.
-                meeting.markNotesOutdated()
-            }
+            if let segments { MeetingSpeakers.apply(segments, to: &meeting) }
             else {
                 meeting.speakers?.state = .failed; meeting.speakers?.failure = reason
                 meeting.dropWordTimes()
