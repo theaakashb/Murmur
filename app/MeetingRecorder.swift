@@ -162,7 +162,12 @@ struct MeetingTranscriber {
         // With History off, finished meetings live only in memory, until Murmur quits.
         if persists {
             let waiting = meetings.filter { unsaved.contains($0.id) }
-            let onDisk = (((try? store?.meetings()) ?? nil) ?? []).filter { $0.id != live?.id && !unsaved.contains($0.id) }
+            var onDisk: [Meeting] = []
+            if let store {
+                // A failed read says nothing about which meetings exist: purging with a partial list would delete kept audio.
+                do { onDisk = try store.meetings().filter { $0.id != live?.id && !unsaved.contains($0.id) } }
+                catch { meetingLog.notice("meeting-reload-failed"); return }
+            }
             meetings = (waiting + onDisk).sorted { $0.recordedAt > $1.recordedAt }
         } else { unsaved = [] }
         purgeAudio()
