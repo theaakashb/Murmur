@@ -316,8 +316,16 @@ enum MeetingConsent {
     /// Raise when the sheet's text changes, so it is shown again.
     static let version = 1
     static let key = "meetingConsentVersion"
-    static func needed(_ defaults: UserDefaults) -> Bool { defaults.integer(forKey: key) < version }
-    static func acknowledge(_ defaults: UserDefaults) { defaults.set(version, forKey: key) }
+    /// Set only when the sheet was acknowledged with audio or transcript going to the Custom Provider.
+    static let customKey = "meetingConsentCustomVersion"
+    static func sendsToCustom(transcription: MeetingTranscription, notes: MeetingNotesRoute?) -> Bool { transcription == .custom || notes == .customAPI }
+    static func needed(_ defaults: UserDefaults, custom: Bool = false) -> Bool {
+        defaults.integer(forKey: key) < version || (custom && defaults.integer(forKey: customKey) < version)
+    }
+    static func acknowledge(_ defaults: UserDefaults, custom: Bool = false) {
+        defaults.set(version, forKey: key)
+        if custom { defaults.set(version, forKey: customKey) }
+    }
 
     static let title = "Before your first meeting notes"
     /// What the meeting's routes do with the audio and transcript; local routes say nothing leaves this Mac.

@@ -111,11 +111,11 @@ extension AppController {
 
     /// Who receives the transcript on a notes route, for Settings and the first-Stop question.
     func meetingNotesDisclosure(_ route: MeetingNotesRoute) -> String {
-        guard route == .customAPI else { return MeetingNotesRoute.disclosure(route, host: nil, local: true, retention: nil) }
+        guard route == .customAPI else { return MeetingNotesRoute.disclosure(route, host: nil, local: true, retention: nil, audioToCustom: meetingTranscription == .custom) }
         let disclosure = RoutePlan.make(notesRoutes(.customAPI), cleanupSendsText: true) { _ in Self.disclosureOnlyKey }.stages.first
         let local = disclosure?.staysOnThisMac ?? false
         let warning = disclosure?.warning.map { " " + $0 } ?? ""
-        return MeetingNotesRoute.disclosure(route, host: disclosure?.destinationHost, local: local, retention: (disclosure?.retentionNote ?? "") + warning)
+        return MeetingNotesRoute.disclosure(route, host: disclosure?.destinationHost, local: local, retention: (disclosure?.retentionNote ?? "") + warning, audioToCustom: meetingTranscription == .custom)
     }
 
     // MARK: Meeting languages and model
@@ -179,10 +179,11 @@ extension AppController {
         switch meetingRecorder.start(source, custom: custom) {
         case .started: break
         case .needsConsent(let pending):
+            let sends = MeetingConsent.sendsToCustom(transcription: meetingTranscription, notes: meetingNotesRoute)
             meetingConsent.show(source: pending, body: MeetingConsent.body(transcription: meetingTranscription, notes: meetingNotesRoute)) { [weak self] acknowledged in
                 guard let self else { return }
                 self.meetingRecorder.consentPending = nil
-                if acknowledged { MeetingConsent.acknowledge(.standard); self.startMeeting(pending) }
+                if acknowledged { MeetingConsent.acknowledge(.standard, custom: sends); self.startMeeting(pending) }
             }
         case .alreadyRecording, .failed:
             screenRequest = .meetings; openSettings?()

@@ -190,7 +190,7 @@ struct MeetingTranscriber {
     func start(_ source: MeetingSource, custom: MeetingTranscriber? = nil) -> StartResult {
         guard live == nil else { message = "A meeting is already being recorded."; return .alreadyRecording }
         let source = SystemAudioTap.isSupported ? source : .microphoneOnly
-        if MeetingConsent.needed(defaults) { consentPending = source; return .needsConsent(source) }
+        if MeetingConsent.needed(defaults, custom: custom != nil || notesRoute() == .customAPI) { consentPending = source; return .needsConsent(source) }
         guard let audioRoot, local != nil else { message = "Meeting notes are unavailable: private storage could not be opened."; return .failed }
         var meeting = Meeting(id: UUID().uuidString, recordedAt: Date(), source: source)
         meeting.transcribedBy = custom?.name

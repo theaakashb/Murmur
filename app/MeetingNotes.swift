@@ -84,13 +84,14 @@ enum MeetingNotesRoute: String, CaseIterable, Codable {
 
     /// Who receives what, shown in Settings and the first-Stop chooser. `host` and `retention` come
     /// from the provider's own disclosure; `local` is true for a loopback custom endpoint.
-    static func disclosure(_ route: MeetingNotesRoute, host: String?, local: Bool, retention: String?) -> String {
+    static func disclosure(_ route: MeetingNotesRoute, host: String?, local: Bool, retention: String?, audioToCustom: Bool = false) -> String {
+        let audio = "The audio goes to your custom API provider to be transcribed."
         switch route {
-        case .none: return "No notes are written; the meeting keeps its transcript. Nothing leaves this Mac."
-        case .appleIntelligence: return "Apple's on-device model writes the notes; nothing leaves this Mac."
+        case .none: return "No notes are written; the meeting keeps its transcript. " + (audioToCustom ? audio : "Nothing leaves this Mac.")
+        case .appleIntelligence: return "Apple's on-device model writes the notes; " + (audioToCustom ? "the transcript stays on this Mac. " + audio : "nothing leaves this Mac.")
         case .customAPI:
             let host = host ?? "the provider"
-            if local { return "Notes are written by the model server on this Mac (\(host)); nothing leaves this Mac." }
+            if local { return "Notes are written by the model server on this Mac (\(host)); " + (audioToCustom ? "the transcript stays on this Mac. " + audio : "nothing leaves this Mac.") }
             return "Writing notes sends the meeting transcript to \(host). It contains other people’s words, speaker names and your own notes. " + (retention ?? "")
         }
     }

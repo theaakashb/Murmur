@@ -305,6 +305,11 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             check(!MeetingConsent.needed(defaults), "acknowledged once")
             defaults.set(MeetingConsent.version - 1, forKey: MeetingConsent.key)
             check(MeetingConsent.needed(defaults), "an older acknowledgement asks again")
+            MeetingConsent.acknowledge(defaults)
+            check(!MeetingConsent.needed(defaults, custom: false) && MeetingConsent.needed(defaults, custom: true), "a local acknowledgement does not cover the Custom Provider")
+            MeetingConsent.acknowledge(defaults, custom: true)
+            check(!MeetingConsent.needed(defaults, custom: true) && !MeetingConsent.needed(defaults), "acknowledging the Custom Provider covers both")
+            check(MeetingConsent.sendsToCustom(transcription: .custom, notes: nil) && MeetingConsent.sendsToCustom(transcription: .local, notes: .customAPI) && !MeetingConsent.sendsToCustom(transcription: .local, notes: .appleIntelligence), "which routes send to the Custom Provider")
             let local = MeetingConsent.body(transcription: .local, notes: .appleIntelligence), plain = MeetingConsent.body(transcription: .local, notes: nil)
             check(local == plain && local.contains("transcribes both on this Mac") && !local.contains("custom API"), "local routes say the audio stays on this Mac")
             let audioOut = MeetingConsent.body(transcription: .custom, notes: .none), notesOut = MeetingConsent.body(transcription: .local, notes: .customAPI), bothOut = MeetingConsent.body(transcription: .custom, notes: .customAPI)
@@ -551,6 +556,10 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             let cloud = MeetingNotesRoute.disclosure(.customAPI, host: "api.example.com", local: false, retention: "The provider keeps prompts.")
             check(cloud.contains("api.example.com") && cloud.contains("other people’s words") && cloud.contains("speaker names") && cloud.contains("your own notes") && cloud.hasSuffix("The provider keeps prompts."), "the cloud disclosure names the host and what is sent")
             check(MeetingNotesRoute.disclosure(.customAPI, host: "127.0.0.1:8080", local: true, retention: nil).contains("nothing leaves this Mac"), "a loopback endpoint counts as local")
+            for route in [MeetingNotesRoute.none, .appleIntelligence, .customAPI] {
+                let text = MeetingNotesRoute.disclosure(route, host: "127.0.0.1:8080", local: true, retention: nil, audioToCustom: true)
+                check(!text.contains("Nothing leaves") && !text.contains("nothing leaves") && text.contains("audio goes to your custom API provider"), "\(route) notes text says the audio goes to the custom provider")
+            }
         }
 
         // Notes with speaker names: labels in the prompt, grounding, renames afterwards.
