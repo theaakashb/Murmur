@@ -90,6 +90,8 @@ extension AppController {
         let entries = try store.entries()
         // The recorder's list mirrors the saved meetings (the live one excluded); no files are re-read.
         let meetings = meetingRecorder.persists ? meetingRecorder.meetings : []
+        // An unread meetings store would make every meeting file count as other bytes and drop History entries.
+        if meetingRecorder.loadFailed { return }
         let result: HistoryCapResult<CappedHistoryItem>
         if let meetingStore = meetingRecorder.store {
             result = try MeetingCap.enforce(entries: entries.map { ($0.id, $0.recordedAt) }, meetings: meetings, historyDirectory: store.directory, meetingStore: meetingStore,

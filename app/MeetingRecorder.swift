@@ -16,6 +16,8 @@ struct MeetingTranscriber {
     @Published var live: Meeting? { didSet { syncClock() } }
     /// Finished meetings, newest first (from disk, or memory only with History off).
     @Published var meetings: [Meeting] = []
+    /// True while the last read of the meetings store failed: `meetings` is then not the full list, so nothing may purge or cap against it.
+    private(set) var loadFailed = false
     @Published private(set) var behind = false
     /// The `MeetingLimits.warning` warning, or a stream that stopped; shown in the live view.
     @Published private(set) var warning: String?
@@ -169,10 +171,11 @@ struct MeetingTranscriber {
             if let store {
                 // A failed read says nothing about which meetings exist: purging with a partial list would delete kept audio.
                 do { onDisk = try store.meetings().filter { $0.id != live?.id && !unsaved.contains($0.id) } }
-                catch { meetingLog.notice("meeting-reload-failed"); return }
+                catch { meetingLog.notice("meeting-reload-failed"); loadFailed = true; return }
             }
+            loadFailed = false
             meetings = (waiting + onDisk).sorted { $0.recordedAt > $1.recordedAt }
-        } else { unsaved = [] }
+        } else { unsaved = []; loadFailed = false }
         purgeAudio()
     }
 
@@ -301,7 +304,7 @@ struct MeetingTranscriber {
         cancel()
         pumps.values.forEach { $0.stop() }; pumps = [:]
         speakerRunner.cancelAll(); separating = []
-        meetings = []; finishing = []; leftovers = [:]; unsaved = []; store = nil; audioRoot = nil
+        meetings = []; finishing = []; leftovers = [:]; unsaved = []; store = nil; audioRoot = nil; loadFailed = false
         notesProblem = [:]; notesChoicePending = nil; askOnDone = []
     }
 
@@ -626,7 +629,7 @@ struct MeetingTranscriber {
     }
 
     private func purgeAudio() {
-        guard let audioRoot else { return }
+        guard let audioRoot, !loadFailed else { return }
         var active = Set(pumps.keys); if let live { active.insert(live.id) }
         var undeleted = MeetingAudio.purge(audioRoot, keep: Set(meetings.map(\.id)), active: active)
         refreshLeftovers()

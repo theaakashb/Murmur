@@ -41,6 +41,26 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         recorder.reload()
         check(recorder.meetings.isEmpty && !fm.fileExists(atPath: chunk.path), "a successful read of no meetings still purges audio")
+
+        // A launch whose first read fails: the recorder holds no meetings, yet nothing may be purged against that.
+        let kept = Meeting(id: UUID().uuidString, recordedAt: Date(), source: MeetingSource(name: "Zoom", bundleID: "us.zoom.xos"))
+        let chunk2 = MeetingAudio.folder(audioRoot, meeting: kept.id).appendingPathComponent(MeetingAudio.name(.me, start: 0))
+        try fm.createDirectory(at: chunk2.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([1]).write(to: chunk2)
+        try fm.removeItem(at: dir)
+        try Data().write(to: dir)
+        let launch = MeetingRecorder(defaults: UserDefaults(suiteName: "murmur-meeting-reload-\(UUID().uuidString)")!)
+        launch.wire(.init(store: store, audioRoot: audioRoot, persists: true, applyDictionary: { $0 }, notesRoute: { nil },
+                          notesWriter: { _, _ in throw NotesFailure.failed("unused") }, verifySpeakerModel: { false },
+                          local: .init(transcribe: { _, done in done(nil) }, transcribeTimed: { _, done in done(nil) }, helper: base)))
+        check(launch.loadFailed && launch.meetings.isEmpty, "a failed first read is remembered")
+        launch.purge(cutoff: nil)
+        launch.purge(cutoff: Date())
+        check(fm.fileExists(atPath: chunk2.path), "purging after a failed first read keeps every meeting's audio")
+        try fm.removeItem(at: dir)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        launch.reload()
+        check(!launch.loadFailed && !fm.fileExists(atPath: chunk2.path), "the next successful read clears the failure and purges again")
         if failures > 0 { print("\(failures) FAILED"); exit(1) }
         print("all meeting reload checks passed")
     }
