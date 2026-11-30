@@ -126,6 +126,7 @@ actor LocalCleanupRunner {
         case .tooLong: throw ProviderError.payloadTooLarge(id, limitBytes: nil)
         case .timeout: throw ProviderError.timeout(id)
         case .failed: throw ProviderError.malformedResponse(id)
+        case .notReady: throw ProviderError.modelUnavailable(id, .modelDamaged)
         }
     }
 
@@ -148,7 +149,7 @@ actor LocalCleanupRunner {
     func shutdown() { idleTask?.cancel(); verified = false; terminate() }
 
 
-    private enum Reply { case text(String), tooLong, timeout, failed }
+    private enum Reply { case text(String), tooLong, timeout, failed, notReady }
     private struct Hello: Decodable { var ready: Bool }
 
     private func acquire(_ ticket: UUID) async -> Bool {
@@ -170,8 +171,8 @@ actor LocalCleanupRunner {
     private func roundTrip(_ request: LocalCleanupRequest) async -> Reply {
         if process == nil {
             guard launch() else { return .failed }
-            guard let hello = await nextLine(timeout: startupSeconds),
-                  (try? JSONDecoder().decode(Hello.self, from: Data(hello.utf8)))?.ready == true else { terminate(); return .timeout }
+            guard let hello = await nextLine(timeout: startupSeconds) else { terminate(); return .timeout }
+            guard (try? JSONDecoder().decode(Hello.self, from: Data(hello.utf8)))?.ready == true else { terminate(); return .notReady }
         }
         let id = nextID; nextID += 1
         let body: [String: Any] = ["id": id, "text": request.text, "tone": request.tone, "terms": request.terms, "mode": request.mode,

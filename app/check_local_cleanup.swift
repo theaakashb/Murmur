@@ -138,6 +138,11 @@ private func alive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
         do { _ = try await missing.clean(LocalCleanupRequest(text: "x", tone: "casual", terms: [])); check(false, "missing helper must throw") }
         catch { check(error as? ProviderError == .malformedResponse(.localModel), "a helper that cannot start fails cleanly") }
         await runner.shutdown()
+        // A helper that starts but reports ready:false failed to load: not a timeout.
+        let notReady = try script("echo '{\"ready\":false}'\nread line", in: root, name: "notready.sh")
+        let loadFail = LocalCleanupRunner(executable: notReady, directory: root, startupSeconds: 10, requestSeconds: 1.5, idleSeconds: 60)
+        do { _ = try await loadFail.clean(LocalCleanupRequest(text: "x", tone: "casual", terms: [])); check(false, "ready:false must throw") }
+        catch { check(error as? ProviderError == .modelUnavailable(.localModel, .modelDamaged), "ready:false reports a failed load, not a timeout") }
         // Idle unload.
         let idle = LocalCleanupRunner(executable: echo, directory: root, startupSeconds: 10, requestSeconds: 5, idleSeconds: 0.5)
         _ = try await idle.clean(LocalCleanupRequest(text: "x", tone: "casual", terms: []))
