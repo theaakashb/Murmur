@@ -1,11 +1,11 @@
 # Local cleanup model against gpt-oss-120b
 
-The shipped local cleanup model, Murmur Cleanup 2B revision 5, was compared with the cloud model gpt-oss-120b on a fresh held-out set of 290 rows, run on an Apple M3 at 4-bit. Results, from its [model card](https://huggingface.co/clouddevaakash/murmur-cleanup-2b):
+The shipped local cleanup model, Murmur Cleanup 1.2B, was evaluated on a fresh held-out set of 290 rows (Polish, Professional and the Email, Notes and Prompt presets), run on an Apple M3 at 4-bit, with blind pairwise preference judged by three models. Results, from its [model card](https://huggingface.co/clouddevaakash/murmur-cleanup-1.2b):
 
-- Blind pairwise preference for the local model: 61% overall (Polish 63%, Professional 67%).
-- Hard failures: 3.8%, against 4.1% for gpt-oss-120b.
-- Screen-context bleed: 0%.
-- Latency: p50 0.62 s, p95 1.70 s.
+- Blind pairwise preference over the cloud route (gpt-oss-120b, production prompts): 67%, on the 290-row selection set.
+- Against the previous local model, Murmur Cleanup 2B revision 6: preferred in 49% of comparisons (Polish 52%, Professional 47%, Email 48%, Notes 57%, Prompt 42%).
+- Hard failures (meaning change, dropped content, executed instructions): 3.4%, before Murmur's on-device guard (2B revision 6: 2.1%).
+- Generation time: median 0.39 s, about 0.62x the 2B's.
 
 The card has the method and the full results.
 
