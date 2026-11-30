@@ -42,7 +42,7 @@ extension SettingsView {
             HStack(alignment: .center, spacing: 20) {
                 HStack(spacing: 4) {
                     Text("Meeting notes").font(WindowType.body(17, weight: .semibold))
-                    SettingInfoButton(text: controller.meetingRecorder.live == nil ? "Transcribe a call on this Mac: your microphone as Me, the call’s audio as Them." : "Recording now. The live panel shows the transcript.")
+                    SettingInfoButton(text: controller.meetingRecorder.live == nil ? "Transcribe a call: your microphone as Me, the call’s audio as Them." : "Recording now. The live panel shows the transcript.")
                         .accessibilityLabel("About meeting notes")
                 }
                 Spacer()
