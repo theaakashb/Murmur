@@ -17,6 +17,8 @@ public readonly record struct KeyEvent(int VirtualKey, int ScanCode, bool IsDown
 public readonly record struct Chord(int Key, KeyModifiers Modifiers)
 {
     public static readonly Chord PasteLast = new('V', KeyModifiers.Ctrl | KeyModifiers.Win | KeyModifiers.Shift);
+    /// <summary>Ctrl+Win+Z puts the words before cleanup back while the changes chip is up (the Mac's ⌃⌘Z). Ctrl+Win+letter is not in Microsoft's Windows 11 shortcut list for Z; Win+Alt+Z would leave a bare Alt tap that opens the target's menu bar.</summary>
+    public static readonly Chord Revert = new('Z', KeyModifiers.Ctrl | KeyModifiers.Win);
     public bool Matches(in KeyEvent e) => e.IsDown && e.VirtualKey == Key && e.Modifiers == Modifiers;
 }
 

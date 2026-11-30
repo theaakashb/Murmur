@@ -48,7 +48,6 @@ internal sealed partial class Controller
     {
         int gen = Interlocked.Increment(ref learningGen);
         EndLearning();
-        if (!s.Settings.Get(Prefs.LearningEnabled) || s.Processing is null) return null;
         // Null for a password field, our own windows and elements UI Automation cannot identify: nothing is read or followed there.
         var target = FocusProbe.LearningTarget.Capture(out _);
         return target is null ? null : new LearningStart(target, target.Read(), gen);
