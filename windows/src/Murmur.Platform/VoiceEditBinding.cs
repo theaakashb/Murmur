@@ -18,6 +18,7 @@ public static class VoiceEditBinding
         if (parts.Length == 3 && (!int.TryParse(parts[2], out modifiers) || (modifiers & ~Modifiers) != 0))
             return null;
         if (key == Chord.PasteLast.Key && modifiers == (int)Chord.PasteLast.Modifiers) return null;
+        if (key == Chord.Revert.Key && modifiers == (int)Chord.Revert.Modifiers) return null;
         return new EditChord(key, modifiers);
     }
 }

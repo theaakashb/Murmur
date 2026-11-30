@@ -68,6 +68,14 @@
       ],
       "sha256": "a61e138a5bfd97392c46563d41330a16ae68c429dfb72435fb957e140efbb413"
     },
+    "app/Controller+Recovery.swift": {
+      "csharp": [
+        "windows/src/Murmur.App/Controller.Recovery.cs",
+        "windows/src/Murmur.Core/ModeRecovery.cs",
+        "windows/tests/Murmur.Core.Tests/ModeRecoveryTests.cs"
+      ],
+      "sha256": "1258d7b07c40bfb86e2ad1cb8b7b3412400df565a0faa9b642f37ce6d1a1d110"
+    },
     "app/Controller+Settings.swift": {
       "csharp": [
         "windows/src/Murmur.Core/CleanupStyle.cs",
@@ -319,7 +327,8 @@
     },
     "app/Shortcut.swift": {
       "csharp": [
-        "windows/src/Murmur.Core/ShortcutMachine.cs"
+        "windows/src/Murmur.Core/ShortcutMachine.cs",
+        "windows/src/Murmur.Platform/KeyboardHook.cs"
       ],
       "sha256": "fb269e130b6293df75d41c07d6bbef22a0dcd879629e66e1896b28a6c0e189e0"
     },

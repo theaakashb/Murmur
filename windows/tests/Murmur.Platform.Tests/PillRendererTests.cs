@@ -57,7 +57,8 @@ public sealed class PillRendererTests(ITestOutputHelper output) : IDisposable
                 yield return ["notice", new PillModel(PillKind.Notice) { Dark = dark, Text = "Dictation saved" }, scale, 18];
                 yield return ["error", new PillModel(PillKind.Error) { Dark = dark, Text = "The microphone is not available." }, scale, 18];
                 yield return ["copy", new PillModel(PillKind.Copy) { Dark = dark, Title = "Couldn’t paste here", Preview = "Add two eggs and a litre of milk to the shopping list. Then call the plumber about the kitchen tap." }, scale, 18];
-                yield return ["changes", new PillModel(PillKind.Changes) { Dark = dark, Text = "3 changes", UsedMode = true }, scale, 18];
+                yield return ["changes", new PillModel(PillKind.Changes) { Dark = dark, Text = "3 changes", UsedMode = true, Action = "Undo" }, scale, 18];
+                yield return ["undone", new PillModel(PillKind.Changes) { Dark = dark, Text = "Undone", Icon = "\uE7A7" }, scale, 18];
                 _ = d;
             }
     }
@@ -93,7 +94,8 @@ public sealed class PillRendererTests(ITestOutputHelper output) : IDisposable
         int paper = model.Dark ? 0x18 : 0xFA;
         Assert.True(pr == paper && pg == paper && pb == paper, $"{name}: interior colour {pr:X2}{pg:X2}{pb:X2}");
         // The window is exactly the card: its size is the design width in dip times the scale.
-        Assert.True(s.W == (int)Math.Ceiling((name.StartsWith("live") ? 420 : name == "label" ? 300 : name == "error" ? 240 : name == "copy" ? 320 : name == "changes" ? 260 : 220) * scale));
+        if (name != "undone") // the Undone chip is as wide as its text
+            Assert.True(s.W == (int)Math.Ceiling((name.StartsWith("live") ? 420 : name == "label" ? 300 : name == "error" ? 240 : name == "copy" ? 320 : name == "changes" ? 260 : 220) * scale));
         output.WriteLine($"{name} {(model.Dark ? "dark" : "light")} @{scale * 100}%: {s.W}x{s.H}, alpha0 {s.Count(a => a == 0)}, partial {partial}, opaque {s.Count(a => a == 255)}");
     }
 
@@ -202,9 +204,12 @@ public sealed class PillRendererTests(ITestOutputHelper output) : IDisposable
         Assert.False(new PillModel(PillKind.Dots).Clickable);
         Assert.False(new PillModel(PillKind.Notice).Clickable);
         Assert.False(new PillModel(PillKind.LiveWords).Clickable);
-        var chip = renderer.Layout(new PillModel(PillKind.Changes) { Text = "2 changes" }, 1);
+        var chip = renderer.Layout(new PillModel(PillKind.Changes) { Text = "2 changes", Action = "Undo" }, 1);
         Assert.Equal(PillHit.Open, chip.HitTest(14, 16));
-        Assert.Equal(PillHit.Copy, chip.HitTest((int)(chip.CopyRect.X + 5), 16));
+        Assert.Equal(PillHit.Copy, chip.HitTest((int)(chip.CopyRect.X + 5), 16)); // the Undo button
+        var undone = renderer.Layout(new PillModel(PillKind.Changes) { Text = "Undone" }, 1);
+        Assert.Equal(PillHit.Open, undone.HitTest(14, 16));
+        Assert.Equal(PillHit.None, undone.HitTest(undone.Width - 4, 16)); // no button once undone
     }
 
     [Fact]

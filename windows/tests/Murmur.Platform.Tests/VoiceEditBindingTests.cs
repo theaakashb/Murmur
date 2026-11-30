@@ -23,6 +23,7 @@ public sealed class VoiceEditBindingTests
     [InlineData("custom:69:16", KeyEvent.VkRControl)]
     [InlineData("custom:69:5", 'E')]
     [InlineData("custom:86:11", KeyEvent.VkRControl)]
+    [InlineData("custom:90:9", KeyEvent.VkRControl)] // Ctrl+Win+Z undoes a cleanup
     [InlineData("custom:27:0", KeyEvent.VkRControl)]
     public void InvalidOrConflictingEditBindingsAreInactive(string setting, int dictationKey) =>
         Assert.Null(VoiceEditBinding.Parse(setting, dictationKey));

@@ -32,7 +32,9 @@ internal sealed partial class Bubble
             case "notice": ShowNotice("Dictation saved", seconds + 5); break;
             case "error": ShowError("The microphone is not available.", seconds + 5); break;
             case "card": ShowCard("Could not paste the dictation. Copy it here, or select a text field and press Ctrl+Win+Shift+V.", "Add two eggs and a litre of milk to the shopping list. Then call the plumber about the kitchen tap."); break;
-            case "changes": ShowChanges(3, true, "original words"); break;
+            case "changes": ShowRecovery(Murmur.Core.RecoveryStage.Offer, 3, true); break;
+            case "undone": ShowRecovery(Murmur.Core.RecoveryStage.Reverted, 3, true); break;
+            case "copy-original": ShowRecovery(Murmur.Core.RecoveryStage.Copy, 3, true, "original words"); break;
             default: throw new ArgumentException($"Unknown state '{name}'. States: {string.Join(", ", DemoStates)}, all.");
         }
         var start = DateTime.UtcNow;

@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Murmur.Core;
 using Murmur.Platform;
 
 namespace Murmur.App;
@@ -16,11 +17,18 @@ internal sealed partial class Bubble
     readonly DispatcherQueueTimer hideTimer;
     readonly Windows.UI.ViewManagement.UISettings animations = new();
     bool isListening, liveWordsActive;
-    string? cardText, chipOriginal, liveShown;
+    string? cardText, chipCopy, liveShown;
+    bool chipUp;
     DisplayArea? display;
 
     /// <summary>Opens History (the chip's click, as on the Mac).</summary>
     public Action? OpenHistory { get; set; }
+
+    /// <summary>The chip's Undo button (Ctrl+Win+Z does the same).</summary>
+    public Action? Undo { get; set; }
+
+    /// <summary>The changes chip went away (timer, a newer card or Hide): the offer is over.</summary>
+    public Action? RecoveryClosed { get; set; }
 
     /// <summary>True when the dictation indicator sits at the top of the screen.</summary>
     public Func<bool>? TopPlacement { get; set; }
@@ -40,8 +48,13 @@ internal sealed partial class Bubble
             {
                 case (PillKind.Copy, PillHit.Copy): if (cardText is not null && !Demo) Native.CopyText(cardText); Hide(); break;
                 case (PillKind.Copy, PillHit.Dismiss): Hide(); break;
-                case (PillKind.Changes, PillHit.Open): Hide(); OpenHistory?.Invoke(); break;
-                case (PillKind.Changes, PillHit.Copy): if (chipOriginal is not null && !Demo) Native.CopyText(chipOriginal); Hide(); break;
+                case (PillKind.Changes, PillHit.Open):
+                    var original = chipCopy; // the Mac's copy stage: the chip copies the words before cleanup, then opens History
+                    Hide();
+                    if (original is not null && !Demo) Native.CopyText(original);
+                    OpenHistory?.Invoke();
+                    break;
+                case (PillKind.Changes, PillHit.Copy): Undo?.Invoke(); break;
             }
         };
     }
@@ -91,11 +104,19 @@ internal sealed partial class Bubble
         Place(Model(PillKind.LiveWords) with { Settled = settled, Guess = guess });
     }
 
-    /// <summary>The Mac's changes chip, after a dictation cleanup or a mode changed: the mode icon when a writing mode shaped it (else the cleanup one), "N changes", 8 s.</summary>
-    public void ShowChanges(int changes, bool usedMode, string original)
+    /// <summary>The Mac's changes chip (ModeRecoveryCard): the mode icon when a writing mode shaped the text (else the cleanup one) and "N changes" with Undo, 8 s;
+    /// then "Undone" (2 s), or "Copy original" when the field could not be replaced (8 s).</summary>
+    public void ShowRecovery(RecoveryStage stage, int changes, bool usedMode, string? copyText = null)
     {
-        Present(Model(PillKind.Changes) with { Text = $"{changes} change{(changes == 1 ? "" : "s")}", UsedMode = usedMode }, 8);
-        chipOriginal = original;
+        var model = stage switch
+        {
+            RecoveryStage.Offer => Model(PillKind.Changes) with { Text = $"{changes} change{(changes == 1 ? "" : "s")}", Action = "Undo", UsedMode = usedMode },
+            RecoveryStage.Reverted => Model(PillKind.Changes) with { Text = "Undone", Icon = "\uE7A7" },
+            _ => Model(PillKind.Changes) with { Text = "Copy original", Icon = "\uE8C8" },
+        };
+        Present(model, stage == RecoveryStage.Reverted ? 2 : 8, keepChip: true);
+        chipCopy = stage == RecoveryStage.Copy ? copyText : null;
+        chipUp = true;
     }
 
     public void Hide()
@@ -103,15 +124,25 @@ internal sealed partial class Bubble
         hideTimer.Stop();
         isListening = false;
         liveWordsActive = false; liveShown = null;
-        cardText = null;
+        cardText = null; chipCopy = null;
         pill.Hide();
+        CloseChip();
+    }
+
+    void CloseChip()
+    {
+        if (!chipUp) return;
+        chipUp = false;
+        RecoveryClosed?.Invoke();
     }
 
     PillModel Model(PillKind kind) => new(kind) { Dark = ForceDark ?? Application.Current.RequestedTheme == ApplicationTheme.Dark, Motion = animations.AnimationsEnabled };
 
-    void Present(PillModel model, double? dismissAfter, bool listening = false)
+    void Present(PillModel model, double? dismissAfter, bool listening = false, bool keepChip = false)
     {
         hideTimer.Stop();
+        if (!keepChip) CloseChip();
+        chipCopy = null;
         isListening = listening;
         liveWordsActive = false; liveShown = null;
         cardText = null;

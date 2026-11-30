@@ -32,6 +32,7 @@ public static partial class FocusProbe
         [PreserveSig] int Move(int unit, int count, out int moved);
         [PreserveSig] int MoveEndpointByUnit(int endpoint, int unit, int count, out int moved);
         [PreserveSig] int MoveEndpointByRange(int endpoint, IUIAutomationTextRange range, int otherEndpoint);
+        [PreserveSig] int Select();
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -108,6 +109,25 @@ public static partial class FocusProbe
                     && Prop<int>(focused, ProcessIdProp) == (int)pid && ExplicitlyNonPassword(focused)
                     && focused.GetRuntimeId(out var current) == 0 && current is not null && runtimeId.AsSpan().SequenceEqual(current)
                     && uia.CompareElements(element, focused, out var same) == 0 && same != 0;
+            }
+            catch (Exception e) when (e is COMException or InvalidCastException or InvalidOperationException) { return false; }
+        }
+
+        /// <summary>Selects <paramref name="length"/> characters from <paramref name="location"/> (UTF-16 offset, the coordinates Read reports; a length of 0 puts the caret there).
+        /// True only when UI Automation moved exactly that far and selected; callers read the field again to confirm.</summary>
+        public bool Select(int location, int length)
+        {
+            const int start = 0, end = 1, character = 0;
+            try
+            {
+                if (!IsCurrent() || element.GetCurrentPattern(TextPatternId, out var provider) != 0 || provider is not ILearningTextPattern pattern
+                    || pattern.get_DocumentRange(out var range) != 0 || range is not ILearningTextRange text) return false;
+                int moved;
+                if (text.MoveEndpointByRange(end, range, start) != 0) return false; // collapse to the document start
+                if (location > 0 && (text.MoveEndpointByUnit(end, character, location, out moved) != 0 || moved != location)) return false;
+                if (text.MoveEndpointByRange(start, range, end) != 0) return false;
+                if (length > 0 && (text.MoveEndpointByUnit(end, character, length, out moved) != 0 || moved != length)) return false;
+                return text.Select() == 0;
             }
             catch (Exception e) when (e is COMException or InvalidCastException or InvalidOperationException) { return false; }
         }

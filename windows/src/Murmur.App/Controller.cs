@@ -82,6 +82,8 @@ internal sealed partial class Controller : IDisposable
         tick = ui.CreateTimer();
         tick.Interval = TimeSpan.FromMilliseconds(100);
         tick.Tick += (_, _) => OnTick();
+        bubble.Undo = RevertToRaw;
+        bubble.RecoveryClosed = () => { recovery = null; revertOffered = false; };
         ReloadShortcuts();
         InitMeetings();
         TipCards = new TipPresenter(services, this);
@@ -127,6 +129,12 @@ internal sealed partial class Controller : IDisposable
             return true;
         }
         if (pasteChord.Matches(e)) { ui.TryEnqueue(PasteLast); return true; }
+        // Ctrl+Win+Z is taken only while the changes chip is up (the Mac's revertOffered), so it never steals the key otherwise.
+        if (e.VirtualKey == Chord.Revert.Key && e.Modifiers == Chord.Revert.Modifiers && revertOffered)
+        {
+            if (e.IsDown) ui.TryEnqueue(RevertToRaw);
+            return true;
+        }
         if (HandleVoiceEditKey(e)) return true;
         int vk = dictationVk;
         if (e.VirtualKey == vk)
@@ -584,13 +592,13 @@ internal sealed partial class Controller : IDisposable
                 {
                     // A mode that couldn't rewrite says so; otherwise the Mac's "N changes" chip.
                     if (ModeFeedback.Notice(mode, engine is not null, result.Fallback) is { } modeNotice) bubble.ShowNotice(modeNotice, 6);
-                    else OfferChanges(final, text);
+                    else OfferChanges(final, text, d.Value.Anchor);
                 }
                 break;
         }
     }
 
-    sealed record PasteOutcome(InsertionStatus Status, PasteFailure? Failure);
+    sealed record PasteOutcome(InsertionStatus Status, PasteFailure? Failure, RecoveryAnchor? Anchor = null);
 
     /// <summary>The delivery bracket (insertion-pending, one paste, final status). Runs off the UI thread: paste and read-back use UI Automation and the clipboard.</summary>
     (HistoryEntry Entry, DeliveryResult<PasteOutcome> Result) Deliver(HistoryEntry entry, string text, FocusInfo? target, bool watchCorrections = true)
@@ -608,8 +616,9 @@ internal sealed partial class Controller : IDisposable
     /// <summary>Pastes where the cursor is now, then reads the field back for up to 0.5 s to mark verified or unverified (History only; never a reason to paste twice).</summary>
     PasteOutcome PasteAndVerify(string text, string? historyId = null, bool watchCorrections = true)
     {
-        var learn = watchCorrections ? BeginLearning() : null;
+        var learn = BeginLearning(); // also the field Undo replaces in, so it is captured whether or not learning is on
         var outcome = PasteAndVerifyCore(text);
+        if (outcome.Status == InsertionStatus.Verified) outcome = outcome with { Anchor = AnchorFor(learn, text) };
         if (watchCorrections) _ = Task.Run(() => StartLearning(learn, text, outcome.Status, historyId));
         return outcome;
     }
@@ -647,14 +656,6 @@ internal sealed partial class Controller : IDisposable
             phase = Phase.Error;
             bubble.ShowCard("Could not paste the dictation. Copy it here, or select a text field and press Ctrl+Win+Shift+V.", text);
         }
-    }
-
-    /// <summary>Mac parity (offerModeRecovery): after any insertion that changed the words, the changes chip (8 s) with the words before cleanup.</summary>
-    void OfferChanges(HistoryEntry saved, string inserted)
-    {
-        var mine = saved.Cleanup?.Input ?? saved.RawText;
-        var changes = WordDiff.ChangeCount(mine, inserted.Trim());
-        if (changes > 0) bubble.ShowChanges(changes, saved.WritingModeID is not null, mine);
     }
 
     void ShowNotPasted(HistoryEntry entry, string text)

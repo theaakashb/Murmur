@@ -14,7 +14,7 @@ public enum PillKind
     Error,
     /// <summary>The paste-failure card: title, the text, Copy.</summary>
     Copy,
-    /// <summary>The changes chip: "N changes" (opens History) and "Copy original".</summary>
+    /// <summary>The changes chip: "N changes" (opens History) and the Undo button (the Mac's ModeRecoveryCard); after the undo, "Undone", or "Copy original" when the field could not be replaced.</summary>
     Changes,
 }
 
@@ -34,6 +34,10 @@ public sealed record PillModel(PillKind Kind)
     public string Preview { get; init; } = "";
     /// <summary>Changes chip: a writing mode shaped the text (else the cleanup icon).</summary>
     public bool UsedMode { get; init; }
+    /// <summary>Changes chip: the button's label ("Undo"); empty draws no button (the chip is one click target that opens History).</summary>
+    public string Action { get; init; } = "";
+    /// <summary>Changes chip: an icon glyph that replaces the mode or cleanup one ("Undone", "Copy original").</summary>
+    public string Icon { get; init; } = "";
     public bool Dark { get; init; }
     /// <summary>False when the user turned animations off: still bars, no sweep.</summary>
     public bool Motion { get; init; } = true;
@@ -269,9 +273,8 @@ public sealed class PillRenderer : IDisposable
                 lay.OpenButton = new RectF(pad, pad, openW, row);
                 lay.ChipIcon = new RectF(pad + (float)(4 * s), pad, (float)(16 * s), row);
                 lay.ChipText = new RectF(pad + (float)(28 * s), pad, labelW + 2, row);
-                float copyW = TextWidth("Copy original", body) + (float)(18 * s);
-                lay.CopyButton = new RectF(pad + openW + gap, pad, copyW, row);
-                lay.Width = (int)Math.Ceiling(260 * s); lay.Height = (int)Math.Ceiling(row + 2 * pad);
+                if (m.Action.Length > 0) lay.CopyButton = new RectF(pad + openW + gap, pad, TextWidth(m.Action, body) + (float)(18 * s), row);
+                lay.Width = m.Action.Length > 0 ? (int)Math.Ceiling(260 * s) : (int)Math.Ceiling(openW + 2 * pad); lay.Height = (int)Math.Ceiling(row + 2 * pad);
                 lay.Radius = (float)(18 * s);
                 break;
             }
@@ -328,9 +331,9 @@ public sealed class PillRenderer : IDisposable
                     Button(g, lay.CopyButton, "Copy", Font("button", 14, s), pal, filled: true);
                     break;
                 case PillKind.Changes:
-                    Glyph(g, m.UsedMode ? "" : "", Font("icon", 16, s), lay.ChipIcon, pal.Ink, left: true);
+                    Glyph(g, m.Icon.Length > 0 ? m.Icon : m.UsedMode ? "" : "", Font("icon", 16, s), lay.ChipIcon, pal.Ink, left: true);
                     Line(g, m.Text, body, pal.Ink, lay.ChipText);
-                    Button(g, lay.CopyButton, "Copy original", body, pal, filled: false);
+                    if (m.Action.Length > 0) Button(g, lay.CopyButton, m.Action, body, pal, filled: false);
                     break;
             }
         }
