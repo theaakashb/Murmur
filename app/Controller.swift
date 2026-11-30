@@ -149,7 +149,7 @@ enum ScreenRequest: Equatable {
     /// What a stage would send off this Mac with the settings as edited, or nil when nothing leaves.
     /// Reads no key (SwiftUI calls it on every render); shows the configured route's disclosure.
     func routeDisclosure(_ stage: ProcessingStage) -> String? { RoutePlan.make(routeSettings, cleanupSendsText: true) { _ in nil }.stages.first { $0.stage == stage }?.summary }
-    var canCancelRequest: Bool { cloudRequest.isActive }
+    var canCancelRequest: Bool { providerRequest.isActive }
     var isBusy: Bool { phase == .listening || phase == .processing || (sessionAvailable && session.state != .idle) }
     var openSettings: (() -> Void)?
     var updateMenu: (() -> Void)?
@@ -182,9 +182,9 @@ enum ScreenRequest: Equatable {
     // The fixture and the developer probe never touch the login Keychain (`AppEnvironment`).
     let professionalHint = ProfessionalHint(defaults: .standard)
     lazy var credentials: CredentialStore = environment.makeCredentials()
-    let cloudRequest = CloudRequest()
-    var cloudDone: (() -> Void)?
-    var cloudStage: ProcessingStage?
+    let providerRequest = ProviderRequest()
+    var requestDone: (() -> Void)?
+    var requestStage: ProcessingStage?
     /// Voice edit (VoiceEdit.swift): armed by the chord, adopted by the next start, spent by this recording's transcript.
     var pendingVoiceEdit: VoiceEditSession?
     var voiceEdit: VoiceEditSession?
@@ -547,7 +547,7 @@ enum ScreenRequest: Equatable {
             self.handle(action, done: done)
         })
         guard let tap = next.createTap(), let nextSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) else { message = "The shortcut could not start. Check Input Monitoring and Accessibility."; return }
-        next.onEscapeWhileProcessing = { [weak self] in self?.cancelCloudRequest() }
+        next.onEscapeWhileProcessing = { [weak self] in self?.cancelProviderRequest() }
         next.onCopyChord = { [weak self] in self?.copyLatestRawTranscript() }
         next.onPasteChord = { [weak self] in self?.pasteLastDictation() }
         next.onRevertChord = { [weak self] in self?.revertToRaw() }
@@ -764,7 +764,7 @@ enum ScreenRequest: Equatable {
     }
     func stopRecording() { guard let listener else { return }; listener.emit(listener.machine.finish()) }
     func cancelRecording() {
-        if cloudRequest.isActive { cancelCloudRequest(); return }
+        if providerRequest.isActive { cancelProviderRequest(); return }
         guard let listener else { return }; listener.cancelByUser()
     }
     /// A canceled recording kept for Undo: 16 kHz mono samples in memory, never on disk,
@@ -816,14 +816,14 @@ enum ScreenRequest: Equatable {
     /// Escape or Cancel during a cloud request cancels its Task (and HTTP request); nothing from
     /// this session is inserted. Audio is deleted, as for a canceled recording; a transcript that
     /// was already saved stays in History.
-    func cancelCloudRequest() {
-        guard cloudRequest.isActive, let done = cloudDone else { return }
-        generation = UUID(); cloudRequest.cancel(); cloudDone = nil
-        let stage = cloudStage; cloudStage = nil
+    func cancelProviderRequest() {
+        guard providerRequest.isActive, let done = requestDone else { return }
+        generation = UUID(); providerRequest.cancel(); requestDone = nil
+        let stage = requestStage; requestStage = nil
         if stage == .transcription, let audio = session.audio { try? FileManager.default.removeItem(at: audio) }
         dictation.destination = nil
         let editing = voiceEdit != nil; voiceEdit = nil
-        setPhase(.ready, editing && stage != .transcription ? "Edit canceled. Your text was not changed." : stage == .transcription ? CloudTranscription.message(.cancelled) ?? "Canceled." : "Canceled. The raw transcript is saved in History and was not inserted.")
+        setPhase(.ready, editing && stage != .transcription ? "Edit canceled. Your text was not changed." : stage == .transcription ? ProviderTranscription.message(.cancelled) ?? "Canceled." : "Canceled. The raw transcript is saved in History and was not inserted.")
         bubble.hide(); historySaved(); done()
     }
     /// A dictation that could not be pasted, shown in the bubble with Copy. Any other status replaces it.
@@ -870,7 +870,7 @@ enum ScreenRequest: Equatable {
     func transcribe(_ audio: URL?, held: [Float]? = nil, done: @escaping () -> Void) {
         dictation.seconds = held.map { Double($0.count) / Double(AudioFormat.sampleRate) } ?? audio.flatMap(Self.audioSeconds)
         dictation.transcribeStartedAt = ProcessInfo.processInfo.systemUptime
-        if let provider = dictation.transcriber { transcribeInCloud(audio, held: held, with: provider, done: done); return }
+        if let provider = dictation.transcriber { transcribeWithProvider(audio, held: held, with: provider, done: done); return }
         setPhase(.processing, "Transcribing on this Mac…")
         let token = generation; let models = URL(fileURLWithPath: dictation.modelDirectory)
         guard let runtime = helperRuntime, let store = records else { setPhase(.error, "The model runtime is unavailable. Audio is saved for retry."); done(); return }
@@ -979,21 +979,21 @@ enum ScreenRequest: Equatable {
     }
     /// Cloud transcription: one provider call in a cancellable Task, never the local model.
     /// The result then follows the local path: history save, processing, insertion.
-    private func transcribeInCloud(_ audio: URL?, held: [Float]?, with provider: TranscriptionProvider, done: @escaping () -> Void) {
+    private func transcribeWithProvider(_ audio: URL?, held: [Float]?, with provider: TranscriptionProvider, done: @escaping () -> Void) {
         guard let store = records else { setPhase(.error, "Private storage is unavailable. \(audio == nil ? Self.heldDiscarded : "Audio is saved for retry.")"); done(); return }
         let token = generation; let timestamp = dictation.started
         let began = ProcessInfo.processInfo.systemUptime
-        cloudStage = .transcription; cloudDone = done
+        requestStage = .transcription; requestDone = done
         let heldWAV = held.map { WAVAudio.encodePCM16($0, sampleRate: AudioFormat.sampleRate) }
         let languages = dictation.languages
-        cloudRequest.start({
-            if let heldWAV { return await CloudTranscription.runDetailed(provider: provider, audioData: heldWAV, languages: languages) }
-            guard let audio else { return await CloudTranscription.runDetailed(provider: provider, audioData: Data(), languages: languages) }
-            return await CloudTranscription.runDetailed(provider: provider, audioFile: audio, languages: languages)
-        }) { [weak self] (result: (outcome: CloudTranscriptionOutcome, detail: CloudTranscriptionDetail)) in
+        providerRequest.start({
+            if let heldWAV { return await ProviderTranscription.runDetailed(provider: provider, audioData: heldWAV, languages: languages) }
+            guard let audio else { return await ProviderTranscription.runDetailed(provider: provider, audioData: Data(), languages: languages) }
+            return await ProviderTranscription.runDetailed(provider: provider, audioFile: audio, languages: languages)
+        }) { [weak self] (result: (outcome: ProviderTranscriptionOutcome, detail: ProviderTranscriptionDetail)) in
             guard let self, self.generation == token else { return }
             let outcome = result.outcome
-            self.cloudStage = nil; self.cloudDone = nil
+            self.requestStage = nil; self.requestDone = nil
             timingLog.notice("cloud-transcribe took=\(ProcessInfo.processInfo.systemUptime - began, format: .fixed(precision: 3)) outcome=\(Self.transcriptionOutcomeName(outcome), privacy: .public)")
             let text: String
             switch outcome {
@@ -1002,7 +1002,7 @@ enum ScreenRequest: Equatable {
                 if case .noSpeech = outcome { timingLog.notice("\(result.detail.noSpeechLogLine, privacy: .public)") }
                 // Audio stays for retry (until the retry window ends) unless the provider error discards it.
                 if case .failed(_, false) = outcome, let audio { try? FileManager.default.removeItem(at: audio) }
-                var message = CloudTranscription.message(outcome) ?? CloudTranscription.unknownFailure
+                var message = ProviderTranscription.message(outcome) ?? ProviderTranscription.unknownFailure
                 if audio == nil, case .failed(let reason, _) = outcome { message = reason + " " + Self.heldDiscarded }
                 if case .noSpeech = outcome { self.setPhase(.error, message, quick: true) } else { self.setPhase(.error, message) }
                 done(); return
@@ -1056,10 +1056,10 @@ enum ScreenRequest: Equatable {
         guard let processing, providers.route != .local || style?.usesEngine == true else {
             complete(processing?.process(text, style: style, providers: providers) ?? ProcessingResult(outcome: .heldForRecovery(raw: text, reason: .cleanerFailed)), entry: savedEntry, store: store, done: done); return
         }
-        cloudStage = .cleanup; cloudDone = done
-        cloudRequest.start({ await processing.processAsync(text, style: style, providers: providers) }) { [weak self] outcome in
+        requestStage = .cleanup; requestDone = done
+        providerRequest.start({ await processing.processAsync(text, style: style, providers: providers) }) { [weak self] outcome in
             guard let self, self.generation == token else { return }
-            self.cloudStage = nil; self.cloudDone = nil
+            self.requestStage = nil; self.requestDone = nil
             self.complete(outcome, entry: savedEntry, store: store, done: done)
         }
         setPhase(.processing, "Cleaning up with \(providers.custom?.id.displayName ?? "the cleanup provider")…")
@@ -1069,7 +1069,7 @@ enum ScreenRequest: Equatable {
         entry.transcriptionProvider = dictation.transcriber?.id.rawValue ?? "local"
         entry.transcriptionModel = dictation.transcriber?.modelID ?? dictation.languages.localModel.facts.repository
     }
-    private static func transcriptionDetail(_ detail: CloudTranscriptionDetail) -> TranscriptionDetail {
+    private static func transcriptionDetail(_ detail: ProviderTranscriptionDetail) -> TranscriptionDetail {
         TranscriptionDetail(
             segments: detail.segments?.map { SegmentDetail(text: $0.text, start: $0.start, end: $0.end, avgLogprob: $0.avgLogprob, noSpeechProb: $0.noSpeechProb,
                                                            compressionRatio: $0.compressionRatio, loudWindows: $0.loudWindows, dropped: $0.dropped) },
@@ -1078,7 +1078,7 @@ enum ScreenRequest: Equatable {
             precheck: detail.precheck.rawValue)
     }
     /// Content-free outcome name for the timing log.
-    private static func transcriptionOutcomeName(_ outcome: CloudTranscriptionOutcome) -> String {
+    private static func transcriptionOutcomeName(_ outcome: ProviderTranscriptionOutcome) -> String {
         switch outcome {
         case .transcript: return "transcript"
         case .noSpeech: return "noSpeech"
@@ -1278,7 +1278,7 @@ enum ScreenRequest: Equatable {
     func shutdown() {
         notificationObservers.forEach(NotificationCenter.default.removeObserver); notificationObservers = []
         undo.discard(); stopLiveWords(); liveWordsSlot.downloader?.cancel()
-        generation = UUID(); cloudRequest.cancel(); monitor?.invalidate(); expiry?.invalidate(); removeShortcut()
+        generation = UUID(); providerRequest.cancel(); monitor?.invalidate(); expiry?.invalidate(); removeShortcut()
         watchTick(ending: true)
         flushClipboardRestore()
         modelSlot.downloader?.cancel()  // Verified and partial files stay staged; Retry resumes them.

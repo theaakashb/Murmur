@@ -279,7 +279,7 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         let pcm = WAVAudio.encodePCM16(samples, sampleRate: 48_000)
         let decoded = WAVAudio.decode(pcm)
         check(decoded?.sampleRate == 48_000 && decoded?.samples.count == 48_000, "PCM16 round trip")
-        let prepared = CloudAudio.prepare(pcm)
+        let prepared = UploadAudio.prepare(pcm)
         check(prepared.payload.data.count == 44 + 16_000 * 2 && prepared.payload.mimeType == "audio/wav", "downsampled to 16 kHz mono PCM16")
         check(abs((prepared.peak ?? 0) - 0.5) < 0.01 && abs((prepared.duration ?? 0) - 1) < 0.001, "peak and duration")
         check(prepared.payload.levels?.count == 10 && prepared.payload.levels!.allSatisfy { abs($0 - 0.5) < 0.01 }, "one peak per 100 ms of the audio sent")
@@ -287,16 +287,16 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         let floatDecoded = WAVAudio.decode(stereo)
         check(floatDecoded?.samples.count == 22_050 && abs((floatDecoded?.samples.map { abs($0) }.max() ?? 0) - 0.4) < 0.01, "float32 extensible stereo is averaged to mono")
         check(WAVAudio.decode(Data("not a wav".utf8)) == nil, "non-WAV is not decoded")
-        let raw = CloudAudio.prepare(Data("not a wav".utf8))
+        let raw = UploadAudio.prepare(Data("not a wav".utf8))
         check(raw.peak == nil && raw.payload.data == Data("not a wav".utf8), "unparsable audio is sent unchanged with no peak")
         check(WAVAudio.downsample([1, 2, 3], from: 8_000, to: 16_000) == [1, 2, 3], "never upsamples")
-        let tail = CloudAudio.prepare(WAVAudio.encodePCM16(tone(seconds: 1, amplitude: 0.5) + [Float](repeating: 0.001, count: 96_000), sampleRate: 48_000))
+        let tail = UploadAudio.prepare(WAVAudio.encodePCM16(tone(seconds: 1, amplitude: 0.5) + [Float](repeating: 0.001, count: 96_000), sampleRate: 48_000))
         check(tail.payload.data.count == 44 + 24_000 * 2 && abs((tail.duration ?? 0) - 3) < 0.001, "silent tail trimmed to a 0.5 s pad; duration is the recording's")
-        check(CloudAudio.trimTrailingSilence([0.001, 0, 0.002], sampleRate: 16_000) == [0.001, 0, 0.002], "all-silent clip left for the pre-check")
+        check(UploadAudio.trimTrailingSilence([0.001, 0, 0.002], sampleRate: 16_000) == [0.001, 0, 0.002], "all-silent clip left for the pre-check")
         var click = [Float](repeating: 0.002, count: 48_000); click[20_000] = 0.5
-        check(AudioFormat.shouldSkipForSilence(peakLevel: CloudAudio.prepare(WAVAudio.encodePCM16(click, sampleRate: 48_000)).peak ?? 1), "a lone click does not make a silent clip count as speech")
+        check(AudioFormat.shouldSkipForSilence(peakLevel: UploadAudio.prepare(WAVAudio.encodePCM16(click, sampleRate: 48_000)).peak ?? 1), "a lone click does not make a silent clip count as speech")
         let word = [Float](repeating: 0.002, count: 24_000) + tone(seconds: 0.2, amplitude: 0.3) + [Float](repeating: 0.002, count: 24_000)
-        check(!AudioFormat.shouldSkipForSilence(peakLevel: CloudAudio.prepare(WAVAudio.encodePCM16(word, sampleRate: 48_000)).peak ?? 0), "a 0.2 s word is speech")
+        check(!AudioFormat.shouldSkipForSilence(peakLevel: UploadAudio.prepare(WAVAudio.encodePCM16(word, sampleRate: 48_000)).peak ?? 0), "a 0.2 s word is speech")
     }
 
     static func languageSelectionChecks() async {
@@ -320,12 +320,12 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
             var provider = try! OpenAICompatibleTranscriptionProvider(baseURL: "https://stt.example.test", model: "whisper-1", apiKey: testKey)
             let transport = MockTransport(HTTPResult(status: 200, body: Data(#"{"text":"नमस्ते، مرحبًا"}"#.utf8)))
             provider.transport = transport
-            let english = await CloudTranscription.runDetailed(provider: provider, audioData: audio)
+            let english = await ProviderTranscription.runDetailed(provider: provider, audioData: audio)
             check(english.outcome == .transcript("नमस्ते، مرحبًا") && transport.lastBody.contains("name=\"language\"\r\n\r\nen\r\n"), "the default request still sends English")
-            let multilingual = await CloudTranscription.runDetailed(provider: provider, audioFile: url, languages: broader)
+            let multilingual = await ProviderTranscription.runDetailed(provider: provider, audioFile: url, languages: broader)
             check(multilingual.outcome == .transcript("नमस्ते، مرحبًا"), "multilingual Unicode survives the file route")
             check(!transport.lastBody.contains("name=\"language\"") && !transport.lastBody.contains("name=\"prompt\""), "multilingual multipart omits language and prompt")
-            check(CloudAudio.prepare(Data([0]), language: broader.cloudHint).payload.language == nil, "passthrough audio preserves automatic language detection")
+            check(UploadAudio.prepare(Data([0]), language: broader.uploadLanguage).payload.language == nil, "passthrough audio preserves automatic language detection")
         } catch {
             check(false, "could not write speech fixture")
         }
@@ -341,17 +341,17 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         var custom = try! OpenAICompatibleTranscriptionProvider(baseURL: "https://stt.example.test", model: "whisper-large-v3-turbo", apiKey: testKey)
         let whisperQuiet = MockTransport(HTTPResult(status: 200, body: Data(#"{"text":"Thank you."}"#.utf8)))
         custom.transport = whisperQuiet
-        await checkA(await CloudTranscription.run(provider: custom, audioData: silence) == .noSpeech(skipped: true), "custom Whisper transcriber skips silence")
+        await checkA(await ProviderTranscription.run(provider: custom, audioData: silence) == .noSpeech(skipped: true), "custom Whisper transcriber skips silence")
         check(whisperQuiet.count == 0, "skipped silence sends no Whisper request")
         let tap = WAVAudio.encodePCM16(tone(seconds: 0.1, amplitude: 0.5), sampleRate: 48_000)
-        await checkA(await CloudTranscription.run(provider: custom, audioData: tap) == .noSpeech(skipped: true), "an accidental tap is skipped")
+        await checkA(await ProviderTranscription.run(provider: custom, audioData: tap) == .noSpeech(skipped: true), "an accidental tap is skipped")
 
         // A transcriber without a pre-check: silence is sent, and an empty result is "no speech".
         let whisper = SpyTranscriber(.success("  "))
-        await checkA(await CloudTranscription.run(provider: whisper, audioData: silence) == .noSpeech(skipped: false), "empty transcript is no speech")
+        await checkA(await ProviderTranscription.run(provider: whisper, audioData: silence) == .noSpeech(skipped: false), "empty transcript is no speech")
         check(whisper.calls == 1, "no pre-check for a transcriber without one")
-        await checkA(await CloudTranscription.run(provider: SpyTranscriber(.success(" .")), audioData: silence) == .noSpeech(skipped: false), "punctuation-only transcript is no speech")
-        await checkA(await CloudTranscription.run(provider: SpyTranscriber(.success(" 42.")), audioData: silence) == .transcript(" 42."), "a spoken number is speech")
+        await checkA(await ProviderTranscription.run(provider: SpyTranscriber(.success(" .")), audioData: silence) == .noSpeech(skipped: false), "punctuation-only transcript is no speech")
+        await checkA(await ProviderTranscription.run(provider: SpyTranscriber(.success(" 42.")), audioData: silence) == .transcript(" 42."), "a spoken number is speech")
 
         // Provider text is preserved as returned, including names, lists and literal discussion of vocabulary.
         for spoken in ["Aakash.", "Aakash, spaceyboi, Open Router.", "Meet at three. Aakash.",
@@ -361,27 +361,27 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
             let response = try! JSONSerialization.data(withJSONObject: ["text": spoken])
             let customSpeech = MockTransport(HTTPResult(status: 200, body: response))
             custom.transport = customSpeech
-            await checkA(await CloudTranscription.run(provider: custom, audioData: speech) == .transcript(spoken), "custom preserves spoken dictionary terms: \(spoken)")
+            await checkA(await ProviderTranscription.run(provider: custom, audioData: speech) == .transcript(spoken), "custom preserves spoken dictionary terms: \(spoken)")
             check(!customSpeech.lastBody.contains("name=\"prompt\"") && !customSpeech.lastBody.contains("spaceyboi"), "custom request has no dictionary prompt")
         }
 
         // Errors: one call, no retry, no other provider; audio kept for retry.
         let failing = SpyTranscriber(.failure(.authentication(.customAPI)))
         let bystander = SpyTranscriber(.success("should never run"))
-        let failed = await CloudTranscription.run(provider: failing, audioData: speech)
+        let failed = await ProviderTranscription.run(provider: failing, audioData: speech)
         check(failed == .failed(message: ProviderError.authentication(.customAPI).userMessage, keepAudio: true), "error maps to userMessage")
         check(failing.calls == 1 && bystander.calls == 0, "no retry and no fallback provider")
-        check(CloudTranscription.message(failed)?.hasSuffix("Audio is saved for retry for up to 24 hours.") == true, "preserve disposition keeps audio")
-        let limited = await CloudTranscription.run(provider: SpyTranscriber(.failure(.rateLimited(.customAPI, retryAfter: 30))), audioData: speech)
+        check(ProviderTranscription.message(failed)?.hasSuffix("Audio is saved for retry for up to 24 hours.") == true, "preserve disposition keeps audio")
+        let limited = await ProviderTranscription.run(provider: SpyTranscriber(.failure(.rateLimited(.customAPI, retryAfter: 30))), audioData: speech)
         check(limited == .failed(message: ProviderError.rateLimited(.customAPI, retryAfter: 30).userMessage, keepAudio: true), "rate limit keeps audio")
-        await checkA(await CloudTranscription.run(provider: SpyTranscriber(.failure(.cancelled)), audioData: speech) == .cancelled, "cancelled maps to cancelled")
+        await checkA(await ProviderTranscription.run(provider: SpyTranscriber(.failure(.cancelled)), audioData: speech) == .cancelled, "cancelled maps to cancelled")
 
         // Real request path with a 401 whose body echoes the key: the message has no key.
         let rejecting = MockTransport(HTTPResult(status: 401, body: Data("{\"error\":{\"message\":\"bad key \(secret)\",\"code\":401}}".utf8)))
         custom.transport = rejecting
-        let rejected = await CloudTranscription.run(provider: custom, audioData: speech)
-        check(CloudTranscription.message(rejected).map { !$0.contains(secret) && $0.contains(ProviderError.authentication(.customAPI).userMessage) } == true, "key never in transcription messages")
-        await checkA(await CloudTranscription.run(provider: whisper, audioFile: URL(fileURLWithPath: "/nonexistent/\(UUID()).wav")) == .failed(message: CloudTranscription.unreadableAudio, keepAudio: true), "unreadable file keeps audio")
+        let rejected = await ProviderTranscription.run(provider: custom, audioData: speech)
+        check(ProviderTranscription.message(rejected).map { !$0.contains(secret) && $0.contains(ProviderError.authentication(.customAPI).userMessage) } == true, "key never in transcription messages")
+        await checkA(await ProviderTranscription.run(provider: whisper, audioFile: URL(fileURLWithPath: "/nonexistent/\(UUID()).wav")) == .failed(message: ProviderTranscription.unreadableAudio, keepAudio: true), "unreadable file keeps audio")
     }
 
     @MainActor static func dictionaryTranscriptionChecks(_ root: URL, _ defaults: UserDefaults) async throws {
@@ -398,7 +398,7 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         let response = try JSONSerialization.data(withJSONObject: ["text": raw])
         let transport = MockTransport(HTTPResult(status: 200, body: response))
         provider.transport = transport
-        let outcome = await CloudTranscription.run(provider: provider, audioData: speech)
+        let outcome = await ProviderTranscription.run(provider: provider, audioData: speech)
         guard case .transcript(let text) = outcome else { check(false, "custom transcript reaches dictionary"); return }
         check(text == raw, "raw provider text remains available for history")
         check((p.process(text)).outcome == .insert("Call Aakash and spaceyboi."), "manual and learned variants correct without ASR hints or cleanup")
@@ -507,38 +507,38 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         let speech = WAVAudio.encodePCM16(tone(seconds: 1, amplitude: 0.3) + noise(seconds: 1, amplitude: 0.002), sampleRate: 48_000)
         let silence = WAVAudio.encodePCM16(noise(seconds: 5, amplitude: 0.02), sampleRate: 48_000)
 
-        await checkA(await CloudTranscription.run(provider: VerboseJSONStub(verboseJSON([
+        await checkA(await ProviderTranscription.run(provider: VerboseJSONStub(verboseJSON([
             (" Send the report.", 0, 1, -0.2), (" Thank you.", 1.2, 1.9, -0.2)])), audioData: speech) == .transcript("Send the report."),
             "Whisper ending over quiet audio is dropped")
-        await checkA(await CloudTranscription.run(provider: VerboseJSONStub(verboseJSON([
+        await checkA(await ProviderTranscription.run(provider: VerboseJSONStub(verboseJSON([
             (" Thank you.", 0.3, 0.9, -0.2)])), audioData: speech) == .transcript(" Thank you."),
             "Whisper ending over speech is kept")
-        await checkA(await CloudTranscription.run(provider: VerboseJSONStub(verboseJSON([
+        await checkA(await ProviderTranscription.run(provider: VerboseJSONStub(verboseJSON([
             (" I'm going to go ahead and get started.", 0, 5, -1.4)])), audioData: silence) == .noSpeech(skipped: false),
             "invented low-confidence text on silence is no speech")
-        await checkA(await CloudTranscription.run(provider: VerboseJSONStub(verboseJSON([
+        await checkA(await ProviderTranscription.run(provider: VerboseJSONStub(verboseJSON([
             (" .", 0, 1, -0.2)])), audioData: speech) == .noSpeech(skipped: false),
             "lone punctuation is no speech")
         // The no-speech log line names why and carries scores, never words.
-        let invented = await CloudTranscription.runDetailed(provider: VerboseJSONStub(verboseJSON([(" Hello there friend.", 0, 5, -1.4)])), audioData: silence)
+        let invented = await ProviderTranscription.runDetailed(provider: VerboseJSONStub(verboseJSON([(" Hello there friend.", 0, 5, -1.4)])), audioData: silence)
         await checkA(invented.detail.noSpeechReason == .lowConfidence && invented.detail.noSpeechLogLine.contains("segments=1 logprob-min-max=-1.40/-1.40") && !invented.detail.noSpeechLogLine.contains("Hello"), "low-confidence no-speech line has scores, no text")
         let twoWindows = WAVAudio.encodePCM16(tone(seconds: 0.2, amplitude: 0.3), sampleRate: 48_000)
-        let tooShort = await CloudTranscription.runDetailed(provider: VerboseJSONStub(verboseJSON([(" Hello.", 0, 0.2, -0.259)])), audioData: twoWindows)
+        let tooShort = await ProviderTranscription.runDetailed(provider: VerboseJSONStub(verboseJSON([(" Hello.", 0, 0.2, -0.259)])), audioData: twoWindows)
         await checkA(tooShort.outcome == .noSpeech(skipped: false) && tooShort.detail.segments?.first?.loudWindows == 2
                      && tooShort.detail.noSpeechReason == .insufficientLoudness, "two loud windows at high confidence report the loudness rejection")
         await checkA(tooShort.detail.noSpeechLogLine.contains("reason=insufficientLoudness") && !tooShort.detail.noSpeechLogLine.contains("Hello"), "loudness rejection log contains the cause without transcript text")
-        let uncertain = await CloudTranscription.runDetailed(provider: VerboseJSONStub(verboseJSON([(" Hello.", 0, 0.2, -1.17)])), audioData: twoWindows)
+        let uncertain = await ProviderTranscription.runDetailed(provider: VerboseJSONStub(verboseJSON([(" Hello.", 0, 0.2, -1.17)])), audioData: twoWindows)
         await checkA(uncertain.outcome == .noSpeech(skipped: false) && uncertain.detail.noSpeechReason == .lowConfidence, "all-low-confidence rejection takes precedence even on a short clip")
         let threeWindows = WAVAudio.encodePCM16(tone(seconds: 0.3, amplitude: 0.3), sampleRate: 48_000)
-        let boundary = await CloudTranscription.runDetailed(provider: VerboseJSONStub(verboseJSON([(" Hello.", 0, 0.3, -0.259)])), audioData: threeWindows)
+        let boundary = await ProviderTranscription.runDetailed(provider: VerboseJSONStub(verboseJSON([(" Hello.", 0, 0.3, -0.259)])), audioData: threeWindows)
         await checkA(boundary.outcome == .transcript(" Hello.") && boundary.detail.segments?.first?.loudWindows == 3
                      && boundary.detail.noSpeechReason == nil, "three loud windows retain speech without a rejection reason")
-        let punctuation = await CloudTranscription.runDetailed(provider: VerboseJSONStub(verboseJSON([(" .", 0, 1, -0.2)])), audioData: speech)
+        let punctuation = await ProviderTranscription.runDetailed(provider: VerboseJSONStub(verboseJSON([(" .", 0, 1, -0.2)])), audioData: speech)
         await checkA(punctuation.detail.noSpeechReason == .punctuationOnly, "punctuation-only reason")
         var precheckProvider = try! OpenAICompatibleTranscriptionProvider(baseURL: "https://stt.example.test", model: "whisper-1", apiKey: testKey); precheckProvider.transport = MockTransport(HTTPResult(status: 200, body: Data(#"{"text":"unused"}"#.utf8)))
-        let skipped = await CloudTranscription.runDetailed(provider: precheckProvider, audioData: WAVAudio.encodePCM16([Float](repeating: 0.001, count: 48_000), sampleRate: 48_000))
+        let skipped = await ProviderTranscription.runDetailed(provider: precheckProvider, audioData: WAVAudio.encodePCM16([Float](repeating: 0.001, count: 48_000), sampleRate: 48_000))
         await checkA(skipped.detail.noSpeechReason == .precheck && skipped.detail.noSpeechLogLine.hasPrefix("no-speech reason=precheck clip="), "pre-check skip reason")
-        await checkA(await CloudTranscription.run(provider: VerboseJSONStub(verboseJSON([
+        await checkA(await ProviderTranscription.run(provider: VerboseJSONStub(verboseJSON([
             (" Send the report.", 0, 1, -0.8)])), audioData: speech) == .transcript(" Send the report."),
             "moderately confident speech is kept")
     }
@@ -563,13 +563,13 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
     }
 
     @MainActor static func cancelChecks() async {
-        let request = CloudRequest()
-        var delivered: [CloudTranscriptionOutcome] = []
+        let request = ProviderRequest()
+        var delivered: [ProviderTranscriptionOutcome] = []
 
         // Cancel while the provider call is in flight.
         let slow = SpyTranscriber(.success("late text"), delaySeconds: 5)
         let speech = WAVAudio.encodePCM16(tone(seconds: 1, amplitude: 0.3), sampleRate: 16_000)
-        request.start({ await CloudTranscription.run(provider: slow, audioData: speech) }) { delivered.append($0) }
+        request.start({ await ProviderTranscription.run(provider: slow, audioData: speech) }) { delivered.append($0) }
         check(request.isActive, "request active")
         for _ in 0..<200 where slow.calls == 0 { try? await Task.sleep(nanoseconds: 5_000_000) }
         check(slow.calls == 1, "provider call started")
@@ -595,8 +595,8 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
     }
 }
 
-extension CloudTranscription {
-    static func run(provider: TranscriptionProvider, audioData: Data) async -> CloudTranscriptionOutcome {
+extension ProviderTranscription {
+    static func run(provider: TranscriptionProvider, audioData: Data) async -> ProviderTranscriptionOutcome {
         await runDetailed(provider: provider, audioData: audioData).outcome
     }
 }

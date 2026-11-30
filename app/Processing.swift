@@ -248,11 +248,11 @@ final class ProcessingCoordinator {
         let shape = provider.shape
         let sections = shape.sectionTarget.map { CleanupSections.split(prepared.text, target: $0, keepingCorrectionsAttached: shape.keepsCorrectionsAttached) } ?? [prepared.text]
         evidence.contextUsed = context != nil
-        let results = await withTaskGroup(of: (Int, CloudAttempt).self) { group in
+        let results = await withTaskGroup(of: (Int, ProviderAttempt).self) { group in
             for (index, section) in sections.enumerated() {
-                group.addTask { (index, await Self.cloudClean(section, provider: provider, options: options, trusted: trusted, terms: terms, context: context, instructions: instructions)) }
+                group.addTask { (index, await Self.providerClean(section, provider: provider, options: options, trusted: trusted, terms: terms, context: context, instructions: instructions)) }
             }
-            var out = Array(repeating: CloudAttempt(text: nil, reason: .cleanerFailed, error: nil), count: sections.count)
+            var out = Array(repeating: ProviderAttempt(text: nil, reason: .cleanerFailed, error: nil), count: sections.count)
             for await (index, attempt) in group { out[index] = attempt }
             return out
         }
@@ -296,7 +296,7 @@ final class ProcessingCoordinator {
 
     /// One section's cloud result. Nil `text` means use local rules; `reason` is why the full
     /// cleanup was not used, `error` the provider error, and `rejected` the output the guard refused.
-    struct CloudAttempt: Sendable {
+    struct ProviderAttempt: Sendable {
         var text: String?
         var reason: CleanupFailureReason?
         var error: ProviderError?
@@ -309,13 +309,13 @@ final class ProcessingCoordinator {
     }
 
     /// A preset's rewrite in one provider call, no sections, no tone or cleanup. Nil on a provider error or a rejected output.
-    private static func transformClean(_ text: String, kind: ModeTransform, provider: CleanupProvider, terms: [String], instructions: String) async -> CloudAttempt? {
+    private static func transformClean(_ text: String, kind: ModeTransform, provider: CleanupProvider, terms: [String], instructions: String) async -> ProviderAttempt? {
         let messages = TransformPrompt.build(kind, transcript: text, dictionaryTerms: terms, instructions: instructions)
         guard let output = try? await provider.cleanup(messages) else { return nil }
         // Spaces before a line break are markdown hard breaks some models add; pasted text never wants them.
         let out = output.replacingOccurrences(of: #"[ \t]+\n"#, with: "\n", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
         guard TransformGuard.accepts(input: text, output: out) else { return nil }
-        return CloudAttempt(text: out, reason: nil, error: nil, accepted: out, verdict: .transform, promptHash: promptHash(messages.system))
+        return ProviderAttempt(text: out, reason: nil, error: nil, accepted: out, verdict: .transform, promptHash: promptHash(messages.system))
     }
 
     /// One provider call, no retry (a rate limit or an outage would only fail again). If the guard
@@ -324,21 +324,21 @@ final class ProcessingCoordinator {
     /// on a cloud, custom or Local model) it holds only malfunctions, so it does not stop words from screen
     /// context reaching the paste: the prompt's data-only tags are the defense there. A replay of
     /// History (Nov 2026) found the full guard would hold 23% of good polish written with context.
-    static func cloudClean(_ section: String, provider: CleanupProvider, options: CleanupOptions, trusted: Bool, terms: [String],
-                                   context: ScreenContext? = nil, instructions: String = "") async -> CloudAttempt {
+    static func providerClean(_ section: String, provider: CleanupProvider, options: CleanupOptions, trusted: Bool, terms: [String],
+                                   context: ScreenContext? = nil, instructions: String = "") async -> ProviderAttempt {
         var output: String
         let messages = CleanupPrompt.build(transcript: section, options: options, dictionaryTerms: terms, context: context, instructions: instructions)
         // The managed model's prompt is fixed inside the helper, so the built prompt's hash would be misleading.
         let hash = provider.shape.fixedPrompt ? "local-fixed" : promptHash(messages.system)
         do { output = try await provider.cleanup(messages) }
-        catch { return CloudAttempt(text: nil, reason: .cleanerFailed, error: error as? ProviderError, promptHash: hash) }
+        catch { return ProviderAttempt(text: nil, reason: .cleanerFailed, error: error as? ProviderError, promptHash: hash) }
         let reason: CleanupFailureReason
         // Apple Intelligence is always held to the full guard (numbers, names, negations). Polish and Professional on
         // the Local model or a Custom Provider are trusted: on a held-out set the Local model failed less than the cloud model in every mode (#108).
         let verdict = CleanupPipeline.judge(raw: section, cleaned: output, options: options, trusted: trusted, allowedTerms: terms, soundsLike: DictionaryStore.soundsLike)
         switch verdict {
-        case .cleaned(let text): return CloudAttempt(text: text, reason: nil, error: nil, accepted: output, verdict: .cleaned, promptHash: hash)
-        case .unchanged(let text): return CloudAttempt(text: text, reason: nil, error: nil, accepted: output, verdict: .unchanged, promptHash: hash)
+        case .cleaned(let text): return ProviderAttempt(text: text, reason: nil, error: nil, accepted: output, verdict: .cleaned, promptHash: hash)
+        case .unchanged(let text): return ProviderAttempt(text: text, reason: nil, error: nil, accepted: output, verdict: .unchanged, promptHash: hash)
         case .rejected(let why): reason = why
         }
         // Transfer punctuation onto the full local cleanup, so rejecting the model's rewrite never
@@ -346,9 +346,9 @@ final class ProcessingCoordinator {
         let fallback = localRules(section, terms: terms, options: options).text
         if options.punctuation, let words = CleanupPipeline.punctuated(raw: fallback, cleaned: output, terms: terms),
            case .cleaned(let text) = CleanupPipeline.judge(raw: fallback, cleaned: words, options: punctuationOnly, allowedTerms: terms) {
-            return CloudAttempt(text: text, reason: reason, error: nil, rejected: output, verdict: .rejected, promptHash: hash)
+            return ProviderAttempt(text: text, reason: reason, error: nil, rejected: output, verdict: .rejected, promptHash: hash)
         }
-        return CloudAttempt(text: nil, reason: reason, error: nil, rejected: output, verdict: .rejected, promptHash: hash)
+        return ProviderAttempt(text: nil, reason: reason, error: nil, rejected: output, verdict: .rejected, promptHash: hash)
     }
 
 

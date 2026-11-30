@@ -111,12 +111,12 @@ extension AppController {
         guard words.count <= EditPrompt.instructionLimit else { stop("That instruction is too long. The selection was not changed."); return }
         var saved = entry; saved.writingModeName = "Voice edit"; try? store.save(saved)
         let token = edit.generation, selection = edit.selection, run = edit.run
-        cloudStage = .cleanup; cloudDone = done
-        cloudRequest.start({ () async -> Result<String, Error> in
+        requestStage = .cleanup; requestDone = done
+        providerRequest.start({ () async -> Result<String, Error> in
             do { return .success(try await run(selection, words)) } catch { return .failure(error) }
         }) { [weak self] result in
             guard let self, self.generation == token else { return }
-            self.cloudStage = nil; self.cloudDone = nil; self.voiceEdit = nil
+            self.requestStage = nil; self.requestDone = nil; self.voiceEdit = nil
             self.finishVoiceEdit(edit, instruction: words, result: result, entry: entry, store: store)
             done()
         }

@@ -22,9 +22,9 @@ dictionary|$text
 voice_cues|CleanupTypes CleanupText CleanupLexicon CleanupGuard RuleCleaner PrivateFiles Dictionary Learning VoiceCues
 processing|$pipeline Observation
 modes|$pipeline
-apple_cleanup|$pipeline Routes DictationLanguages CloudAudio AppleCleanup LocalCleanup
-routes|$pipeline Routes DictationLanguages CloudAudio KeyCheck AppleCleanup LocalCleanup AIEngine
-local_cleanup|$pipeline Routes DictationLanguages CloudAudio AppleCleanup LocalCleanup ../module-one/cleanup/Runner/Sources/LocalCleanupRunner/PromptHeader
+apple_cleanup|$pipeline Routes DictationLanguages UploadAudio AppleCleanup LocalCleanup
+routes|$pipeline Routes DictationLanguages UploadAudio KeyCheck AppleCleanup LocalCleanup AIEngine
+local_cleanup|$pipeline Routes DictationLanguages UploadAudio AppleCleanup LocalCleanup ../module-one/cleanup/Runner/Sources/LocalCleanupRunner/PromptHeader
 providers|$providers
 voice_edit|$providers CleanupLexicon EditPrompt
 voice_edit_trigger|Log Shortcut EditTrigger EditShortcut

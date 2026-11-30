@@ -165,7 +165,7 @@ extension AppController {
             }
             custom = MeetingTranscriber(name: provider.id.displayName) { url, done in
                 Task {
-                    switch await CloudTranscription.run(provider: provider, audioFile: url) {
+                    switch await ProviderTranscription.run(provider: provider, audioFile: url) {
                     case .transcript(let text): done(.text(text))
                     case .noSpeech: done(.noSpeech)
                     case .failed, .cancelled: done(.failed)

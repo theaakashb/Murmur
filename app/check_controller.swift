@@ -296,7 +296,7 @@ import AVFoundation
         precondition(controller.historySummary.hasPrefix(controller.historyMode == .on ? "Saved locally" : "History is off"))
         // Routes and keys: nothing to cancel while idle; preview keeps keys in memory and publishes only presence.
         precondition(!controller.canCancelRequest)
-        controller.cancelCloudRequest()
+        controller.cancelProviderRequest()
         precondition(controller.phase == .saved)
         precondition(!controller.saveKey(.customCleanup, "sk bad 99") && controller.keyMessages[.customCleanup] == KeyText.invalid && !controller.savedKeys.contains(.customCleanup))
         precondition(controller.saveKey(.customCleanup, "test-key-123") && controller.savedKeys.contains(.customCleanup) && controller.keyMessages[.customCleanup] == KeyText.saved)

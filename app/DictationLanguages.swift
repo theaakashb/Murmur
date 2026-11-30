@@ -62,5 +62,5 @@ struct DictationLanguages: Equatable, Sendable {
         return .whisperTurbo
     }
 
-    var cloudHint: String? { self == Self.english ? "en" : nil }
+    var uploadLanguage: String? { self == Self.english ? "en" : nil }
 }

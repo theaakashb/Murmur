@@ -213,7 +213,7 @@ struct RoutePlan {
 
 
 
-enum CloudTranscriptionOutcome: Equatable, Sendable {
+enum ProviderTranscriptionOutcome: Equatable, Sendable {
     case transcript(String)
     /// Silence was skipped before sending (`skipped`), or the provider heard nothing.
     case noSpeech(skipped: Bool)
@@ -223,7 +223,7 @@ enum CloudTranscriptionOutcome: Equatable, Sendable {
 }
 
 /// What the pre-check and transcriber saw, kept in the History entry (never logged).
-struct CloudTranscriptionDetail: Sendable, Equatable {
+struct ProviderTranscriptionDetail: Sendable, Equatable {
     var clipSeconds: Double? = nil
     var peakP50: Float? = nil, peakP90: Float? = nil
     /// The pre-check's level (second-highest 100 ms peak); nil when the audio was not decoded.
@@ -244,26 +244,26 @@ struct CloudTranscriptionDetail: Sendable, Equatable {
     }
 }
 
-enum CloudTranscription {
+enum ProviderTranscription {
     static let unreadableAudio = "The recording could not be read."
     static let unknownFailure = "Cloud transcription failed."
 
     /// Reads the recording off the main thread and runs the provider.
-    static func run(provider: TranscriptionProvider, audioFile: URL) async -> CloudTranscriptionOutcome {
+    static func run(provider: TranscriptionProvider, audioFile: URL) async -> ProviderTranscriptionOutcome {
         await runDetailed(provider: provider, audioFile: audioFile).outcome
     }
 
-    static func runDetailed(provider: TranscriptionProvider, audioFile: URL, languages: DictationLanguages = .english) async -> (outcome: CloudTranscriptionOutcome, detail: CloudTranscriptionDetail) {
-        guard let data = try? Data(contentsOf: audioFile) else { return (.failed(message: unreadableAudio, keepAudio: true), CloudTranscriptionDetail()) }
+    static func runDetailed(provider: TranscriptionProvider, audioFile: URL, languages: DictationLanguages = .english) async -> (outcome: ProviderTranscriptionOutcome, detail: ProviderTranscriptionDetail) {
+        guard let data = try? Data(contentsOf: audioFile) else { return (.failed(message: unreadableAudio, keepAudio: true), ProviderTranscriptionDetail()) }
         return await runDetailed(provider: provider, audioData: data, languages: languages)
     }
 
     /// One provider call at most: silence pre-check, then one request, no retry, no fallback.
     /// No dictionary-derived prompt is ever attached (VOCABULARY.md).
     /// The detail (clip loudness, pre-check, segments) is for History; it never changes the outcome.
-    static func runDetailed(provider: TranscriptionProvider, audioData: Data, languages: DictationLanguages = .english) async -> (outcome: CloudTranscriptionOutcome, detail: CloudTranscriptionDetail) {
-        let prepared = CloudAudio.prepare(audioData, language: languages.cloudHint)
-        var detail = CloudTranscriptionDetail(clipSeconds: prepared.duration, silencePeak: prepared.peak)
+    static func runDetailed(provider: TranscriptionProvider, audioData: Data, languages: DictationLanguages = .english) async -> (outcome: ProviderTranscriptionOutcome, detail: ProviderTranscriptionDetail) {
+        let prepared = UploadAudio.prepare(audioData, language: languages.uploadLanguage)
+        var detail = ProviderTranscriptionDetail(clipSeconds: prepared.duration, silencePeak: prepared.peak)
         if let peaks = prepared.payload.levels.flatMap(OpenAITranscriptionFormat.peakPercentiles) { detail.peakP50 = peaks.p50; detail.peakP90 = peaks.p90 }
         if let peak = prepared.peak {
             if provider.shouldSkip(peakLevel: peak, durationSeconds: prepared.duration) { detail.precheck = .skipped; detail.noSpeechReason = .precheck; return (.noSpeech(skipped: true), detail) }
@@ -291,7 +291,7 @@ enum CloudTranscription {
     }
 
     /// Text for the Error phase.
-    static func message(_ outcome: CloudTranscriptionOutcome) -> String? {
+    static func message(_ outcome: ProviderTranscriptionOutcome) -> String? {
         switch outcome {
         case .transcript: return nil
         case .noSpeech: return "No speech was detected. Check your microphone and try again."
@@ -305,7 +305,7 @@ enum CloudTranscription {
 /// Runs one async request at a time for the controller. Main actor only. `cancel()` cancels the
 /// Task (which cancels the HTTP request) and guarantees `deliver` is never called for it, even
 /// if the work had already finished and was waiting for the main actor.
-@MainActor final class CloudRequest {
+@MainActor final class ProviderRequest {
     private var task: Task<Void, Never>?
     private var token = UUID()
 
