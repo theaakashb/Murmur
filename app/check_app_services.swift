@@ -234,6 +234,10 @@ func checkBackup() throws {
                                    current: ["cleanupChoice": "local-rules"])
     check(routed["cleanupChoice"] as? String == "local-rules" && routed["customAPIBaseURL"] == nil && routed["transcriptionRoute"] == nil,
           "restore never changes where dictations are sent")
+    let meetingRoutes = DataBackup.merged(backup: ["meetingTranscription": "cloud", "meetingNotesRoute": "custom-api", "liveWordsOnCloud": true],
+                                          current: ["meetingTranscription": "local"])
+    check(meetingRoutes["meetingTranscription"] as? String == "local" && meetingRoutes["meetingNotesRoute"] == nil && meetingRoutes["liveWordsOnCloud"] == nil,
+          "restore never changes where meeting audio, meeting notes or live words are sent")
 
     // A backup's nested link must not survive restore, and purge must not follow one.
     let outside = root.appendingPathComponent("outside"), old = Date(timeIntervalSinceNow: -400 * 24 * 3600)

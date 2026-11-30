@@ -141,7 +141,7 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
 
         let stored = defaults.dictionaryRepresentation().values.map { "\($0)" }.joined()
         check(!stored.contains(secret), "no key in UserDefaults")
-        check(Set([Prefs.transcriptionRoute.key, Prefs.cleanupChoice.key, Prefs.customAPIBaseURL.key, Prefs.customTranscriptionAPIBaseURL.key])
+        check(Set([Prefs.transcriptionRoute.key, Prefs.cleanupChoice.key, Prefs.customAPIBaseURL.key, Prefs.customTranscriptionAPIBaseURL.key, Prefs.liveWordsOnCustom.key, "meetingTranscription", "meetingNotesRoute"])
                 == DataBackup.destinationSettings, "every destination setting stays on this Mac when restoring")
         print("\(passes) checks passed, \(failures) failed")
         if failures > 0 { exit(1) }
