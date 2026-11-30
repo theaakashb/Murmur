@@ -1,4 +1,5 @@
 // Meeting notes checks. No audio, no taps, no network.
+import CryptoKit
 import Foundation
 
 nonisolated(unsafe) var failures = 0
@@ -42,6 +43,20 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
                 return "POINT | L1 | Gravity attracts objects."
             }
             check(maps > 1 && merges > 0, "long lecture extracts and merges with lecture format")
+
+            // The exact prompts sent to the model, for both kinds, one request and chunked with a merge, plain and structured.
+            var sent = ""
+            for lectureKind in [false, true] {
+                for structured in [false, true] {
+                    for subject in [lecture, longLecture] {
+                        _ = try await MeetingNotesWriter.write(subject, route: .appleIntelligence, routeName: "fixture", structured: structured, nonce: { "n" }, lecture: lectureKind) { system, user in
+                            sent += "\(system)\u{0}\(user)\u{1}"; return "POINT | L1 | Gravity attracts objects."
+                        }
+                    }
+                }
+            }
+            let sentHash = SHA256.hash(data: Data(sent.utf8)).map { String(format: "%02x", $0) }.joined()
+            check(sentHash == "09195bb40255dcf5127cca45be970bbc46e3ca5510cee044901ee54b9c9ff83e", "notes prompts are byte-identical for meeting and lecture notes")
 
             let legacyData = try JSONEncoder().encode(lecture)
             var legacyObject = try JSONSerialization.jsonObject(with: legacyData) as! [String: Any]
