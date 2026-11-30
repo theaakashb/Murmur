@@ -472,7 +472,7 @@ enum ScreenRequest: Equatable {
         if environment.listensForShortcut, listener == nil, !isBusy, CGPreflightListenEventAccess() { configureShortcut() }
     }
     func applySettings() {
-        guard !isBusy else { settingsPending = true; message = "Finish the current dictation before changing settings."; return }
+        guard !isBusy else { settingsPending = true; message = "Settings will apply when this dictation ends."; return }
         settingsPending = false
         let retentionChanged = retention != appliedRetention
         let historyChanged = historyMode != appliedHistoryMode
@@ -522,7 +522,8 @@ enum ScreenRequest: Equatable {
         }
         if retentionChanged || historyChanged { refreshHistory() }
         refreshPermissions(); if environment.listensForShortcut { configureShortcut() }
-        if phase == .ready { message = idleMessage }
+        // A status still on screen (an insertion result, Undo) stays; only the idle hint follows the shortcut mode.
+        if phase == .ready, !hasStatusToShow { message = idleMessage }
         updateMenu?()
     }
     func routePlan(_ routes: RouteSettings, cleanupSendsText: Bool) -> RoutePlan {
@@ -802,6 +803,8 @@ enum ScreenRequest: Equatable {
             guard let self else { done(); return }
             self.dictation = item.session; self.dictation.finishedAt = 0
             self.dictation.providers.engine = self.engineProvider()
+            // Undo runs under the cleanup route in force now, as before: a route switched off during the window is not used.
+            self.dictation.providers.route = self.appliedRoutes.cleanup.processingRoute
             self.generation = UUID(); self.recoveryEntryID = nil
             self.transcribe(nil, held: item.samples, done: done)
         }
