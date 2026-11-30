@@ -9,11 +9,24 @@ import Foundation
 enum LocalCleanupIdentity {
     static let modelName = "Murmur Cleanup 2B"
     static let helperName = "LocalCleanupRunner"
-    /// Recorded in History: the pinned repository and the first 7 characters of its revision (artifact-pins.json).
-    static let modelID = "clouddevaakash/murmur-cleanup-2b@73e7882"
+    static let repository = "clouddevaakash/murmur-cleanup-2b"
+    /// The first 7 characters of the pinned revision (artifact-pins.json).
+    static let revision = "73e7882"
+    /// Recorded in History: the pinned repository and revision.
+    static let modelID = "\(repository)@\(revision)"
+    /// Every release's folder starts with this; the current one is `directory`.
+    static let folderPrefix = "murmur-cleanup-2b"
     /// A stable app-owned location, not a user setting.
     static func directory(home: URL) -> URL {
-        home.appendingPathComponent("Library/Application Support/Dictation/Models/murmur-cleanup-2b-r6")
+        modelsFolder(home: home).appendingPathComponent("\(folderPrefix)-r6")
+    }
+    static func modelsFolder(home: URL) -> URL { home.appendingPathComponent("Library/Application Support/Dictation/Models") }
+    /// Earlier releases' folders in the app's own Models folder (never a chosen one): every other revision of this model, and the old model.
+    static func retiredFolders(home: URL) -> [URL] {
+        let models = modelsFolder(home: home), current = directory(home: home).lastPathComponent
+        let older = ((try? FileManager.default.contentsOfDirectory(atPath: models.path)) ?? [])
+            .filter { $0.hasPrefix(folderPrefix) && $0 != current }.sorted()
+        return (older + ["vedu-scribe-0.8b"]).map { models.appendingPathComponent($0) }
     }
 }
 

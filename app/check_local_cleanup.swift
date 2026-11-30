@@ -40,6 +40,23 @@ private func alive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
         guard let defaults = UserDefaults(suiteName: suite) else { print("FAIL: no defaults suite"); exit(1) }
         defer { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
 
+        // Retired folders: every other murmur-cleanup-2b revision and the old model, only inside the app's own Models folder.
+        let models = LocalCleanupIdentity.modelsFolder(home: root)
+        let current = LocalCleanupIdentity.directory(home: root)
+        for name in [current.lastPathComponent, "murmur-cleanup-2b", "murmur-cleanup-2b-r3", "murmur-cleanup-2b-r5", "murmur-cleanup-2b-r9-other", "vedu-scribe-0.8b", "parakeet-other", "my-murmur-cleanup-2b"] {
+            try FileManager.default.createDirectory(at: models.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        let retired = LocalCleanupIdentity.retiredFolders(home: root).map(\.lastPathComponent)
+        check(Set(retired) == ["murmur-cleanup-2b", "murmur-cleanup-2b-r3", "murmur-cleanup-2b-r5", "murmur-cleanup-2b-r9-other", "vedu-scribe-0.8b"],
+              "older revisions and the old model retire; the current revision and unrelated folders stay: \(retired)")
+        // The pinned revision in artifact-pins.json is the one recorded in History.
+        let pinsURL = URL(fileURLWithPath: "module-one/models/artifact-pins.json")
+        if let data = FileManager.default.contents(atPath: pinsURL.path),
+           let pins = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+           let entry = (pins["models"] as? [String: Any])?[LocalCleanupIdentity.repository] as? [String: Any], let revision = entry["revision"] as? String {
+            check(revision.hasPrefix(LocalCleanupIdentity.revision), "LocalCleanupIdentity.revision matches artifact-pins.json")
+        } else { check(false, "run from repository root: the cleanup model's pin was not found in artifact-pins.json") }
+
         // Provider: typed input only, never the built prompt; refusals are content-free.
         let rec = Recorder()
         var pro = CleanupOptions.standard; pro.professional = true; pro.polish = true

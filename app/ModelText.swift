@@ -13,7 +13,7 @@ struct ModelFacts {
     var list = ModelManifest.batchList
     let directory: (_ home: URL) -> URL
     /// Folders of earlier releases' versions of this model. Deleted once the current one is installed; reported while they linger.
-    var retired: [(_ home: URL) -> URL] = []
+    var retired: (_ home: URL) -> [URL] = { _ in [] }
     /// The license the model cards declare when the pins record none.
     var unpinnedLicense: ModelLicenseInfo? = nil
     /// The model's name in "Download …?".
@@ -170,7 +170,7 @@ struct ModelSlot {
     var license: ModelLicenseInfo? { downloader?.license }
     /// Retired folders from earlier releases that are still on disk.
     func retiredFolders(home: URL) -> [URL] {
-        facts.retired.map { $0(home) }.filter { FileManager.default.fileExists(atPath: $0.path) }
+        facts.retired(home).filter { FileManager.default.fileExists(atPath: $0.path) }
     }
     var summary: String { downloader.map { facts.summary(downloadSize: $0.downloadSize) } ?? "" }
 }
