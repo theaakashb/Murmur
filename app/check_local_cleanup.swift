@@ -162,7 +162,10 @@ private func alive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
         let notReady = try script("echo '{\"ready\":false}'\nread line", in: root, name: "notready.sh")
         let loadFail = LocalCleanupRunner(executable: notReady, directory: root, startupSeconds: 10, requestSeconds: 1.5, idleSeconds: 60)
         do { _ = try await loadFail.clean(LocalCleanupRequest(text: "x", tone: "casual", terms: [])); check(false, "ready:false must throw") }
-        catch { check(error as? ProviderError == .modelUnavailable(.localModel, .modelDamaged), "ready:false reports a failed load, not a timeout") }
+        catch { check(error as? ProviderError == .modelUnavailable(.localModel, .loadFailed), "ready:false reports a failed load, not a timeout")
+        check(ProviderError.modelUnavailable(.localModel, .loadFailed).disposition == .preserveRetryLater && ProviderError.modelUnavailable(.localModel, .modelDamaged).disposition == .preserveNeedsChange,
+              "a failed load is retried later; only verified-damaged files need a change")
+        check(!OnDeviceModelUnavailable.loadFailed.userMessage.contains("damaged"), "the failed-load message does not claim damage") }
         // Idle unload.
         let idle = LocalCleanupRunner(executable: echo, directory: root, startupSeconds: 10, requestSeconds: 5, idleSeconds: 0.5)
         _ = try await idle.clean(LocalCleanupRequest(text: "x", tone: "casual", terms: []))

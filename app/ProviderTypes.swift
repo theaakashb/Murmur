@@ -146,7 +146,7 @@ enum ProviderError: Error, Equatable, Sendable, CustomStringConvertible, Localiz
 
     var disposition: SessionDisposition {
         switch self {
-        case .rateLimited, .network, .timeout, .server, .malformedResponse, .outputTruncated, .serverNotRunning: return .preserveRetryLater
+        case .rateLimited, .network, .timeout, .server, .malformedResponse, .outputTruncated, .serverNotRunning, .modelUnavailable(_, .loadFailed): return .preserveRetryLater
         case .authentication, .quota, .payloadTooLarge, .contentBlocked, .rejected, .invalidConfiguration, .modelUnavailable: return .preserveNeedsChange
         case .cancelled: return .discard
         }
@@ -207,6 +207,8 @@ enum OnDeviceModelUnavailable: String, Equatable, Sendable {
     case modelNotReady
     case modelNotDownloaded
     case modelDamaged
+    /// The helper started but could not load the model (damaged files and out of memory look the same from outside).
+    case loadFailed
 
     var userMessage: String {
         switch self {
@@ -214,6 +216,7 @@ enum OnDeviceModelUnavailable: String, Equatable, Sendable {
         case .appleIntelligenceOff: return "Apple Intelligence is off. Turn it on in System Settings → Apple Intelligence & Siri, or choose another cleanup route."
         case .modelNotReady: return "The Apple Intelligence model isn't ready yet; it may still be downloading. Try again later."
         case .modelDamaged: return "The local cleanup model files are damaged. Remove the model in Settings and download it again, or choose another cleanup route."
+        case .loadFailed: return "The local model could not load. Try again; if it keeps failing, remove it and download it again."
         case .modelNotDownloaded: return "The local cleanup model is not downloaded. Download it in Settings or choose another cleanup route."
         }
     }

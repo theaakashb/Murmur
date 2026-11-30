@@ -145,7 +145,7 @@ actor LocalCleanupRunner {
         case .tooLong: throw ProviderError.payloadTooLarge(id, limitBytes: nil)
         case .timeout: throw ProviderError.timeout(id)
         case .failed: throw ProviderError.malformedResponse(id)
-        case .notReady: throw ProviderError.modelUnavailable(id, .modelDamaged)
+        case .notReady: throw ProviderError.modelUnavailable(id, .loadFailed)
         }
     }
 
