@@ -34,7 +34,7 @@ extension SettingsView {
             HStack(spacing: 4) {
                 eyebrow("Minimized meeting indicator")
                 SettingInfoButton(text: "Where the recording timer sits when you minimize the meeting panel. Click it to bring the panel back. A display without a notch always uses the menu bar, and the menu bar item appears for the recording even if the menu bar icon is turned off.")
-            }.padding(.top, 20).id("meeting-indicator")
+            }.padding(.top, 20).id(SettingsAnchor.meetingIndicator)
             segmented([(MeetingIndicator.notch, "Beside the notch"), (MeetingIndicator.menuBar, "Menu bar")], $controller.meetingIndicator)
         }
     }
@@ -42,8 +42,8 @@ extension SettingsView {
     var meetingSettings: some View {
         VStack(alignment: .leading, spacing: 12) {
             meetingRoutes
-            CallDetectionRows(presenter: controller.callOffers).id("call-detection")
-            SpeakerSettingsSection(settings: controller.speakerSettings).id("speaker-separation")
+            CallDetectionRows(presenter: controller.callOffers).id(SettingsAnchor.callDetection)
+            SpeakerSettingsSection(settings: controller.speakerSettings).id(SettingsAnchor.speakerSeparation)
             meetingAdvanced
         }
     }
@@ -54,7 +54,7 @@ extension SettingsView {
         let customOn = controller.meetingsUseCustomProvider
         let same = meetingSameProvider ?? (controller.customAPIBaseURL == controller.customTranscriptionAPIBaseURL)
         return VStack(alignment: .leading, spacing: 12) {
-            advancedButton($showMeetingAdvanced, locked: customOn).padding(.top, 20).id("meeting-advanced")
+            advancedButton($showMeetingAdvanced, locked: customOn).padding(.top, 20).id(SettingsAnchor.meetingAdvanced)
             if showMeetingAdvanced || customOn {
                 toggleRow("Use a Custom Provider for meetings", "Sends meeting audio for transcription, and the transcript for notes, to OpenAI-compatible endpoints you choose.",
                           isOn: Binding(get: { customOn }, set: { controller.meetingsUseCustomProvider = $0 }))
@@ -114,7 +114,7 @@ extension SettingsView {
             toggleRow("Start and stop sounds", "A short sound when recording starts and when it stops or is canceled. No sound when text is inserted.", isOn: $controller.recordingSounds)
             softRule.padding(.top, 12)
             eyebrow("Live preview").padding(.top, 24)
-            toggleRow(ModelFacts.liveWords.displayName, ModelFacts.liveWords.explanation, isOn: $controller.liveWords).id("live-words")
+            toggleRow(ModelFacts.liveWords.displayName, ModelFacts.liveWords.explanation, isOn: $controller.liveWords).id(SettingsAnchor.liveWords)
             if controller.liveWords {
                 DisclosureGroup("Live preview model", isExpanded: $showLiveModel) {
                     liveWordsModel.padding(.vertical, 10)
@@ -139,16 +139,16 @@ extension SettingsView {
             toggleRow("Show in Dock", "Adds Murmur to the Dock and the app switcher. With both icons hidden, reopen Murmur from Finder or Spotlight.", isOn: $controller.showInDock)
             toggleRow("Open at login", "Starts Murmur in the background when you log in, so the shortcut is ready.", isOn: Binding(get: { controller.openAtLogin }, set: controller.setOpenAtLogin))
             titled("Dictation indicator", "Where the recording indicator and its notices, such as Undo, appear. A display without a notch always uses the bottom of the screen.")
-                .padding(.top, 12).id("dictation-indicator")
+                .padding(.top, 12).id(SettingsAnchor.dictationIndicator)
             segmented([(DictationIndicator.notch, "Beside the notch"), (DictationIndicator.bottom, "Bottom of the screen")], $controller.dictationIndicator).padding(.top, 8).padding(.bottom, 12)
 
-            eyebrow("Tips").padding(.top, 24).id("tips")
+            eyebrow("Tips").padding(.top, 24).id(SettingsAnchor.tips)
             toggleRow("Show tips", "Milestones, and now and then a tip about a feature you have not tried. At most one a day; everything is decided on this Mac.", isOn: $controller.tips.enabled)
             Button("Show Tips Again") { controller.tips.showAgain() }.buttonStyle(InkButtonStyle(kind: .outline)).padding(.top, 8).padding(.bottom, 12)
                 .help("Brings back tips you dismissed and the dots on settings you have not opened.")
 
             Toggle("Show detailed info", isOn: $showDetailedSettingsInfo)
-                .font(Font.system(size: 13)).toggleStyle(.checkbox).padding(.top, 12).id("detailed-info")
+                .font(Font.system(size: 13)).toggleStyle(.checkbox).padding(.top, 12).id(SettingsAnchor.detailedInfo)
 
         }
     }
@@ -176,7 +176,7 @@ extension SettingsView {
             transcriptionRoutes
 
             let customOn = controller.transcriptionRoute == .cloud
-            advancedButton($showAdvanced, locked: customOn).padding(.top, 28).id("transcription-advanced")
+            advancedButton($showAdvanced, locked: customOn).padding(.top, 28).id(SettingsAnchor.transcriptionAdvanced)
             if showAdvanced || customOn {
                 toggleRow("Use a Custom Provider for transcription", "Sends audio to your own OpenAI-compatible endpoint instead of transcribing on this Mac.",
                           isOn: Binding(get: { customOn }, set: { controller.transcriptionRoute = $0 ? .cloud : .local }))
@@ -189,7 +189,7 @@ extension SettingsView {
             if showAdvanced && controller.requiredSpeechModel == .parakeetEnglish {
                 HStack(spacing: 16) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Model folder").id("model-folder").font(Font.system(size: 16, weight: .semibold))
+                        Text("Model folder").id(SettingsAnchor.modelFolder).font(Font.system(size: 16, weight: .semibold))
                         help((controller.usesCustomModelFolder ? "Custom folder" : "Default folder") + " · " + (controller.modelAvailable ? "model files found ✓" : "no model files in this folder"))
                         if !controller.modelDirectory.isEmpty {
                             Text(URL(fileURLWithPath: controller.modelDirectory).lastPathComponent)
@@ -301,10 +301,10 @@ extension SettingsView {
             toggleRow("Suggest Professional", "Now and then, in History, Murmur notes when Professional would have tidied a dictation. It decides on this Mac and sends nothing.", isOn: Binding(get: { controller.professionalHint.enabled }, set: { controller.professionalHint.enabled = $0; controller.objectWillChange.send() }))
                 .padding(.top, 12)
             toggleRow("Use screen context", "AI cleanup also gets the selected text, the clipboard and the focused window's text, as reference for spelling names and terms. Never read under Secure Input, in password fields, or from clipboard items marked as passwords. Not used by Local rules. Modes can turn it on or off.", isOn: $controller.screenContext)
-                .padding(.top, 12).disabled(!cleanupStyle.wrappedValue.needsModel && !(cleanupStyle.wrappedValue == .strict && controller.cleanupChoice == .localModel)).id("screen-context")
+                .padding(.top, 12).disabled(!cleanupStyle.wrappedValue.needsModel && !(cleanupStyle.wrappedValue == .strict && controller.cleanupChoice == .localModel)).id(SettingsAnchor.screenContext)
             if cleanupStyle.wrappedValue != .faithful {
                 let customOn = controller.cleanupChoice == .customAPI
-                advancedButton($showCleanupAdvanced, locked: customOn).padding(.top, 28).id("cleanup-advanced")
+                advancedButton($showCleanupAdvanced, locked: customOn).padding(.top, 28).id(SettingsAnchor.cleanupAdvanced)
                 if showCleanupAdvanced || customOn {
                     toggleRow("Use a Custom Provider for cleanup", "Sends cleanup to your own OpenAI-compatible endpoint instead of the choice above.",
                               isOn: Binding(get: { customOn }, set: { controller.cleanupChoice = $0 ? .customAPI : .localModel }))
@@ -686,13 +686,13 @@ extension SettingsView {
                 Button("Restore…", action: controller.restoreData).buttonStyle(InkButtonStyle(kind: .outline))
                 Button("Back Up…", action: controller.backupData).buttonStyle(InkButtonStyle())
             }
-            .padding(.vertical, 18).padding(.top, 36).id("backup-data")
+            .padding(.vertical, 18).padding(.top, 36).id(SettingsAnchor.backupData)
             HStack(spacing: 20) {
                 titled("Delete all data", DeleteAllDataText.explanation)
                 Spacer()
                 Button("Delete All Data…", role: .destructive, action: controller.deleteAllData).buttonStyle(InkButtonStyle())
             }
-            .padding(.vertical, 18).id("delete-data")
+            .padding(.vertical, 18).id(SettingsAnchor.deleteData)
         }
     }
 

@@ -81,7 +81,7 @@ struct SettingsView: View {
     @State var searchText = ""
     @State var settingsQuery = ""
     @State var settingsSearchOpen = false
-    @State private var settingsTarget = "top"
+    @State private var settingsTarget = SettingsAnchor.top
     @State private var settingsNavigationID = UUID()
     @FocusState private var settingsSearchFocused: Bool
     @State var newPreferred = ""
@@ -347,7 +347,7 @@ struct SettingsView: View {
                     ForEach(SettingsPane.groups, id: \.self) { pane in
                         if pane == .privacy { Divider().padding(.vertical, 12) }
                         navigationRow(pane.title, icon: pane.icon, selected: section.group == pane, dot: controller.tips.dots.contains { $0.group == pane }) {
-                            section = pane; settingsTarget = "top"
+                            section = pane; settingsTarget = SettingsAnchor.top
                         }
                     }
                 }
@@ -416,10 +416,13 @@ struct SettingsView: View {
     }
 
     private func openSetting(_ result: SettingsSearch.Result) {
-        if result.target == "model-folder" || result.target == "transcription-advanced" { showAdvanced = true }
-        if result.target == "cleanup-advanced" { showCleanupAdvanced = true }
-        if result.target == "meeting-advanced" { showMeetingAdvanced = true }
-        if result.target == "live-words" { showLiveModel = true }
+        switch result.reveal {
+        case .advanced: showAdvanced = true
+        case .cleanupAdvanced: showCleanupAdvanced = true
+        case .meetingAdvanced: showMeetingAdvanced = true
+        case .liveModel: showLiveModel = true
+        case nil: break
+        }
         settingsTarget = result.target; settingsNavigationID = UUID()
         section = result.section; screen = .settings
         settingsSearchOpen = false; settingsQuery = ""; settingsSearchFocused = false
@@ -478,7 +481,7 @@ struct SettingsView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(section.title).id("top")
+                    Text(section.title).id(SettingsAnchor.top)
                         .font(.system(size: 25, weight: .medium)).tracking(-0.5)
                     Text(section.lede)
                         .font(.system(size: 13)).foregroundStyle(EditorialPalette.ink70)
@@ -487,7 +490,7 @@ struct SettingsView: View {
                     if !tabs.isEmpty {
                         HStack(spacing: 0) {
                             ForEach(tabs, id: \.self) { value in
-                                Button { section = value; settingsTarget = "top" } label: {
+                                Button { section = value; settingsTarget = SettingsAnchor.top } label: {
                                     HStack(spacing: 5) {
                                         Text(value.name).font(.system(size: 13, weight: .medium))
                                         if controller.tips.dots.contains(value) { ExploreDot() }
