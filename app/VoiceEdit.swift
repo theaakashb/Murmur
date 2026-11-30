@@ -65,7 +65,7 @@ extension AppController {
     func voiceEditSession() -> Result<VoiceEditSession, VoiceEditRefusal> {
         func no(_ message: String, dictates: Bool = true) -> Result<VoiceEditSession, VoiceEditRefusal> { .failure(VoiceEditRefusal(message: message, dictates: dictates)) }
         guard !IsSecureEventInputEnabled() else { return no("Voice edit is unavailable while Secure Input is active.") }
-        let routes = routeSettings
+        let routes = appliedRoutes
         let key: (ProviderID) -> APIKey? = { try? CustomAPIKeyBinding.readKey(for: $0, routes: routes, defaults: .standard, credentials: self.credentials) }
         let engine: AIEngine
         switch voiceEditEngine(routes) {
@@ -90,11 +90,11 @@ extension AppController {
 
     /// An engine is set up, so the voice-edit tip never leads someone to dictate over their selection instead.
     var voiceEditReady: Bool {
-        if case .success = voiceEditEngine(routeSettings) { return true }
+        if case .success = voiceEditEngine(appliedRoutes) { return true }
         return false
     }
 
-    /// The engine the cleanup choice has, or the line that says why voice edit cannot use one. Both read the route as edited.
+    /// The engine the cleanup choice has, or the line that says why voice edit cannot use one. Both read the applied route, the one in force.
     private func voiceEditEngine(_ routes: RouteSettings) -> Result<AIEngine, VoiceEditRefusal> {
         guard let engine = AIEngine.derive(cleanup: routes.cleanup) else { return .failure(VoiceEditRefusal(message: "Voice edit needs Apple Intelligence (macOS 26) or a Custom Provider.", dictates: true)) }
         if let reason = engine.unavailableReason(routes: routes) {
