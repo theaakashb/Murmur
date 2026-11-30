@@ -36,6 +36,6 @@ struct MeetingConsentSheet: View {
                 Button("Start Meeting Notes") { done(true) }.buttonStyle(InkButtonStyle(kind: .filled)).disabled(!ticked).keyboardShortcut(.defaultAction)
             }
         }
-        .padding(24).frame(width: 460).foregroundStyle(Palette.ink).background(Palette.paper)
+        .modalCard(width: 460)
     }
 }

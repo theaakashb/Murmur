@@ -88,6 +88,6 @@ struct MeetingNotesChoiceSheet: View {
                 Button("Save") { done(route) }.buttonStyle(InkButtonStyle(kind: .filled)).keyboardShortcut(.defaultAction)
             }
         }
-        .padding(24).frame(width: 500).foregroundStyle(Palette.ink).background(Palette.paper)
+        .modalCard(width: 500)
     }
 }

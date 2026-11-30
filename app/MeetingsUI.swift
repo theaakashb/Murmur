@@ -218,7 +218,7 @@ struct MeetingsPage: View {
                     .buttonStyle(.plain).foregroundStyle(Palette.ink70).accessibilityLabel("Clear search")
             }
         }.padding(.horizontal, 12).frame(minWidth: 210, minHeight: 44)
-            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Palette.ink20, lineWidth: 1))
+            .inputBox()
     }
 
     private var datePicker: some View {
@@ -307,7 +307,7 @@ struct MeetingsPage: View {
                     confirmDelete = []
                 }.buttonStyle(InkButtonStyle(kind: .filled))
             }
-        }.padding(24).frame(width: 460).foregroundStyle(Palette.ink).background(Palette.paper)
+        }.modalCard(width: 460)
     }
 
     private func detail(_ meeting: Meeting) -> some View {
@@ -338,7 +338,7 @@ struct MeetingsPage: View {
                             Button { tab = item } label: {
                                 Text(item.rawValue).font(WindowType.body(13, weight: .semibold)).padding(.horizontal, 14).frame(height: 32)
                                     .foregroundStyle(tab == item ? Palette.ink : Palette.ink70)
-                                    .overlay(alignment: .bottom) { Rectangle().fill(tab == item ? Palette.accent : Color.clear).frame(height: 2) }
+                                    .tabUnderline(tab == item)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain).accessibilityAddTraits(tab == item ? .isSelected : [])
