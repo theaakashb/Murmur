@@ -74,7 +74,7 @@ func quantile(_ xs: [Double], _ q: Double) -> Double { let s = xs.sorted(); retu
 
         for style in styles {
             let timed = Timed(inner)
-            p.customCleaner = timed
+            let providers = CleanupProviders(route: .custom, custom: timed)
             var used = 0, rejected = 0, errors = 0, insertedExact = 0, modelPassExact = 0
             var protectedEdits = 0, corrN = 0, corrExact = 0, ambN = 0, ambKept = 0
             var listMade = 0, listMadeOK = 0, listWanted = 0, listWantedMade = 0
@@ -82,10 +82,10 @@ func quantile(_ xs: [Double], _ q: Double) -> Double { let s = xs.sorted(); retu
             for e in corpus {
                 var o = e.options
                 o.polish = style != "strict"; o.professional = style == "professional"
-                var s = p.settings; s.route = .custom; s.options = o
+                var s = p.settings; s.options = o
                 try p.update(s, persist: false)
                 if delay > 0 && o.anyEnabled { try await Task.sleep(nanoseconds: UInt64(delay * 1e9)) }
-                let result1 = await p.processAsync(e.input)
+                let result1 = await p.processAsync(e.input, providers: providers)
                 guard case .insert(let out) = result1.outcome else { continue }
                 if let error = result1.providerError { errors += 1; errorKinds[Mirror(reflecting: error).children.first?.label ?? "\(error)", default: 0] += 1 }
                 else if let why = result1.fallback { rejected += 1; reasons[why.rawValue, default: 0] += 1 }

@@ -278,7 +278,7 @@ extension OpenAICompatibleCleanupProvider {
         guard let object = try? JSONSerialization.jsonObject(with: result.body) as? [String: Any],
               let list = object[key] as? [[String: Any]] else { throw ProviderError.malformedResponse(.localServer) }
         let ids = list.compactMap { ($0["id"] as? String) ?? ($0["model"] as? String) ?? ($0["name"] as? String) }
-        return Array(Set(ids.filter { (try? OpenAIEndpoint.requireLocalModel($0, provider: .localServer)) != nil })).sorted()
+        return Array(Set(ids.filter { (try? OpenAIEndpoint.requireLocalModel($0)) != nil })).sorted()
     }
 }
 
@@ -444,15 +444,15 @@ let isolatedDefaults = UserDefaults(suiteName: suite)!
 // No real dictionary, learning ledger, screen, clipboard or history is read.
 defer { try? FileManager.default.removeItem(at: directory); isolatedDefaults.removePersistentDomain(forName: suite) }
 let coordinator = try ProcessingCoordinator(directory: directory, defaults: isolatedDefaults)
-var settings = coordinator.settings; settings.route = .custom; settings.options = flags.options; settings.learningEnabled = false
+var settings = coordinator.settings; settings.options = flags.options; settings.learningEnabled = false
 try coordinator.update(settings, persist: false)
 var results: [BenchResult] = []
 for (index, c) in cases.enumerated() where (flags.subset?.contains(index) ?? true) && applies(c, flags.mode) {
     for run in 0..<flags.runs {
         if !results.isEmpty && flags.delay > 0 { try await Task.sleep(nanoseconds: UInt64(flags.delay * 1e9)) }
-        let measured = MeasuredProvider(provider, flags); coordinator.customCleaner = measured
+        let measured = MeasuredProvider(provider, flags)
         let context = flags.context && !c.context.isEmpty ? ScreenContext(selected: "", clipboard: "", window: c.context) : nil
-        let result1 = await coordinator.processAsync(c.raw, style: DictationStyle(options: flags.options, context: context))
+        let result1 = await coordinator.processAsync(c.raw, style: DictationStyle(options: flags.options, context: context), providers: CleanupProviders(route: .custom, custom: measured))
         guard case .insert(let final) = result1.outcome else { fatalError("unexpected non-insertion") }
         let mq = measured.output.map { quality($0, c) }
         let reason = measured.output.flatMap { guardReason(c.raw, $0, flags.options) }, passed = measured.output.map { _ in reason == nil }
