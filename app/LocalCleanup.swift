@@ -1,18 +1,18 @@
 import Foundation
 
-// Managed local cleanup: the Murmur Cleanup 2B model (a Qwen3.5-2B fine-tune, Apache-2.0, pinned in artifact-pins.json) run by the bundled
+// Managed local cleanup: the Murmur Cleanup 1.2B model (an LFM2.5-1.2B fine-tune, LFM Open License v1.0, pinned in artifact-pins.json) run by the bundled
 // LocalCleanupRunner helper over stdin/stdout. No network is used for inference and no transcript is logged. The model has
 // one fixed prompt, so this provider reads the typed `CleanupInput` (or `PresetInput`) and ignores the built prompt text:
 // screen context goes as one flattened line, rewrite presets as `[mode:]`, and custom instructions are not followed.
 
 enum LocalCleanupIdentity {
-    static let modelName = "Murmur Cleanup 2B"
+    static let modelName = "Murmur Cleanup 1.2B"
     static let helperName = "LocalCleanupRunner"
     /// Recorded in History: the pinned repository and the first 7 characters of its revision (artifact-pins.json).
-    static let modelID = "clouddevaakash/murmur-cleanup-2b@73e7882"
+    static let modelID = "clouddevaakash/murmur-cleanup-1.2b@af5bdb6"
     /// A stable app-owned location, not a user setting.
     static func directory(home: URL) -> URL {
-        home.appendingPathComponent("Library/Application Support/Dictation/Models/murmur-cleanup-2b-r6")
+        home.appendingPathComponent("Library/Application Support/Dictation/Models/murmur-cleanup-1.2b")
     }
 }
 

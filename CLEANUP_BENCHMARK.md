@@ -1,6 +1,6 @@
 # Local cleanup model against gpt-oss-120b
 
-The shipped local cleanup model, Murmur Cleanup 2B revision 5, was compared with the cloud model gpt-oss-120b on a fresh held-out set of 290 rows, run on an Apple M3 at 4-bit. Results, from its [model card](https://huggingface.co/clouddevaakash/murmur-cleanup-2b):
+The previously shipped local cleanup model, Murmur Cleanup 2B revision 5, was compared with the cloud model gpt-oss-120b on a fresh held-out set of 290 rows, run on an Apple M3 at 4-bit. Results, from its [model card](https://huggingface.co/clouddevaakash/murmur-cleanup-2b):
 
 - Blind pairwise preference for the local model: 61% overall (Polish 63%, Professional 67%).
 - Hard failures: 3.8%, against 4.1% for gpt-oss-120b.

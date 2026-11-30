@@ -10,7 +10,7 @@ With Homebrew:
 brew install --cask theaakashb/tap/murmur-dictation
 ```
 
-The optional local cleanup model, Murmur Cleanup 2B, runs on your Mac. On a fresh held-out set of 290 rows (Apple M3, 4-bit), its output was preferred over the cloud model gpt-oss-120b in 61% of blind pairwise comparisons (Polish 63%, Professional 67%), with 3.8% hard failures against 4.1% for gpt-oss-120b and a median latency of 0.62 s. The [model card](https://huggingface.co/clouddevaakash/murmur-cleanup-2b) has the method and the full results.
+The optional local cleanup model, Murmur Cleanup 1.2B (a fine-tune of LFM2.5-1.2B-Instruct, LFM Open License v1.0), runs on your Mac. On a fresh held-out set of 290 rows (Apple M3, 4-bit), blind judges preferred its output over the previous Murmur Cleanup 2B in 49% of pairwise comparisons, at about 0.62 times the generation time. The [model card](https://huggingface.co/clouddevaakash/murmur-cleanup-1.2b) has the method and results; the [2B results](CLEANUP_BENCHMARK.md) against the cloud model remain as measured.
 
 ## Build from source
 

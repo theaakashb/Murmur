@@ -1,4 +1,4 @@
-Licenses for the managed local cleanup helper (LocalCleanupRunner). Murmur Cleanup 2B itself is Apache-2.0 (https://huggingface.co/clouddevaakash/murmur-cleanup-2b, a fine-tune of Qwen/Qwen3.5-2B), downloaded on request and not bundled.
+Licenses for the managed local cleanup helper (LocalCleanupRunner). Murmur Cleanup 1.2B itself is under the LFM Open License v1.0 (https://huggingface.co/clouddevaakash/murmur-cleanup-1.2b, a modified fine-tune of LiquidAI/LFM2.5-1.2B-Instruct; the license text is in THIRD_PARTY_NOTICES.md and ships in the model folder), downloaded on request and not bundled.
 
 === mlx-swift 0.31.6 (and the prebuilt Cmlx.framework) ===
 MIT License

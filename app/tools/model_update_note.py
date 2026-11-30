@@ -7,7 +7,7 @@ import json
 import sys
 
 # Display names as the app shows them (ModelFacts.displayName); other repositories show their own name.
-NAMES = {"clouddevaakash/murmur-cleanup-2b": "Murmur Cleanup 2B"}
+NAMES = {"clouddevaakash/murmur-cleanup-1.2b": "Murmur Cleanup 1.2B"}
 
 
 def changed(previous: dict, new: dict) -> list[str]:
