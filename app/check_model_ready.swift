@@ -4,7 +4,7 @@ import Foundation
     static func main() {
         precondition(ModelReady.body(.speech, model: "Parakeet", shortcut: "Right ⌥") == "Parakeet finished downloading. Hold Right ⌥ to start dictating.")
         precondition(ModelReady.body(.cleanup, model: "Qwen", shortcut: "Right ⌥") == "Qwen finished downloading. Cleanup is on.")
-        precondition(ModelReady.updateBody(models: ["Murmur Cleanup 2B"]) == "This version of Murmur uses a new Murmur Cleanup 2B. Click to download it in Settings.")
+        precondition(ModelReady.updateBody(models: ["Murmur Cleanup 1.2B"]) == "This version of Murmur uses a new Murmur Cleanup 1.2B. Click to download it in Settings.")
         precondition(ModelReady.updateBody(models: ["A", "B"]).contains("new A and B."))
         precondition(ModelReady.updateBody(models: ["A", "B", "C"]).contains("new A, B and C."))
         // (permitted, appActive, hasKeyWindow) -> posts

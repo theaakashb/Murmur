@@ -150,7 +150,7 @@ Before distributing a binary, review the exact linked Rust dependency license te
 
 ## Managed local cleanup (optional model)
 
-- **Murmur Cleanup 2B** (`clouddevaakash/murmur-cleanup-2b`, revision `73e7882…`, Apache-2.0; a fine-tune of `Qwen/Qwen3.5-2B` by the Qwen team, also Apache-2.0): downloaded only when the user chooses Local model and asks for it; verified against pinned checksums.
+- **Murmur Cleanup 1.2B** (`clouddevaakash/murmur-cleanup-1.2b`, revision `af5bdb6…`, LFM Open License v1.0; a fine-tune of `LiquidAI/LFM2.5-1.2B-Instruct` by Liquid AI, also LFM Open License v1.0): downloaded only when the user chooses Local model and asks for it; verified against pinned checksums. **Modified:** fine-tuned on Murmur's cleanup data and quantized to 4-bit MLX; Liquid AI has not endorsed it. The license permits commercial use only below its revenue threshold (annual revenue under US$10 million). Its text is in `Contents/Resources/Licenses/LocalCleanup-LICENSES.txt` and on the model card.
 - **mlx-swift 0.31.6** (prebuilt `Cmlx.framework`, SHA-256 `a202bf1d…ab86c9`), **mlx-swift-lm 2.31.3**, **swift-transformers**, **swift-jinja**, **swift-huggingface**, **yyjson**: bundled in `LocalCleanupRunner`; license texts are in `Contents/Resources/Licenses/LocalCleanup-LICENSES.txt`.
 
 ## Multilingual dictation

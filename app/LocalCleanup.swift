@@ -1,36 +1,45 @@
 import Foundation
 
-// Managed local cleanup: the Murmur Cleanup 2B model (a Qwen3.5-2B fine-tune, Apache-2.0, pinned in artifact-pins.json) run by the bundled
+// Managed local cleanup: the Murmur Cleanup 1.2B model (an LFM2.5-1.2B-Instruct fine-tune, LFM Open License v1.0, pinned in artifact-pins.json) run by the bundled
 // LocalCleanupRunner helper over stdin/stdout. No network is used for inference and no transcript is logged. The model has
 // one fixed prompt, so this provider reads the typed `CleanupInput` (or `PresetInput`) and ignores the built prompt text:
 // the helper turns the raw terms and screen context into the header lines (PromptHeader.swift), rewrite presets go as `[mode:]`,
 // and custom instructions are not followed.
 
 enum LocalCleanupIdentity {
-    static let modelName = "Murmur Cleanup 2B"
+    static let modelName = "Murmur Cleanup 1.2B"
     static let helperName = "LocalCleanupRunner"
-    static let repository = "clouddevaakash/murmur-cleanup-2b"
+    static let repository = "clouddevaakash/murmur-cleanup-1.2b"
     /// The first 7 characters of the pinned revision (artifact-pins.json).
-    static let revision = "73e7882"
+    static let revision = "af5bdb6"
     /// Recorded in History: the pinned repository and revision.
     static let modelID = "\(repository)@\(revision)"
     /// Every release's folder starts with this; the current one is `directory`.
-    static let folderPrefix = "murmur-cleanup-2b"
+    static let folderPrefix = "murmur-cleanup-1.2b"
+    /// Raise with every new pinned revision so the older folder is retired.
+    static let folderRevision = 1
+    /// The replaced Murmur Cleanup 2B's folders (the base name or `-r<N>`, any N) are all retired.
+    static let replacedFolderPrefix = "murmur-cleanup-2b"
     /// A stable app-owned location, not a user setting.
     static func directory(home: URL) -> URL {
-        modelsFolder(home: home).appendingPathComponent("\(folderPrefix)-r6")
+        modelsFolder(home: home).appendingPathComponent("\(folderPrefix)-r\(folderRevision)")
     }
     static func modelsFolder(home: URL) -> URL { home.appendingPathComponent("Library/Application Support/Dictation/Models") }
-    /// Earlier releases' folders in the app's own Models folder (never a chosen one): only directories named exactly the base name or `-r<N>` with N below the current revision, and the old model. Anything else is never touched.
+    /// Earlier releases' folders in the app's own Models folder (never a chosen one): only directories named exactly the base name or
+    /// `-r<N>` with N below the current revision, every Murmur Cleanup 2B folder of that shape, and the old model. Anything else is never touched.
     static func retiredFolders(home: URL) -> [URL] {
-        let models = modelsFolder(home: home), marker = "\(folderPrefix)-r"
-        let currentRevision = Int(directory(home: home).lastPathComponent.dropFirst(marker.count)) ?? 0
+        let models = modelsFolder(home: home)
+        func revision(_ name: String, _ prefix: String) -> Int? {
+            if name == prefix { return 0 }
+            let marker = "\(prefix)-r"
+            guard name.hasPrefix(marker), let revision = Int(name.dropFirst(marker.count)), name == "\(marker)\(revision)" else { return nil }
+            return revision
+        }
         let older = ((try? FileManager.default.contentsOfDirectory(atPath: models.path)) ?? []).filter { name in
             var isDirectory: ObjCBool = false
             guard FileManager.default.fileExists(atPath: models.appendingPathComponent(name).path, isDirectory: &isDirectory), isDirectory.boolValue else { return false }
-            if name == folderPrefix { return true }
-            guard name.hasPrefix(marker), let revision = Int(name.dropFirst(marker.count)), name == "\(marker)\(revision)" else { return false }
-            return revision < currentRevision
+            if revision(name, replacedFolderPrefix) != nil { return true }
+            return (revision(name, folderPrefix) ?? .max) < folderRevision
         }.sorted()
         return (older + ["vedu-scribe-0.8b"]).map { models.appendingPathComponent($0) }
     }

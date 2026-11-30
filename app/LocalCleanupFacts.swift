@@ -9,7 +9,7 @@ extension ModelFacts {
         retired: LocalCleanupIdentity.retiredFolders(home:),
         confirmName: LocalCleanupIdentity.modelName,
         summaryLead: LocalCleanupIdentity.modelName,
-        summaryTail: ["English", "Apache-2.0"],
+        summaryTail: ["English", "LFM Open License v1.0"],
         placement: { _ in "Cleanup then runs on this Mac without the network." },
         removeTitle: "Remove the local cleanup model?",
         removeBody: { _, _ in "Cleanup falls back to Local rules until you download it again." },
