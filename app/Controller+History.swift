@@ -11,7 +11,7 @@ extension AppController {
         }, historyOn: appliedHistoryMode == .on, now: Date(), calendar: .current)
         tips.changed() // dictations and apps earn the Modes dot
     }
-    func copyEntry(_ entry: HistoryEntry) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(entry.finalText, forType: .string) }
+    func copyEntry(_ entry: HistoryEntry) { copyToPasteboard(entry.finalText) }
     /// ⌃⌘C anywhere: the latest dictation's raw transcript, so a held or uninserted one needs no
     /// trip to History. Does nothing when this launch has no transcript yet.
     func copyLatestRawTranscript() {
@@ -19,7 +19,7 @@ extension AppController {
         copyRawEntry(entry)
         if !isBusy { setPhase(.ready, "Raw transcript copied.") }
     }
-    func copyRawEntry(_ entry: HistoryEntry) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(entry.rawText, forType: .string) }
+    func copyRawEntry(_ entry: HistoryEntry) { copyToPasteboard(entry.rawText) }
 
     private func deleteTranscript(_ entry: HistoryEntry) throws {
         try records?.delete(entry)

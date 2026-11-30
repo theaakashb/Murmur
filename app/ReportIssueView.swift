@@ -45,7 +45,7 @@ struct ReportIssueView: View {
             }
             HStack {
                 Button(copied ? "Copied" : "Copy Report") {
-                    NSPasteboard.general.clearContents(); NSPasteboard.general.setString(report, forType: .string); copied = true
+                    copyToPasteboard(report); copied = true
                 }.buttonStyle(InkButtonStyle(kind: .outline))
                 Spacer()
                 Button("Close", action: close).buttonStyle(InkButtonStyle(kind: .plain)).keyboardShortcut(.cancelAction)

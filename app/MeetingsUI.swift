@@ -317,8 +317,8 @@ struct MeetingsPage: View {
                     Text(meeting.title).font(WindowType.body(22, weight: .bold)).tracking(-0.5).textSelection(.enabled)
                     monoLabel("\(MeetingExport.clock(meeting.seconds)) · \(meeting.source.micOnly ? "My microphone only" : "Me and \(meeting.source.name)") · \(meeting.transcribedBy.map { "Transcribed by \($0)" } ?? "Transcribed on this Mac")", size: 11, color: Palette.ink70)
                     let actions = Group {
-                        if meeting.notes?.isEmpty == false { Button("Copy Notes") { MeetingActions.copy(MeetingExport.notes(meeting)) }.buttonStyle(InkButtonStyle(kind: .outline)) }
-                        Button("Copy Transcript") { MeetingActions.copy(MeetingExport.transcript(meeting)) }.buttonStyle(InkButtonStyle(kind: .outline))
+                        if meeting.notes?.isEmpty == false { Button("Copy Notes") { copyToPasteboard(MeetingExport.notes(meeting)) }.buttonStyle(InkButtonStyle(kind: .outline)) }
+                        Button("Copy Transcript") { copyToPasteboard(MeetingExport.transcript(meeting)) }.buttonStyle(InkButtonStyle(kind: .outline))
                         Button("Save Markdown…") { MeetingActions.saveMarkdown(meeting, recorder: recorder) }.buttonStyle(InkButtonStyle(kind: .outline))
                         Button("Delete…") { confirmDelete = [meeting] }.buttonStyle(InkButtonStyle(kind: .plain)).disabled(meeting.id == recorder.live?.id)
                     }
@@ -456,7 +456,7 @@ struct MeetingsPage: View {
             noteSection(titles.decisions, notes.decisions, meeting: meeting)
             noteSection(titles.actions, notes.actions, meeting: meeting)
             lede("Written by \(notes.route). Unsupported items dropped: \(notes.dropped).")
-            Button("Copy Lecture Notes") { MeetingActions.copy(MeetingExport.notes(meeting, kind: .lecture)) }.buttonStyle(InkButtonStyle(kind: .outline))
+            Button("Copy Lecture Notes") { copyToPasteboard(MeetingExport.notes(meeting, kind: .lecture)) }.buttonStyle(InkButtonStyle(kind: .outline))
         }
         if let problem = recorder.notesProblem[meeting.id] { lede(problem) }
         if recorder.notesWriting.contains(meeting.id) { lede("Writing notes…") }
@@ -564,9 +564,8 @@ struct MeetingLineRow: View {
     }
 }
 
-/// The pasteboard and save-panel actions on a meeting.
+/// The save-panel actions on a meeting.
 @MainActor enum MeetingActions {
-    static func copy(_ text: String) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string) }
     static func saveMarkdown(_ meeting: Meeting, recorder: MeetingRecorder) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = MeetingExport.fileName(meeting)

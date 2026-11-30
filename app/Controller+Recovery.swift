@@ -117,7 +117,7 @@ extension AppController {
     }
     func copyRecovery() {
         guard let recovery = modeRecovery, case .copy(let text) = recovery.stage, !text.isEmpty else { return }
-        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
+        copyToPasteboard(text)
     }
 
     /// ⌃⌘V explicitly pastes again; never triggered by a read-back mismatch.
@@ -151,7 +151,7 @@ extension AppController {
     /// The card's Copy button: the text goes to the clipboard and its History entry is marked copied.
     func copyPasteFailure() {
         guard let failure = pasteFailure else { return }
-        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(failure.text, forType: .string)
+        copyToPasteboard(failure.text)
         if let id = failure.entryID, var entry = history.first(where: { $0.id == id }) {
             entry.insertionStatus = InsertionStatus.copied.rawValue; try? records?.save(entry); refreshHistory()
         }

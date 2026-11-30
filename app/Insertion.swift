@@ -2,6 +2,9 @@ import AppKit
 import ApplicationServices
 import Carbon
 
+/// Replaces the general pasteboard with plain text (the user-initiated Copy buttons; insertion stages its own item).
+func copyToPasteboard(_ text: String) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string) }
+
 struct FocusSnapshot {
     let element: AXUIElement
     let pid: pid_t
