@@ -69,7 +69,7 @@ FluidAudio's package includes these targets, which are linked into the FluidAudi
 ### Murmur Cleanup 1.2B, GGUF (downloaded at run time on Windows)
 
 - LFM Open License v1.0 (inherited from `LiquidAI/LFM2.5-1.2B-Instruct` by Liquid AI). It permits commercial use for organisations under the revenue threshold stated in the licence.
-- **Modified:** the Windows file is a GGUF conversion of `clouddevaakash/murmur-cleanup-1.2b@af5bdb64b95242e37a20a12f8f179f720fb8718c`, which is `LiquidAI/LFM2.5-1.2B-Instruct` fine-tuned with a rank-64 LoRA (training run `lf1-o5-lfm12-s3409`) and merged. Steps: merge in fp16, convert to Q8_0 with llama.cpp `c7fc509` (`convert_hf_to_gguf.py --outtype q8_0`).
+- **Modified:** the Windows file is a GGUF conversion of `clouddevaakash/murmur-cleanup-1.2b@af5bdb64b95242e37a20a12f8f179f720fb8718c`, which is `LiquidAI/LFM2.5-1.2B-Instruct@b9d816ab510f9a28dca37cb182e9da8b0226e13c` fine-tuned with a rank-64 LoRA (training run `lf1-o5-lfm12-s3409`) and merged. Steps: merge in fp16, convert to Q8_0 with llama.cpp `c7fc509` (`convert_hf_to_gguf.py --outtype q8_0`).
 - These are not the original LFM2.5 weights, and Liquid AI has not endorsed them.
 - Hosted at https://huggingface.co/clouddevaakash/murmur-cleanup-1.2b-gguf (revision TODO), with the LFM Open License v1.0 text and this modification notice. The Windows app downloads `murmur-cleanup-1.2b-Q8_0.gguf` from there (1,246,257,120 bytes, SHA-256 `6909965c4a8ff8ab72c9439d35ca5ae395e9fdabad703853dc536ba230882a22`), pinned by revision and SHA-256. Windows 0.3.9 deletes the Murmur Cleanup 2B GGUF folder that earlier releases downloaded.
 
