@@ -172,7 +172,7 @@ public class ModelDownloadTests
     {
         var manifest = ModelFacts.LocalCleanup.Manifest(BundledModels.Pins(ModelPinsSource.WindowsModels)!);
         Assert.Equal("clouddevaakash/murmur-cleanup-1.2b-gguf", manifest.Repository);
-        Assert.Equal("0000000000000000000000000000000000000000", manifest.Revision);   // TODO: the upload's revision
+        Assert.Equal("d31cf657a996e4fe3e43168f697ad259ae62e474", manifest.Revision);
         Assert.Equal("murmur-cleanup-1.2b-Q8_0.gguf", manifest.Files.Single().Rfilename);   // the helper loads the folder's only .gguf
         Assert.Equal(1_246_257_120, manifest.TotalBytes);
         Assert.Equal("6909965c4a8ff8ab72c9439d35ca5ae395e9fdabad703853dc536ba230882a22", manifest.Files.Single().Checksum);
@@ -190,7 +190,7 @@ public class ModelDownloadTests
         var live = ModelManifest.Load(PinsPath, ModelFacts.LiveWords.Repository);
         Assert.Equal(System.IO.Path.Combine(root, "Models", "sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-streaming-560ms-7551fd2"), ModelFacts.LiveWords.Directory(root, live));
         var cleanup = ModelFacts.LocalCleanup.Manifest(BundledModels.Pins(ModelPinsSource.WindowsModels)!);
-        Assert.Equal(System.IO.Path.Combine(root, "Models", "murmur-cleanup-1.2b-0000000"), ModelFacts.LocalCleanup.Directory(root, cleanup));
+        Assert.Equal(System.IO.Path.Combine(root, "Models", "murmur-cleanup-1.2b-d31cf65"), ModelFacts.LocalCleanup.Directory(root, cleanup));
     }
 
     // MARK: install

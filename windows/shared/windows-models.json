@@ -2,9 +2,9 @@
   "comment": "Models only the Windows app downloads, in the same shape as module-one/models/artifact-pins.json (ModelManifest reads both). The Mac runs its cleanup model through MLX from artifact-pins.json, so this GGUF entry stays Windows-only.",
   "models": {
     "clouddevaakash/murmur-cleanup-1.2b-gguf": {
-      "comment": "Murmur Cleanup 1.2B (clouddevaakash/murmur-cleanup-1.2b@af5bdb6, training run lf1-o5-lfm12-s3409) as GGUF Q8_0: fp16 merge of the LoRA into LiquidAI/LFM2.5-1.2B-Instruct, converted with llama.cpp c7fc509 (convert_hf_to_gguf --outtype q8_0, no header patch). TODO: revision is a placeholder until the Hugging Face upload; size and SHA-256 are the local file's, to be checked against the Hugging Face API.",
+      "comment": "Murmur Cleanup 1.2B (clouddevaakash/murmur-cleanup-1.2b@af5bdb6, training run lf1-o5-lfm12-s3409) as GGUF Q8_0: fp16 merge of the LoRA into LiquidAI/LFM2.5-1.2B-Instruct, converted with llama.cpp c7fc509 (convert_hf_to_gguf --outtype q8_0, no header patch). Uploaded 2026-11-30; size and SHA-256 checked against the Hugging Face API. The app downloads Q8_0, the only file.",
       "platform": "windows",
-      "revision": "0000000000000000000000000000000000000000",
+      "revision": "d31cf657a996e4fe3e43168f697ad259ae62e474",
       "files": [
         {
           "rfilename": "murmur-cleanup-1.2b-Q8_0.gguf",
