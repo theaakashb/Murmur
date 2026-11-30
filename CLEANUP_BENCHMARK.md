@@ -9,6 +9,23 @@ The shipped local cleanup model, Murmur Cleanup 2B revision 5, was compared with
 
 The card has the method and the full results.
 
+# Murmur Cleanup 1.2B on Windows (GGUF) — November 30, 2026
+
+Murmur Cleanup 1.2B (`clouddevaakash/murmur-cleanup-1.2b@af5bdb6`) as published in `clouddevaakash/murmur-cleanup-1.2b-gguf@d31cf65`: the fp16 merge (`clouddevaakash/murmur-cleanup-1.2b-fp16@5670e69`) converted to Q8_0 with llama.cpp `c7fc509`. Windows 0.3.9 ships Q8_0, the only file published.
+
+**Output parity with the Mac's MLX 4-bit build (greedy, synthetic inputs from `app/cleanup-corpus.json`, Polish/Professional/Email/Notes/Prompt rotated).** Through the Windows helper (LLamaSharp 0.30.0) on the PC: 50 of 60 exact on CPU, 51 of 60 on the Vulkan backend. Through `llama-completion` on the Mac: 44 of 50 exact (one difference changes meaning: a Prompt-mode output adds a phrase).
+
+**Latency, `app/cleanup-corpus.json` (400 inputs, warm, one request at a time, `run_corpus.py`, 0 errors), Star Labs PC (Ryzen 9 5900X, RTX 3080, Windows 11 26300).**
+
+| Backend | Load | Median | p90 | Max |
+| --- | --- | --- | --- | --- |
+| CPU (12 threads) | 0.48 s | 423 ms | 639 ms | 986 ms |
+| Vulkan (RTX 3080) | 0.78 s | 78 ms | 99 ms | 132 ms |
+
+**Reading it.** On the same CPU the 1.2B Q8_0 median is 423 ms against 661 ms for the 2B Q8_0 below. GPU and CPU outputs agree on 399 of 400 inputs; the strict guard passed 332 of 400 on both. In the installed app (0.3.9-rc.1), a dictation's cleanup took 0.34 to 0.42 s warm with "Use GPU when available" on and 0.60 to 0.68 s with it off.
+
+**Limits.** One PC. Synthetic inputs only. The guard pass rate has no Mac baseline on the same inputs.
+
 # Murmur Cleanup 2B on Windows (GGUF) — November 28–29, 2026
 
 Murmur Cleanup 2B revision 6 (`clouddevaakash/murmur-cleanup-2b@73e7882`) as published in `clouddevaakash/murmur-cleanup-2b-gguf@03c2e34`, built by `module-one/cleanup/gguf_revision.py`. Windows 0.3.7 ships Q8_0.
