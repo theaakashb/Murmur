@@ -11,7 +11,7 @@ public sealed record ScreenText(string Selected, string Window);
 
 public static partial class FocusProbe
 {
-    const int TextControl = 50020, FocusedCharactersBefore = 600, MaxWalkNodes = 2_000;
+    const int TextControl = 50020, FocusedCharactersBefore = 600, FocusedCharactersAfter = 400, MaxWalkNodes = 2_000;
     const int StartEndpoint = 0, EndEndpoint = 1, CharacterUnit = 0;
     static readonly TimeSpan WalkBudget = TimeSpan.FromMilliseconds(500);
 
@@ -26,50 +26,86 @@ public static partial class FocusProbe
         try
         {
             if (Automation.Value is not { } uia || uia.GetFocusedElement(out var focused) != 0 || focused is null) return null;
-            int pid = Prop<int>(focused, ProcessIdProp);
-            if (pid == 0 || pid != expected.ProcessId || pid == Environment.ProcessId || Prop<bool>(focused, IsPasswordProp)) return null;
-
-            var selected = ReadFocusedSelection(focused, ScreenContext.SelectedLimit);
-            var window = new StringBuilder(NearCaret(focused, FocusedCharactersBefore));
-            var started = Stopwatch.GetTimestamp();
-            bool InBudget() => !ct.IsCancellationRequested && Stopwatch.GetElapsedTime(started) < WalkBudget;
-
-            var hwnd = GetForegroundWindow();
-            if (hwnd != 0 && GetWindowThreadProcessId(hwnd, out uint owner) != 0 && owner == (uint)pid && window.Length < ScreenContext.WindowLimit
-                && uia.ElementFromHandle(hwnd, out var root) == 0 && root is not null && uia.get_ControlViewWalker(out var walker) == 0 && walker is not null)
-                WalkVisibleText(uia, walker, root, focused, ProcessName(pid), window, ScreenContext.WindowLimit, InBudget);
-
-            // The user may have moved to a password field while the walk ran: re-check the focus before anything leaves.
-            if (uia.GetFocusedElement(out var after) != 0 || after is null || Prop<int>(after, ProcessIdProp) != pid || Prop<bool>(after, IsPasswordProp)) return null;
-            return new ScreenText(selected, window.ToString());
+            return ReadScreenText(uia, focused, expected, GetForegroundWindow(), () => uia.GetFocusedElement(out var now) == 0 ? now : null, ct);
         }
         catch (Exception e) when (e is COMException or InvalidCastException or InvalidOperationException) { return null; }
     }
 
-    static string ReadFocusedSelection(IUIAutomationElement element, int limit)
+    /// <summary>The read itself, on a given focused element and its window. <paramref name="currentFocus"/> answers where the focus is now, for the check after the walk.</summary>
+    static ScreenText? ReadScreenText(IUIAutomation uia, IUIAutomationElement focused, FocusInfo expected, nint window,
+        Func<IUIAutomationElement?> currentFocus, CancellationToken ct)
     {
-        if (element.GetCurrentPattern(TextPatternId, out var provider) != 0 || provider is not ILearningTextPattern pattern) return "";
-        if (pattern.GetSelection(out var ranges) != 0 || ranges is null || ranges.get_Length(out int n) != 0 || n < 1) return "";
-        return ranges.GetElement(0, out var range) == 0 && range is not null && range.GetText(limit, out var text) == 0 ? text ?? "" : "";
+        try
+        {
+            int pid = Prop<int>(focused, ProcessIdProp);
+            if (pid == 0 || pid != expected.ProcessId || pid == Environment.ProcessId || Prop<bool>(focused, IsPasswordProp)) return null;
+
+            var (selected, near) = ReadField(focused);
+            var text = new StringBuilder(near);
+            var started = Stopwatch.GetTimestamp();
+            bool InBudget() => !ct.IsCancellationRequested && Stopwatch.GetElapsedTime(started) < WalkBudget;
+
+            if (window != 0 && GetWindowThreadProcessId(window, out uint owner) != 0 && owner == (uint)pid && text.Length < ScreenContext.WindowLimit
+                && uia.ElementFromHandle(window, out var root) == 0 && root is not null && uia.get_ControlViewWalker(out var walker) == 0 && walker is not null)
+                WalkVisibleText(uia, walker, root, focused, ProcessName(pid), text, ScreenContext.WindowLimit, InBudget);
+
+            // The user may have moved to a password field while the walk ran: re-check the focus before anything leaves.
+            if (currentFocus() is not { } after || Prop<int>(after, ProcessIdProp) != pid || Prop<bool>(after, IsPasswordProp)) return null;
+            return new ScreenText(selected, text.ToString());
+        }
+        catch (Exception e) when (e is COMException or InvalidCastException or InvalidOperationException) { return null; }
     }
 
-    /// <summary>Up to <paramref name="characters"/> of the focused field's text ending at the caret (or at the selection's start). A field without a
-    /// text pattern gives the start of its value instead; a field with neither gives nothing.</summary>
-    static string NearCaret(IUIAutomationElement element, int characters)
+    /// <summary>The focused field's selection and its text around the caret. With a text pattern: the selection range and the ranges either side of it.
+    /// Without one (classic Win32 edit controls): the value, with the selection from EM_GETSEL; a field with neither gives its value's start, or nothing.</summary>
+    static (string Selected, string Near) ReadField(IUIAutomationElement element)
     {
         if (element.GetCurrentPattern(TextPatternId, out var provider) == 0 && provider is ILearningTextPattern pattern)
         {
             if (pattern.GetSelection(out var ranges) == 0 && ranges is not null && ranges.get_Length(out int n) == 0 && n >= 1
-                && ranges.GetElement(0, out var selection) == 0 && selection is not null && selection.Clone(out var before) == 0 && before is ILearningTextRange tail
-                && tail.MoveEndpointByRange(EndEndpoint, selection, StartEndpoint) == 0
-                && tail.MoveEndpointByUnit(StartEndpoint, CharacterUnit, -characters, out _) == 0
-                && tail.GetText(characters, out var text) == 0)
-                return text ?? "";
+                && ranges.GetElement(0, out var selection) == 0 && selection is not null)
+            {
+                // Chromium's ranges run on into the page around a field: keep both ends inside the field's own document range.
+                pattern.get_DocumentRange(out var field);
+                var picked = selection.GetText(ScreenContext.SelectedLimit, out var chosen) == 0 ? chosen ?? "" : "";
+                return (picked, Around(selection, field, FocusedCharactersBefore, backwards: true) + Around(selection, field, FocusedCharactersAfter, backwards: false));
+            }
             // No caret to anchor on: the start of the document.
-            if (pattern.get_DocumentRange(out var document) == 0 && document is not null && document.GetText(characters, out var head) == 0) return head ?? "";
-            return "";
+            return ("", pattern.get_DocumentRange(out var document) == 0 && document is not null && document.GetText(FocusedCharactersBefore, out var head) == 0 ? head ?? "" : "");
         }
-        return Prop<string>(element, ValueValueProp) is { } value ? value[..Math.Min(value.Length, characters)] : "";
+        var value = Prop<string>(element, ValueValueProp) ?? "";
+        if (EditSelection(element, value.Length) is var (start, end))
+            return (value[start..Math.Min(end, start + ScreenContext.SelectedLimit)],
+                value[Math.Max(0, start - FocusedCharactersBefore)..start] + value[end..Math.Min(value.Length, end + FocusedCharactersAfter)]);
+        return ("", value[..Math.Min(value.Length, FocusedCharactersBefore)]);
+    }
+
+    const uint EmGetSel = 0xB0, SmtoAbortIfHung = 2;
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")] static extern nint SendMessageTimeout(nint hwnd, uint msg, nint wParam, nint lParam, uint flags, uint timeoutMs, out nint result);
+
+    /// <summary>A classic Edit or RichEdit control's selection (UI Automation exposes none without a text pattern). Cheap, bounded, and null for anything else
+    /// or for a value past what EM_GETSEL's two 16-bit halves can report.</summary>
+    static (int Start, int End)? EditSelection(IUIAutomationElement element, int valueLength)
+    {
+        int hwnd = Prop<int>(element, NativeWindowHandleProp);
+        if (valueLength > 0xFFFF || hwnd == 0 || Prop<string>(element, ClassNameProp) is not { } cls
+            || !cls.Contains("EDIT", StringComparison.OrdinalIgnoreCase) // Edit, RICHEDIT50W, WindowsForms10.EDIT.app.…
+            || SendMessageTimeout(hwnd, EmGetSel, 0, 0, SmtoAbortIfHung, 200, out var packed) == 0) return null;
+        int start = (int)(packed & 0xFFFF), end = (int)((packed >> 16) & 0xFFFF);
+        return start <= end && end <= valueLength ? (start, end) : null;
+    }
+
+    /// <summary>Up to <paramref name="characters"/> right before the selection (<paramref name="backwards"/>) or right after it, never beyond <paramref name="field"/>.</summary>
+    static string Around(IUIAutomationTextRange selection, IUIAutomationTextRange? field, int characters, bool backwards)
+    {
+        if (selection.Clone(out var copy) != 0 || copy is not ILearningTextRange range) return "";
+        // Collapse the clone onto the selection's near edge, then grow its other end away from the selection.
+        int collapse = backwards ? EndEndpoint : StartEndpoint, grow = backwards ? StartEndpoint : EndEndpoint;
+        if (range.MoveEndpointByRange(collapse, selection, backwards ? StartEndpoint : EndEndpoint) != 0
+            || range.MoveEndpointByUnit(grow, CharacterUnit, backwards ? -characters : characters, out _) != 0) return "";
+        if (field is not null && range.CompareEndpoints(grow, field, grow, out int outside) == 0 && (backwards ? outside < 0 : outside > 0)
+            && range.MoveEndpointByRange(grow, field, grow) != 0) return "";
+        return range.GetText(characters, out var text) == 0 ? text ?? "" : "";
     }
 
     /// <summary>Depth-first, in reading order, over Text and Edit nodes: a node's name (Text) or value (Edit). Password fields, off-screen subtrees,

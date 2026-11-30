@@ -27,15 +27,27 @@ public sealed class ScreenTextTests(ITestOutputHelper output)
     [InputFact]
     public void AFieldGivesItsSelectionAndTheTextBeforeTheCaret()
     {
-        using var window = LearningTests.ScriptWindow.Open(Field("Meet Priya Raman at Contoso", "$t.SelectionStart = 5; $t.SelectionLength = 11"));
-        var focus = FocusProbe.Capture(readText: false);
-        Assert.NotNull(focus);
-        var read = FocusProbe.ReadScreenText(focus);
+        using var window = LearningTests.ScriptWindow.Open(Field("Meet Priya Raman at Contoso"));
+        // A WinForms text box is a classic Edit control: no text pattern, so the read takes its value and EM_GETSEL. Select "Priya Raman" (5..16) with EM_SETSEL.
+        var start = FocusProbe.Capture(readText: false);
+        Assert.NotNull(start);
+        Assert.NotEqual(0, start!.WindowHandle);
+        SendMessage(start.WindowHandle, 0xB1, 5, 16);
+        FocusInfo? focus = null; ScreenText? read = null;
+        for (int i = 0; i < 20 && read is not { Selected.Length: > 0 }; i++)
+        {
+            Thread.Sleep(100);
+            focus = FocusProbe.Capture(readText: false);
+            read = FocusProbe.ReadScreenText(focus);
+        }
+        output.WriteLine($"controlType={focus?.ControlType} selected={read?.Selected.Length} window={read?.Window.Length}");
         Assert.NotNull(read);
-        output.WriteLine($"selected={read!.Selected.Length} window={read.Window.Length}");
-        Assert.Equal("Priya Raman", read.Selected);
+        Assert.Equal("Priya Raman", read!.Selected);
         Assert.StartsWith("Meet ", read.Window);
+        Assert.Contains(" at Contoso", read.Window);
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern nint SendMessage(nint hwnd, uint msg, nint wParam, nint lParam);
 
     [InputFact]
     public void OtherAppsAndMurmurItselfAreNotRead()
