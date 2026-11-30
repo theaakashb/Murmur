@@ -141,7 +141,7 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
 
         let stored = defaults.dictionaryRepresentation().values.map { "\($0)" }.joined()
         check(!stored.contains(secret), "no key in UserDefaults")
-        check(Set([Prefs.transcriptionRoute.key, Prefs.cleanupChoice.key, Prefs.customAPIBaseURL.key, Prefs.customTranscriptionAPIBaseURL.key, Prefs.cleanupRoute.key])
+        check(Set([Prefs.transcriptionRoute.key, Prefs.cleanupChoice.key, Prefs.customAPIBaseURL.key, Prefs.customTranscriptionAPIBaseURL.key])
                 == DataBackup.destinationSettings, "every destination setting stays on this Mac when restoring")
         print("\(passes) checks passed, \(failures) failed")
         if failures > 0 { exit(1) }
@@ -404,12 +404,13 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         check((p.process(text)).outcome == .insert("Call Aakash and spaceyboi."), "manual and learned variants correct without ASR hints or cleanup")
         check(!transport.lastBody.contains("name=\"prompt\"") && !transport.lastBody.contains("Shelfmate"), "whole dictionary stays out of custom ASR")
         check((p.process("Send a shelf made report.")).outcome == .insert("Send a shelf made report."), "preferred-only learned entry does not make faithful correction fuzzy")
-        settings.route = .custom; settings.options = .standard; settings.options.polish = true
+        var providers = CleanupProviders(route: .custom)
+        settings.options = .standard; settings.options.polish = true
         try p.update(settings)
-        p.customCleaner = MockCleaner(.success("Send a Shelfmate report."))
-        await checkA((await p.processAsync("Send a shelf made report.")).outcome == .insert("Send a Shelfmate report."), "preferred-only learned spelling still corrected by guarded cleanup")
-        p.customCleaner = MockCleaner(.failure(.timeout(.customAPI)))
-        await checkA((await p.processAsync(text)).outcome == .insert("Call Aakash and spaceyboi."), "cleanup failure keeps manual and learned exact corrections")
+        providers.custom = MockCleaner(.success("Send a Shelfmate report."))
+        await checkA((await p.processAsync("Send a shelf made report.", providers: providers)).outcome == .insert("Send a Shelfmate report."), "preferred-only learned spelling still corrected by guarded cleanup")
+        providers.custom = MockCleaner(.failure(.timeout(.customAPI)))
+        await checkA((await p.processAsync(text, providers: providers)).outcome == .insert("Call Aakash and spaceyboi."), "cleanup failure keeps manual and learned exact corrections")
     }
 
     // MARK: Keys
@@ -483,19 +484,19 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
 
     @MainActor static func cleanupChecks(_ directory: URL, _ defaults: UserDefaults) async throws {
         let p = try ProcessingCoordinator(directory: directory, defaults: defaults)
-        var settings = p.settings; settings.route = CleanupChoice.customAPI.processingRoute; settings.options = .standard; settings.options.polish = true; try p.update(settings)
-        p.customCleaner = MockCleaner(.success("Call Akme."))
-        await checkA((await p.processAsync("Um, call Akme.")).outcome == .insert("Call Akme."), "configured cloud cleanup inserts")
-        p.customCleaner = MockCleaner(.failure(.quota(.customAPI)))
-        let result6 = await p.processAsync("Um, call Akme.")
+        var providers = CleanupProviders(route: CleanupChoice.customAPI.processingRoute)
+        var settings = p.settings; settings.options = .standard; settings.options.polish = true; try p.update(settings)
+        providers.custom = MockCleaner(.success("Call Akme."))
+        await checkA((await p.processAsync("Um, call Akme.", providers: providers)).outcome == .insert("Call Akme."), "configured cloud cleanup inserts")
+        providers.custom = MockCleaner(.failure(.quota(.customAPI)))
+        let result6 = await p.processAsync("Um, call Akme.", providers: providers)
         let fellBack = result6.outcome
         check(fellBack == .insert("Call Akme."), "cleanup error uses local rules: \(fellBack)")
         check(result6.providerError == .quota(.customAPI), "provider error kept for the notice")
-        p.customCleaner = nil
-        let result7 = await p.processAsync("Um, call Akme.")
+        providers.custom = nil
+        let result7 = await p.processAsync("Um, call Akme.", providers: providers)
         await checkA(result7.outcome == .insert("Call Akme."), "unconfigured cloud cleanup uses local rules")
         check(result7.providerError == nil, "error cleared per call")
-        settings.route = .local; try p.update(settings)
     }
 
     // MARK: Cancellation prevents insertion

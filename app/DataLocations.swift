@@ -123,7 +123,7 @@ enum DataBackup {
     }
     /// Literal keys keep this file Foundation-only; check_routes ties them to `Prefs`.
     static let destinationSettings: Set<String> = [
-        "transcriptionRoute", "cleanupChoice", "cleanupRoute", "customAPIBaseURL", "customTranscriptionAPIBaseURL",
+        "transcriptionRoute", "cleanupChoice", "customAPIBaseURL", "customTranscriptionAPIBaseURL",
     ]
 
     /// Writes to a sibling folder first, so a failed backup never removes the one it replaces.

@@ -18,12 +18,6 @@ extension AppController {
             fputs("app-check=refused audio-copy-failed\n", stderr); completion(); return
         }
         // The probe is local only: it never sends audio or text to a provider.
-        if let processing {
-            var local = processing.settings; local.route = .local
-            do { try processing.update(local, persist: false) }
-            catch { fputs("app-check=refused local-settings-failed\n", stderr); completion(); return }
-        }
-        processing?.customCleaner = nil; processing?.engineCleaner = nil
         var probe = DictationSession(languages: .english, transcriber: nil)
         probe.destination = focused; probe.leadingSpace = intelligentLeadingSpace; probe.modelDirectory = modelDirectory
         probe.screen = screenForDestination(focused)

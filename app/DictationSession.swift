@@ -5,6 +5,8 @@ struct DictationSession {
     var languages = DictationLanguages.english
     /// This session's Custom Provider transcriber, chosen at start; nil means local Parakeet.
     var transcriber: TranscriptionProvider?
+    /// What this session's cleanup runs on, chosen at start; the default is local rules.
+    var providers = CleanupProviders()
     /// The field focused when recording started. Clearing it ends the session's mode and context too.
     var destination: FocusSnapshot? { didSet { if destination == nil { mode = nil; context = nil } } }
     /// The app or website mode matched when recording started (a trigger word can still override it).

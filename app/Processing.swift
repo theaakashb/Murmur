@@ -25,6 +25,15 @@ enum CleanupRoute: String, Codable, CaseIterable, Sendable {
     case custom = "cloud"
 }
 
+/// What one dictation cleans with, chosen at its start (`DictationSession.providers`) and passed to each call.
+struct CleanupProviders {
+    var route = CleanupRoute.local
+    /// The Custom Provider route's provider. Nil means the Custom Provider route is not configured, so local rules run.
+    var custom: CleanupProvider?
+    /// The AI engine (AIEngine.swift) that writing-mode dictations use; nil when none is available.
+    var engine: CleanupProvider?
+}
+
 /// What the controller does with a finished transcript.
 enum ProcessingOutcome: Equatable, Sendable {
     /// Insert (or save, if insertion is off or unsafe) this text.
@@ -56,8 +65,6 @@ struct ProcessingResult: Sendable {
 /// Settings owned by processing, persisted in UserDefaults (keys and defaults: `Prefs`).
 struct ProcessingSettings: Equatable, Sendable {
     var options = CleanupOptions { $0.setting.fallback }
-    /// Derived from `RouteSettings.cleanup` by AppController; persisted here.
-    var route = Prefs.cleanupRoute.fallback
     var learningEnabled = Prefs.learningEnabled.fallback
     var screenContext = Prefs.screenContext.fallback
 
@@ -65,7 +72,6 @@ struct ProcessingSettings: Equatable, Sendable {
     static func load(from defaults: UserDefaults) -> ProcessingSettings {
         var settings = ProcessingSettings()
         settings.options = CleanupOptions { defaults[$0.setting] }
-        settings.route = defaults[Prefs.cleanupRoute]
         settings.learningEnabled = defaults[Prefs.learningEnabled]
         settings.screenContext = defaults[Prefs.screenContext]
         return settings
@@ -73,7 +79,6 @@ struct ProcessingSettings: Equatable, Sendable {
 
     func save(to defaults: UserDefaults) {
         for flag in CleanupOptions.Flag.allCases { defaults[flag.setting] = options[keyPath: flag.path] }
-        defaults[Prefs.cleanupRoute] = route
         defaults[Prefs.learningEnabled] = learningEnabled
         defaults[Prefs.screenContext] = screenContext
     }
@@ -89,11 +94,6 @@ final class ProcessingCoordinator {
     private let defaults: UserDefaults
     /// The local route's cleaner. Tests substitute failing or misbehaving cleaners.
     var localCleaner: Cleaner = RuleCleaner()
-    /// The Custom Provider route's provider. Nil means the Custom Provider route is not configured, so local rules run.
-    /// AppController sets it from `RoutePlan` (selected provider and Keychain key) at each start.
-    var customCleaner: CleanupProvider?
-    /// The AI engine (AIEngine.swift) that writing-mode dictations use; nil when none is available.
-    var engineCleaner: CleanupProvider?
     /// What the punctuation transfer is guarded as: sentence punctuation and capitals, no word changes.
     static let punctuationOnly = CleanupOptions(fillers: false, corrections: false, lists: false, punctuation: true)
 
@@ -151,18 +151,18 @@ final class ProcessingCoordinator {
     /// Custom Provider route it uses local rules. The app calls `processAsync` whenever the route is not local rules.
     /// `style` carries a writing mode's overrides; nil uses the settings. Screen context and custom
     /// instructions are never used here: local rules send nothing and take no instructions.
-    func process(_ raw: String, style: DictationStyle? = nil) -> ProcessingResult {
-        guard let pieces = VoiceCueText.split(raw, cues: cues.cues) else { return processSegment(raw, style: style) }
-        return assemble(pieces, results: pieces.map { if case .text(let text) = $0 { processSegment(text, style: style) } else { nil } })
+    func process(_ raw: String, style: DictationStyle? = nil, providers: CleanupProviders = CleanupProviders()) -> ProcessingResult {
+        guard let pieces = VoiceCueText.split(raw, cues: cues.cues) else { return processSegment(raw, style: style, route: providers.route) }
+        return assemble(pieces, results: pieces.map { if case .text(let text) = $0 { processSegment(text, style: style, route: providers.route) } else { nil } })
     }
 
-    private func processSegment(_ raw: String, style: DictationStyle?) -> ProcessingResult {
+    private func processSegment(_ raw: String, style: DictationStyle?, route: CleanupRoute) -> ProcessingResult {
         var evidence = ProcessingResult(outcome: .insert(raw))
         let style = style ?? DictationStyle(mode: nil, settings: settings)
         let prepared = prepare(raw)
         evidence.terms = prepared.terms; evidence.cleanupInput = prepared.text == raw ? nil : prepared.text
         // Reaching here on the Custom Provider route is a failure only for styles that wanted the model.
-        let wantedModel = settings.route == .custom && style.usesModel
+        let wantedModel = route == .custom && style.usesModel
         if wantedModel && style.options.anyEnabled { evidence.fallback = .cleanerFailed }
         evidence.cleanupPath = !style.options.anyEnabled ? .off : wantedModel ? .localRules : .localRoute
         evidence.outcome = .insert(toned(localClean(prepared.text, terms: prepared.terms, options: style.options, evidence: &evidence), input: prepared.text, style: style)); return evidence
@@ -177,11 +177,11 @@ final class ProcessingCoordinator {
 
     /// Full path including the Custom Provider route. Always inserts: see the failure policy above.
     /// Main actor: the dictionary is read on the main thread; only the provider calls run elsewhere.
-    @MainActor func processAsync(_ raw: String, style: DictationStyle? = nil) async -> ProcessingResult {
-        guard let pieces = VoiceCueText.split(raw, cues: cues.cues) else { return await processSegmentAsync(raw, style: style) }
+    @MainActor func processAsync(_ raw: String, style: DictationStyle? = nil, providers: CleanupProviders = CleanupProviders()) async -> ProcessingResult {
+        guard let pieces = VoiceCueText.split(raw, cues: cues.cues) else { return await processSegmentAsync(raw, style: style, providers: providers) }
         var results: [ProcessingResult?] = []
         for piece in pieces {
-            if case .text(let text) = piece { results.append(await processSegmentAsync(text, style: style)) } else { results.append(nil) }
+            if case .text(let text) = piece { results.append(await processSegmentAsync(text, style: style, providers: providers)) } else { results.append(nil) }
         }
         return assemble(pieces, results: results)
     }
@@ -208,15 +208,15 @@ final class ProcessingCoordinator {
     }
 
     // The app's lexicon is NSSpellChecker, which is main-thread only.
-    @MainActor private func processSegmentAsync(_ raw: String, style: DictationStyle?) async -> ProcessingResult {
+    @MainActor private func processSegmentAsync(_ raw: String, style: DictationStyle?, providers: CleanupProviders) async -> ProcessingResult {
         var evidence = ProcessingResult(outcome: .insert(raw))
         let style = style ?? DictationStyle(mode: nil, settings: settings)
         // Writing-mode dictations run on the AI engine; the rest use the cleanup route. The Local model rewrites presets itself.
-        let onEngine = style.usesEngine && !(style.transform != nil && customCleaner?.shape.fixedPrompt == true)
-        let cleaner = onEngine ? engineCleaner : customCleaner
+        let onEngine = style.usesEngine && !(style.transform != nil && providers.custom?.shape.fixedPrompt == true)
+        let cleaner = onEngine ? providers.engine : providers.custom
         // Natural on the Local model is one Polish model pass; other routes use the model for the rewrite styles and presets only.
-        let naturalOnLocalModel = style.runsNaturalAsModelPass(on: customCleaner?.shape)
-        guard settings.route == .custom || style.usesEngine, style.usesModel || naturalOnLocalModel else { return processSegment(raw, style: style) }
+        let naturalOnLocalModel = style.runsNaturalAsModelPass(on: providers.custom?.shape)
+        guard providers.route == .custom || style.usesEngine, style.usesModel || naturalOnLocalModel else { return processSegment(raw, style: style, route: providers.route) }
         let prepared = prepare(raw)
         var options = style.options; let terms = prepared.terms
         if naturalOnLocalModel { options.polish = true }

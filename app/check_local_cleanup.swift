@@ -147,46 +147,47 @@ private func alive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
 
         // Guard through the pipeline: Natural keeps the full guard although Polish and Professional are trusted.
         let p = try ProcessingCoordinator(directory: root.appendingPathComponent("p"), defaults: defaults)
-        var settings = p.settings; settings.route = .custom; settings.options = .standard
+        var providers = CleanupProviders(route: .custom)
+        var settings = p.settings; settings.options = .standard
         try p.update(settings, persist: false)
         let deadlineRaw = "can you send me the report by 5 the quarterly one not the monthly one"
         let deadlineDropped = "Can you send me the quarterly report, not the monthly one?"
-        p.customCleaner = provider(rec) { _ in deadlineDropped }
-        let dropped = await p.processAsync(deadlineRaw)
+        providers.custom = provider(rec) { _ in deadlineDropped }
+        let dropped = await p.processAsync(deadlineRaw, providers: providers)
         if case .insert(let text) = dropped.outcome { check(text.contains("5"), "a model output that drops the deadline is not inserted: \(text)") } else { check(false, "inserts") }
         check(dropped.fallback != nil && dropped.cleanupPath != .modelAccepted, "dropped deadline is recorded as a rejection")
         // Polish and Professional are trusted: a rewrite only the full guard rejects is accepted.
         settings.options.polish = true; settings.options.professional = true; try p.update(settings, persist: false)
-        p.customCleaner = provider(rec) { _ in "Are you free later?" }
-        let trusted = await p.processAsync("um hi are you free later")
+        providers.custom = provider(rec) { _ in "Are you free later?" }
+        let trusted = await p.processAsync("um hi are you free later", providers: providers)
         check(trusted.outcome == .insert("Are you free later?") && trusted.cleanupPath == .modelAccepted, "Professional on the Local model is trusted")
-        p.customCleaner = provider(rec) { _ in "Can you send me the report by 5, the quarterly one, not the monthly one?" }
-        let ok = await p.processAsync(deadlineRaw)
+        providers.custom = provider(rec) { _ in "Can you send me the report by 5, the quarterly one, not the monthly one?" }
+        let ok = await p.processAsync(deadlineRaw, providers: providers)
         check(ok.fallback == nil && ok.promptHash == "local-fixed", "a faithful output is accepted and the fixed prompt is recorded")
 
         // Polish: trusted, so the dropped negation below is held only by the truncation check.
         settings.options.professional = false; try p.update(settings, persist: false)
         let fridayRaw = "Priya and I were thinking we could ship on Friday, actually no, on Monday"
-        p.customCleaner = provider(rec) { _ in "Priya and I were thinking we could ship on Monday." }
-        let friday = await p.processAsync(fridayRaw)
+        providers.custom = provider(rec) { _ in "Priya and I were thinking we could ship on Monday." }
+        let friday = await p.processAsync(fridayRaw, providers: providers)
         check(friday.outcome == .insert("Priya and I were thinking we could ship on Monday.") && friday.fallback == nil, "the correct \"actually no\" repair is accepted")
         let notRaw = "please do not send the contract today"
-        p.customCleaner = provider(rec) { _ in "Please send the contract today." }
-        let negation = await p.processAsync(notRaw)
+        providers.custom = provider(rec) { _ in "Please send the contract today." }
+        let negation = await p.processAsync(notRaw, providers: providers)
         if case .insert(let text) = negation.outcome { check(text.lowercased().contains("not"), "a dropped negation is not inserted: \(text)") } else { check(false, "inserts") }
-        p.customCleaner = provider(rec) { _ in "Thanks, Shreya Raman. Send 42.50 dollars." }
-        let names = await p.processAsync("thanks shreya raman send 42.50 dollars")
+        providers.custom = provider(rec) { _ in "Thanks, Shreya Raman. Send 42.50 dollars." }
+        let names = await p.processAsync("thanks shreya raman send 42.50 dollars", providers: providers)
         check(names.fallback == nil, "names and numbers kept pass")
         var tones = LocalModelCleanupProvider(); tones.status = { nil }
         tones.generate = { _ in "Please send the contract today." }
-        p.customCleaner = tones
-        let refusedTwice = await p.processAsync(notRaw)
+        providers.custom = tones
+        let refusedTwice = await p.processAsync(notRaw, providers: providers)
         check(refusedTwice.fallback != nil && refusedTwice.cleanupPath != .modelAccepted, "a refused answer falls back with no second try")
         // A rewrite preset runs on the Local model itself as [mode: email], not on the AI engine.
         var preset = WritingMode(); preset.transform = .email
         let presetRec = Recorder()
-        p.customCleaner = provider(presetRec) { _ in "Hi team, ship Friday, no, Monday." }
-        let presetResult = await p.processAsync("ship friday no monday", style: DictationStyle(mode: preset, settings: p.settings))
+        providers.custom = provider(presetRec) { _ in "Hi team, ship Friday, no, Monday." }
+        let presetResult = await p.processAsync("ship friday no monday", style: DictationStyle(mode: preset, settings: p.settings), providers: providers)
         check(presetRec.requests.first?.mode == "email" && presetRec.requests.count == 1 && presetRec.requests[0].text == "ship friday no monday" && presetResult.engine == nil,
               "a rewrite preset reaches the Local model once as [mode: email], typed transcript only (\(presetRec.requests.count) requests)")
         check(presetResult.outcome == .insert("Hi team, ship Friday, no, Monday.") && presetResult.fallback == nil, "the accepted rewrite is inserted: \(presetResult.outcome)")
@@ -204,8 +205,8 @@ private func alive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
         // Unsplittable oversized input falls back to local rules instead of truncating.
         let huge = Array(repeating: "word", count: 3_000).joined(separator: " ")
         var helperLimit = LocalModelCleanupProvider(); helperLimit.status = { nil }; helperLimit.generate = { _ in throw ProviderError.payloadTooLarge(.localModel, limitBytes: nil) }
-        p.customCleaner = helperLimit
-        let tooBig = await p.processAsync(huge)
+        providers.custom = helperLimit
+        let tooBig = await p.processAsync(huge, providers: providers)
         if case .insert(let text) = tooBig.outcome { check(text.split(separator: " ").count >= 3_000, "oversized text is kept in full by the rules fallback") } else { check(false, "inserts") }
         check(tooBig.providerError == .payloadTooLarge(.localModel, limitBytes: nil) && tooBig.fallback == .cleanerFailed, "the fallback and its reason are recorded")
 

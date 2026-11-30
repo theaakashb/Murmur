@@ -72,7 +72,6 @@ enum Prefs {
     static let cleanupPolish = Setting("cleanupPolish", false)
     static let cleanupProfessional = Setting("cleanupProfessional", false)
     static let cleanupSpoken = Setting("cleanupSpokenCommands", true)
-    static let cleanupRoute = Setting("cleanupRoute", CleanupRoute.local)
     static let learningEnabled = Setting("learningEnabled", true)
     static let readableLearning = Setting("learningRequiresReadableField", false)
     /// Screen context for AI cleanup routes: opt-in, off by default. A writing mode can override it.
