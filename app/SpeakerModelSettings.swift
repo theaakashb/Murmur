@@ -90,6 +90,5 @@ extension ModelFacts {
         return flow
     }
     func download() { flow.download() }
-    func cancelDownload() { slot.downloader?.cancel() }
     func remove() { flow.remove() }
 }

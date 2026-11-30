@@ -8,11 +8,10 @@ extension AppController {
     private func flow(_ slot: ReferenceWritableKeyPath<AppController, ModelSlot>, gated: Bool = true, ready: ModelReady.Kind? = nil) -> ModelFlow<AppController> {
         var flow = ModelFlow(owner: self, slot: slot)
         if let ready, environment.sendsNotifications {
-            flow.askToNotify = { [weak self] in self?.readyNotifier.requestPermission() }
-            flow.announceReady = { [weak self] in
+            flow.notify = (ask: { [weak self] in self?.readyNotifier.requestPermission() }, announce: { [weak self] in
                 guard let self else { return }
                 self.readyNotifier.post(ready, model: self[keyPath: slot].facts.displayName, shortcut: self.shortcutName)
-            }
+            })
         }
         if gated {
             flow.downloadGate = { [weak self] in self.flatMap { ModelGate.downloadRefusal(isBusy: $0.isBusy, downloadsEnabled: $0.environment.downloadsModels, downloading: $0[keyPath: slot].inFlight) } }
@@ -44,7 +43,6 @@ extension AppController {
         flow.didDownload = { [weak self] _ in self?.prewarm() } // Compiles the new model now, not on the next dictation.
         flow.download()
     }
-    func cancelDictionaryModelDownload() { dictionarySlot.downloader?.cancel() }
     func removeDictionaryModel() {
         var flow = removeFlow(\.dictionarySlot)
         flow.didRemove = { [weak self] in self?.dictionarySupportFailed = false; self?.prewarm() }
@@ -55,7 +53,6 @@ extension AppController {
         flow.didDownload = { _ in Task { await LocalCleanupRunner.shared.shutdown() } }
         flow.download()
     }
-    func cancelLocalModelDownload() { localSlot.downloader?.cancel() }
     func removeLocalModel() {
         var flow = flow(\.localSlot, gated: false)
         flow.release = { go in
@@ -111,7 +108,6 @@ extension AppController {
         flow.didDownload = { [weak self] _ in self?.prepareLiveWords() }
         flow.download()
     }
-    func cancelLiveWordsDownload() { liveWordsSlot.downloader?.cancel() }
     func removeLiveWords() {
         var flow = flow(\.liveWordsSlot)
         flow.didRemove = { [weak self] in self?.liveWordsVerified = false }
@@ -167,14 +163,12 @@ extension AppController {
     }
 
     func cancelRequiredSpeechModel() { requiredSpeechSlot.downloader?.cancel() }
-
     /// The meeting languages' model (Settings → Meetings), downloaded like dictation's.
     func downloadMeetingSpeechModel() { downloadSpeechModel(meetingSpeechModel) }
     /// Meetings setup downloads the model for languages it has not saved yet.
     func downloadSpeechModel(_ model: DictationLanguages.LocalModel) {
         if model == .parakeetEnglish { downloadModel() } else { flow(speechModelSlot(for: model)).download() }
     }
-    func cancelMeetingSpeechModel() { meetingSpeechSlot.downloader?.cancel() }
     func removeMeetingSpeechModel() { removeFlow(speechModelSlot(for: meetingSpeechModel)).remove() }
 
     func removeRequiredSpeechModel() { removeFlow(speechModelSlot(for: requiredSpeechModel)).remove() }

@@ -75,3 +75,30 @@ struct ProfessionalHintState: Codable, Equatable {
         offerID = entryID; lastOffered = now
     }
 }
+
+@MainActor final class ProfessionalHint: ObservableObject {
+    static let stateKey = "professionalHintState", enabledKey = "professionalHints"
+
+    @Published var state: ProfessionalHintState
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        state = defaults.data(forKey: Self.stateKey).flatMap { try? JSONDecoder().decode(ProfessionalHintState.self, from: $0) } ?? ProfessionalHintState()
+    }
+
+    var enabled: Bool {
+        get { defaults.object(forKey: Self.enabledKey) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Self.enabledKey) }
+    }
+
+    private func save() { defaults.set(try? JSONEncoder().encode(state), forKey: Self.stateKey) }
+
+    func consider(entryID: String, raw: String, professionalActive: Bool) {
+        state.consider(entryID: entryID, raw: raw, now: Date(), enabled: enabled, professionalActive: professionalActive); save()
+    }
+    func dismiss() { state.dismissals += 1; close() }
+    /// The user turned Professional on: the hint has done its job.
+    func finish() { state.acted = true; close() }
+    private func close() { state.offerID = nil; save() }
+}

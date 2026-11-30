@@ -18,7 +18,7 @@ extension SettingsView {
             } else {
                 let shared = controller.transcriptionRoute == .local && controller.meetingSpeechModel == controller.requiredSpeechModel
                 modelRow(controller.meetingSpeechSlot, readyText: "Model ready ✓", download: controller.downloadMeetingSpeechModel,
-                         cancel: controller.cancelMeetingSpeechModel, remove: controller.removeMeetingSpeechModel,
+                         remove: controller.removeMeetingSpeechModel,
                          extras: shared ? [AnyView(help("Also used by dictation: removing it here removes it for dictation too."))] : [])
                 help("Audio stays on this Mac.")
             }
@@ -174,7 +174,7 @@ extension SettingsView {
     var transcription: some View {
         VStack(alignment: .leading, spacing: 0) {
             dictationLanguagePicker
-            modelRow(controller.requiredSpeechSlot, readyText: "Model ready ✓", download: controller.downloadRequiredSpeechModel, cancel: controller.cancelRequiredSpeechModel, remove: controller.removeRequiredSpeechModel)
+            modelRow(controller.requiredSpeechSlot, readyText: "Model ready ✓", download: controller.downloadRequiredSpeechModel, remove: controller.removeRequiredSpeechModel)
             .padding(.vertical, 18).padding(.top, 20)
 
             transcriptionRoutes
@@ -286,7 +286,7 @@ extension SettingsView {
         let slot = controller.localSlot, row = slot.row
         // Narrow (compact setup) windows stack the buttons under the name and status instead of squeezing them.
         let hint = !row.isReady && row.progress == nil && row.actions.contains(.download)
-        return modelRow(slot, narrow: true, download: controller.downloadLocalModel, cancel: controller.cancelLocalModelDownload, remove: controller.removeLocalModel,
+        return modelRow(slot, narrow: true, download: controller.downloadLocalModel, remove: controller.removeLocalModel,
                         extras: hint ? [AnyView(help("Until it is downloaded, dictations are cleaned with Local rules."))] : [])
             .padding(.top, 16)
     }
@@ -484,19 +484,19 @@ extension SettingsView {
     }
 
     private var liveWordsModel: some View {
-        modelRow(controller.liveWordsSlot, quiet: true, download: controller.downloadLiveWords, cancel: controller.cancelLiveWordsDownload, remove: controller.removeLiveWords)
+        modelRow(controller.liveWordsSlot, quiet: true, download: controller.downloadLiveWords, remove: controller.removeLiveWords)
     }
 
     var dictionaryModel: some View {
         let failed = controller.dictionarySupportFailed
-        return modelRow(controller.dictionarySlot, showReady: !failed, download: controller.downloadDictionaryModel, cancel: controller.cancelDictionaryModelDownload, remove: controller.removeDictionaryModel,
+        return modelRow(controller.dictionarySlot, showReady: !failed, download: controller.downloadDictionaryModel, remove: controller.removeDictionaryModel,
                         extras: [AnyView(help(ModelFacts.dictionary.explanation))]
                             + (failed ? [AnyView(Text(ModelFacts.dictionary.unavailableMessage).font(Font.system(size: 14, weight: .semibold)).fixedSize(horizontal: false, vertical: true))] : []))
             .padding(.vertical, 18).padding(.top, 20)
     }
 
     func modelRow(_ slot: ModelSlot, readyText: String = "Ready ✓", showReady: Bool = true, quiet: Bool = false, narrow: Bool = false,
-                  download: @escaping () -> Void, cancel: @escaping () -> Void, remove: @escaping () -> Void, extras: [AnyView] = []) -> some View {
+                  download: @escaping () -> Void, remove: @escaping () -> Void, extras: [AnyView] = []) -> some View {
         let name = Text(slot.facts.title)
         return ModelRowView(
             slot: slot,
@@ -510,7 +510,7 @@ extension SettingsView {
             },
             progress: { AnyView(progressBar($0)) },
             message: { AnyView(help($0)) },
-            statusTop: quiet ? 0 : 5, spacing: quiet ? 8 : 12, narrow: narrow, extras: extras, download: download, cancel: cancel, remove: remove)
+            statusTop: quiet ? 0 : 5, spacing: quiet ? 8 : 12, narrow: narrow, extras: extras, download: download, remove: remove)
     }
 
     var dictionary: some View {
@@ -847,7 +847,7 @@ struct SpeakerSettingsSection: View {
                     status: { AnyView(lede($0)) },
                     progress: { AnyView(ProgressView(value: $0).accessibilityLabel("Download progress")) },
                     message: { AnyView(lede($0, color: Palette.ink)) },
-                    statusTop: 0, spacing: 10, download: settings.download, cancel: settings.cancelDownload, remove: settings.remove)
+                    statusTop: 0, spacing: 10, download: settings.download, remove: settings.remove)
             }
         }
     }

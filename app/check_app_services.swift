@@ -336,7 +336,7 @@ func checkSettingsSearch() {
     check(Set(SettingsSearch.all.map(\.id)).count == SettingsSearch.all.count, "result IDs are unique")
     check(SettingsSearch.all.allSatisfy { !$0.target.isEmpty }, "every result has a destination")
     let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-    let views = ["SettingsView", "SettingsPaneViews"].compactMap { try? String(contentsOf: dir.appendingPathComponent($0 + ".swift"), encoding: .utf8) }.joined()
+    let views = ["SettingsView", "SettingsPaneViews", "CleanupStyle"].compactMap { try? String(contentsOf: dir.appendingPathComponent($0 + ".swift"), encoding: .utf8) }.joined()
     let missing = SettingsSearch.all.filter { !SettingsAnchor.all.contains($0.target) && !views.contains("\"\($0.target)\"") }.map(\.title)
     check(views.contains("toggleRow(") && missing.isEmpty, "every search target is an anchor or a label in the settings views: \(missing)")
 }
