@@ -336,9 +336,7 @@ enum ScreenRequest: Equatable {
                 }
             }
             // One damaged file must not stop Murmur: move it aside, say so, and still expire it on schedule.
-            if let moved = try store?.quarantineUnreadable(), moved > 0 {
-                historyNotice = HistoryStore.quarantineNotice(moved)
-            }
+            _ = try store?.entries()
             try store?.purge(retention: appliedRetention)
             configureMeetings(locations)
             historySaved(); refreshRecoveryAudio(); refreshDictionary(); refreshCues()
@@ -407,11 +405,7 @@ enum ScreenRequest: Equatable {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 do {
-                    try self.retry?.purge(); try self.store?.purge(retention: self.appliedRetention)
-                    if let history = self.store?.directory { try DiagnosticRecordings.purge(history: history) }
-                    if let cutoff = self.appliedRetention.cutoff() { self.records?.purgeSessionOnly(recordedAtOrBefore: cutoff) }
-                    self.meetingRecorder.purge(cutoff: self.appliedRetention.cutoff())
-                    try self.enforceHistoryCap(); self.refreshHistory(); self.refreshRecoveryAudio()
+                    try self.purgeExpired(sweepingAll: true); self.refreshHistory(); self.refreshRecoveryAudio()
                 }
                 catch {
                     if self.isBusy { self.message = "Data expiry failed. Open History after this dictation to review saved data." }
@@ -520,7 +514,7 @@ enum ScreenRequest: Equatable {
         if environment.checksForUpdates { sparkleUpdater.setPreferences(checks: updateChecksEnabled, installs: installUpdatesAutomatically) }
         // Unrelated switches must not scan disk and recompute Insights during their animation.
         if retentionChanged {
-            do { try store?.purge(retention: appliedRetention); meetingRecorder.purge(cutoff: appliedRetention.cutoff()); try enforceHistoryCap() }
+            do { try purgeExpired(sweepingAll: false) }
             catch { setPhase(.error, "Could not apply history retention.") }
         }
         if retentionChanged || historyChanged { refreshHistory() }

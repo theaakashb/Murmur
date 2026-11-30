@@ -205,7 +205,7 @@ struct HistoryStore {
         try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isSymbolicLinkKey])
             .filter { $0.pathExtension == "json" && ((try? $0.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true) }
     }
-    /// The one validity rule: the file decodes and its name is its entry's id. `entries()` and `quarantineUnreadable` move a file that fails it aside.
+    /// The one validity rule: the file decodes and its name is its entry's id. `entries()` moves a file that fails it aside.
     private func readEntry(_ file: URL) throws -> HistoryEntry {
         let entry = try JSONDecoder().decode(HistoryEntry.self, from: Data(contentsOf: file))
         guard UUID(uuidString: entry.id) != nil, file.lastPathComponent == entry.id + ".json" else {
@@ -230,17 +230,10 @@ struct HistoryStore {
         guard let cutoff = retention.cutoff(now: now, calendar: calendar) else { return [] }
         return try entries().filter { $0.recordedAt <= cutoff }
     }
-    /// Files moved aside by `quarantineUnreadable`. Inside the history folder, so Delete All Data removes them.
+    /// Files moved aside by `entries()`. Inside the history folder, so Delete All Data removes them.
     var unreadableDirectory: URL { directory.appendingPathComponent("unreadable", isDirectory: true) }
     static func quarantineNotice(_ moved: Int) -> String {
         "\(moved) damaged history \(moved == 1 ? "file was" : "files were") moved to the history/unreadable folder. \(moved == 1 ? "It" : "They") still expire with your retention setting."
-    }
-    /// Moves history files that cannot be decoded (or whose name does not match their id) into
-    /// `unreadable/`, so one damaged file cannot stop Murmur from starting. Returns how many moved.
-    func quarantineUnreadable() throws -> Int {
-        var moved = 0
-        for file in try entryFiles() where (try? readEntry(file)) == nil { if try quarantine(file) { moved += 1 } }
-        return moved
     }
     /// False when another reader already moved the file.
     private func quarantine(_ file: URL) throws -> Bool {

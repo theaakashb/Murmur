@@ -106,9 +106,9 @@ import Darwin
         try FileManager.default.removeItem(at: mismatchedMoved[0])
         let corrupt = root.appendingPathComponent(UUID().uuidString + ".json")
         try Data("broken JSON".utf8).write(to: corrupt)
-        // Startup moves it aside instead of refusing to start; it still expires by modification date.
-        let movedCount = try store.quarantineUnreadable(), remaining = try store.entries().count
-        precondition(movedCount == 1 && remaining == 1)
+        // Reading moves it aside instead of refusing to start; it still expires by modification date.
+        let remaining = try store.entries().count
+        precondition(remaining == 1)
         let moved = try FileManager.default.contentsOfDirectory(at: store.unreadableDirectory, includingPropertiesForKeys: nil)
         precondition(moved.count == 1 && !FileManager.default.fileExists(atPath: corrupt.path))
         try store.purge(retention: .sixMonths, now: now); precondition(FileManager.default.fileExists(atPath: moved[0].path))

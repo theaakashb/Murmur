@@ -71,6 +71,18 @@ extension AppController {
     func historyDisk(_ store: HistoryStore) -> HistoryDisk<HistoryEntry> {
         HistoryDisk(save: store.save, entries: store.entries, delete: store.delete)
     }
+    /// Applies the retention: expires History entries and meetings, then the size cap. The timer also sweeps
+    /// everything else that expires (retry audio, diagnostic recordings, session-only entries); a settings change does not.
+    func purgeExpired(sweepingAll: Bool) throws {
+        if sweepingAll { try retry?.purge() }
+        try store?.purge(retention: appliedRetention)
+        if sweepingAll {
+            if let history = store?.directory { try DiagnosticRecordings.purge(history: history) }
+            if let cutoff = appliedRetention.cutoff() { records?.purgeSessionOnly(recordedAtOrBefore: cutoff) }
+        }
+        meetingRecorder.purge(cutoff: appliedRetention.cutoff())
+        try enforceHistoryCap()
+    }
     /// Drops oldest disk entries over the 50 MB cap for finite retention; warns for Forever.
     func enforceHistoryCap() throws {
         guard let store else { historyCapWarning = nil; return }
