@@ -448,6 +448,15 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         check(!binding.dictionaryRepresentation().values.map { "\($0)" }.joined().contains(secret), "binding stores no secret")
         check(APIKey("sk bad 99") == nil && !KeyText.invalid.contains("sk bad 99"), "invalid key message does not echo input")
         check(KeyText.providers == [.customTranscription, .customCleanup], "separate custom provider keys appear in settings")
+        let movedSuite = "murmur-bundle-id-" + UUID().uuidString, moved = UserDefaults(suiteName: movedSuite)!
+        defer { moved.removePersistentDomain(forName: movedSuite) }
+        moved.set("kept", forKey: "alreadySet")
+        check(BundleIDMigration.run(into: moved, current: "cc.clouddev.murmur", old: ["alreadySet": "old", "carried": 7]), "old settings are copied on the first launch under the new identifier")
+        check(moved.string(forKey: "alreadySet") == "kept" && moved.integer(forKey: "carried") == 7, "copied settings never overwrite ones already set")
+        check(!BundleIDMigration.run(into: moved, current: "cc.clouddev.murmur", old: ["carried": 9]) && moved.integer(forKey: "carried") == 7, "settings are copied only once")
+        let unmoved = UserDefaults(suiteName: movedSuite + "-old")!
+        defer { unmoved.removePersistentDomain(forName: movedSuite + "-old") }
+        check(!BundleIDMigration.run(into: unmoved, current: BundleIDMigration.oldIdentifier, old: ["carried": 7]) && unmoved.object(forKey: "carried") == nil, "a build still using the old identifier copies nothing")
         let migration = UserDefaults(suiteName: "murmur-migration-" + UUID().uuidString)!
         defer { for key in [RouteSettings.Key.cleanup, RouteSettings.Key.customAPIBaseURL, RouteSettings.Key.customTranscriptionAPIBaseURL, RouteSettings.Key.customAPIModel, RouteSettings.Key.customTranscriptionModel, RouteSettings.Key.transcription, RouteSettings.Key.legacyCloudTranscriber, "customAPIKeysSplitMigrationComplete"] { migration.removeObject(forKey: key) } }
         let keys = InMemoryCredentialStore([.cerebras: testKey, .openrouter: testKey])

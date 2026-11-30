@@ -319,6 +319,12 @@ func checkWelcomeGuide() {
     WelcomeGuide.save(.microphone, upgraded)
     check(!WelcomeGuide.opensAtLaunch(upgraded, alreadySetUp: true), "the upgrade default survives a saved step")
     let notSetUpSuite = "murmur-guide-new-\(UUID())"
+    let regrantSuite = "murmur-guide-regrant-\(UUID().uuidString)", regrant = UserDefaults(suiteName: regrantSuite)!
+    defer { regrant.removePersistentDomain(forName: regrantSuite) }
+    WelcomeGuide.complete(regrant)
+    check(!WelcomeGuide.opensAtLaunch(regrant, alreadySetUp: true), "a finished guide stays closed")
+    WelcomeGuide.reopenForPermissions(regrant)
+    check(WelcomeGuide.opensAtLaunch(regrant, alreadySetUp: true) && WelcomeGuide.resumeStep(regrant) == .microphone, "after the identifier change the guide reopens at the microphone step")
     let notSetUp = UserDefaults(suiteName: notSetUpSuite)!
     defer { notSetUp.removePersistentDomain(forName: notSetUpSuite) }
     check(WelcomeGuide.opensAtLaunch(notSetUp, alreadySetUp: false), "an existing install that is not set up sees it")
