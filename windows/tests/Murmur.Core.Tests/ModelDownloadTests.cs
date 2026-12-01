@@ -171,14 +171,14 @@ public class ModelDownloadTests
     public void TheCleanupModelIsPinnedToTheUpload()
     {
         var manifest = ModelFacts.LocalCleanup.Manifest(BundledModels.Pins(ModelPinsSource.WindowsModels)!);
-        Assert.Equal("clouddevaakash/murmur-cleanup-2b-gguf", manifest.Repository);
-        Assert.Equal("03c2e34f79fe570126b0dc63a61154fc7c425e11", manifest.Revision);
-        Assert.Equal("murmur-cleanup-2b-Q8_0.gguf", manifest.Files.Single().Rfilename);   // the helper loads the folder's only .gguf: Q4_K_M is pinned but not in the batch
-        Assert.Equal(2_012_012_320, manifest.TotalBytes);
-        Assert.Equal("683aa4dfe3c227b6ff010bbdbda050b9b0baa720bbbb79b1b38d459f52b36b91", manifest.Files.Single().Checksum);
-        Assert.True(manifest.License.IsPinned && manifest.License.Declarations.Single().Name == "Apache-2.0");
+        Assert.Equal("clouddevaakash/murmur-cleanup-1.2b-gguf", manifest.Repository);
+        Assert.Equal("d31cf657a996e4fe3e43168f697ad259ae62e474", manifest.Revision);
+        Assert.Equal("murmur-cleanup-1.2b-Q8_0.gguf", manifest.Files.Single().Rfilename);   // the helper loads the folder's only .gguf
+        Assert.Equal(1_246_257_120, manifest.TotalBytes);
+        Assert.Equal("6909965c4a8ff8ab72c9439d35ca5ae395e9fdabad703853dc536ba230882a22", manifest.Files.Single().Checksum);
+        Assert.True(manifest.License.IsPinned && manifest.License.Declarations.Single().Name == "LFM Open License v1.0");
         // The Mac runs the MLX checkpoint; the GGUF stays out of the shared pins it reads.
-        Assert.DoesNotContain("murmur-cleanup-2b-gguf", File.ReadAllText(PinsPath));
+        Assert.DoesNotContain("murmur-cleanup-1.2b-gguf", File.ReadAllText(PinsPath));
     }
 
     [Fact]
@@ -190,7 +190,7 @@ public class ModelDownloadTests
         var live = ModelManifest.Load(PinsPath, ModelFacts.LiveWords.Repository);
         Assert.Equal(System.IO.Path.Combine(root, "Models", "sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-streaming-560ms-7551fd2"), ModelFacts.LiveWords.Directory(root, live));
         var cleanup = ModelFacts.LocalCleanup.Manifest(BundledModels.Pins(ModelPinsSource.WindowsModels)!);
-        Assert.Equal(System.IO.Path.Combine(root, "Models", "murmur-cleanup-2b-03c2e34"), ModelFacts.LocalCleanup.Directory(root, cleanup));
+        Assert.Equal(System.IO.Path.Combine(root, "Models", "murmur-cleanup-1.2b-d31cf65"), ModelFacts.LocalCleanup.Directory(root, cleanup));
     }
 
     // MARK: install

@@ -11,6 +11,18 @@ public class ModelTextTests
     static ModelSlot BatchSlot(string root, IModelDownloadTransport? transport = null) => new(ModelFacts.Batch, File.ReadAllBytes(PinsPath), root, transport);
 
     [Fact]
+    public void SlotStateIgnoresDownloadProgress()
+    {
+        var slot = BatchSlot("D:\\r");
+        slot.InFlight = true; slot.Status = ModelStatus.Downloading(new(1, 100));
+        var state = slot.State;
+        slot.Status = ModelStatus.Downloading(new(50, 100));
+        Assert.Equal(state, slot.State);
+        slot.Status = ModelStatus.Verifying;
+        Assert.NotEqual(state, slot.State);
+    }
+
+    [Fact]
     public void BatchFactsSayThisPcAndShowThePinnedLicense()
     {
         var slot = BatchSlot("C:\\data");
@@ -37,7 +49,7 @@ public class ModelTextTests
 
         var cleanup = ModelSlot.Create(ModelFacts.LocalCleanup, "D:\\r");
         Assert.NotNull(cleanup.Downloader);
-        Assert.Equal("Murmur Cleanup 2B · 2.01 GB download · English · Apache-2.0 · Runs on this PC", cleanup.Summary);
+        Assert.Equal("Murmur Cleanup 1.2B · 1.25 GB download · English · LFM Open License v1.0 · Runs on this PC", cleanup.Summary);
         Assert.Equal("Cleanup then runs on this PC without the network.", ModelFacts.LocalCleanup.Placement("x"));
         Assert.Equal("Cleanup falls back to Local rules until you download it again.", ModelFacts.LocalCleanup.RemoveBody("x", 1));
         Assert.Equal(ModelStatus.NotDownloaded, cleanup.Status);

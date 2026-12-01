@@ -5,7 +5,7 @@ using Murmur.Core;
 
 namespace Murmur.App;
 
-/// <summary>The "Murmur is ready" Windows notification after a model download (Windows only; wording and decisions are Murmur.Core's OnboardingText).
+/// <summary>The "Murmur is ready" Windows notification after a model download, and the "Model update available" one after an app update (Windows only; wording and decisions are Murmur.Core's OnboardingText).
 /// The app is unpackaged: Register() gives it a notification identity (registry entries under HKCU) and a COM activator, so a click while Murmur runs arrives as
 /// NotificationInvoked. A click after Murmur quit starts a new process; the single-instance mutex in App.Launch ends any second process before it registers.</summary>
 internal sealed class ModelToast
@@ -20,17 +20,42 @@ internal sealed class ModelToast
         this.queue = queue; this.welcomeOpen = welcomeOpen; this.open = open;
     }
 
-    /// <summary>Registers for notifications. True when this process was itself started by a notification click (Murmur was not running).</summary>
-    internal bool Start()
+    /// <summary>Registers for notifications. The click's target when this process was itself started by a notification click (Murmur was not running), else null.</summary>
+    internal ModelNoticeTarget? Start()
     {
         try
         {
-            AppNotificationManager.Default.NotificationInvoked += (_, _) => queue.TryEnqueue(() => open(OnboardingText.NoticeTarget(welcomeOpen())));
+            AppNotificationManager.Default.NotificationInvoked += (_, e) => queue.TryEnqueue(() => open(Target(e.Arguments)));
             AppNotificationManager.Default.Register();
             registered = true;
-            return Microsoft.Windows.AppLifecycle.AppInstance.GetCurrent().GetActivatedEventArgs().Kind == Microsoft.Windows.AppLifecycle.ExtendedActivationKind.AppNotification;
+            var activation = Microsoft.Windows.AppLifecycle.AppInstance.GetCurrent().GetActivatedEventArgs();
+            return activation.Kind == Microsoft.Windows.AppLifecycle.ExtendedActivationKind.AppNotification
+                ? Target((activation.Data as AppNotificationActivatedEventArgs)?.Arguments) : null;
         }
-        catch (Exception e) { CrashLog.Write(e); return false; }
+        catch (Exception e) { CrashLog.Write(e); return null; }
+    }
+
+    ModelNoticeTarget Target(IDictionary<string, string>? arguments) =>
+        arguments?.TryGetValue("action", out var action) == true && action == "models" ? ModelNoticeTarget.Models : OnboardingText.NoticeTarget(welcomeOpen());
+
+    /// <summary>After an app update that pins a new model the user had installed (OnboardingText.AnnouncesUpdate): a click opens the model's Settings row.</summary>
+    internal void Update(IReadOnlyList<string> models)
+    {
+        if (!registered) return;
+        try
+        {
+            var logo = new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", "murmur-logo.png"));
+            var notification = new AppNotificationBuilder()
+                .AddArgument("action", "models")
+                .AddText(OnboardingText.UpdateTitle)
+                .AddText(OnboardingText.UpdateBody(models))
+                .SetAppLogoOverride(logo, AppNotificationImageCrop.Default)
+                .AddButton(new AppNotificationButton(OnboardingText.UpdateButton).AddArgument("action", "models"))
+                .BuildNotification();
+            AppNotificationManager.Default.Show(notification);
+            TestEvents.Emit("model-update-notice", ("models", models.Count));
+        }
+        catch (Exception e) { CrashLog.Write(e); }
     }
 
     /// <summary>Called for every finished download; shows nothing unless OnboardingText says so.</summary>

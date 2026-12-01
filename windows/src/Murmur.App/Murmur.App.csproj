@@ -14,6 +14,8 @@
     <InvariantGlobalization>false</InvariantGlobalization>
     <RootNamespace>Murmur.App</RootNamespace>
     <AssemblyName>Murmur</AssemblyName>
+    <!-- The taskbar, Alt+Tab and Explorer icon (the Mac app icon, Assets\murmur-logo.png at 16 to 256 px). -->
+    <ApplicationIcon>Assets\murmur.ico</ApplicationIcon>
     <!-- Program.cs owns Main so Velopack runs first. -->
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
@@ -29,7 +31,7 @@
   </ItemGroup>
   <!-- Tray icons (tools/make_tray_icons.py): light and dark taskbar variants. -->
   <ItemGroup>
-    <Content Include="Assets\tray-light.ico;Assets\tray-dark.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Assets\tray-light.ico;Assets\tray-dark.ico;Assets\murmur.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <!-- The logo on the "Murmur is ready" notification (from app/AppIcon.icns). -->
   <ItemGroup>

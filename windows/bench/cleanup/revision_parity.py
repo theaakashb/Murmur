@@ -33,7 +33,7 @@ if not os.path.exists(mlx_path):
     with open(mlx_path, "w") as f:
         for q in reqs:
             chat = tok.apply_chat_template([{"role": "system", "content": SYSTEM}, {"role": "user", "content": q["prompt"]}], tokenize=False, add_generation_prompt=True, enable_thinking=False)
-            assert chat == chatml(q["prompt"])
+            assert chat == tok.bos_token + chatml(q["prompt"])  # mlx-lm adds no second BOS to a prompt that starts with it
             f.write(json.dumps({"id": q["id"], "text": mlx_lm.generate(model, tok, prompt=chat, max_tokens=512)}, ensure_ascii=False) + "\n")
 mlx = {json.loads(l)["id"]: json.loads(l)["text"] for l in open(mlx_path)}
 

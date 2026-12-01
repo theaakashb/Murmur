@@ -134,6 +134,11 @@
       "type" : "string"
     },
     {
+      "key" : "modelUpdateNoticeBuild",
+      "mac" : "",
+      "type" : "string"
+    },
+    {
       "key" : "openAtLoginDefaulted",
       "mac" : false,
       "type" : "bool"

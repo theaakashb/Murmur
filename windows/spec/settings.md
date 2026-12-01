@@ -44,6 +44,7 @@ Derived from the Swift app at commit `c70cdb1`. References are `app/<file>:<line
 | dictationIndicator | `notch`/`bottom` | `notch` | Bubble position | Settings.swift:72 | Windows has no notch: values `top`/`bottom`, default open |
 | meetingIndicator | `notch`/`menu-bar` | `notch` | Minimized meeting indicator | Settings.swift:73 | `top`/`tray`, default open |
 | meetingPanelTopRight | [double] | [] | Meeting panel corner | Settings.swift:75 | screen pixels |
+| modelUpdateNoticeBuild | string | `""` | The build that last posted the model update notice | Settings.swift:76, Controller+Models.swift:121-132 | same; the notice is a Windows notification that opens Settings > Writing > Cleanup |
 | openAtLoginDefaulted | bool | false | Start at login set on first launch | Settings.swift:77, main.swift:28-29 | same, with `HKCU\…\Run` |
 | dictionarySuggestionsDismissed | [string] | [] | Dismissed suggestion words; removed by Delete All | Settings.swift:79 | same |
 | shortcut | string | `right-option` | Dictation key preset or `custom:KEYCODE:FLAGS:KEY` | Controller+Settings.swift:8, Shortcut.swift:113-116 | Windows presets and VK codes; default `right-ctrl` |
@@ -51,7 +52,7 @@ Derived from the Swift app at commit `c70cdb1`. References are `app/<file>:<line
 | voiceEditShortcut | string | `same` | Voice edit key. `same` uses the dictation key with a selection. For a separate chord, use `custom:<decimal VK>:<mask>` (Ctrl 1, Shift 2, Alt 4, Win 8). Omit the mask for an unmodified key. | Controller+Settings.swift:9, EditTrigger.swift:13-14 | same semantics |
 | modelDirectory | path | computed under the user cache folder | Batch model folder | Controller+Settings.swift:10, ModelText.swift:97-100 | `%LOCALAPPDATA%\Murmur\Models\<model>-<rev>` |
 | transcriptionRoute | `local`/`cloud` | `local` | Transcription route | Routes.swift:20-26, 117-118 | same |
-| cleanupChoice | `local-rules`/`local-model`/`custom-api` | `local-rules` | Cleanup route | Routes.swift:37-44, 120 | same; `local-model` runs Murmur Cleanup 2B (GGUF) through `Murmur.Cleanup` |
+| cleanupChoice | `local-rules`/`local-model`/`custom-api` | `local-rules` | Cleanup route | Routes.swift:37-44, 120 | same; `local-model` runs Murmur Cleanup 1.2B (GGUF) through `Murmur.Cleanup` |
 | customAPIBaseURL | string | "" | Custom cleanup server | Routes.swift:121 | same |
 | customTranscriptionAPIBaseURL | string | customAPIBaseURL when unset | Custom transcription server | Routes.swift:122, 187 | same |
 | customAPIModel | string | "" | Custom cleanup model | Routes.swift:123 | same |
