@@ -209,6 +209,8 @@ public sealed class ModelSlot
     public static ModelSlot Create(ModelFacts facts, string dataRoot) => new(facts, BundledModels.Pins(facts.Source), dataRoot);
 
     public ModelRowPresentation Row => ModelRowPresentation.Make(Downloader is null ? null : Status);
+    /// <summary>Changes when the slot's state does, but not with download progress: owners rebuild pages on this, never ten times a second while bytes arrive.</summary>
+    public (bool InFlight, ModelStatusKind Kind, string Message) State => (InFlight, Status.Kind, Message);
     public ModelLicenseInfo? License => Downloader?.License;
     /// <summary>Retired folders from earlier releases that are still on disk: <c>&lt;name&gt;-&lt;7 hex&gt;</c> under the Models folder for each <see cref="ModelFacts.Retired"/> name.</summary>
     public IReadOnlyList<string> RetiredFolders()

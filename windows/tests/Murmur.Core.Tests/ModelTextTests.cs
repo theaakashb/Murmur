@@ -11,6 +11,18 @@ public class ModelTextTests
     static ModelSlot BatchSlot(string root, IModelDownloadTransport? transport = null) => new(ModelFacts.Batch, File.ReadAllBytes(PinsPath), root, transport);
 
     [Fact]
+    public void SlotStateIgnoresDownloadProgress()
+    {
+        var slot = BatchSlot("D:\\r");
+        slot.InFlight = true; slot.Status = ModelStatus.Downloading(new(1, 100));
+        var state = slot.State;
+        slot.Status = ModelStatus.Downloading(new(50, 100));
+        Assert.Equal(state, slot.State);
+        slot.Status = ModelStatus.Verifying;
+        Assert.NotEqual(state, slot.State);
+    }
+
+    [Fact]
     public void BatchFactsSayThisPcAndShowThePinnedLicense()
     {
         var slot = BatchSlot("C:\\data");

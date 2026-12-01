@@ -49,7 +49,9 @@ internal sealed class ModelRow
             this.speechModel = speechModel;
             // The controller owns the flow of the required speech model (it prewarms after a download); this row supplies its dialogs and redraws on its changes.
             this.controller = controller;
-            changedHandler = () => { Refresh(); changed(); };
+            // Progress arrives ten times a second; the page (Welcome re-renders, Settings re-checks routes and redraws the language list) only needs state changes.
+            var last = slot.State;
+            changedHandler = () => { Refresh(); if (slot.State == last) return; last = slot.State; changed(); };
             controller.SpeechModelChanged += changedHandler;
             Panel.Unloaded += (_, _) => Detach();
         }
