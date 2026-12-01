@@ -72,6 +72,21 @@ internal static class MurmurStyle
         window.ExtendsContentIntoTitleBar = true;
         window.SetTitleBar(caption);
         window.AppWindow.TitleBar.PreferredTheme = App.CaptionTheme;
+        // PreferredTheme alone left the caption glyphs white on the light title bar (rc.3: Close invisible in Light app mode): set them from the content's theme.
+        void CaptionColors()
+        {
+            var bar = window.AppWindow.TitleBar;
+            bool dark = caption.ActualTheme == ElementTheme.Dark;
+            Windows.UI.Color Gray(byte v, byte a = 255) => Windows.UI.Color.FromArgb(a, v, v, v);
+            var ink = dark ? Gray(250) : Gray(32);
+            bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
+            bar.ButtonForegroundColor = bar.ButtonHoverForegroundColor = bar.ButtonPressedForegroundColor = ink;
+            bar.ButtonInactiveForegroundColor = dark ? Gray(143) : Gray(112);
+            bar.ButtonHoverBackgroundColor = dark ? Gray(255, 24) : Gray(0, 15);
+            bar.ButtonPressedBackgroundColor = dark ? Gray(255, 40) : Gray(0, 30);
+        }
+        CaptionColors();
+        caption.ActualThemeChanged += (_, _) => CaptionColors();
         // An unpackaged WinUI window has no icon of its own: without this the taskbar and Alt+Tab show a blank one.
         window.AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "murmur.ico"));
     }
