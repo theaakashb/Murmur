@@ -5,7 +5,7 @@ import Foundation
 //
 // Order: DictionaryStore.apply runs first and in every mode (faithful included), so its
 // preferred spellings are already in the text the cleanup guard compares against. Relevant
-// entries are also passed as allowed terms, and as prompt terms on the cloud route.
+// entries are also passed as allowed terms, and as prompt terms on the Custom Provider route.
 //
 // Cues (VoiceCues.swift) are matched on the raw transcript before any of this. The dictation is cut at
 // each command, every stretch of spoken words takes the path below on its own, and cue text bypasses it.
@@ -17,12 +17,21 @@ import Foundation
 // those, to the dictionary-applied transcript. Every
 // text inserted has passed the guard or is the user's own words. Reasons stay content-free.
 
-/// Where cleanup runs. `.local` is the RuleCleaner. `.cloud` means "through a `CleanupProvider`":
+/// Where cleanup runs. `.local` is the RuleCleaner. `.custom` means "through a `CleanupProvider`":
 /// a custom OpenAI-compatible endpoint, a user-run local model server, or Apple's on-device
 /// model (see `CleanupChoice` in Routes.swift).
 enum CleanupRoute: String, Codable, CaseIterable, Sendable {
     case local
-    case cloud
+    case custom = "cloud"
+}
+
+/// What one dictation cleans with, chosen at its start (`DictationSession.providers`) and passed to each call.
+struct CleanupProviders {
+    var route = CleanupRoute.local
+    /// The Custom Provider route's provider. Nil means the Custom Provider route is not configured, so local rules run.
+    var custom: CleanupProvider?
+    /// The AI engine (AIEngine.swift) that writing-mode dictations use; nil when none is available.
+    var engine: CleanupProvider?
 }
 
 /// What the controller does with a finished transcript.
@@ -55,39 +64,21 @@ struct ProcessingResult: Sendable {
 
 /// Settings owned by processing, persisted in UserDefaults (keys and defaults: `Prefs`).
 struct ProcessingSettings: Equatable, Sendable {
-    var options = ProcessingSettings.options { $0.fallback }
-    /// Derived from `RouteSettings.cleanup` by AppController; persisted here.
-    var route = Prefs.cleanupRoute.fallback
+    var options = CleanupOptions { $0.setting.fallback }
     var learningEnabled = Prefs.learningEnabled.fallback
     var screenContext = Prefs.screenContext.fallback
-
-    private static func options(_ flag: (Setting<Bool>) -> Bool) -> CleanupOptions {
-        options(fillers: flag(Prefs.cleanupFillers), corrections: flag(Prefs.cleanupCorrections), lists: flag(Prefs.cleanupLists), punctuation: flag(Prefs.cleanupPunctuation), polish: flag(Prefs.cleanupPolish), professional: flag(Prefs.cleanupProfessional), spoken: flag(Prefs.cleanupSpoken))
-    }
-    /// The options for these cleanup flags; every settings source builds them here, with `trustModel` on.
-    static func options(fillers: Bool, corrections: Bool, lists: Bool, punctuation: Bool, polish: Bool, professional: Bool, spoken: Bool) -> CleanupOptions {
-        CleanupOptions(fillers: fillers, corrections: corrections, lists: lists, punctuation: punctuation, polish: polish, professional: professional, spoken: spoken, trustModel: true)
-    }
 
     /// Missing or unknown values fall back to the approved defaults (all comforts on, local route).
     static func load(from defaults: UserDefaults) -> ProcessingSettings {
         var settings = ProcessingSettings()
-        settings.options = options { defaults[$0] }
-        settings.route = defaults[Prefs.cleanupRoute]
+        settings.options = CleanupOptions { defaults[$0.setting] }
         settings.learningEnabled = defaults[Prefs.learningEnabled]
         settings.screenContext = defaults[Prefs.screenContext]
         return settings
     }
 
     func save(to defaults: UserDefaults) {
-        defaults[Prefs.cleanupFillers] = options.fillers
-        defaults[Prefs.cleanupCorrections] = options.corrections
-        defaults[Prefs.cleanupLists] = options.lists
-        defaults[Prefs.cleanupPunctuation] = options.punctuation
-        defaults[Prefs.cleanupPolish] = options.polish
-        defaults[Prefs.cleanupProfessional] = options.professional
-        defaults[Prefs.cleanupSpoken] = options.spoken
-        defaults[Prefs.cleanupRoute] = route
+        for flag in CleanupOptions.Flag.allCases { defaults[flag.setting] = options[keyPath: flag.path] }
         defaults[Prefs.learningEnabled] = learningEnabled
         defaults[Prefs.screenContext] = screenContext
     }
@@ -103,11 +94,6 @@ final class ProcessingCoordinator {
     private let defaults: UserDefaults
     /// The local route's cleaner. Tests substitute failing or misbehaving cleaners.
     var localCleaner: Cleaner = RuleCleaner()
-    /// The cloud route's provider. Nil means the cloud route is not configured, so local rules run.
-    /// AppController sets it from `RoutePlan` (selected provider and Keychain key) at each start.
-    var cloudCleaner: CleanupProvider?
-    /// The AI engine (AIEngine.swift) that writing-mode dictations use; nil when none is available.
-    var engineCleaner: CleanupProvider?
     /// What the punctuation transfer is guarded as: sentence punctuation and capitals, no word changes.
     static let punctuationOnly = CleanupOptions(fillers: false, corrections: false, lists: false, punctuation: true)
 
@@ -155,29 +141,28 @@ final class ProcessingCoordinator {
         let text = options.corrections && options.polish ? RuleCleaner.applyInsteadCorrections(options.spoken ? RuleCleaner.spokenCommands(text) : text) : text
         options.polish = false // Broader AI grammar and phrasing edits have no local fallback.
         options.professional = false
-        options.trustModel = false // Trust is for the AI model, never local rules.
         switch CleanupPipeline.process(raw: text, options: options, cleaner: cleaner, allowedTerms: terms) {
         case .cleaned(let cleaned), .unchanged(let cleaned): return (cleaned, nil)
-        case .heldForRecovery(_, let reason): return (text, reason)
+        case .rejected(let reason): return (text, reason)
         }
     }
 
     /// Synchronous path, used by the app on the local route. It never calls the network: on the
-    /// cloud route it uses local rules. The app calls `processAsync` whenever the route is not local rules.
+    /// Custom Provider route it uses local rules. The app calls `processAsync` whenever the route is not local rules.
     /// `style` carries a writing mode's overrides; nil uses the settings. Screen context and custom
     /// instructions are never used here: local rules send nothing and take no instructions.
-    func process(_ raw: String, style: DictationStyle? = nil) -> ProcessingResult {
-        guard let pieces = VoiceCueText.split(raw, cues: cues.cues) else { return processSegment(raw, style: style) }
-        return assemble(pieces, results: pieces.map { if case .text(let text) = $0 { processSegment(text, style: style) } else { nil } })
+    func process(_ raw: String, style: DictationStyle? = nil, providers: CleanupProviders = CleanupProviders()) -> ProcessingResult {
+        guard let pieces = VoiceCueText.split(raw, cues: cues.cues) else { return processSegment(raw, style: style, route: providers.route) }
+        return assemble(pieces, results: pieces.map { if case .text(let text) = $0 { processSegment(text, style: style, route: providers.route) } else { nil } })
     }
 
-    private func processSegment(_ raw: String, style: DictationStyle?) -> ProcessingResult {
+    private func processSegment(_ raw: String, style: DictationStyle?, route: CleanupRoute) -> ProcessingResult {
         var evidence = ProcessingResult(outcome: .insert(raw))
         let style = style ?? DictationStyle(mode: nil, settings: settings)
         let prepared = prepare(raw)
         evidence.terms = prepared.terms; evidence.cleanupInput = prepared.text == raw ? nil : prepared.text
-        // Reaching here on the cloud route is a failure only for styles that wanted the model.
-        let wantedModel = settings.route == .cloud && style.usesModel
+        // Reaching here on the Custom Provider route is a failure only for styles that wanted the model.
+        let wantedModel = route == .custom && style.usesModel
         if wantedModel && style.options.anyEnabled { evidence.fallback = .cleanerFailed }
         evidence.cleanupPath = !style.options.anyEnabled ? .off : wantedModel ? .localRules : .localRoute
         evidence.outcome = .insert(toned(localClean(prepared.text, terms: prepared.terms, options: style.options, evidence: &evidence), input: prepared.text, style: style)); return evidence
@@ -190,13 +175,13 @@ final class ProcessingCoordinator {
         return style.tone.apply(text)
     }
 
-    /// Full path including the cloud route. Always inserts: see the failure policy above.
+    /// Full path including the Custom Provider route. Always inserts: see the failure policy above.
     /// Main actor: the dictionary is read on the main thread; only the provider calls run elsewhere.
-    @MainActor func processAsync(_ raw: String, style: DictationStyle? = nil) async -> ProcessingResult {
-        guard let pieces = VoiceCueText.split(raw, cues: cues.cues) else { return await processSegmentAsync(raw, style: style) }
+    @MainActor func processAsync(_ raw: String, style: DictationStyle? = nil, providers: CleanupProviders = CleanupProviders()) async -> ProcessingResult {
+        guard let pieces = VoiceCueText.split(raw, cues: cues.cues) else { return await processSegmentAsync(raw, style: style, providers: providers) }
         var results: [ProcessingResult?] = []
         for piece in pieces {
-            if case .text(let text) = piece { results.append(await processSegmentAsync(text, style: style)) } else { results.append(nil) }
+            if case .text(let text) = piece { results.append(await processSegmentAsync(text, style: style, providers: providers)) } else { results.append(nil) }
         }
         return assemble(pieces, results: results)
     }
@@ -223,26 +208,27 @@ final class ProcessingCoordinator {
     }
 
     // The app's lexicon is NSSpellChecker, which is main-thread only.
-    @MainActor private func processSegmentAsync(_ raw: String, style: DictationStyle?) async -> ProcessingResult {
+    @MainActor private func processSegmentAsync(_ raw: String, style: DictationStyle?, providers: CleanupProviders) async -> ProcessingResult {
         var evidence = ProcessingResult(outcome: .insert(raw))
         let style = style ?? DictationStyle(mode: nil, settings: settings)
         // Writing-mode dictations run on the AI engine; the rest use the cleanup route. The Local model rewrites presets itself.
-        let onEngine = style.usesEngine && !(style.transform != nil && cloudCleaner?.id == .localModel)
-        let cleaner = onEngine ? engineCleaner : cloudCleaner
+        let onEngine = style.usesEngine && !(style.transform != nil && providers.custom?.shape.fixedPrompt == true)
+        let cleaner = onEngine ? providers.engine : providers.custom
         // Natural on the Local model is one Polish model pass; other routes use the model for the rewrite styles and presets only.
-        let naturalOnLocalModel = !style.usesEngine && cloudCleaner?.id == .localModel && style.options.anyEnabled
-        guard settings.route == .cloud || style.usesEngine, style.usesModel || naturalOnLocalModel else { return processSegment(raw, style: style) }
+        let naturalOnLocalModel = style.runsNaturalAsModelPass(on: providers.custom?.shape)
+        guard providers.route == .custom || style.usesEngine, style.usesModel || naturalOnLocalModel else { return processSegment(raw, style: style, route: providers.route) }
         let prepared = prepare(raw)
         var options = style.options; let terms = prepared.terms
+        if naturalOnLocalModel { options.polish = true }
         // Natural is guarded in full: on other routes it never reaches a model, so it was never trusted.
-        if naturalOnLocalModel { options.polish = true; if !style.usesModel { options.trustModel = false } }
-        if cleaner?.id.runsProfessional == false { options.professional = false }
+        let trusted = cleaner?.shape.trustsModel == true && !(naturalOnLocalModel && !style.usesModel)
+        if cleaner?.shape.runsProfessional == false { options.professional = false }
         if onEngine, let id = cleaner?.id { evidence.engine = id }
         evidence.terms = terms; evidence.cleanupInput = prepared.text == raw ? nil : prepared.text
-        var context = style.context, instructions = style.instructions
-        // The provider declares what it takes (CleanupShape): a fixed prompt gets no context or style notes (rewrite presets fall back below), a small window gets capped context.
+        var context = style.context
+        let instructions = style.instructions
+        // The provider declares what it takes (CleanupShape): a small window gets capped context.
         if let shape = cleaner?.shape {
-            if !shape.takesContext { context = nil; instructions = "" }
             if let caps = shape.contextCaps, var c = context {
                 c.selected = String(c.selected.prefix(caps.selected)); c.clipboard = String(c.clipboard.prefix(caps.clipboard)); c.window = String(c.window.prefix(caps.window))
                 context = c
@@ -262,11 +248,11 @@ final class ProcessingCoordinator {
         let shape = provider.shape
         let sections = shape.sectionTarget.map { CleanupSections.split(prepared.text, target: $0, keepingCorrectionsAttached: shape.keepsCorrectionsAttached) } ?? [prepared.text]
         evidence.contextUsed = context != nil
-        let results = await withTaskGroup(of: (Int, CloudAttempt).self) { group in
+        let results = await withTaskGroup(of: (Int, ProviderAttempt).self) { group in
             for (index, section) in sections.enumerated() {
-                group.addTask { (index, await Self.cloudClean(section, provider: provider, options: options, terms: terms, context: context, instructions: instructions)) }
+                group.addTask { (index, await Self.providerClean(section, provider: provider, options: options, trusted: trusted, terms: terms, context: context, instructions: instructions)) }
             }
-            var out = Array(repeating: CloudAttempt(text: nil, reason: .cleanerFailed, error: nil), count: sections.count)
+            var out = Array(repeating: ProviderAttempt(text: nil, reason: .cleanerFailed, error: nil), count: sections.count)
             for await (index, attempt) in group { out[index] = attempt }
             return out
         }
@@ -310,7 +296,7 @@ final class ProcessingCoordinator {
 
     /// One section's cloud result. Nil `text` means use local rules; `reason` is why the full
     /// cleanup was not used, `error` the provider error, and `rejected` the output the guard refused.
-    struct CloudAttempt: Sendable {
+    struct ProviderAttempt: Sendable {
         var text: String?
         var reason: CleanupFailureReason?
         var error: ProviderError?
@@ -323,13 +309,13 @@ final class ProcessingCoordinator {
     }
 
     /// A preset's rewrite in one provider call, no sections, no tone or cleanup. Nil on a provider error or a rejected output.
-    private static func transformClean(_ text: String, kind: ModeTransform, provider: CleanupProvider, terms: [String], instructions: String) async -> CloudAttempt? {
+    private static func transformClean(_ text: String, kind: ModeTransform, provider: CleanupProvider, terms: [String], instructions: String) async -> ProviderAttempt? {
         let messages = TransformPrompt.build(kind, transcript: text, dictionaryTerms: terms, instructions: instructions)
         guard let output = try? await provider.cleanup(messages) else { return nil }
         // Spaces before a line break are markdown hard breaks some models add; pasted text never wants them.
         let out = output.replacingOccurrences(of: #"[ \t]+\n"#, with: "\n", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
         guard TransformGuard.accepts(input: text, output: out) else { return nil }
-        return CloudAttempt(text: out, reason: nil, error: nil, accepted: out, verdict: .transform, promptHash: promptHash(messages.system))
+        return ProviderAttempt(text: out, reason: nil, error: nil, accepted: out, verdict: .transform, promptHash: promptHash(messages.system))
     }
 
     /// One provider call, no retry (a rate limit or an outage would only fail again). If the guard
@@ -338,33 +324,31 @@ final class ProcessingCoordinator {
     /// on a cloud, custom or Local model) it holds only malfunctions, so it does not stop words from screen
     /// context reaching the paste: the prompt's data-only tags are the defense there. A replay of
     /// History (Nov 2026) found the full guard would hold 23% of good polish written with context.
-    static func cloudClean(_ section: String, provider: CleanupProvider, options: CleanupOptions, terms: [String],
-                                   context: ScreenContext? = nil, instructions: String = "") async -> CloudAttempt {
+    static func providerClean(_ section: String, provider: CleanupProvider, options: CleanupOptions, trusted: Bool, terms: [String],
+                                   context: ScreenContext? = nil, instructions: String = "") async -> ProviderAttempt {
         var output: String
         let messages = CleanupPrompt.build(transcript: section, options: options, dictionaryTerms: terms, context: context, instructions: instructions)
         // The managed model's prompt is fixed inside the helper, so the built prompt's hash would be misleading.
-        let hash = provider.id == .localModel ? "local-fixed" : promptHash(messages.system)
+        let hash = provider.shape.fixedPrompt ? "local-fixed" : promptHash(messages.system)
         do { output = try await provider.cleanup(messages) }
-        catch { return CloudAttempt(text: nil, reason: .cleanerFailed, error: error as? ProviderError, promptHash: hash) }
+        catch { return ProviderAttempt(text: nil, reason: .cleanerFailed, error: error as? ProviderError, promptHash: hash) }
         let reason: CleanupFailureReason
         // Apple Intelligence is always held to the full guard (numbers, names, negations). Polish and Professional on
         // the Local model or a Custom Provider are trusted: on a held-out set the Local model failed less than the cloud model in every mode (#108).
-        var judged = options
-        if provider.id == .appleIntelligence { judged.trustModel = false }
-        var verdict = CleanupPipeline.judge(raw: section, cleaned: output, options: judged, allowedTerms: terms, soundsLike: DictionaryStore.soundsLike)
+        let verdict = CleanupPipeline.judge(raw: section, cleaned: output, options: options, trusted: trusted, allowedTerms: terms, soundsLike: DictionaryStore.soundsLike)
         switch verdict {
-        case .cleaned(let text): return CloudAttempt(text: text, reason: nil, error: nil, accepted: output, verdict: .cleaned, promptHash: hash)
-        case .unchanged(let text): return CloudAttempt(text: text, reason: nil, error: nil, accepted: output, verdict: .unchanged, promptHash: hash)
-        case .heldForRecovery(_, let why): reason = why
+        case .cleaned(let text): return ProviderAttempt(text: text, reason: nil, error: nil, accepted: output, verdict: .cleaned, promptHash: hash)
+        case .unchanged(let text): return ProviderAttempt(text: text, reason: nil, error: nil, accepted: output, verdict: .unchanged, promptHash: hash)
+        case .rejected(let why): reason = why
         }
         // Transfer punctuation onto the full local cleanup, so rejecting the model's rewrite never
         // skips the enabled local operations (fillers, corrections, lists, spoken commands).
         let fallback = localRules(section, terms: terms, options: options).text
         if options.punctuation, let words = CleanupPipeline.punctuated(raw: fallback, cleaned: output, terms: terms),
            case .cleaned(let text) = CleanupPipeline.judge(raw: fallback, cleaned: words, options: punctuationOnly, allowedTerms: terms) {
-            return CloudAttempt(text: text, reason: reason, error: nil, rejected: output, verdict: .rejected, promptHash: hash)
+            return ProviderAttempt(text: text, reason: reason, error: nil, rejected: output, verdict: .rejected, promptHash: hash)
         }
-        return CloudAttempt(text: nil, reason: reason, error: nil, rejected: output, verdict: .rejected, promptHash: hash)
+        return ProviderAttempt(text: nil, reason: reason, error: nil, rejected: output, verdict: .rejected, promptHash: hash)
     }
 
 

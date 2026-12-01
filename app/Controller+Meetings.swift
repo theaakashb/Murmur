@@ -10,7 +10,7 @@ extension AppController {
         let recorder = meetingRecorder
         // Without the helper and manifest (the UI fixture, or a build without them) the recorder cannot transcribe.
         var local: MeetingRecorder.LocalTranscription?
-        if !preview, let runtime = helperRuntime {
+        if environment.runsHelper, let runtime = helperRuntime {
             // Each chunk reads the meeting model now: a change applies from the next chunk.
             let helperFor: @MainActor (AppController) -> (URL, DictationLanguages.LocalModel, WarmRunner)? = { controller in
                 let model = controller.meetingSpeechModel
@@ -24,7 +24,7 @@ extension AppController {
                     guard let self, let (models, model, warm) = helperFor(self) else { done(nil); return }
                     runtime.launch(models: models, model: model, qos: .utility) { launch in
                         guard let launch else { done(nil); return }
-                        warm.transcribe(url, helper: runtime.helper, launch: launch) { done(helperAnswer($0)?["text"] as? String) }
+                        warm.transcribe(url, helper: runtime.helper, launch: launch) { done(HelperWire.Answer(line: $0)?.text) }
                     }
                     }
                 },
@@ -36,13 +36,13 @@ extension AppController {
                         guard let launch else { done(nil); return }
                         // Only Parakeet English gives word times; the multilingual models give whole lines, assigned like cloud lines.
                         guard model == .parakeetEnglish else {
-                            warm.transcribe(url, helper: runtime.helper, launch: launch) { line in done((helperAnswer(line)?["text"] as? String).map { ChunkText(text: $0) }) }
+                            warm.transcribe(url, helper: runtime.helper, launch: launch) { line in done(HelperWire.Answer(line: line)?.text.map { ChunkText(text: $0) }) }
                             return
                         }
                         warm.transcribeTimed(url, helper: runtime.helper, launch: launch) { line in
-                            let answer = helperAnswer(line)
-                            guard let text = answer?["text"] as? String else { done(nil); return }
-                            done(ChunkText(text: text, words: answer?["words"] as? [[Double]]))
+                            let answer = HelperWire.Answer(line: line)
+                            guard let text = answer?.text else { done(nil); return }
+                            done(ChunkText(text: text, words: answer?.words))
                         }
                     }
                     }
@@ -55,22 +55,22 @@ extension AppController {
             persists: appliedHistoryMode.persistsTranscripts,
             applyDictionary: { [weak self] text in self?.processing?.dictionary.apply(to: text) ?? text },
             notesRoute: { [weak self] in self?.meetingNotesRoute },
-            notesWriter: { [weak self] meeting, lecture in
+            notesWriter: { [weak self] meeting, kind in
                 guard let self else { throw NotesFailure.failed("Murmur is closing.") }
-                return try await self.writeMeetingNotes(meeting, lecture: lecture)
+                return try await self.writeMeetingNotes(meeting, kind: kind)
             },
             verifySpeakerModel: speakerSettings.verifyModel,
             local: local))
         recorder.onLiveChange = { [weak self] in self?.updateMenu?(); self?.meetingPanelChanged?() }
         recorder.onNotesChoiceNeeded = { [weak self] in self?.screenRequest = .meetings; self?.openSettings?() }
-        speakerSettings.attach(recorder, preview: preview) { [weak self] in self?.isBusy ?? true }
+        speakerSettings.attach(recorder, runsHelper: environment.runsHelper, downloadsModels: environment.downloadsModels) { [weak self] in self?.isBusy ?? true }
     }
-    /// The disclosure, volume and cost note for Cloud, or nil when no cloud transcriber is configured.
-    var meetingCloudNote: (disclosure: String, note: String)? {
-        var routes = routeSettings; routes.transcription = .cloud
+    /// The disclosure, volume and cost note for Cloud, or nil when no Custom Provider transcriber is configured.
+    var meetingCustomNote: (disclosure: String, note: String)? {
+        var routes = routeSettings; routes.transcription = .custom
         let plan = RoutePlan.make(routes, cleanupSendsText: false) { _ in nil }
         guard let disclosure = plan.stages.first(where: { $0.stage == .transcription }) else { return nil }
-        return (disclosure.summary, MeetingRoute.cloudNote(provider: disclosure.provider.displayName, host: disclosure.destinationHost))
+        return (disclosure.summary, MeetingRoute.customNote(provider: disclosure.provider.displayName, host: disclosure.destinationHost))
     }
 
     /// The applied routes with transcription on this Mac and cleanup on a notes route's provider, for meeting notes.
@@ -111,11 +111,11 @@ extension AppController {
 
     /// Who receives the transcript on a notes route, for Settings and the first-Stop question.
     func meetingNotesDisclosure(_ route: MeetingNotesRoute) -> String {
-        guard route == .customAPI else { return MeetingNotesRoute.disclosure(route, host: nil, local: true, retention: nil) }
+        guard route == .customAPI else { return MeetingNotesRoute.disclosure(route, host: nil, local: true, retention: nil, audioToCustom: meetingTranscription == .custom) }
         let disclosure = RoutePlan.make(notesRoutes(.customAPI), cleanupSendsText: true) { _ in Self.disclosureOnlyKey }.stages.first
         let local = disclosure?.staysOnThisMac ?? false
         let warning = disclosure?.warning.map { " " + $0 } ?? ""
-        return MeetingNotesRoute.disclosure(route, host: disclosure?.destinationHost, local: local, retention: (disclosure?.retentionNote ?? "") + warning)
+        return MeetingNotesRoute.disclosure(route, host: disclosure?.destinationHost, local: local, retention: (disclosure?.retentionNote ?? "") + warning, audioToCustom: meetingTranscription == .custom)
     }
 
     // MARK: Meeting languages and model
@@ -130,22 +130,22 @@ extension AppController {
 
     /// Settings → Meetings → Advanced: one switch sends both meeting transcription and notes to the Custom Provider.
     var meetingsUseCustomProvider: Bool {
-        get { meetingTranscription == .cloud || meetingNotesRoute == .customAPI }
+        get { meetingTranscription == .custom || meetingNotesRoute == .customAPI }
         set {
-            meetingTranscription = newValue ? .cloud : .local
+            meetingTranscription = newValue ? .custom : .local
             meetingNotesRoute = newValue ? .customAPI : (AppleSystemModel.status() == nil ? .appleIntelligence : MeetingNotesRoute.none)
         }
     }
 
     /// Writes notes for a finished meeting on the route chosen now.
-    func writeMeetingNotes(_ meeting: Meeting, lecture: Bool = false) async throws -> MeetingNotesWriter.Outcome {
+    func writeMeetingNotes(_ meeting: Meeting, kind: NotesKind = .meeting) async throws -> MeetingNotesWriter.Outcome {
         let route = meetingNotesRoute ?? .none
         let built = meetingNotesProvider(route)
         guard let provider = built.provider else { throw NotesFailure.failed(built.refusal ?? "Notes could not be written.") }
         let name = route == .appleIntelligence ? "Apple Intelligence (on-device)" : provider.id.displayName
         let structured = route == .appleIntelligence
-        return try await MeetingNotesWriter.write(meeting, route: route, routeName: name, structured: structured, lecture: lecture) { system, user in
-            do { return structured ? try await AppleSystemModel.notes(system: system, user: user, lecture: lecture) : try await provider.cleanup(CleanupMessages(system: system, user: user)) }
+        return try await MeetingNotesWriter.write(meeting, route: route, routeName: name, structured: structured, kind: kind) { system, user in
+            do { return structured ? try await AppleSystemModel.notes(system: system, user: user, kind: kind) : try await provider.cleanup(CleanupMessages(system: system, user: user)) }
             catch ProviderError.payloadTooLarge, ProviderError.outputTruncated { throw NotesFailure.tooLarge }
             catch let error as ProviderError { throw NotesFailure.failed(error.userMessage) }
             catch { throw NotesFailure.failed("Notes could not be written.") }
@@ -154,19 +154,18 @@ extension AppController {
 
     /// Start from the Meetings page, Home or the menu bar. Meetings need the local model.
     func startMeeting(_ source: MeetingSource) {
-        var cloud: MeetingRoute.Cloud?, cloudName: String?
-        if meetingTranscription == .cloud {
-            // The configured cloud transcriber with its existing key; an unconfigured one refuses, never falls back.
-            var routes = appliedRoutes; routes.transcription = .cloud
+        var custom: MeetingTranscriber?
+        if meetingTranscription == .custom {
+            // The configured Custom Provider transcriber with its existing key; an unconfigured one refuses, never falls back.
+            var routes = appliedRoutes; routes.transcription = .custom
             let plan = routePlan(routes, cleanupSendsText: false)
             guard let provider = plan.transcriber else {
                 meetingRecorder.message = (plan.refusal ?? "The cloud transcriber is not set up.") + " Set it up under Advanced in Settings → Transcription, or turn off the Custom Provider in Settings → Meetings."
                 screenRequest = .meetings; openSettings?(); return
             }
-            cloudName = provider.id.displayName
-            cloud = { url, done in
+            custom = MeetingTranscriber(name: provider.id.displayName) { url, done in
                 Task {
-                    switch await CloudTranscription.run(provider: provider, audioFile: url) {
+                    switch await ProviderTranscription.run(provider: provider, audioFile: url) {
                     case .transcript(let text): done(.text(text))
                     case .noSpeech: done(.noSpeech)
                     case .failed, .cancelled: done(.failed)
@@ -177,16 +176,17 @@ extension AppController {
             meetingRecorder.message = "Meetings transcribe on this Mac. Download \(meetingSpeechSlot.facts.displayName) in Settings → Meetings first."
             screenRequest = .meetings; openSettings?(); return
         }
-        if !meetingRecorder.start(source, cloud: cloud, cloudName: cloudName) {
-            if let pending = meetingRecorder.consentPending {
-                meetingConsent.show(source: pending) { [weak self] acknowledged in
-                    guard let self else { return }
-                    self.meetingRecorder.consentPending = nil
-                    if acknowledged { MeetingConsent.acknowledge(.standard); self.startMeeting(pending) }
-                }
-            } else {
-                screenRequest = .meetings; openSettings?()
+        switch meetingRecorder.start(source, custom: custom) {
+        case .started: break
+        case .needsConsent(let pending):
+            let sends = MeetingConsent.sendsToCustom(transcription: meetingTranscription, notes: meetingNotesRoute)
+            meetingConsent.show(source: pending, body: MeetingConsent.body(transcription: meetingTranscription, notes: meetingNotesRoute)) { [weak self] acknowledged in
+                guard let self else { return }
+                self.meetingRecorder.consentPending = nil
+                if acknowledged { MeetingConsent.acknowledge(.standard, custom: sends); self.startMeeting(pending) }
             }
+        case .alreadyRecording, .failed:
+            screenRequest = .meetings; openSettings?()
         }
     }
 }

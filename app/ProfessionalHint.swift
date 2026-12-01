@@ -10,9 +10,7 @@ enum ProfessionalSignal {
     static let runOnWords = 35, longRunOnWords = 70
     static let fillerShare = 0.08
 
-    private static let correctionCues = ["no i mean", "i mean", "scratch that", "or rather", "wait no", "no wait", "actually no", "sorry i meant"]
     private static let listWords: Set<String> = ["first", "second", "third", "firstly", "secondly", "thirdly", "finally", "lastly"]
-    private static let fillers: Set<String> = ["um", "uh", "er", "erm", "ah", "hmm", "umm", "uhh"]
 
     static func words(_ text: String) -> [String] {
         text.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "'" }.map(String.init)
@@ -33,9 +31,9 @@ enum ProfessionalSignal {
         var found: [Reason] = []
         let run = longestRun(raw)
         if run >= runOnWords { found.append(.runOn) }
-        if correctionCues.contains(where: { joined.contains(" \($0) ") }) { found.append(.correction) }
+        if CleanupLexicon.hintCorrectionPhrases.contains(where: { joined.contains(" \($0) ") }) { found.append(.correction) }
         if w.filter({ listWords.contains($0) }).count >= 2 { found.append(.list) }
-        let filler = w.filter { fillers.contains($0) }.count
+        let filler = w.filter { CleanupLexicon.hintFillers.contains($0) }.count
         if filler >= 3, Double(filler) / Double(max(w.count, 1)) >= fillerShare { found.append(.fillers) }
         return found.count >= 2 || run >= longRunOnWords ? found : []
     }
@@ -76,4 +74,31 @@ struct ProfessionalHintState: Codable, Equatable {
               !ProfessionalSignal.reasons(raw).isEmpty else { return }
         offerID = entryID; lastOffered = now
     }
+}
+
+@MainActor final class ProfessionalHint: ObservableObject {
+    static let stateKey = "professionalHintState", enabledKey = "professionalHints"
+
+    @Published var state: ProfessionalHintState
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        state = defaults.data(forKey: Self.stateKey).flatMap { try? JSONDecoder().decode(ProfessionalHintState.self, from: $0) } ?? ProfessionalHintState()
+    }
+
+    var enabled: Bool {
+        get { defaults.object(forKey: Self.enabledKey) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Self.enabledKey) }
+    }
+
+    private func save() { defaults.set(try? JSONEncoder().encode(state), forKey: Self.stateKey) }
+
+    func consider(entryID: String, raw: String, professionalActive: Bool) {
+        state.consider(entryID: entryID, raw: raw, now: Date(), enabled: enabled, professionalActive: professionalActive); save()
+    }
+    func dismiss() { state.dismissals += 1; close() }
+    /// The user turned Professional on: the hint has done its job.
+    func finish() { state.acted = true; close() }
+    private func close() { state.offerID = nil; save() }
 }

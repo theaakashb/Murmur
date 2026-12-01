@@ -39,11 +39,6 @@ struct ModelManifest: Equatable {
     /// Sum of pinned file sizes: the download size to show before downloading.
     var totalBytes: Int64 { files.reduce(0) { $0 + $1.size } }
 
-    init(contentsOf url: URL, repository: String, list: String = ModelManifest.batchList, unpinnedLicense: ModelLicenseInfo? = nil) throws {
-        guard let data = try? Data(contentsOf: url) else { throw ModelDownloadError.invalidManifest }
-        try self.init(data: data, repository: repository, list: list, unpinnedLicense: unpinnedLicense)
-    }
-
     /// Parses artifact-pins.json. Throws `.unsafePath` for traversal-like names, otherwise `.invalidManifest`.
     /// `unpinnedLicense` is what the model cards declare when the pins record no license.
     init(data: Data, repository: String, list: String = ModelManifest.batchList, unpinnedLicense: ModelLicenseInfo? = nil) throws {

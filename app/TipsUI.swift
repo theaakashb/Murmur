@@ -17,11 +17,11 @@ import SwiftUI
     private var pending: Card?
     private var shownAt: TimeInterval = 0
     private(set) weak var controller: AppController?
-    private let panel = FloatingPanel(title: "Murmur tip")
+    let panel = FloatingPanel(title: "Murmur tip")
 
     init(controller: AppController) { self.controller = controller }
 
-    /// Settings re-renders on every voice-level tick, so dots are computed here on change, not per render.
+    /// Computed here on change, not per Settings render.
     @Published private(set) var dots: Set<SettingsPane> = []
     private var intros: [SettingsPane] = []
     /// Settings and Home observe the controller, so a ledger change re-renders them through it.
@@ -42,7 +42,7 @@ import SwiftUI
             if case .stats(let s) = controller.insights { return (s.words, s.secondsSaved ?? 0, s.days.min()) }
             return (0, 0, nil)
         }
-        let milestone = Tips.record(words: Insights.words(final).count, secondsSaved: Tips.secondsSaved(final: final, seconds: seconds), now: Date(), seed: seed)
+        let milestone = Tips.record(words: Insights.words(final).count, secondsSaved: Insights.secondsSaved(final: final, seconds: seconds), now: Date(), seed: seed)
         changed()
         guard let milestone else { return }
         queue(.milestone(milestone))
@@ -72,12 +72,7 @@ import SwiftUI
     func show(_ next: Card) {
         pending = nil; card = next; shownAt = ProcessInfo.processInfo.systemUptime
         Tips.shown(now: Date())
-        let frame = BubbleGeometry(screen: nil).frame
-        let width = min(340, max(220, frame.width - 32))
-        let host = NSHostingView(rootView: TipCard(card: next, presenter: self).frame(width: width))
-        panel.contentView = host
-        panel.setFrame(NSRect(x: frame.midX - width / 2, y: frame.minY + 24, width: width, height: host.fittingSize.height), display: true)
-        panel.orderFrontRegardless()
+        panel.showCard(TipCard(card: next, presenter: self))
         announce(Self.spoken(next, controller: controller), priority: .medium)
     }
     func hide() { card = nil; panel.orderOut(nil) }
@@ -90,12 +85,6 @@ import SwiftUI
         hide()
         controller?.screenRequest = card == .voiceEdit ? .settingsPane(.recording) : .home
         controller?.openSettings?()
-    }
-
-    func writeSnapshot(to url: URL) {
-        guard let view = panel.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
-        view.cacheDisplay(in: view.bounds, to: rep)
-        try? rep.representation(using: .png, properties: [:])?.write(to: url)
     }
 
     static func spoken(_ card: Card, controller: AppController?) -> String {
@@ -183,8 +172,7 @@ struct HomeMilestoneCard: View {
                 }.padding(.top, 4)
             }
             .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background { AccentWash().clipShape(RoundedRectangle(cornerRadius: 10)) }
-            .overlay(alignment: .leading) { UnevenRoundedRectangle(topLeadingRadius: 10, bottomLeadingRadius: 10).fill(Palette.accent).frame(width: 3) }
+            .accentBarCallout()
             .accessibilityElement(children: .contain)
         }
     }
@@ -222,8 +210,7 @@ struct PaneIntro: View {
                 Button("Got It") { tips.finishIntro(pane) }.buttonStyle(InkButtonStyle(kind: .plain)).fixedSize()
             }
             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background { AccentWash().clipShape(RoundedRectangle(cornerRadius: 10)) }
-            .overlay(alignment: .leading) { UnevenRoundedRectangle(topLeadingRadius: 10, bottomLeadingRadius: 10).fill(Palette.accent).frame(width: 3) }
+            .accentBarCallout()
             .padding(.bottom, 20)
             .accessibilityElement(children: .contain)
         }
@@ -241,11 +228,4 @@ struct PaneIntro: View {
 /// The settings sidebar and tabs mark a pane with something new to the user.
 struct ExploreDot: View {
     var body: some View { Circle().fill(Palette.accent).frame(width: 7, height: 7).accessibilityHidden(true) }
-}
-
-/// The accent wash behind in-window tips: the Professional hint's surface, lit from the leading edge.
-private struct AccentWash: View {
-    var body: some View {
-        ZStack { Palette.accent16; LinearGradient(colors: [Palette.accent.opacity(0.14), .clear], startPoint: .leading, endPoint: .trailing) }
-    }
 }

@@ -36,7 +36,8 @@ enum MeetingSpeakers {
         return label(number, in: meeting)
     }
 
-    static func label(_ number: Int, in meeting: Meeting) -> String { meeting.speakers?.names[number] ?? "Speaker \(number)" }
+    static func defaultLabel(_ number: Int) -> String { "Speaker \(number)" }
+    static func label(_ number: Int, in meeting: Meeting) -> String { meeting.speakers?.names[number] ?? defaultLabel(number) }
 
     /// `text` with every whole-word `label` replaced: "Speaker 2" never matches inside "Speaker 20".
     static func replace(_ label: String, with new: String, in text: String) -> String {
@@ -60,7 +61,7 @@ enum MeetingSpeakers {
     }
 
     /// Assigns every Them line to a speaker, splitting a line where the voice changes when its word
-    /// times are known (local transcription). Lines without word times (the cloud route, or a
+    /// times are known (local transcription). Lines without word times (the Custom Provider route, or a
     /// dictionary change of the word count) go whole to the speaker they overlap most.
     /// ponytail: per-word midpoint vote, no smoothing; a one-word interjection becomes its own line.
     /// Speakers are numbered 1, 2… in order of their first line. The first piece of a split line keeps
@@ -124,10 +125,9 @@ enum MeetingSpeakers {
 
     /// Parses the helper's reply. Anything but ids and times (such as an embedding) is ignored.
     static func segments(_ reply: Data) -> [SpeakerSegment]? {
-        guard let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any],
-              let list = object["segments"] as? [[String: Any]] else { return nil }
+        guard let list = HelperWire.Answer(line: reply)?.segments else { return nil }
         return list.compactMap { item in
-            guard let speaker = item["speaker"] as? String, let start = item["start"] as? Double, let end = item["end"] as? Double,
+            guard let speaker = item.speaker, let start = item.start, let end = item.end,
                   start.isFinite, end.isFinite, end > start else { return nil }
             return SpeakerSegment(speaker: speaker, start: start, end: end)
         }
@@ -251,10 +251,10 @@ final class SpeakerRunner: @unchecked Sendable {
     /// `done` runs on a background queue with the segments, or nil when the helper failed or timed out.
     /// It is not called for a run that was cancelled or replaced.
     /// `check` verifies the model files against their pins first, off the main thread.
-    func run(_ id: String, helper: URL, models: URL, audio: URL, check: @escaping () -> Bool = { true }, threshold: Double, done: @escaping ([SpeakerSegment]?) -> Void) {
+    func run(_ id: String, helper: URL, models: URL, audio: URL, check: @escaping () -> Bool, threshold: Double, done: @escaping ([SpeakerSegment]?) -> Void) {
         let process = Process(), output = Pipe()
         process.executableURL = helper
-        process.arguments = [models.path, "--diarize", audio.path, String(threshold)]
+        process.arguments = [models.path, HelperWire.diarize, audio.path, String(threshold)]
         process.standardInput = FileHandle.nullDevice; process.standardOutput = output; process.standardError = FileHandle.nullDevice
         lock.withLock { running[id].map(Self.stop); running[id] = process }
         DispatchQueue.global(qos: .utility).async { [self] in

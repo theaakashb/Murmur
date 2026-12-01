@@ -1,5 +1,5 @@
 // Synthetic live cleanup benchmark. Reads only configured endpoint/model and its bound Keychain key.
-// Compile with the sources listed in tools/measure_cleanup_route.swift, replacing its final file.
+// Build: app/tools/build.sh check_professional_live
 // Usage: /tmp/pl [runs=3] [--runs N] [--model ID] [--prompt baseline|concise|intent] [--candidate PATH]
 //   [--mode professional|polish|strict] [--context on|off] [--cases 0,3,19] [--json PATH]
 //   [--reasoning none|low|medium|high] [--list-models] [--endpoint cleanup|transcription|apple] [--trust on|off] [--corrections on|off] [--retries 0|1|2] [--delay SECONDS] [--timeout SECONDS] [--self-check]
@@ -67,7 +67,7 @@ struct Flags {
         }
         guard ["cleanup", "transcription", "apple"].contains(endpoint), runs > 0, runs <= 100, ["baseline", "concise", "intent", "candidate"].contains(prompt), ["strict", "polish", "professional"].contains(mode) else { throw bad() }
     }
-    var options: CleanupOptions { CleanupOptions(corrections: corrections, punctuation: true, polish: mode != "strict", professional: mode == "professional", spoken: true, trustModel: trust) }
+    var options: CleanupOptions { CleanupOptions(corrections: corrections, punctuation: true, polish: mode != "strict", professional: mode == "professional", spoken: true) }
 }
 struct Quality: Codable {
     var missing: [String], unwanted: [String]
@@ -195,6 +195,7 @@ func errorKind(_ error: Error) -> String {
     case .invalidConfiguration: return "invalidConfiguration"
     case .serverNotRunning: return "serverNotRunning"
     case .modelUnavailable: return "modelUnavailable"
+    case .outputTruncated: return "outputTruncated"
     case .cancelled: return "cancelled"
     }
 }
@@ -214,6 +215,8 @@ final class MeasuredProvider: CleanupProvider, @unchecked Sendable {
     var errors: Int { errorKinds.count }
     var id: ProviderID { inner.id }
     var disclosure: DataDisclosure { inner.disclosure }
+    /// `--trust on` trusts Polish and Professional output only where the provider does (Apple Intelligence never does).
+    var shape: CleanupShape { var shape = inner.shape; shape.trustsModel = shape.trustsModel && flags.trust; return shape }
     init(_ inner: CleanupProvider, _ flags: Flags) { self.inner = inner; self.flags = flags }
     func cleanup(_ messages: CleanupMessages) async throws -> String {
         let totalStart = ProcessInfo.processInfo.systemUptime
@@ -258,6 +261,27 @@ struct Report: Codable {
     var total: Int, modelGood: Int, guardPassed: Int, finalGood: Int, providerErrors: Int
     var medianSeconds: Double?, p95Seconds: Double?, results: [BenchResult]
 }
+// `--list-models`: `GET {base}/v1/models`, then Ollama's `GET {base}/api/tags` only when that returns 404. Sends no transcript.
+extension OpenAICompatibleCleanupProvider {
+    func discoverModels() async throws -> [String] {
+        let http = ProviderHTTP(provider: id, transport: transport, deadline: ProviderLimits.validationDeadline)
+        let first = try await http.execute(server.makeGetRequest(server.modelsURL))
+        if first.status == 404 {
+            return try Self.parseModels(try await http.execute(server.makeGetRequest(URL(string: server.baseURL.absoluteString + "/api/tags")!)), key: "models")
+        }
+        return try Self.parseModels(first, key: "data")
+    }
+
+    /// OpenAI `{"data":[{"id":..}]}` or Ollama `{"models":[{"name":..}]}`; ids a local request would refuse are dropped.
+    static func parseModels(_ result: HTTPResult, key: String) throws -> [String] {
+        guard (200..<300).contains(result.status) else { throw ProviderErrorClassifier.classify(provider: .localServer, result: result) }
+        guard let object = try? JSONSerialization.jsonObject(with: result.body) as? [String: Any],
+              let list = object[key] as? [[String: Any]] else { throw ProviderError.malformedResponse(.localServer) }
+        let ids = list.compactMap { ($0["id"] as? String) ?? ($0["model"] as? String) ?? ($0["name"] as? String) }
+        return Array(Set(ids.filter { (try? OpenAIEndpoint.requireLocalModel($0)) != nil })).sorted()
+    }
+}
+
 @main enum ProfessionalLiveCheck {
 @MainActor static func main() async throws {
 setvbuf(stdout, nil, _IOLBF, 0)
@@ -287,7 +311,7 @@ if flags.selfCheck {
     let seven = try? await withDeadline(5, id: .customCleanup) { 7 }
     assert(seven == 7)
     let experimental = try Flags(["--endpoint", "transcription", "--reasoning", "low", "--trust", "on"])
-    assert(experimental.endpoint == "transcription" && experimental.reasoning == "low" && experimental.options.trustModel)
+    assert(experimental.endpoint == "transcription" && experimental.reasoning == "low" && experimental.trust)
     assert(percentile([1, 2, 3, 4], 0.5) == 2.5)
     assert(abs(percentile([1, 2, 3, 4], 0.95)! - 3.85) < 0.00001)
     let c = Case(raw: "send Alice 20 dollars", must: ["Alice", "20"], mustNot: [])
@@ -316,7 +340,7 @@ if flags.selfCheck {
 if let path = flags.rescore {
     struct Saved: Decodable { struct R: Decodable { var caseIndex: Int, run: Int, raw: String, modelOutput: String?, modelQuality: Quality? }; var mode: String, results: [R] }
     let saved = try JSONDecoder().decode(Saved.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
-    let options = CleanupOptions(corrections: true, punctuation: true, polish: saved.mode != "strict", professional: saved.mode == "professional", spoken: true, trustModel: false)
+    let options = CleanupOptions(corrections: true, punctuation: true, polish: saved.mode != "strict", professional: saved.mode == "professional", spoken: true)
     var good = 0, rejected = 0, reasons: [String: Int] = [:]
     for r in saved.results { guard let out = r.modelOutput else { continue }
         let reason = guardReason(r.raw, out, options), isGood = r.modelQuality?.good == true
@@ -396,7 +420,7 @@ var provider: CleanupProvider, model: String
 if flags.endpoint == "apple" {
     let apple = AppleCleanupProvider()
     if let reason = apple.status() { print("Apple Intelligence unavailable: \(reason.userMessage)"); exit(2) }
-    apple.prewarm(); provider = apple; model = "apple-on-device"
+    provider = apple; model = "apple-on-device"
 } else {
 let endpointKey = flags.endpoint == "cleanup" ? "customAPIBaseURL" : "customTranscriptionAPIBaseURL"
 let modelKey = flags.endpoint == "cleanup" ? "customAPIModel" : "customTranscriptionModel"
@@ -420,15 +444,15 @@ let isolatedDefaults = UserDefaults(suiteName: suite)!
 // No real dictionary, learning ledger, screen, clipboard or history is read.
 defer { try? FileManager.default.removeItem(at: directory); isolatedDefaults.removePersistentDomain(forName: suite) }
 let coordinator = try ProcessingCoordinator(directory: directory, defaults: isolatedDefaults)
-var settings = coordinator.settings; settings.route = .cloud; settings.options = flags.options; settings.learningEnabled = false
+var settings = coordinator.settings; settings.options = flags.options; settings.learningEnabled = false
 try coordinator.update(settings, persist: false)
 var results: [BenchResult] = []
 for (index, c) in cases.enumerated() where (flags.subset?.contains(index) ?? true) && applies(c, flags.mode) {
     for run in 0..<flags.runs {
         if !results.isEmpty && flags.delay > 0 { try await Task.sleep(nanoseconds: UInt64(flags.delay * 1e9)) }
-        let measured = MeasuredProvider(provider, flags); coordinator.cloudCleaner = measured
+        let measured = MeasuredProvider(provider, flags)
         let context = flags.context && !c.context.isEmpty ? ScreenContext(selected: "", clipboard: "", window: c.context) : nil
-        let result1 = await coordinator.processAsync(c.raw, style: DictationStyle(options: flags.options, context: context))
+        let result1 = await coordinator.processAsync(c.raw, style: DictationStyle(options: flags.options, context: context), providers: CleanupProviders(route: .custom, custom: measured))
         guard case .insert(let final) = result1.outcome else { fatalError("unexpected non-insertion") }
         let mq = measured.output.map { quality($0, c) }
         let reason = measured.output.flatMap { guardReason(c.raw, $0, flags.options) }, passed = measured.output.map { _ in reason == nil }

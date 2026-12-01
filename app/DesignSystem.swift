@@ -87,13 +87,9 @@ extension EnvironmentValues {
 
 enum EditorialPalette {
     private static func color(_ light: Int, _ dark: Int) -> Color { Color(nsColor: Palette.dynamic(light: light, dark: dark)) }
-    static let paper = color(0xFAFAFA, 0x181818)
     static let ink = color(0x202020, 0xFAFAFA)
     static let ink70 = color(0x555555, 0xBBBBBB)
     static let ink20 = color(0xCCCCCC, 0x555555)
-    static let accent = color(0x4D6FF0, 0x4D6FF0)
-    static let accentInk = Palette.accentInk
-    static let accent16 = Palette.accent16
     static let sidebar = color(0xFFFFFF, 0x111111)
 }
 
@@ -105,6 +101,63 @@ enum SetupPalette {
     static let ink = color(0x20221F, 0xF4F4EF)
     static let muted = color(0x50594E, 0xC4C9C2)
     static let blue = color(0x4568E8, 0x7F98FF)
+}
+
+extension View {
+    /// The 4 pt outlined box around text fields and editors.
+    func inputBox(_ color: Color = Palette.ink20) -> some View { overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(color, lineWidth: 1)) }
+
+    /// Placeholder text over an empty TextEditor, aligned with the editor's own text inset.
+    func editorPlaceholder(_ text: String, when empty: Bool, size: CGFloat) -> some View {
+        overlay(alignment: .topLeading) {
+            if empty { Text(text).font(WindowType.body(size)).foregroundStyle(Palette.ink64).padding(.leading, 13).padding(.top, 8).allowsHitTesting(false).accessibilityHidden(true) }
+        }
+    }
+
+    func tabUnderline(_ selected: Bool) -> some View {
+        overlay(alignment: .bottom) { Rectangle().fill(selected ? Palette.accent : Color.clear).frame(height: 2) }
+    }
+
+    func modalCard(width: CGFloat) -> some View { padding(24).frame(width: width).foregroundStyle(Palette.ink).background(Palette.paper) }
+
+    /// The accent wash with a 3 pt accent bar on the leading edge, for in-window tips; the caller sets the padding.
+    func accentBarCallout() -> some View {
+        background { AccentWash().clipShape(RoundedRectangle(cornerRadius: 10)) }
+            .overlay(alignment: .leading) { UnevenRoundedRectangle(topLeadingRadius: 10, bottomLeadingRadius: 10).fill(Palette.accent).frame(width: 3) }
+    }
+}
+
+/// The accent wash behind in-window tips: the Professional hint's surface, lit from the leading edge.
+private struct AccentWash: View {
+    var body: some View {
+        ZStack { Palette.accent16; LinearGradient(colors: [Palette.accent.opacity(0.14), .clear], startPoint: .leading, endPoint: .trailing) }
+    }
+}
+
+/// Edit and delete buttons ending a dictionary or cue row.
+struct EntryRowButtons: View {
+    let name: String
+    let edit: () -> Void
+    let delete: () -> Void
+    var body: some View {
+        Button("Edit", action: edit)
+            .buttonStyle(.plain).font(Font.system(size: 14, weight: .semibold)).frame(height: 44).accessibilityLabel("Edit \(name)")
+        Button(action: delete) {
+            Text("×").font(Font.system(size: 18)).frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help("Delete \(name)").accessibilityLabel("Delete \(name)")
+    }
+}
+
+/// Save and Cancel (Escape) ending an entry's edit row.
+struct SaveCancelButtons: View {
+    let saveDisabled: Bool
+    let save: () -> Void
+    let cancel: () -> Void
+    var body: some View {
+        Button("Save", action: save).buttonStyle(InkButtonStyle(kind: .filled)).fixedSize().disabled(saveDisabled)
+        Button("Cancel", action: cancel).buttonStyle(InkButtonStyle(kind: .outline)).fixedSize().keyboardShortcut(.cancelAction)
+    }
 }
 
 /// A borderless panel that floats over every Space (the dictation bubble, the call offer, the live meeting panel). It never
@@ -121,6 +174,15 @@ class FloatingPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         isOpaque = false; backgroundColor = .clear; hasShadow = true
         hidesOnDeactivate = false; isReleasedWhenClosed = false
+    }
+}
+
+extension NSWindow {
+    /// Shows `view` as the window's content at its fitting size, centered, and brings the window in front.
+    func present(_ view: NSView) {
+        contentView = view
+        setContentSize(view.fittingSize); center()
+        NSApp.activate(ignoringOtherApps: true); makeKeyAndOrderFront(nil)
     }
 }
 
@@ -226,72 +288,6 @@ struct WindowTitle: NSViewRepresentable {
     }
 }
 
-struct ModelInfoIcons: View {
-    let license: String?
-    let details: String
-
-    var body: some View {
-        HStack(spacing: 4) {
-            if let license {
-                SettingInfoButton(text: license).accessibilityLabel("Model license")
-            }
-            if !details.isEmpty {
-                SettingInfoButton(text: details, systemImage: "internaldrive")
-                    .accessibilityLabel("Model size and details")
-            }
-        }
-    }
-}
-
-struct ModelRowView: View {
-    let slot: ModelSlot
-    let title: AnyView
-    let license: String?
-    /// Shown instead of the status once the model is ready; nil shows nothing.
-    let ready: AnyView?
-    let status: (String) -> AnyView
-    let progress: (Double) -> AnyView
-    let message: (String) -> AnyView
-    var statusTop: CGFloat = 5
-    var spacing: CGFloat = 12
-    /// Stacks the buttons under the name when the row is too narrow (the setup window).
-    var narrow = false
-    var extras: [AnyView] = []
-    let download: () -> Void
-    let cancel: () -> Void
-    let remove: () -> Void
-
-    var body: some View {
-        let row = slot.row
-        let info = VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 4) { title; ModelInfoIcons(license: license, details: slot.summary) }
-            Group {
-                if row.isReady { if let ready { ready } } else { status(row.statusText) }
-            }.padding(.top, statusTop)
-        }
-        let actions = HStack(spacing: narrow ? 10 : 16) {
-            if row.actions.contains(.download) { Button("Download…", action: download).buttonStyle(InkButtonStyle()).fixedSize() }
-            if row.actions.contains(.retry) { Button("Retry…", action: download).buttonStyle(InkButtonStyle()).fixedSize() }
-            if row.actions.contains(.reinstall) { Button("Reinstall…", action: download).buttonStyle(InkButtonStyle(kind: .outline)).fixedSize() }
-            if row.actions.contains(.cancel) { Button("Cancel", action: cancel).buttonStyle(InkButtonStyle(kind: .outline)).fixedSize() }
-            if row.actions.contains(.remove) { Button("Remove…", role: .destructive, action: remove).buttonStyle(InkButtonStyle(kind: .outline)).fixedSize() }
-        }
-        VStack(alignment: .leading, spacing: spacing) {
-            if narrow {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .center, spacing: 16) { info; Spacer(minLength: 8); actions }
-                    VStack(alignment: .leading, spacing: 12) { info; actions }
-                }
-            } else {
-                HStack(alignment: .center, spacing: 16) { info; Spacer(); actions }
-            }
-            ForEach(extras.indices, id: \.self) { extras[$0] }
-            if let fraction = row.progress { progress(fraction) }
-            if !slot.message.isEmpty { message(slot.message) }
-        }
-    }
-}
-
 /// Split in two so the compiler can type-check the chains.
 struct SettingInfoButton: View {
     let text: String
@@ -327,10 +323,19 @@ func segmented<T: Hashable>(_ options: [(T, String)], _ selection: Binding<T>, s
                     .font(WindowType.body(size, weight: .medium))
                     .frame(maxWidth: .infinity).frame(minHeight: 40)
                     .foregroundStyle(on ? Palette.ink : Palette.ink70)
-                    .overlay(alignment: .bottom) { Rectangle().fill(on ? Palette.accent : Color.clear).frame(height: 2) }
+                    .tabUnderline(on)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
         }
+    }
+}
+
+extension NSAlert {
+    /// Destructive first button, Cancel as the Return default so a stray keypress deletes nothing.
+    func runDestructive() -> NSApplication.ModalResponse {
+        buttons.first?.hasDestructiveAction = true
+        if buttons.count > 1 { buttons[0].keyEquivalent = ""; buttons[1].keyEquivalent = "\r" }
+        return runModal()
     }
 }

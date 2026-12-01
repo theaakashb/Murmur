@@ -9,7 +9,6 @@ import Foundation
 
 
 
-/// Recorded audio sent to a transcription provider.
 struct AudioPayload: Sendable {
     var data: Data
     var filename: String
@@ -48,11 +47,6 @@ struct TranscriptSegment: Sendable, Equatable {
     var avgLogprob: Double?, noSpeechProb: Double?, compressionRatio: Double?
     var loudWindows: Int?
     var dropped = false
-}
-
-/// A transcriber that returns segment detail too; `transcribe` stays its text.
-protocol DetailedTranscriber: TranscriptionProvider {
-    func transcribeDetailed(_ audio: AudioPayload) async throws -> TranscriptionResult
 }
 
 enum ProcessingStage: String, Sendable { case transcription, cleanup }
@@ -152,7 +146,7 @@ enum ProviderError: Error, Equatable, Sendable, CustomStringConvertible, Localiz
 
     var disposition: SessionDisposition {
         switch self {
-        case .rateLimited, .network, .timeout, .server, .malformedResponse, .outputTruncated, .serverNotRunning: return .preserveRetryLater
+        case .rateLimited, .network, .timeout, .server, .malformedResponse, .outputTruncated, .serverNotRunning, .modelUnavailable(_, .loadFailed): return .preserveRetryLater
         case .authentication, .quota, .payloadTooLarge, .contentBlocked, .rejected, .invalidConfiguration, .modelUnavailable: return .preserveNeedsChange
         case .cancelled: return .discard
         }
@@ -189,8 +183,6 @@ enum ProviderError: Error, Equatable, Sendable, CustomStringConvertible, Localiz
             return "\(name) declined to process this dictation (content filter)."
         case .rejected(_, let status):
             return "\(name) rejected the request (HTTP \(status)). Check the model setting."
-        case .invalidConfiguration(let p) where p == .localServer:
-            return "The local model server isn't set up. Check the server address (http or https, no user name or password) and the model name in Settings."
         case .invalidConfiguration(let p) where p == .customAPI:
             return "The custom API provider isn't set up. Check the API base URL, model name and key in Settings."
         case .invalidConfiguration:
@@ -215,6 +207,8 @@ enum OnDeviceModelUnavailable: String, Equatable, Sendable {
     case modelNotReady
     case modelNotDownloaded
     case modelDamaged
+    /// The helper started but could not load the model (damaged files and out of memory look the same from outside).
+    case loadFailed
 
     var userMessage: String {
         switch self {
@@ -222,12 +216,12 @@ enum OnDeviceModelUnavailable: String, Equatable, Sendable {
         case .appleIntelligenceOff: return "Apple Intelligence is off. Turn it on in System Settings → Apple Intelligence & Siri, or choose another cleanup route."
         case .modelNotReady: return "The Apple Intelligence model isn't ready yet; it may still be downloading. Try again later."
         case .modelDamaged: return "The local cleanup model files are damaged. Remove the model in Settings and download it again, or choose another cleanup route."
+        case .loadFailed: return "The local model could not load. Try again; if it keeps failing, remove it and download it again."
         case .modelNotDownloaded: return "The local cleanup model is not downloaded. Download it in Settings or choose another cleanup route."
         }
     }
 }
 
-/// Limits and deadlines shared by the provider adapters.
 enum ProviderLimits {
     /// Bounds runaway output (a hallucinating model); five minutes of speech is about 1,500 tokens.
     static let maxOutputTokens = 8192
@@ -237,14 +231,22 @@ enum ProviderLimits {
 
 /// How shared cleanup code must shape a request for one provider. A provider declares it; callers never test for a concrete type.
 struct CleanupShape: Sendable, Equatable {
-    /// False: a fixed prompt that takes no screen context or style notes (the managed local model).
-    var takesContext = true
     /// Character caps on screen context, for a small context window; nil sends it whole.
     var contextCaps: ContextCaps? = nil
     /// Words per section when long text is cleaned in parallel, each guarded on its own; nil sends the text whole.
     var sectionTarget: Int? = nil
     /// With sections: a sentence opening with a correction cue stays with the one it repairs.
     var keepsCorrectionsAttached = false
+    /// Polish and Professional output is accepted on the guard's malfunction checks alone; false holds it to the full guard (numbers, names, negations).
+    var trustsModel = true
+    /// False where Professional is not run: the provider takes it as Polish.
+    var runsProfessional = true
+    /// The provider's prompt is fixed on its side: no prompt hash, and it rewrites writing-mode presets itself.
+    var fixedPrompt = false
+    /// Natural is one model pass (Polish) under the full guard and takes screen context; otherwise Natural never reaches the model.
+    var naturalIsModelPass = false
+    /// Characters of selection voice edit sends it.
+    var selectionLimit = 8_000
 
     struct ContextCaps: Sendable, Equatable { var selected: Int, clipboard: Int, window: Int }
 }
@@ -256,12 +258,18 @@ protocol TranscriptionProvider: Sendable {
     var modelID: String? { get }
     /// One request, no retry. Throws `ProviderError`; `.cancelled` if the calling Task is cancelled.
     func transcribe(_ audio: AudioPayload) async throws -> String
+    /// `transcribe` with the segments the model returned, for History. Defaults to the text alone.
+    func transcribeDetailed(_ audio: AudioPayload) async throws -> TranscriptionResult
+    /// True when the recording's level says it should not be sent. Defaults to never.
+    func shouldSkip(peakLevel: Float, durationSeconds: Double?) -> Bool
     /// Minimal authenticated call that consumes no tokens. Throws `ProviderError`.
     func validate() async throws
 }
 
 extension TranscriptionProvider {
     var modelID: String? { nil }
+    func transcribeDetailed(_ audio: AudioPayload) async throws -> TranscriptionResult { TranscriptionResult(text: try await transcribe(audio)) }
+    func shouldSkip(peakLevel: Float, durationSeconds: Double?) -> Bool { false }
 }
 
 protocol CleanupProvider: Sendable {

@@ -56,7 +56,6 @@ struct DictationStyle: Equatable, Sendable {
         self.init(options: mode?.options ?? settings.options, tone: mode?.tone ?? .formal,
                   instructions: String((mode?.instructions ?? "").prefix(WritingModeLimits.instructions)),
                   context: (mode?.screenContext ?? settings.screenContext) ? context : nil)
-        options.trustModel = settings.options.trustModel
         transform = mode?.transform
         usesEngine = mode != nil
         // With every option off nothing runs. Natural keeps it: the Local model cleans Natural with it (the app reads it only then).
@@ -64,14 +63,17 @@ struct DictationStyle: Equatable, Sendable {
     }
 
     /// Trigger modes are chosen after transcription, so capture for any enabled candidate that needs it.
-    /// `localModel`: the cleanup route is the Local model, which also runs Natural as a model pass.
-    static func needsScreenContext(mode: WritingMode?, modes: [WritingMode], settings: ProcessingSettings, localModel: Bool = false) -> Bool {
+    /// `cleanup`: the cleanup route's provider shape, which says whether Natural is a model pass there.
+    static func needsScreenContext(mode: WritingMode?, modes: [WritingMode], settings: ProcessingSettings, cleanup: CleanupShape? = nil) -> Bool {
         func needs(_ mode: WritingMode?) -> Bool {
             let style = DictationStyle(mode: mode, settings: settings)
-            return (mode?.screenContext ?? settings.screenContext) && (style.usesModel || (localModel && !style.usesEngine && style.options.anyEnabled))
+            return (mode?.screenContext ?? settings.screenContext) && (style.usesModel || style.runsNaturalAsModelPass(on: cleanup))
         }
         return needs(mode) || modes.contains { $0.enabled && !$0.triggers.isEmpty && needs($0) }
     }
+
+    /// Natural, with a provider that runs it as one model pass (`CleanupShape.naturalIsModelPass`); a writing mode never does.
+    func runsNaturalAsModelPass(on shape: CleanupShape?) -> Bool { !usesEngine && shape?.naturalIsModelPass == true && options.anyEnabled }
 
     /// Only the rewrite styles and preset rewrites use the AI model.
     var usesModel: Bool { options.polish || options.professional || transform != nil }
@@ -81,7 +83,6 @@ enum WritingModes {
     static let defaultsKey = "writingModes"
 
     static let presetsSeededKey = "writingModePresetsSeeded"
-    static let editableBaselinesKey = "writingModeEditableBaselines"
     /// Where an unreadable saved list is kept, so the next save cannot silently replace it with an empty one.
     static let unreadableKey = "writingModesUnreadable"
 
@@ -94,32 +95,6 @@ enum WritingModes {
         if !defaults.bool(forKey: presetsSeededKey) {
             modes += WritingMode.presets.filter { preset in !modes.contains { $0.id == preset.id } }
             save(modes, to: defaults); defaults.set(true, forKey: presetsSeededKey)
-        }
-        if !defaults.bool(forKey: editableBaselinesKey) {
-            for i in modes.indices {
-                guard let preset = WritingMode.presets.first(where: { $0.id == modes[i].id }),
-                      modes[i].transform == preset.transform else { continue }
-                if modes[i].instructions.isEmpty { modes[i].instructions = preset.instructions }
-                if ["AI Prompt", "Prompt Engineer"].contains(modes[i].name) { modes[i].name = "Prompt Mode" }
-            }
-            save(modes, to: defaults)
-            defaults.set(true, forKey: editableBaselinesKey)
-        }
-        if let i = modes.firstIndex(where: { $0.id == WritingMode.presets[0].id && $0.transform == .aiPrompt && [TransformPrompt.previousAIPromptBaseline, TransformPrompt.previousDetailAIPromptBaseline, TransformPrompt.previousConditionalAIPromptBaseline, TransformPrompt.previousStructuredAIPromptBaseline].contains($0.instructions) }) {
-            modes[i].instructions = TransformPrompt.baseline(.aiPrompt)
-            if ["AI Prompt", "Prompt Engineer"].contains(modes[i].name) {
-                modes[i].name = "Prompt Mode"
-                modes[i].triggers = WritingMode.presets[0].triggers
-            }
-            save(modes, to: defaults)
-        }
-        if let i = modes.firstIndex(where: { $0.id == WritingMode.presets[1].id && $0.transform == .email && [TransformPrompt.previousEmailBaseline, TransformPrompt.previousStructuredEmailBaseline].contains($0.instructions) }) {
-            modes[i].instructions = TransformPrompt.baseline(.email)
-            save(modes, to: defaults)
-        }
-        if let i = modes.firstIndex(where: { $0.id == WritingMode.presets[2].id && $0.transform == .notes && [TransformPrompt.previousNotesBaseline, TransformPrompt.previousStructuredNotesBaseline].contains($0.instructions) }) {
-            modes[i].instructions = TransformPrompt.baseline(.notes)
-            save(modes, to: defaults)
         }
         return modes
     }

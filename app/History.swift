@@ -50,15 +50,16 @@ struct HistoryEntry: Codable, Identifiable, RetainedHistoryItem {
     var cleanup: CleanupDetail? = nil
     var afterPaste: AfterPaste? = nil
     var timing: StageTiming? = nil
-    /// File name in `history/recordings` when "Keep recordings for diagnostics" was on; purged after 7 days.
+    /// File name in `history/recordings` from the removed "Keep recordings for diagnostics" setting; read only, purged after 7 days.
     var recordingFile: String? = nil
     /// A voice edit: the selection before the edit (`rawText` is the spoken instruction, `finalText` the result). Local only; expires with the entry.
     var editOriginal: String? = nil
 
-    /// The same dictation with new text and status; the recording facts carry over.
+    /// The same dictation with new text and status; the recording facts, including why cleanup fell back, carry over unless given.
     func with(finalText: String, status: InsertionStatus? = nil, fallback: String? = nil, rejected: String? = nil) -> HistoryEntry {
         var next = self
-        next.finalText = finalText; if let status { next.insertionStatus = status.rawValue }; next.cleanupFallback = fallback; next.cleanupRejectedOutput = rejected
+        next.finalText = finalText; if let status { next.insertionStatus = status.rawValue }
+        if let fallback { next.cleanupFallback = fallback }; if let rejected { next.cleanupRejectedOutput = rejected }
         return next
     }
 }
@@ -188,8 +189,7 @@ struct HistoryStore {
         guard UUID(uuidString: entry.id) != nil else { throw RetentionError("Invalid history identifier") }
         let target = directory.appendingPathComponent(entry.id + ".json")
         let temporary = directory.appendingPathComponent(".pending-" + UUID().uuidString)
-        let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
-        guard descriptor >= 0 else { throw RetentionError("Cannot create private history") }
+        guard let descriptor = PrivateFiles.createExclusive(temporary) else { throw RetentionError("Cannot create private history") }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         defer { try? handle.close(); try? FileManager.default.removeItem(at: temporary) }
         try handle.write(contentsOf: JSONEncoder().encode(entry))
@@ -205,7 +205,7 @@ struct HistoryStore {
         try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isSymbolicLinkKey])
             .filter { $0.pathExtension == "json" && ((try? $0.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true) }
     }
-    /// The one validity rule: the file decodes and its name is its entry's id. `entries()` and `quarantineUnreadable` move a file that fails it aside.
+    /// The one validity rule: the file decodes and its name is its entry's id. `entries()` moves a file that fails it aside.
     private func readEntry(_ file: URL) throws -> HistoryEntry {
         let entry = try JSONDecoder().decode(HistoryEntry.self, from: Data(contentsOf: file))
         guard UUID(uuidString: entry.id) != nil, file.lastPathComponent == entry.id + ".json" else {
@@ -230,17 +230,10 @@ struct HistoryStore {
         guard let cutoff = retention.cutoff(now: now, calendar: calendar) else { return [] }
         return try entries().filter { $0.recordedAt <= cutoff }
     }
-    /// Files moved aside by `quarantineUnreadable`. Inside the history folder, so Delete All Data removes them.
+    /// Files moved aside by `entries()`. Inside the history folder, so Delete All Data removes them.
     var unreadableDirectory: URL { directory.appendingPathComponent("unreadable", isDirectory: true) }
     static func quarantineNotice(_ moved: Int) -> String {
         "\(moved) damaged history \(moved == 1 ? "file was" : "files were") moved to the history/unreadable folder. \(moved == 1 ? "It" : "They") still expire with your retention setting."
-    }
-    /// Moves history files that cannot be decoded (or whose name does not match their id) into
-    /// `unreadable/`, so one damaged file cannot stop Murmur from starting. Returns how many moved.
-    func quarantineUnreadable() throws -> Int {
-        var moved = 0
-        for file in try entryFiles() where (try? readEntry(file)) == nil { if try quarantine(file) { moved += 1 } }
-        return moved
     }
     /// False when another reader already moved the file.
     private func quarantine(_ file: URL) throws -> Bool {

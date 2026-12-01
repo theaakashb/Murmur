@@ -8,7 +8,8 @@ func showsFloatingIndicator(phase: Phase) -> Bool {
 }
 
 private struct VoiceBubbles: View {
-    @ObservedObject var controller: AppController
+    let controller: AppController
+    @ObservedObject var meter: LiveMeter
     let phase: Phase
     var ink: Color? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -25,7 +26,7 @@ private struct VoiceBubbles: View {
                         let wobble = reduceMotion ? 1 : 0.65 + 0.35 * sin(t * 9 + Double(index) * 1.7)
                         // Read the microphone every frame (the published level updates every 0.15 s);
                         // the square root lifts quiet speech so the bars react to it.
-                        let voice = reduceMotion ? controller.voiceLevel : controller.liveVoiceLevel()
+                        let voice = reduceMotion ? meter.voiceLevel : controller.liveVoiceLevel()
                         let level = phase == .listening ? voice.squareRoot() * wobble : phase == .processing ? 0 : 0.15
                         // Processing: still dots with a highlight sweeping across them, not the moving wave.
                         let sweep = phase == .processing && !reduceMotion ? exp(-pow((t * 0.8).truncatingRemainder(dividingBy: 1) * 7 - Double(index) * 1.2 - 0.6, 2)) : 1
@@ -125,7 +126,7 @@ private struct EditingBubble: View {
     let label: String
     var body: some View {
         HStack(spacing: 6) {
-            VoiceBubbles(controller: controller, phase: .processing).scaleEffect(0.6).frame(width: 48, height: 28)
+            VoiceBubbles(controller: controller, meter: controller.meter, phase: .processing).scaleEffect(0.6).frame(width: 48, height: 28)
             Text(label).font(.system(size: 12, weight: .medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
         }
@@ -138,11 +139,12 @@ private struct EditingBubble: View {
 /// The level meter plus the words heard so far, at most two lines (the newest tail).
 /// Settled words are bright; the last word, which can still grow, is dimmed. Display only.
 private struct LiveWordsBubble: View {
-    @ObservedObject var controller: AppController
+    let controller: AppController
+    @ObservedObject var meter: LiveMeter
     var body: some View {
-        let parts = LiveWordsFacts.split(controller.liveText)
+        let parts = LiveWordsFacts.split(meter.liveText)
         HStack(spacing: 6) {
-            VoiceBubbles(controller: controller, phase: .listening)
+            VoiceBubbles(controller: controller, meter: controller.meter, phase: .listening)
             Group {
                 if parts.settled.isEmpty && parts.guess.isEmpty { Text("Listening…").foregroundStyle(.secondary) }
                 else { Text(parts.settled).foregroundStyle(.primary) + Text(parts.guess).foregroundStyle(.secondary) }
@@ -275,9 +277,9 @@ struct BubbleGeometry {
     var notchInset: CGFloat { notchWidth / 2 + 10 }
     // The menu bar is a point taller than the notch (33 vs 32 on a 15-inch Air), so the height comes from the area beside the notch.
     /// The dictation indicator's geometry: with "Bottom of the screen" chosen, a notch is ignored.
-    static func dictation(screen: NSScreen?) -> BubbleGeometry {
+    static func dictation(screen: NSScreen?, indicator: DictationIndicator) -> BubbleGeometry {
         var geo = BubbleGeometry(screen: screen)
-        if UserDefaults.standard[Prefs.dictationIndicator] == .bottom { geo.left = nil; geo.right = nil }
+        if indicator == .bottom { geo.left = nil; geo.right = nil }
         return geo
     }
     init(screen: NSScreen?) {
@@ -306,7 +308,7 @@ struct BubbleGeometry {
 @MainActor
 final class BubblePresenter {
     private let controller: AppController
-    private let panel = FloatingPanel(title: "Murmur status")
+    let panel = FloatingPanel(title: "Murmur status")
     /// Synthetic notch for the UI fixture only (check_ui --notch); real displays leave it nil.
     var geometryOverride: BubbleGeometry?
     private var transition = UUID()
@@ -321,7 +323,7 @@ final class BubblePresenter {
         // A card holding text not pasted shows in any phase (Saved included).
         guard showsFloatingIndicator(phase: phase) || controller.pasteFailure != nil else { if notice == nil { hide() }; return }
         notice = nil
-        let geo = BubbleGeometry.dictation(screen: screen)
+        let geo = BubbleGeometry.dictation(screen: screen, indicator: controller.dictationIndicator)
         let frame = geo.frame, notchWidth = geo.notchWidth, notchHeight = geo.notchHeight
         let editLabel = phase == .processing ? controller.processingLabel : nil
         let minimal = phase != .error && controller.pasteFailure == nil && editLabel == nil
@@ -335,11 +337,11 @@ final class BubblePresenter {
         panel.alphaValue = 1
         let width = editLabel != nil ? min(300, max(200, frame.width - 32)) : notch ? 72 + geo.notchInset : live ? min(420, max(240, frame.width - 32)) : minimal ? 80 : card != nil ? min(320, max(200, frame.width - 32)) : min(240, max(180, frame.width - 32))
         let content = editLabel.map { AnyView(EditingBubble(controller: controller, label: $0)) } ?? (notch ? AnyView(HStack(spacing: 0) {
-            VoiceBubbles(controller: controller, phase: phase, ink: Palette.accent).scaleEffect(0.75).frame(width: 72, height: notchHeight)
+            VoiceBubbles(controller: controller, meter: controller.meter, phase: phase, ink: Palette.accent).scaleEffect(0.75).frame(width: 72, height: notchHeight)
             Color.clear.frame(width: geo.notchInset, height: notchHeight)
         }.frame(height: notchHeight).background(Color(red: 0, green: 0, blue: 0), in: UnevenRoundedRectangle(bottomLeadingRadius: 12)))
-            : live ? AnyView(LiveWordsBubble(controller: controller))
-            : minimal ? AnyView(VoiceBubbles(controller: controller, phase: phase))
+            : live ? AnyView(LiveWordsBubble(controller: controller, meter: controller.meter))
+            : minimal ? AnyView(VoiceBubbles(controller: controller, meter: controller.meter, phase: phase))
             : card.map { AnyView(PasteFailureCard(controller: controller, failure: $0)) } ?? AnyView(BubbleView(controller: controller, message: message)))
         let host = NSHostingView(rootView: content.frame(width: width))
         panel.contentView = host
@@ -395,7 +397,7 @@ final class BubblePresenter {
     /// A card beside the notch, or centred above the bottom edge on a screen without one; `notchMax` and `plain` are its widths.
     private func showCard<Card: View>(screen: NSScreen?, notchMax: CGFloat, plain: ClosedRange<CGFloat>, fitsContent: Bool = false, _ card: (Bool) -> Card) {
         transition = UUID(); atNotch = false; panel.alphaValue = 1
-        let geo = geometryOverride ?? BubbleGeometry.dictation(screen: screen)
+        let geo = geometryOverride ?? BubbleGeometry.dictation(screen: screen, indicator: controller.dictationIndicator)
         let frame = geo.frame, left = geo.left, hasNotch = geo.hasNotch, notchHeight = geo.notchHeight
         var width = hasNotch ? min(notchMax, left!.width) : min(plain.upperBound, max(plain.lowerBound, frame.width - 32))
         // A card that fits its content: the widest the content wants, never more than the width above.
@@ -435,12 +437,6 @@ final class BubblePresenter {
             guard let self, self.recoveryNotice == shown else { return }
             self.controller.clearModeRecovery()
         }
-    }
-    /// Synthetic UI fixture only: writes the panel's current content as a PNG (screen capture needs a permission).
-    func writeSnapshot(to url: URL) {
-        guard let view = panel.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
-        view.cacheDisplay(in: view.bounds, to: rep)
-        try? rep.representation(using: .png, properties: [:])?.write(to: url)
     }
     func hideRecovery() { if recoveryNotice != nil, notice == recoveryNotice { hide() } }
     /// The learned-word notice; leaves after 5 s unless something else took the panel first.

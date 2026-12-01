@@ -37,6 +37,15 @@ enum MeetingIndicator: String, CaseIterable, Sendable {
     static func menuBarTitle(elapsed: String) -> String { " " + elapsed }
 }
 
+extension CleanupOptions.Flag {
+    var setting: Setting<Bool> {
+        switch self {
+        case .fillers: Prefs.cleanupFillers; case .corrections: Prefs.cleanupCorrections; case .lists: Prefs.cleanupLists; case .punctuation: Prefs.cleanupPunctuation
+        case .polish: Prefs.cleanupPolish; case .professional: Prefs.cleanupProfessional; case .spoken: Prefs.cleanupSpoken
+        }
+    }
+}
+
 /// Murmur shipped as `cc.clouddev.dictation.development` through 0.3.8. macOS keys settings by bundle
 /// identifier, so the first launch under the new one copies the old settings across, once. Values
 /// already set under the new identifier win. The log subsystem keeps its old name on purpose: the
@@ -63,7 +72,6 @@ enum Prefs {
     static let cleanupPolish = Setting("cleanupPolish", false)
     static let cleanupProfessional = Setting("cleanupProfessional", false)
     static let cleanupSpoken = Setting("cleanupSpokenCommands", true)
-    static let cleanupRoute = Setting("cleanupRoute", CleanupRoute.local)
     static let learningEnabled = Setting("learningEnabled", true)
     static let readableLearning = Setting("learningRequiresReadableField", false)
     /// Screen context for AI cleanup routes: opt-in, off by default. A writing mode can override it.
@@ -78,9 +86,8 @@ enum Prefs {
     static let automaticInsertion = Setting("automaticInsertion", true)
     static let pressToToggle = Setting("pressToToggle", false)
     static let recordingSounds = Setting("recordingSounds", true)
-    static let keepRecordings = Setting("keepRecordings", false)
     static let liveWords = Setting("liveWords", false)
-    static let liveWordsOnCloud = Setting("liveWordsOnCloud", false)
+    static let liveWordsOnCustom = Setting("liveWordsOnCloud", false)
     // Window and panel state, read by the views. `settingsSection` holds the raw value of `SettingsPane`.
     static let settingsSection = Setting("settingsSection", 0)
     static let sidebarCollapsed = Setting("sidebarCollapsed", false)

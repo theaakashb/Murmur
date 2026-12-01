@@ -9,7 +9,7 @@ import FoundationNetworking
 // calls (NSAlert, Keychain-backed store, NSSpellChecker) and only acts on these decisions.
 //
 // Rules enforced here:
-// - No fallback. A cloud route that fails or is not configured never runs the local model or
+// - No fallback. A Custom Provider route that fails or is not configured never runs the local model or
 //   another provider; the session ends in the Error phase with its audio or raw text kept.
 // - Each stage that sends data off this Mac is disclosed inline in Settings. A local model
 //   server on a loopback address sends nothing off this Mac and needs none.
@@ -21,10 +21,10 @@ enum TranscriptionRoute: String, CaseIterable, Sendable {
     /// Parakeet through the bundled ModelBench helper. The default.
     case local
     /// A custom OpenAI-compatible endpoint.
-    case cloud
+    case custom = "cloud"
 }
 
-/// The one place a cloud transcriber is constructed: a user-configured OpenAI-compatible audio transcription
+/// The one place a Custom Provider transcriber is constructed: a user-configured OpenAI-compatible audio transcription
 /// endpoint. Custom servers may not require a key.
 func makeTranscriptionProvider(key: APIKey?, apiBaseURL: String, model: String) -> TranscriptionProvider? {
     let name = model.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -53,7 +53,7 @@ enum CleanupChoice: String, CaseIterable, Identifiable, Sendable {
     }
 
     /// ProcessingCoordinator's route: anything but the rule cleaner goes through a provider.
-    var processingRoute: CleanupRoute { self == .localRules ? .local : .cloud }
+    var processingRoute: CleanupRoute { self == .localRules ? .local : .custom }
 
     var providerID: ProviderID? {
         switch self {
@@ -74,11 +74,21 @@ func makeCleanupProvider(_ choice: CleanupChoice, key: APIKey?, apiBaseURL: Stri
     case .customAPI:
         let name = model.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return nil }
-        var provider = try? OpenAICompatibleCleanupProvider(baseURL: apiBaseURL, model: name, apiKey: key, provider: .customAPI)
+        var provider = try? OpenAICompatibleCleanupProvider(baseURL: apiBaseURL, model: name, apiKey: key)
         let effort = reasoningEffort.trimmingCharacters(in: .whitespacesAndNewlines)
         provider?.reasoningEffort = effort.isEmpty ? nil : effort
         return provider
     }
+}
+
+extension Prefs {
+    static let transcriptionRoute = Setting("transcriptionRoute", TranscriptionRoute.local)
+    static let cleanupChoice = Setting("cleanupChoice", CleanupChoice.localRules)
+    static let customAPIBaseURL = Setting("customAPIBaseURL", "")
+    static let customTranscriptionAPIBaseURL = Setting("customTranscriptionAPIBaseURL", "")
+    static let customAPIModel = Setting("customAPIModel", "")
+    static let customTranscriptionModel = Setting("customTranscriptionModel", "")
+    static let customAPIReasoningEffort = Setting("customAPIReasoningEffort", "low")
 }
 
 /// Route settings persisted in UserDefaults. Keys are never stored here (they live in the Keychain).
@@ -107,97 +117,17 @@ struct RouteSettings: Equatable, Sendable {
         }
     }
 
-    enum Key {
-        static let transcription = "transcriptionRoute"
-        static let legacyCloudTranscriber = "cloudTranscriber"
-        static let cleanup = "cleanupChoice"
-        static let customAPIBaseURL = "customAPIBaseURL"
-        static let customTranscriptionAPIBaseURL = "customTranscriptionAPIBaseURL"
-        static let customAPIModel = "customAPIModel"
-        static let customTranscriptionModel = "customTranscriptionModel"
-        static let customAPIReasoningEffort = "customAPIReasoningEffort"
-        static let legacyServerURL = "localServerURL"
-        static let legacyServerModel = "localServerModel"
-    }
-
-    static func legacyCustomAPIKey(from choice: String?) -> ProviderID? {
-        switch choice {
-        case "local-server": return .localServer
-        case "openrouter": return .openrouter
-        case "cerebras": return .cerebras
-        default: return nil
-        }
-    }
-
-    /// Persist migration only after copying the selected route's key, so failure can be retried.
-    static func migrateCustomAPI(in defaults: UserDefaults, credentials: CredentialStore) throws {
-        defaults.removeObject(forKey: "acknowledgedCloudRoutes")
-        if let legacy = legacyCustomAPIKey(from: defaults.string(forKey: Key.cleanup)) ??
-            (defaults.string(forKey: Key.legacyCloudTranscriber) == "openrouter-whisper" ? .openrouter : nil) {
-            if !credentials.exists(.customAPI), let key = try credentials.read(legacy) {
-                // Old keys have no destination proof; edited preferences must not silently approve them.
-                defaults.removeObject(forKey: CustomAPIKeyBinding.preference)
-                try credentials.save(key, for: .customAPI)
-            }
-        }
-        load(from: defaults).save(to: defaults)
-        guard !defaults.bool(forKey: "customAPIKeysSplitMigrationComplete") else { return }
-        let settings = load(from: defaults)
-        if let legacyKey = try credentials.read(.customAPI) {
-            try credentials.save(legacyKey, for: .customTranscription)
-            try credentials.save(legacyKey, for: .customCleanup)
-            if let bound = defaults.string(forKey: CustomAPIKeyBinding.preference),
-               let normalized = settings.apiBaseURL(for: .customCleanup).flatMap({ try? CustomAPIKeyBinding.endpoint($0) }), bound == normalized {
-                defaults.set(bound, forKey: CustomAPIKeyBinding.preference(.customCleanup))
-            }
-            if let bound = defaults.string(forKey: CustomAPIKeyBinding.preference),
-               let normalized = settings.apiBaseURL(for: .customTranscription).flatMap({ try? CustomAPIKeyBinding.endpoint($0) }), bound == normalized {
-                defaults.set(bound, forKey: CustomAPIKeyBinding.preference(.customTranscription))
-            }
-            try credentials.delete(.customAPI)
-            defaults.removeObject(forKey: CustomAPIKeyBinding.preference)
-        }
-        defaults.set(true, forKey: "customAPIKeysSplitMigrationComplete")
-    }
-
-    /// Missing or unknown values fall back to the approved local defaults.
     static func load(from defaults: UserDefaults) -> RouteSettings {
-        var settings = RouteSettings()
-        settings.transcription = defaults.string(forKey: Key.transcription).flatMap(TranscriptionRoute.init(rawValue:)) ?? .local
-        let legacyTranscription = defaults.string(forKey: Key.legacyCloudTranscriber) == "openrouter-whisper"
-        settings.customTranscriptionModel = defaults.string(forKey: Key.customTranscriptionModel) ?? (legacyTranscription ? "openai/whisper-large-v3-turbo" : "")
-        let oldChoice = defaults.string(forKey: Key.cleanup)
-        // Apple Intelligence is meeting notes only now: a stored cleanup choice of it becomes the Local model (local rules clean until it is downloaded).
-        settings.cleanup = (oldChoice == "apple-intelligence" ? .localModel : oldChoice.flatMap(CleanupChoice.init(rawValue:))) ?? (legacyCustomAPIKey(from: oldChoice) == nil ? .localRules : .customAPI)
-        settings.customAPIBaseURL = defaults.string(forKey: Key.customAPIBaseURL) ?? {
-            switch oldChoice {
-            case "cerebras": return "https://api.cerebras.ai/v1"
-            case "openrouter": return "https://openrouter.ai/api/v1"
-            case "local-server": return defaults.string(forKey: Key.legacyServerURL) ?? OpenAICompatibleCleanupProvider.ollamaDefault
-            default: return legacyTranscription ? "https://openrouter.ai/api/v1" : ""
-            }
-        }()
-        settings.customTranscriptionAPIBaseURL = defaults.string(forKey: Key.customTranscriptionAPIBaseURL) ?? settings.customAPIBaseURL
-        settings.customAPIModel = defaults.string(forKey: Key.customAPIModel) ?? {
-            switch oldChoice {
-            case "cerebras": return "gpt-oss-120b"
-            case "openrouter": return "google/gemini-3.5-flash-lite"
-            case "local-server": return defaults.string(forKey: Key.legacyServerModel) ?? ""
-            default: return ""
-            }
-        }()
-        settings.customAPIReasoningEffort = defaults.string(forKey: Key.customAPIReasoningEffort) ?? "low"
-        return settings
+        RouteSettings(transcription: defaults[Prefs.transcriptionRoute], cleanup: defaults[Prefs.cleanupChoice], customAPIBaseURL: defaults[Prefs.customAPIBaseURL],
+                      customTranscriptionAPIBaseURL: defaults[Prefs.customTranscriptionAPIBaseURL], customAPIModel: defaults[Prefs.customAPIModel],
+                      customTranscriptionModel: defaults[Prefs.customTranscriptionModel], customAPIReasoningEffort: defaults[Prefs.customAPIReasoningEffort])
     }
 
     func save(to defaults: UserDefaults) {
-        defaults.set(transcription.rawValue, forKey: Key.transcription)
-        defaults.set(cleanup.rawValue, forKey: Key.cleanup)
-        defaults.set(customAPIBaseURL, forKey: Key.customAPIBaseURL)
-        defaults.set(customTranscriptionAPIBaseURL, forKey: Key.customTranscriptionAPIBaseURL)
-        defaults.set(customAPIModel, forKey: Key.customAPIModel)
-        defaults.set(customTranscriptionModel, forKey: Key.customTranscriptionModel)
-        defaults.set(customAPIReasoningEffort, forKey: Key.customAPIReasoningEffort)
+        defaults[Prefs.transcriptionRoute] = transcription; defaults[Prefs.cleanupChoice] = cleanup
+        defaults[Prefs.customAPIBaseURL] = customAPIBaseURL; defaults[Prefs.customTranscriptionAPIBaseURL] = customTranscriptionAPIBaseURL
+        defaults[Prefs.customAPIModel] = customAPIModel; defaults[Prefs.customTranscriptionModel] = customTranscriptionModel
+        defaults[Prefs.customAPIReasoningEffort] = customAPIReasoningEffort
     }
 }
 
@@ -265,7 +195,7 @@ struct RoutePlan {
         var transcriber: TranscriptionProvider?
         switch settings.transcription {
         case .local: break
-        case .cloud:
+        case .custom:
             transcriber = makeTranscriptionProvider(key: key(.customTranscription), apiBaseURL: settings.customTranscriptionAPIBaseURL, model: settings.customTranscriptionModel)
             if transcriber == nil { refusal = ProviderError.invalidConfiguration(.customAPI).userMessage }
             if let disclosure = transcriber?.disclosure, !disclosure.staysOnThisMac { stages.append(disclosure) }
@@ -281,27 +211,9 @@ struct RoutePlan {
     }
 }
 
-enum DisclosureText {
-    /// One-line description for Settings, shown before any cloud use.
-    static func summary(_ plan: RoutePlan, stage: ProcessingStage) -> String? {
-        plan.stages.first { $0.stage == stage }?.summary
-    }
-}
 
 
-/// A transcriber that can tell from the recording's level that it should not be called.
-protocol SilencePrecheckedTranscriber: TranscriptionProvider {
-    func shouldSkip(peakLevel: Float, durationSeconds: Double?) -> Bool
-}
-
-/// Whisper-style models invent "Thank you." or "Okay." for silence, so silent clips are not sent.
-extension OpenAICompatibleTranscriptionProvider: SilencePrecheckedTranscriber {
-    func shouldSkip(peakLevel: Float, durationSeconds: Double?) -> Bool {
-        AudioFormat.shouldSkipForSilence(peakLevel: peakLevel, durationSeconds: durationSeconds)
-    }
-}
-
-enum CloudTranscriptionOutcome: Equatable, Sendable {
+enum ProviderTranscriptionOutcome: Equatable, Sendable {
     case transcript(String)
     /// Silence was skipped before sending (`skipped`), or the provider heard nothing.
     case noSpeech(skipped: Bool)
@@ -311,12 +223,12 @@ enum CloudTranscriptionOutcome: Equatable, Sendable {
 }
 
 /// What the pre-check and transcriber saw, kept in the History entry (never logged).
-struct CloudTranscriptionDetail: Sendable, Equatable {
+struct ProviderTranscriptionDetail: Sendable, Equatable {
     var clipSeconds: Double? = nil
     var peakP50: Float? = nil, peakP90: Float? = nil
     /// The pre-check's level (second-highest 100 ms peak); nil when the audio was not decoded.
     var silencePeak: Float? = nil
-    /// `.unchecked` when the provider has no pre-check or no level.
+    /// `.unchecked` when the audio was not decoded (no level).
     var precheck = Precheck.unchecked
     var segments: [TranscriptSegment]? = nil
     /// Why the outcome was no speech.
@@ -332,44 +244,36 @@ struct CloudTranscriptionDetail: Sendable, Equatable {
     }
 }
 
-enum CloudTranscription {
+enum ProviderTranscription {
     static let unreadableAudio = "The recording could not be read."
     static let unknownFailure = "Cloud transcription failed."
 
-    /// Reads the recording off the main thread and runs `run(provider:audioData:)`.
-    static func run(provider: TranscriptionProvider, audioFile: URL) async -> CloudTranscriptionOutcome {
+    /// Reads the recording off the main thread and runs the provider.
+    static func run(provider: TranscriptionProvider, audioFile: URL) async -> ProviderTranscriptionOutcome {
         await runDetailed(provider: provider, audioFile: audioFile).outcome
     }
 
-    static func run(provider: TranscriptionProvider, audioData: Data) async -> CloudTranscriptionOutcome {
-        await runDetailed(provider: provider, audioData: audioData).outcome
-    }
-
-    static func runDetailed(provider: TranscriptionProvider, audioFile: URL, languages: DictationLanguages = .english) async -> (outcome: CloudTranscriptionOutcome, detail: CloudTranscriptionDetail) {
-        guard let data = try? Data(contentsOf: audioFile) else { return (.failed(message: unreadableAudio, keepAudio: true), CloudTranscriptionDetail()) }
+    static func runDetailed(provider: TranscriptionProvider, audioFile: URL, languages: DictationLanguages = .english) async -> (outcome: ProviderTranscriptionOutcome, detail: ProviderTranscriptionDetail) {
+        guard let data = try? Data(contentsOf: audioFile) else { return (.failed(message: unreadableAudio, keepAudio: true), ProviderTranscriptionDetail()) }
         return await runDetailed(provider: provider, audioData: data, languages: languages)
     }
 
     /// One provider call at most: silence pre-check, then one request, no retry, no fallback.
     /// No dictionary-derived prompt is ever attached (VOCABULARY.md).
     /// The detail (clip loudness, pre-check, segments) is for History; it never changes the outcome.
-    static func runDetailed(provider: TranscriptionProvider, audioData: Data, languages: DictationLanguages = .english) async -> (outcome: CloudTranscriptionOutcome, detail: CloudTranscriptionDetail) {
-        let prepared = CloudAudio.prepare(audioData, language: languages.cloudHint)
-        var detail = CloudTranscriptionDetail(clipSeconds: prepared.duration, silencePeak: prepared.peak)
+    static func runDetailed(provider: TranscriptionProvider, audioData: Data, languages: DictationLanguages = .english) async -> (outcome: ProviderTranscriptionOutcome, detail: ProviderTranscriptionDetail) {
+        let prepared = UploadAudio.prepare(audioData, language: languages.uploadLanguage)
+        var detail = ProviderTranscriptionDetail(clipSeconds: prepared.duration, silencePeak: prepared.peak)
         if let peaks = prepared.payload.levels.flatMap(OpenAITranscriptionFormat.peakPercentiles) { detail.peakP50 = peaks.p50; detail.peakP90 = peaks.p90 }
-        if let checker = provider as? SilencePrecheckedTranscriber, let peak = prepared.peak {
-            if checker.shouldSkip(peakLevel: peak, durationSeconds: prepared.duration) { detail.precheck = .skipped; detail.noSpeechReason = .precheck; return (.noSpeech(skipped: true), detail) }
+        if let peak = prepared.peak {
+            if provider.shouldSkip(peakLevel: peak, durationSeconds: prepared.duration) { detail.precheck = .skipped; detail.noSpeechReason = .precheck; return (.noSpeech(skipped: true), detail) }
             detail.precheck = .passed
         }
         if Task.isCancelled { return (.cancelled, detail) }
         do {
-            let text: String
-            if let detailed = provider as? DetailedTranscriber {
-                let result = try await detailed.transcribeDetailed(prepared.payload)
-                text = result.text; detail.segments = result.segments; detail.noSpeechReason = result.noSpeechReason
-            } else {
-                text = try await provider.transcribe(prepared.payload)
-            }
+            let result = try await provider.transcribeDetailed(prepared.payload)
+            let text = result.text
+            detail.segments = result.segments; detail.noSpeechReason = result.noSpeechReason
             if Task.isCancelled { return (.cancelled, detail) }
             // A transcript of only punctuation (" .") is silence too: nothing is pasted.
             if !text.contains(where: { $0.isLetter || $0.isNumber }) {
@@ -387,7 +291,7 @@ enum CloudTranscription {
     }
 
     /// Text for the Error phase.
-    static func message(_ outcome: CloudTranscriptionOutcome) -> String? {
+    static func message(_ outcome: ProviderTranscriptionOutcome) -> String? {
         switch outcome {
         case .transcript: return nil
         case .noSpeech: return "No speech was detected. Check your microphone and try again."
@@ -401,7 +305,7 @@ enum CloudTranscription {
 /// Runs one async request at a time for the controller. Main actor only. `cancel()` cancels the
 /// Task (which cancels the HTTP request) and guarantees `deliver` is never called for it, even
 /// if the work had already finished and was waiting for the main actor.
-@MainActor final class CloudRequest {
+@MainActor final class ProviderRequest {
     private var task: Task<Void, Never>?
     private var token = UUID()
 

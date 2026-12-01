@@ -3,7 +3,7 @@ import Foundation
 // Meeting notes: the record, echo suppression, the transcription
 // route and shared pump, stream health, limits and consent. Foundation only, so check_meetings.swift
 // builds without audio frameworks. The store is in MeetingStore.swift, export in MeetingExport.swift,
-// the call-app catalog and the stream and source types in CallApps.swift, capture in MeetingCapture.swift.
+// the stream and source types in MeetingSource.swift, the call-app catalog in CallApps.swift, capture in MeetingCapture.swift.
 
 struct MeetingLine: Codable, Equatable, Identifiable {
     let id: Int
@@ -38,12 +38,14 @@ struct Meeting: Codable, Identifiable, Equatable {
     var gaps: [Double] = []
     /// False while recording, so a crash leaves a record that relaunch finishes.
     var finished = false
-    /// The cloud transcriber's name when the meeting used the cloud route; nil means this Mac.
+    /// The Custom Provider transcriber's name when the meeting used the Custom Provider route; nil means this Mac.
     var transcribedBy: String? = nil
     /// Written after Stop by the notes route. Optional, so records still decode.
     var notes: MeetingNotes? = nil
-    /// Reuses the cited-item schema under other section names (`NoteSections.titles(lecture:)`).
+    /// Reuses the cited-item schema under other section names (`NotesKind`).
     var lectureNotes: MeetingNotes? = nil
+    func writtenNotes(_ kind: NotesKind) -> MeetingNotes? { kind == .lecture ? lectureNotes : notes }
+    mutating func setWrittenNotes(_ written: MeetingNotes, kind: NotesKind) { if kind == .lecture { lectureNotes = written } else { notes = written } }
     /// Speaker separation: nil when it was off for this meeting.
     var speakers: SpeakerSeparation? = nil
 
@@ -141,7 +143,7 @@ enum MeetingEcho {
 }
 
 enum MeetingTranscription: String, Codable, CaseIterable {
-    case local, cloud
+    case local, custom = "cloud"
     static let key = "meetingTranscription"
     static func load(_ defaults: UserDefaults) -> MeetingTranscription { MeetingTranscription(rawValue: defaults.string(forKey: key) ?? "") ?? .local }
 }
@@ -153,20 +155,20 @@ struct ChunkText: Equatable {
     var words: [[Double]]? = nil
 }
 
-enum MeetingCloudResult: Equatable { case text(String), noSpeech, failed }
+enum MeetingCustomResult: Equatable { case text(String), noSpeech, failed }
 
 enum MeetingRoute {
     typealias Local = (URL, @escaping (String?) -> Void) -> Void
-    typealias Cloud = (URL, @escaping (MeetingCloudResult) -> Void) -> Void
+    typealias Custom = (URL, @escaping (MeetingCustomResult) -> Void) -> Void
 
     /// The pump's transcriber for one meeting. The route is fixed here, when the meeting starts, so
     /// changing the setting never switches a meeting in progress. A cloud chunk that fails (rate
     /// limit, network, an answer-shaped LLM reply) is transcribed on this Mac and marked; the route
     /// itself never changes, and a local chunk never goes to the cloud.
-    static func transcriber(cloud: Cloud?, local: @escaping Local) -> (URL, @escaping (ChunkText?) -> Void) -> Void {
+    static func transcriber(custom: Custom?, local: @escaping Local) -> (URL, @escaping (ChunkText?) -> Void) -> Void {
         { url, done in
-            guard let cloud else { local(url) { done($0.map { ChunkText(text: $0) }) }; return }
-            cloud(url) { result in
+            guard let custom else { local(url) { done($0.map { ChunkText(text: $0) }) }; return }
+            custom(url) { result in
                 switch result {
                 case .text(let text): done(ChunkText(text: text))
                 case .noSpeech: done(ChunkText(text: ""))
@@ -181,7 +183,7 @@ enum MeetingRoute {
 
     /// The inline note under Cloud. No price is quoted: per-minute prices are not verified for
     /// either route, so the note says the price depends on the provider.
-    static func cloudNote(provider: String, host: String) -> String {
+    static func customNote(provider: String, host: String) -> String {
         "Meetings send all of their audio, including other participants’ voices, to \(provider) at \(host): up to about \(Int((megabytesPerStreamHour * 2).rounded())) MB an hour with both streams. Long meetings can cost significantly; the price depends on the provider and model, so check its pricing before a long call."
             + " If a part fails, it is transcribed on this Mac instead and marked; the meeting stays on the cloud route."
     }
@@ -286,7 +288,7 @@ struct MeterScale {
 }
 
 enum MeetingLimits {
-    /// How often the controller's timer calls `MeetingRecorder.tick()` (and the call-offer tick). `MeterScale.decay`
+    /// How often the recorder's own timer calls `MeetingRecorder.tick()`; the controller's timer, which drives the call-offer tick, uses it too. `MeterScale.decay`
     /// is tuned to it; the 1 s and 2 s throttles in `tick()` count real seconds, so they are not.
     static let tickInterval: TimeInterval = 0.15
     static let cap: TimeInterval = 3 * 60 * 60
@@ -314,15 +316,43 @@ enum MeetingConsent {
     /// Raise when the sheet's text changes, so it is shown again.
     static let version = 1
     static let key = "meetingConsentVersion"
-    static func needed(_ defaults: UserDefaults) -> Bool { defaults.integer(forKey: key) < version }
-    static func acknowledge(_ defaults: UserDefaults) { defaults.set(version, forKey: key) }
+    /// Set only when the sheet was acknowledged with audio or transcript going to the Custom Provider.
+    static let customKey = "meetingConsentCustomVersion"
+    static func sendsToCustom(transcription: MeetingTranscription, notes: MeetingNotesRoute?) -> Bool { transcription == .custom || notes == .customAPI }
+    static func needed(_ defaults: UserDefaults, custom: Bool = false) -> Bool {
+        defaults.integer(forKey: key) < version || (custom && defaults.integer(forKey: customKey) < version)
+    }
+    static func acknowledge(_ defaults: UserDefaults, custom: Bool = false) {
+        defaults.set(version, forKey: key)
+        if custom { defaults.set(version, forKey: customKey) }
+    }
 
     static let title = "Before your first meeting notes"
-    static let body = "Murmur records your microphone and the audio of the call or apps you choose, and transcribes both on this Mac. Recording other people may require their consent where you or they are. You are responsible for letting participants know."
+    /// What the meeting's routes do with the audio and transcript; local routes say nothing leaves this Mac.
+    static func body(transcription: MeetingTranscription, notes: MeetingNotesRoute?) -> String {
+        let custom = "your custom API provider"
+        let first = transcription == .custom ? "sends both to \(custom) to transcribe them" : "transcribes both on this Mac"
+        let second = notes == .customAPI ? (transcription == .custom ? " It also sends the transcript there to write notes." : " When you stop, it sends the transcript to \(custom) to write notes.") : ""
+        return "Murmur records your microphone and the audio of the call or apps you choose, and \(first)." + second
+            + " Recording other people may require their consent where you or they are. You are responsible for letting participants know."
+    }
     static let acknowledgement = "I'll let participants know"
     static let reminder = "Let others know you're taking notes."
     /// Copied for the user to paste into the call chat. Murmur never sends it.
-    static let notice = "Heads up: I'm taking notes on this call with Murmur, which transcribes the audio on my Mac."
+    static func notice(transcription: MeetingTranscription, notes: MeetingNotesRoute?) -> String {
+        let clause: String
+        switch (transcription, notes == .customAPI) {
+        case (.local, false): clause = "transcribes the audio on my Mac"
+        case (.local, true): clause = "transcribes the audio on my Mac and sends the transcript to a custom API provider to write notes"
+        case (.custom, false): clause = "sends the audio to a custom API provider to transcribe it"
+        case (.custom, true): clause = "sends the audio and transcript to a custom API provider"
+        }
+        return "Heads up: I'm taking notes on this call with Murmur, which \(clause)."
+    }
+    /// The Meetings page's note on where the two streams are transcribed.
+    static func transcribedWhere(_ transcription: MeetingTranscription) -> String {
+        transcription == .custom ? "sent to your custom API provider to be transcribed" : "transcribed on this Mac"
+    }
 }
 
 /// What quitting now would cost a meeting, for the confirmation Quit shows; nil when nothing is at risk.

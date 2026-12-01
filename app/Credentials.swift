@@ -4,12 +4,9 @@ import Security
 #endif
 
 /// Providers that can hold a user-supplied API key. The raw value is the Keychain account name.
-/// `customAPI` uses the OpenAI-compatible chat completions format. `openrouter` and `cerebras` remain only so older
-/// settings can migrate their keys; no client for them exists. `localServer` names a user-run local endpoint's errors
-/// and checks (`LocalEndpoint`, `KeyCheck`), and its key migrates the same way.
+/// `customAPI` uses the OpenAI-compatible chat completions format. `localServer` names a user-run local endpoint's errors
+/// and checks (`LocalEndpoint`, `KeyCheck`).
 enum ProviderID: String, CaseIterable, Codable, Sendable {
-    case openrouter
-    case cerebras
     case customAPI
     case customTranscription
     case customCleanup
@@ -21,8 +18,6 @@ enum ProviderID: String, CaseIterable, Codable, Sendable {
 
     var displayName: String {
         switch self {
-        case .openrouter: return "OpenRouter"
-        case .cerebras: return "Cerebras"
         case .customAPI: return "Custom Provider"
         case .customTranscription: return "Custom transcription"
         case .customCleanup: return "Custom cleanup"
@@ -33,7 +28,6 @@ enum ProviderID: String, CaseIterable, Codable, Sendable {
     }
 
     /// Apple Intelligence does not run Professional; the Local model does (its `[tone: formal]` header).
-    var runsProfessional: Bool { self != .appleIntelligence }
 }
 
 /// An API key. Every textual and reflective representation is redacted, so printing,
@@ -159,10 +153,8 @@ struct KeychainCredentialStore: CredentialStore {
         guard status == errSecSuccess || status == errSecItemNotFound else { throw CredentialError.keychain(status: status) }
     }
 
-    /// Deletes known provider accounts, then any remaining generic passwords under this
-    /// service. The loop is bounded because macOS file keychains may delete one match per call.
+    /// Deletes every generic password under this service. The loop is bounded because macOS file keychains may delete one match per call.
     func deleteAll() throws {
-        for provider in ProviderID.allCases { try delete(provider) }
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
         for _ in 0..<64 {
             let status = SecItemDelete(query as CFDictionary)

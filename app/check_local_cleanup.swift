@@ -40,23 +40,50 @@ private func alive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
         guard let defaults = UserDefaults(suiteName: suite) else { print("FAIL: no defaults suite"); exit(1) }
         defer { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
 
+        // Retired folders: only directories named the base name or -r<N> below the current revision, and the old model; everything else stays.
+        let models = LocalCleanupIdentity.modelsFolder(home: root)
+        let current = LocalCleanupIdentity.directory(home: root)
+        let keptDirectories = [current.lastPathComponent, "murmur-cleanup-2b-r7", "murmur-cleanup-2b-r10", "murmur-cleanup-2b-lite", "murmur-cleanup-2b-r6 copy", "parakeet-other", "my-murmur-cleanup-2b"]
+        for name in keptDirectories + ["murmur-cleanup-2b", "murmur-cleanup-2b-r2", "murmur-cleanup-2b-r3", "murmur-cleanup-2b-r5", "vedu-scribe-0.8b"] {
+            try FileManager.default.createDirectory(at: models.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        FileManager.default.createFile(atPath: models.appendingPathComponent("murmur-cleanup-2b-r6.zip").path, contents: Data())
+        FileManager.default.createFile(atPath: models.appendingPathComponent("murmur-cleanup-2b-r4").path, contents: Data())
+        let retired = LocalCleanupIdentity.retiredFolders(home: root).map(\.lastPathComponent)
+        check(Set(retired) == ["murmur-cleanup-2b", "murmur-cleanup-2b-r2", "murmur-cleanup-2b-r3", "murmur-cleanup-2b-r5", "vedu-scribe-0.8b"],
+              "only the base folder, lower revisions and the old model retire; the current and newer revisions, -lite, copies, files and unrelated folders stay: \(retired)")
+        // The pinned revision in artifact-pins.json is the one recorded in History.
+        let pinsURL = URL(fileURLWithPath: "module-one/models/artifact-pins.json")
+        if let data = FileManager.default.contents(atPath: pinsURL.path),
+           let pins = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+           let entry = (pins["models"] as? [String: Any])?[LocalCleanupIdentity.repository] as? [String: Any], let revision = entry["revision"] as? String {
+            check(revision.hasPrefix(LocalCleanupIdentity.revision), "LocalCleanupIdentity.revision matches artifact-pins.json")
+        } else { check(false, "run from repository root: the cleanup model's pin was not found in artifact-pins.json") }
+
         // Provider: typed input only, never the built prompt; refusals are content-free.
         let rec = Recorder()
-        var pro = CleanupOptions.standard; pro.professional = true; pro.polish = true; pro.trustModel = true
+        var pro = CleanupOptions.standard; pro.professional = true; pro.polish = true
         let terms = (1...15).map { "Term\($0)" }
         let built = CleanupPrompt.build(transcript: "hello there", options: pro, dictionaryTerms: terms, context: ScreenContext(selected: "SECRET-SCREEN-TEXT", clipboard: "", window: ""), instructions: "STYLE-NOTE")
         _ = try await provider(rec) { $0 }.cleanup(built)
         check(rec.requests.count == 1 && rec.requests[0].text == "hello there" && rec.requests[0].tone == "formal", "Professional reaches this Mac's model as the formal tone: the request is the typed transcript, never the built prompt")
-        check(rec.requests[0].terms == Array(terms.prefix(12)), "at most 12 relevant terms")
+        check(rec.requests[0].terms == terms, "the request carries the relevant terms; the helper caps them")
         let casual = CleanupPrompt.build(transcript: "hello there", options: .standard)
         _ = try await provider(rec) { $0 }.cleanup(casual)
         check(rec.requests[1].tone == "casual", "other styles use the default tone")
-        check(rec.requests[0].screen == "SECRET-SCREEN-TEXT" && rec.requests[0].mode == "" && rec.requests[1].screen == "", "screen context reaches the model as its one [screen:] line, only when given")
-        check(LocalCleanup.screenLine(ScreenContext(selected: " a\n b ", clipboard: "", window: "[x]")) == "a b | (x)", "screen text is flattened in selected, clipboard, window order with brackets rewritten")
-        check(LocalCleanup.screenLine(ScreenContext(selected: String(repeating: "y", count: 500), clipboard: "", window: "")).count == 400, "screen text is capped at 400 characters")
+        check(rec.requests[0].screen.selected == "SECRET-SCREEN-TEXT" && rec.requests[0].mode == "" && rec.requests[1].screen.isEmpty, "screen context reaches the helper, only when given")
+        // Header text the model receives, frozen from the app/helper pair before the helper took over all formatting.
+        func header(_ tone: String, _ mode: String, _ terms: [String], _ screen: ScreenContext = ScreenContext()) -> String {
+            PromptHeader.make(tone: tone, mode: mode, terms: terms, selected: screen.selected, clipboard: screen.clipboard, window: screen.window)
+        }
+        check(header("formal", "", ["Alpha", "b;c", "d\ne"], ScreenContext(selected: " a\n b ", clipboard: "", window: "[x]")) == "[tone: formal]\n[vocab: Alpha; b,c; d e]\n[screen: a b | (x)]\n", "terms and screen text are escaped and flattened in selected, clipboard, window order")
+        check(header("casual", "", terms) == "[vocab: Term1; Term2; Term3; Term4; Term5; Term6; Term7; Term8; Term9; Term10; Term11; Term12]\n", "at most 12 terms")
+        check(header("casual", "email", ["Dana"]) == "[mode: email]\n[vocab: Dana]\n" && header("formal", "notes", [], ScreenContext(selected: "ignored [x]")) == "[tone: formal]\n[mode: notes]\n", "a preset takes no screen text")
+        check(header("casual", "", [], ScreenContext(selected: String(repeating: "y", count: 500), clipboard: "z", window: "w")) == "[screen: " + String(repeating: "y", count: 400) + "]\n", "screen text is capped at 400 characters")
+        check(header("casual", "", [], ScreenContext(selected: "   \n ")) == "" && header("casual", "", []) == "", "no terms and no screen text give no header")
         _ = try await provider(rec) { $0 }.cleanup(TransformPrompt.build(.email, transcript: "email dana saying the deck is ready", dictionaryTerms: ["Dana"]))
         check(rec.requests[2].mode == "email" && rec.requests[2].text == "email dana saying the deck is ready" && rec.requests[2].tone == "casual"
-              && rec.requests[2].terms == ["Dana"] && rec.requests[2].screen == "", "a rewrite preset reaches the model as [mode:], with no screen text")
+              && rec.requests[2].terms == ["Dana"] && rec.requests[2].screen.isEmpty, "a rewrite preset reaches the model as [mode:], with no screen text")
         _ = try await provider(rec) { $0 }.cleanup(TransformPrompt.build(.aiPrompt, transcript: "ask it to fix the login bug"))
         check(rec.requests[3].mode == "prompt", "the AI-prompt preset is the model's prompt mode")
         do { _ = try await provider(rec) { $0 }.cleanup(CleanupMessages(system: "rewrite", user: "x")); check(false, "untyped messages must be refused") }
@@ -131,6 +158,14 @@ private func alive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
         do { _ = try await missing.clean(LocalCleanupRequest(text: "x", tone: "casual", terms: [])); check(false, "missing helper must throw") }
         catch { check(error as? ProviderError == .malformedResponse(.localModel), "a helper that cannot start fails cleanly") }
         await runner.shutdown()
+        // A helper that starts but reports ready:false failed to load: not a timeout.
+        let notReady = try script("echo '{\"ready\":false}'\nread line", in: root, name: "notready.sh")
+        let loadFail = LocalCleanupRunner(executable: notReady, directory: root, startupSeconds: 10, requestSeconds: 1.5, idleSeconds: 60)
+        do { _ = try await loadFail.clean(LocalCleanupRequest(text: "x", tone: "casual", terms: [])); check(false, "ready:false must throw") }
+        catch { check(error as? ProviderError == .modelUnavailable(.localModel, .loadFailed), "ready:false reports a failed load, not a timeout")
+        check(ProviderError.modelUnavailable(.localModel, .loadFailed).disposition == .preserveRetryLater && ProviderError.modelUnavailable(.localModel, .modelDamaged).disposition == .preserveNeedsChange,
+              "a failed load is retried later; only verified-damaged files need a change")
+        check(!OnDeviceModelUnavailable.loadFailed.userMessage.contains("damaged"), "the failed-load message does not claim damage") }
         // Idle unload.
         let idle = LocalCleanupRunner(executable: echo, directory: root, startupSeconds: 10, requestSeconds: 5, idleSeconds: 0.5)
         _ = try await idle.clean(LocalCleanupRequest(text: "x", tone: "casual", terms: []))
@@ -138,52 +173,52 @@ private func alive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
         try await Task.sleep(for: .seconds(1.2))
         check(!alive(idlePid), "an idle helper exits and releases the model")
 
-        // Guard through the pipeline: Natural keeps the full guard even with the global trust option on.
+        // Guard through the pipeline: Natural keeps the full guard although Polish and Professional are trusted.
         let p = try ProcessingCoordinator(directory: root.appendingPathComponent("p"), defaults: defaults)
-        var settings = p.settings; settings.route = .cloud; settings.options = .standard; settings.options.trustModel = true
+        var providers = CleanupProviders(route: .custom)
+        var settings = p.settings; settings.options = .standard
         try p.update(settings, persist: false)
         let deadlineRaw = "can you send me the report by 5 the quarterly one not the monthly one"
         let deadlineDropped = "Can you send me the quarterly report, not the monthly one?"
-        p.cloudCleaner = provider(rec) { _ in deadlineDropped }
-        let dropped = await p.processAsync(deadlineRaw)
+        providers.custom = provider(rec) { _ in deadlineDropped }
+        let dropped = await p.processAsync(deadlineRaw, providers: providers)
         if case .insert(let text) = dropped.outcome { check(text.contains("5"), "a model output that drops the deadline is not inserted: \(text)") } else { check(false, "inserts") }
         check(dropped.fallback != nil && dropped.cleanupPath != .modelAccepted, "dropped deadline is recorded as a rejection")
         // Polish and Professional are trusted: a rewrite only the full guard rejects is accepted.
         settings.options.polish = true; settings.options.professional = true; try p.update(settings, persist: false)
-        p.cloudCleaner = provider(rec) { _ in "Are you free later?" }
-        let trusted = await p.processAsync("um hi are you free later")
+        providers.custom = provider(rec) { _ in "Are you free later?" }
+        let trusted = await p.processAsync("um hi are you free later", providers: providers)
         check(trusted.outcome == .insert("Are you free later?") && trusted.cleanupPath == .modelAccepted, "Professional on the Local model is trusted")
-        p.cloudCleaner = provider(rec) { _ in "Can you send me the report by 5, the quarterly one, not the monthly one?" }
-        let ok = await p.processAsync(deadlineRaw)
+        providers.custom = provider(rec) { _ in "Can you send me the report by 5, the quarterly one, not the monthly one?" }
+        let ok = await p.processAsync(deadlineRaw, providers: providers)
         check(ok.fallback == nil && ok.promptHash == "local-fixed", "a faithful output is accepted and the fixed prompt is recorded")
 
         // Polish: trusted, so the dropped negation below is held only by the truncation check.
         settings.options.professional = false; try p.update(settings, persist: false)
         let fridayRaw = "Priya and I were thinking we could ship on Friday, actually no, on Monday"
-        p.cloudCleaner = provider(rec) { _ in "Priya and I were thinking we could ship on Monday." }
-        let friday = await p.processAsync(fridayRaw)
+        providers.custom = provider(rec) { _ in "Priya and I were thinking we could ship on Monday." }
+        let friday = await p.processAsync(fridayRaw, providers: providers)
         check(friday.outcome == .insert("Priya and I were thinking we could ship on Monday.") && friday.fallback == nil, "the correct \"actually no\" repair is accepted")
         let notRaw = "please do not send the contract today"
-        p.cloudCleaner = provider(rec) { _ in "Please send the contract today." }
-        let negation = await p.processAsync(notRaw)
+        providers.custom = provider(rec) { _ in "Please send the contract today." }
+        let negation = await p.processAsync(notRaw, providers: providers)
         if case .insert(let text) = negation.outcome { check(text.lowercased().contains("not"), "a dropped negation is not inserted: \(text)") } else { check(false, "inserts") }
-        p.cloudCleaner = provider(rec) { _ in "Thanks, Shreya Raman. Send 42.50 dollars." }
-        let names = await p.processAsync("thanks shreya raman send 42.50 dollars")
+        providers.custom = provider(rec) { _ in "Thanks, Shreya Raman. Send 42.50 dollars." }
+        let names = await p.processAsync("thanks shreya raman send 42.50 dollars", providers: providers)
         check(names.fallback == nil, "names and numbers kept pass")
         var tones = LocalModelCleanupProvider(); tones.status = { nil }
         tones.generate = { _ in "Please send the contract today." }
-        p.cloudCleaner = tones
-        let refusedTwice = await p.processAsync(notRaw)
+        providers.custom = tones
+        let refusedTwice = await p.processAsync(notRaw, providers: providers)
         check(refusedTwice.fallback != nil && refusedTwice.cleanupPath != .modelAccepted, "a refused answer falls back with no second try")
         // A rewrite preset runs on the Local model itself as [mode: email], not on the AI engine.
         var preset = WritingMode(); preset.transform = .email
         let presetRec = Recorder()
-        p.cloudCleaner = provider(presetRec) { _ in "Hi team, ship Friday, no, Monday." }
-        let presetResult = await p.processAsync("ship friday no monday", style: DictationStyle(mode: preset, settings: p.settings))
+        providers.custom = provider(presetRec) { _ in "Hi team, ship Friday, no, Monday." }
+        let presetResult = await p.processAsync("ship friday no monday", style: DictationStyle(mode: preset, settings: p.settings), providers: providers)
         check(presetRec.requests.first?.mode == "email" && presetRec.requests.count == 1 && presetRec.requests[0].text == "ship friday no monday" && presetResult.engine == nil,
               "a rewrite preset reaches the Local model once as [mode: email], typed transcript only (\(presetRec.requests.count) requests)")
         check(presetResult.outcome == .insert("Hi team, ship Friday, no, Monday.") && presetResult.fallback == nil, "the accepted rewrite is inserted: \(presetResult.outcome)")
-        check(ProviderID.localModel.displayName == "Local model", "display name")
 
         // Long input is split at sentence ends and a repair stays with the sentence it repairs.
         let filler = "we reviewed the plan and agreed on the next steps for the team."
@@ -191,14 +226,14 @@ private func alive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
         let sections = CleanupSections.split(longText, target: 150, keepingCorrectionsAttached: true)
         check(sections.count > 1 && sections.allSatisfy { !$0.hasPrefix("Actually no") }, "a correction is never cut from its antecedent")
         check(sections.joined(separator: " ") == longText, "splitting loses no text")
-        func opens(_ sentence: String) -> Bool { sentence.range(of: CleanupSections.correctionOpening, options: [.regularExpression, .caseInsensitive]) != nil }
-        check(RuleCleaner.cuePatterns.allSatisfy { opens($0.0.joined(separator: " ") + " Monday.") } && opens("Or rather Monday.") && opens("Instead, Monday."), "every rule-engine cue keeps its sentence attached")
+        func opens(_ sentence: String) -> Bool { sentence.range(of: CleanupLexicon.correctionOpening, options: [.regularExpression, .caseInsensitive]) != nil }
+        check(CleanupLexicon.cuePatterns.allSatisfy { opens($0.0.joined(separator: " ") + " Monday.") } && opens("Or rather Monday.") && opens("Instead, Monday."), "every rule-engine cue keeps its sentence attached")
         check(!opens("Nobody came.") && !opens("Sorrysome text.") && !opens("We ship on Friday."), "ordinary sentences are still cut freely")
         // Unsplittable oversized input falls back to local rules instead of truncating.
         let huge = Array(repeating: "word", count: 3_000).joined(separator: " ")
         var helperLimit = LocalModelCleanupProvider(); helperLimit.status = { nil }; helperLimit.generate = { _ in throw ProviderError.payloadTooLarge(.localModel, limitBytes: nil) }
-        p.cloudCleaner = helperLimit
-        let tooBig = await p.processAsync(huge)
+        providers.custom = helperLimit
+        let tooBig = await p.processAsync(huge, providers: providers)
         if case .insert(let text) = tooBig.outcome { check(text.split(separator: " ").count >= 3_000, "oversized text is kept in full by the rules fallback") } else { check(false, "inserts") }
         check(tooBig.providerError == .payloadTooLarge(.localModel, limitBytes: nil) && tooBig.fallback == .cleanerFailed, "the fallback and its reason are recorded")
 

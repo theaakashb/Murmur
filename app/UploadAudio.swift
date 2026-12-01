@@ -6,7 +6,7 @@ import Foundation
 /// 16 kHz mono 16-bit PCM before upload, and measures its peak for the silence pre-check. This
 /// keeps a five-minute dictation (the recording limit) near 9.6 MB, under the providers' 20–25 MB limits. A file it
 /// cannot parse is sent unchanged, with no peak (the silence pre-check is then skipped).
-enum CloudAudio {
+enum UploadAudio {
 
     struct Prepared {
         var payload: AudioPayload

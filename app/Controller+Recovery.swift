@@ -27,7 +27,7 @@ extension AppController {
         return range.location >= 0 && NSMaxRange(range) <= ns.length && ns.substring(with: range) == inserted
     }
     func clearModeRecovery() {
-        recoveryRequest.cancel(); modeRecovery = nil
+        modeRecovery = nil
         bubble.hideRecovery()
     }
     /// Where the audio and the text went: "Local" or the route's name. Cleanup is judged by what happened, not
@@ -62,7 +62,7 @@ extension AppController {
         }
         modeRecovery = ModeRecovery(entryID: entry.id, raw: entry.rawText, inserted: inserted, changes: changes, anchor: anchor)
         modeRecovery?.mine = mine; modeRecovery?.usedMode = entry.writingModeID != nil
-        bubble.showRecovery(screen: destinationScreen)
+        bubble.showRecovery(screen: dictation.screen)
     }
     /// ⌃⌘Z and the card's "Use raw": puts the raw transcript back over exactly the inserted text. Anything
     /// unreadable or changed since insertion leaves the field alone.
@@ -77,7 +77,6 @@ extension AppController {
         } else { recovery.stage = .copy(text); bubble.restartRecoveryTimer() }
         modeRecovery = recovery
     }
-    /// The chip's click: shows this dictation in History.
     func openRecoveryEntry() {
         guard let id = modeRecovery?.entryID else { return }
         clearModeRecovery()
@@ -117,7 +116,7 @@ extension AppController {
     }
     func copyRecovery() {
         guard let recovery = modeRecovery, case .copy(let text) = recovery.stage, !text.isEmpty else { return }
-        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
+        copyToPasteboard(text)
     }
 
     /// ⌃⌘V explicitly pastes again; never triggered by a read-back mismatch.
@@ -151,7 +150,7 @@ extension AppController {
     /// The card's Copy button: the text goes to the clipboard and its History entry is marked copied.
     func copyPasteFailure() {
         guard let failure = pasteFailure else { return }
-        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(failure.text, forType: .string)
+        copyToPasteboard(failure.text)
         if let id = failure.entryID, var entry = history.first(where: { $0.id == id }) {
             entry.insertionStatus = InsertionStatus.copied.rawValue; try? records?.save(entry); refreshHistory()
         }

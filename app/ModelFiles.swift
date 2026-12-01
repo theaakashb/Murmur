@@ -1,6 +1,5 @@
 // Verifying the pinned model files on disk (sizes, checksums, a per-launch cache) and where the bundled pins and helper live.
 import Foundation
-import CryptoKit
 import Darwin
 
 /// The one place that finds the pins manifest and the ModelBench helper in the app bundle.
@@ -28,7 +27,7 @@ final class ModelVerificationCache: @unchecked Sendable {
     static func fingerprint(_ directory: URL, manifest: URL, model: ModelFacts = .batch) throws -> [String] {
         try pinnedFiles(manifest, model).map { file in
             var info = stat()
-            guard stat(directory.appendingPathComponent(file.rfilename).path, &info) == 0 else { throw RetentionError("Missing model file") }
+            guard stat(directory.appendingPathComponent(file.rfilename).path, &info) == 0 else { throw ModelDownloadError.fileSystem }
             return "\(file.rfilename):\(info.st_size):\(info.st_mtimespec.tv_sec).\(info.st_mtimespec.tv_nsec):\(info.st_ino)"
         }
     }
@@ -37,27 +36,16 @@ final class ModelVerificationCache: @unchecked Sendable {
 /// The model's pinned files, read by `ModelManifest` like the downloader reads them.
 private func pinnedFiles(_ manifest: URL, _ model: ModelFacts) throws -> [ModelManifestFile] {
     do { return try ModelManifest(contentsOf: manifest, model).files }
-    catch ModelDownloadError.unsafePath { throw RetentionError("Invalid model file") }
-    catch { throw RetentionError("Invalid model manifest") }
+    catch ModelDownloadError.unsafePath { throw ModelDownloadError.unsafePath }
+    catch { throw ModelDownloadError.invalidManifest }
 }
 
 func verifyAppModels(_ directory: URL, manifest: URL, model: ModelFacts = .batch) throws {
     for file in try pinnedFiles(manifest, model) {
         let path = directory.appendingPathComponent(file.rfilename)
         let attrs = try FileManager.default.attributesOfItem(atPath: path.path)
-        guard (attrs[.size] as? NSNumber)?.int64Value == file.size else { throw RetentionError("Model file size mismatch") }
-        let handle = try FileHandle(forReadingFrom: path)
-        defer { try? handle.close() }
-        switch file.algorithm {
-        case .sha256:
-            var hash = SHA256()
-            while let data = try handle.read(upToCount: 1024 * 1024), !data.isEmpty { hash.update(data: data) }
-            guard hash.finalize().map({ String(format: "%02x", $0) }).joined() == file.checksum else { throw RetentionError("Model checksum mismatch") }
-        case .blobSHA1:
-            var hash = Insecure.SHA1()
-            hash.update(data: Data("blob \(file.size)\0".utf8))
-            while let data = try handle.read(upToCount: 1024 * 1024), !data.isEmpty { hash.update(data: data) }
-            guard hash.finalize().map({ String(format: "%02x", $0) }).joined() == file.checksum else { throw RetentionError("Model checksum mismatch") }
-        }
+        guard (attrs[.size] as? NSNumber)?.int64Value == file.size else { throw ModelDownloadError.checksumMismatch }
+        let digest = try StreamingFileHasher().hexDigest(of: path, algorithm: file.algorithm, isCancelled: { false })
+        guard digest == file.checksum else { throw ModelDownloadError.checksumMismatch }
     }
 }

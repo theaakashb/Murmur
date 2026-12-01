@@ -6,7 +6,7 @@ import SwiftUI
 extension SettingsView {
     private func guideInfo(_ step: WelcomeGuide.Step) -> (title: String, detail: String, done: Bool, action: String, run: () -> Void) {
         switch step {
-        case .welcome, .meetings: return ("A little room for thought.", "Speak freely. Your voice becomes text, right where you’re writing.", false, "", {})
+        case .welcome: return ("A little room for thought.", "Speak freely. Your voice becomes text, right where you’re writing.", false, "", {})
         case .microphone: return (Permission.microphone.title, "A little access, a clear reason. So Murmur can hear you while the shortcut is held. Audio stays on this Mac unless you choose a cloud route.", isAllowed(.microphone), permissionActionTitle(.microphone), { grant(.microphone) })
         case .accessibility: return (Permission.accessibility.title, "So Murmur can paste into the field you are using. It never presses Return or sends a message.", isAllowed(.accessibility), permissionActionTitle(.accessibility), { grant(.accessibility) })
         case .inputMonitoring: return (Permission.inputMonitoring.title, "So the shortcut works in every app. Murmur listens only for the shortcut, Escape and its two ⌃⌘ chords.", isAllowed(.inputMonitoring), permissionActionTitle(.inputMonitoring), { grant(.inputMonitoring) })
@@ -18,11 +18,11 @@ extension SettingsView {
             return ("Cleanup", detail, WelcomeGuide.isConfirmed(.cleanup), "", {})
         case .model:
             let slot = controller.requiredSpeechSlot
-            let cloudOnly = controller.transcriptionRoute != .local && controller.meetingTranscription == .cloud
+            let cloudDictation = controller.transcriptionRoute != .local
             let detail = [slot.facts.displayName, slot.downloader.map { "\(ModelFacts.formatBytes($0.downloadSize)) download" }]
                 .compactMap { $0 }.joined(separator: " · ")
-            return ("Speech model", cloudOnly ? "Dictation and meeting transcription run in the cloud." : detail,
-                    slot.row.isReady || cloudOnly, slot.row.actions.contains(.retry) ? "Retry…" : "Download…", controller.downloadRequiredSpeechModel)
+            return ("Speech model", cloudDictation ? (controller.meetingTranscription == .custom ? "Dictation and meeting transcription run in the cloud." : "Dictation runs in the cloud.") : detail,
+                    controller.speechModelSatisfied, slot.row.actions.contains(.retry) ? "Retry…" : "Download…", controller.downloadRequiredSpeechModel)
         case .tryIt: return ("Find your words.", "Press \(controller.shortcutName) and say a sentence. With this window in front, your words land in the field below instead of another app.", !controller.setupTestTranscript.isEmpty, "", {})
         }
     }
@@ -67,13 +67,8 @@ extension SettingsView {
             TextEditor(text: $controller.setupTestTranscript)
                 .font(WindowType.body(16)).scrollContentBackground(.hidden)
                 .frame(minHeight: 96).padding(8)
-                .overlay(alignment: .topLeading) {
-                    if controller.setupTestTranscript.isEmpty {
-                        Text("Waiting for your voice…").font(WindowType.body(16)).foregroundStyle(Palette.ink64)
-                            .padding(.top, 8).padding(.leading, 13).allowsHitTesting(false).accessibilityHidden(true)
-                    }
-                }
-                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Palette.ink20, lineWidth: 1))
+                .editorPlaceholder("Waiting for your voice…", when: controller.setupTestTranscript.isEmpty, size: 16)
+                .inputBox()
                 .accessibilityLabel("Test dictation")
             let dictionaryTip = controller.learningEnabled
                 ? "Correct a misheard word within a minute of dictating to teach Murmur its spelling. You can also add names and terms in Dictionary."

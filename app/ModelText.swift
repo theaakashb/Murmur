@@ -13,7 +13,7 @@ struct ModelFacts {
     var list = ModelManifest.batchList
     let directory: (_ home: URL) -> URL
     /// Folders of earlier releases' versions of this model. Deleted once the current one is installed; reported while they linger.
-    var retired: [(_ home: URL) -> URL] = []
+    var retired: (_ home: URL) -> [URL] = { _ in [] }
     /// The license the model cards declare when the pins record none.
     var unpinnedLicense: ModelLicenseInfo? = nil
     /// The model's name in "Download …?".
@@ -148,7 +148,8 @@ struct ModelFacts {
 
 extension ModelManifest {
     init(contentsOf url: URL, _ model: ModelFacts) throws {
-        try self.init(contentsOf: url, repository: model.repository, list: model.list, unpinnedLicense: model.unpinnedLicense)
+        guard let data = try? Data(contentsOf: url) else { throw ModelDownloadError.invalidManifest }
+        try self.init(data: data, repository: model.repository, list: model.list, unpinnedLicense: model.unpinnedLicense)
     }
 }
 
@@ -169,7 +170,7 @@ struct ModelSlot {
     var license: ModelLicenseInfo? { downloader?.license }
     /// Retired folders from earlier releases that are still on disk.
     func retiredFolders(home: URL) -> [URL] {
-        facts.retired.map { $0(home) }.filter { FileManager.default.fileExists(atPath: $0.path) }
+        facts.retired(home).filter { FileManager.default.fileExists(atPath: $0.path) }
     }
     var summary: String { downloader.map { facts.summary(downloadSize: $0.downloadSize) } ?? "" }
 }
@@ -178,8 +179,8 @@ struct ModelSlot {
 enum LiveWordsFacts {
     /// Whether a recording starts the live-words helper. On a cloud transcription route it starts only
     /// with "Show live words on cloud routes" on (off by default); the preview itself is always on this Mac.
-    static func starts(enabled: Bool, ready: Bool, cloudTranscription: Bool, onCloud: Bool) -> Bool {
-        enabled && ready && (!cloudTranscription || onCloud)
+    static func starts(enabled: Bool, ready: Bool, customTranscription: Bool, onCustom: Bool) -> Bool {
+        enabled && ready && (!customTranscription || onCustom)
     }
     /// The bubble's text: everything but the last word is settled; the last word may still grow
     /// ("onboard" → "onboarding"), so it is shown dimmed. Only the tail that fits two lines is kept.
@@ -238,15 +239,15 @@ enum ModelGate {
         return nil
     }
 
-    static func downloadRefusal(isBusy: Bool, preview: Bool, downloading: Bool) -> String? {
-        if preview { return "Model download is disabled in preview." }
+    static func downloadRefusal(isBusy: Bool, downloadsEnabled: Bool, downloading: Bool) -> String? {
+        if !downloadsEnabled { return "Model download is disabled in preview." }
         if downloading { return ModelDownloadError.busy.userMessage }
         if isBusy { return "Finish the current dictation before downloading the model." }
         return nil
     }
 
-    static func removeRefusal(isBusy: Bool, preview: Bool, downloading: Bool) -> String? {
-        if preview { return "Removing the model is disabled in preview." }
+    static func removeRefusal(isBusy: Bool, downloadsEnabled: Bool, downloading: Bool) -> String? {
+        if !downloadsEnabled { return "Removing the model is disabled in preview." }
         if downloading { return "Cancel the download before removing the model." }
         if isBusy { return "Finish the current dictation before removing the model." }
         return nil
@@ -261,8 +262,8 @@ extension DictationLanguages.LocalModel {
     var runnerFlag: String? {
         switch self {
         case .parakeetEnglish: return nil
-        case .parakeetTDT: return "--parakeet-tdt"
-        case .whisperTurbo: return "--whisper-turbo"
+        case .parakeetTDT: return HelperWire.parakeetTDT
+        case .whisperTurbo: return HelperWire.whisperTurbo
         }
     }
 

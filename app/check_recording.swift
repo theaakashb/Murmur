@@ -103,7 +103,7 @@ import AVFoundation
 
         // Hold, double-press, toggle and Escape behave as with the presets.
         var actions: [ShortcutMachine.Action] = []
-        let listener = ShortcutListener(binding: binding, processingSeconds: 0) { action, done in actions.append(action); if action != .finish { done() } }
+        let listener = ShortcutListener(binding: binding) { action, done in actions.append(action); if action != .finish { done() } }
         func feed(_ event: CGEvent) { listener.receive(type: event.type, event: event) }
         feed(key(kVK_ANSI_D, true, ctrlOpt, at: 1)); feed(key(kVK_ANSI_D, false, ctrlOpt, at: 1.6))
         check(actions == [.start, .finish], "hold records until release")
@@ -115,7 +115,7 @@ import AVFoundation
         check(listener.machine.state == .listening, "a different chord does not stop it")
         feed(key(kVK_Escape, true, [], at: 6))
         check(actions == [.start, .finish, .start, .cancel] && listener.machine.state == .idle, "Escape cancels")
-        let toggle = ShortcutListener(binding: binding, processingSeconds: 0) { action, done in actions.append(action); if action != .finish { done() } }
+        let toggle = ShortcutListener(binding: binding) { action, done in actions.append(action); if action != .finish { done() } }
         toggle.pressToToggle = true; actions = []
         toggle.receive(type: .keyDown, event: key(kVK_ANSI_D, true, ctrlOpt, at: 1)); toggle.receive(type: .keyUp, event: key(kVK_ANSI_D, false, ctrlOpt, at: 1.1))
         toggle.receive(type: .keyDown, event: key(kVK_ANSI_D, true, ctrlOpt, at: 4))
@@ -157,7 +157,7 @@ import AVFoundation
 
         // Undo runs as processing: a press meanwhile is ignored, and the shortcut works after.
         var actions: [ShortcutMachine.Action] = []
-        let listener = ShortcutListener(binding: .controlOptionSpace, processingSeconds: 0) { action, done in actions.append(action); done() }
+        let listener = ShortcutListener(binding: .controlOptionSpace) { action, done in actions.append(action); done() }
         var finish: (() -> Void)?
         check(listener.runAsProcessing { finish = $0 } && listener.machine.state == .processing, "Undo puts the shortcut into processing")
         check(!listener.runAsProcessing { _ in }, "a second Undo cannot start")
@@ -176,7 +176,7 @@ import AVFoundation
         // Only Escape or the menu's Cancel count as the user's cancel; a lone tap's expiry does not.
         var explicit: [Bool] = []
         var cancelling: ShortcutListener!
-        cancelling = ShortcutListener(binding: .controlOptionSpace, processingSeconds: 0) { action, done in
+        cancelling = ShortcutListener(binding: .controlOptionSpace) { action, done in
             if action == .cancel { explicit.append(cancelling.cancelIsExplicit) }; done()
         }
         cancelling.receive(type: .keyDown, event: key(true, 10))

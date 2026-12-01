@@ -4,13 +4,9 @@ import Foundation
 extension ModelFacts {
     static let localCleanup = ModelFacts(
         displayName: LocalCleanupIdentity.modelName,
-        repository: "clouddevaakash/murmur-cleanup-2b",
+        repository: LocalCleanupIdentity.repository,
         directory: LocalCleanupIdentity.directory,
-        retired: [{ $0.appendingPathComponent("Library/Application Support/Dictation/Models/vedu-scribe-0.8b") },
-                  { $0.appendingPathComponent("Library/Application Support/Dictation/Models/murmur-cleanup-2b") },
-                  { $0.appendingPathComponent("Library/Application Support/Dictation/Models/murmur-cleanup-2b-r3") },
-                  { $0.appendingPathComponent("Library/Application Support/Dictation/Models/murmur-cleanup-2b-r4") },
-                  { $0.appendingPathComponent("Library/Application Support/Dictation/Models/murmur-cleanup-2b-r5") }],
+        retired: LocalCleanupIdentity.retiredFolders(home:),
         confirmName: LocalCleanupIdentity.modelName,
         summaryLead: LocalCleanupIdentity.modelName,
         summaryTail: ["English", "Apache-2.0"],

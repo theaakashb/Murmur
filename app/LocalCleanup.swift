@@ -3,16 +3,36 @@ import Foundation
 // Managed local cleanup: the Murmur Cleanup 2B model (a Qwen3.5-2B fine-tune, Apache-2.0, pinned in artifact-pins.json) run by the bundled
 // LocalCleanupRunner helper over stdin/stdout. No network is used for inference and no transcript is logged. The model has
 // one fixed prompt, so this provider reads the typed `CleanupInput` (or `PresetInput`) and ignores the built prompt text:
-// screen context goes as one flattened line, rewrite presets as `[mode:]`, and custom instructions are not followed.
+// the helper turns the raw terms and screen context into the header lines (PromptHeader.swift), rewrite presets go as `[mode:]`,
+// and custom instructions are not followed.
 
 enum LocalCleanupIdentity {
     static let modelName = "Murmur Cleanup 2B"
     static let helperName = "LocalCleanupRunner"
-    /// Recorded in History: the pinned repository and the first 7 characters of its revision (artifact-pins.json).
-    static let modelID = "clouddevaakash/murmur-cleanup-2b@73e7882"
+    static let repository = "clouddevaakash/murmur-cleanup-2b"
+    /// The first 7 characters of the pinned revision (artifact-pins.json).
+    static let revision = "73e7882"
+    /// Recorded in History: the pinned repository and revision.
+    static let modelID = "\(repository)@\(revision)"
+    /// Every release's folder starts with this; the current one is `directory`.
+    static let folderPrefix = "murmur-cleanup-2b"
     /// A stable app-owned location, not a user setting.
     static func directory(home: URL) -> URL {
-        home.appendingPathComponent("Library/Application Support/Dictation/Models/murmur-cleanup-2b-r6")
+        modelsFolder(home: home).appendingPathComponent("\(folderPrefix)-r6")
+    }
+    static func modelsFolder(home: URL) -> URL { home.appendingPathComponent("Library/Application Support/Dictation/Models") }
+    /// Earlier releases' folders in the app's own Models folder (never a chosen one): only directories named exactly the base name or `-r<N>` with N below the current revision, and the old model. Anything else is never touched.
+    static func retiredFolders(home: URL) -> [URL] {
+        let models = modelsFolder(home: home), marker = "\(folderPrefix)-r"
+        let currentRevision = Int(directory(home: home).lastPathComponent.dropFirst(marker.count)) ?? 0
+        let older = ((try? FileManager.default.contentsOfDirectory(atPath: models.path)) ?? []).filter { name in
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: models.appendingPathComponent(name).path, isDirectory: &isDirectory), isDirectory.boolValue else { return false }
+            if name == folderPrefix { return true }
+            guard name.hasPrefix(marker), let revision = Int(name.dropFirst(marker.count)), name == "\(marker)\(revision)" else { return false }
+            return revision < currentRevision
+        }.sorted()
+        return (older + ["vedu-scribe-0.8b"]).map { models.appendingPathComponent($0) }
     }
 }
 
@@ -23,18 +43,8 @@ struct LocalCleanupRequest: Equatable, Sendable {
     var terms: [String]
     /// "email", "notes" or "prompt" for a rewrite preset; empty for cleanup.
     var mode = ""
-    /// Screen context as one line (`LocalCleanup.screenLine`); empty for none or for a preset.
-    var screen = ""
-}
-
-enum LocalCleanup {
-    /// Selected, clipboard and window text in that order, whitespace collapsed, "[" "]" written "(" ")", at most 400
-    /// characters: the `[screen:]` line the model was trained on (MurmurModel `common.screen_text`).
-    static func screenLine(_ context: ScreenContext?) -> String {
-        guard let c = context else { return "" }
-        let parts = [c.selected, c.clipboard, c.window].map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }.filter { !$0.isEmpty }
-        return String(parts.joined(separator: " | ").replacingOccurrences(of: "[", with: "(").replacingOccurrences(of: "]", with: ")").prefix(400))
-    }
+    /// Empty for none or for a preset.
+    var screen = ScreenContext()
 }
 
 /// Longest input accepted by one request; the helper also checks the token count.
@@ -47,7 +57,7 @@ struct LocalModelCleanupProvider: CleanupProvider {
     var generate: @Sendable (LocalCleanupRequest) async throws -> String = { try await LocalCleanupRunner.shared.clean($0) }
     var modelID: String? { LocalCleanupIdentity.modelID }
     /// One fixed prompt: screen context and presets go as header lines; style notes are not followed.
-    var shape: CleanupShape { CleanupShape(takesContext: true, sectionTarget: 150, keepsCorrectionsAttached: true) }
+    var shape: CleanupShape { CleanupShape(sectionTarget: 150, keepsCorrectionsAttached: true, fixedPrompt: true, naturalIsModelPass: true) }
     var disclosure: DataDisclosure {
         DataDisclosure(provider: id, stage: .cleanup, destinationHost: "\(LocalCleanupIdentity.modelName), downloaded to this Mac", leavesDevice: [],
                        staysOnDevice: ["the transcript"], retentionNote: "")
@@ -58,14 +68,14 @@ struct LocalModelCleanupProvider: CleanupProvider {
             if let reason = status() { throw ProviderError.modelUnavailable(id, reason) }
             guard preset.transcript.count <= localCleanupMaximumCharacters else { throw ProviderError.payloadTooLarge(id, limitBytes: nil) }
             let mode = switch preset.kind { case .aiPrompt: "prompt"; case .email: "email"; case .notes: "notes" }
-            return try await generate(LocalCleanupRequest(text: preset.transcript, tone: "casual", terms: Array(preset.terms.prefix(12)), mode: mode))
+            return try await generate(LocalCleanupRequest(text: preset.transcript, tone: "casual", terms: preset.terms, mode: mode))
         }
         // Meeting notes and voice edits carry no typed input: this model cannot follow them, so they are refused, not approximated.
         guard let input = messages.input else { throw ProviderError.invalidConfiguration(id) }
         if let reason = status() { throw ProviderError.modelUnavailable(id, reason) }
         guard input.raw.count <= localCleanupMaximumCharacters else { throw ProviderError.payloadTooLarge(id, limitBytes: nil) }
-        return try await generate(LocalCleanupRequest(text: input.raw, tone: input.options.professional ? "formal" : "casual", terms: Array(input.terms.prefix(12)),
-                                                      screen: LocalCleanup.screenLine(input.context)))
+        return try await generate(LocalCleanupRequest(text: input.raw, tone: input.options.professional ? "formal" : "casual", terms: input.terms,
+                                                      screen: input.context ?? ScreenContext()))
     }
 
     func validate() async throws { if let reason = status() { throw ProviderError.modelUnavailable(id, reason) } }
@@ -135,6 +145,7 @@ actor LocalCleanupRunner {
         case .tooLong: throw ProviderError.payloadTooLarge(id, limitBytes: nil)
         case .timeout: throw ProviderError.timeout(id)
         case .failed: throw ProviderError.malformedResponse(id)
+        case .notReady: throw ProviderError.modelUnavailable(id, .loadFailed)
         }
     }
 
@@ -157,7 +168,8 @@ actor LocalCleanupRunner {
     func shutdown() { idleTask?.cancel(); verified = false; terminate() }
 
 
-    private enum Reply { case text(String), tooLong, timeout, failed }
+    private enum Reply { case text(String), tooLong, timeout, failed, notReady }
+    private struct Hello: Decodable { var ready: Bool }
 
     private func acquire(_ ticket: UUID) async -> Bool {
         if Task.isCancelled { return false }
@@ -178,10 +190,12 @@ actor LocalCleanupRunner {
     private func roundTrip(_ request: LocalCleanupRequest) async -> Reply {
         if process == nil {
             guard launch() else { return .failed }
-            guard let hello = await nextLine(timeout: startupSeconds), hello.contains("\"ready\":true") else { terminate(); return .timeout }
+            guard let hello = await nextLine(timeout: startupSeconds) else { terminate(); return .timeout }
+            guard (try? JSONDecoder().decode(Hello.self, from: Data(hello.utf8)))?.ready == true else { terminate(); return .notReady }
         }
         let id = nextID; nextID += 1
-        let body: [String: Any] = ["id": id, "text": request.text, "tone": request.tone, "terms": request.terms, "mode": request.mode, "screen": request.screen]
+        let body: [String: Any] = ["id": id, "text": request.text, "tone": request.tone, "terms": request.terms, "mode": request.mode,
+                                  "screen": ["selected": request.screen.selected, "clipboard": request.screen.clipboard, "window": request.screen.window]]
         guard let data = try? JSONSerialization.data(withJSONObject: body), let input else { terminate(); return .failed }
         do { try input.write(contentsOf: data + Data("\n".utf8)) } catch { terminate(); return .failed }
         guard let line = await nextLine(timeout: requestSeconds) else { terminate(); return .timeout }

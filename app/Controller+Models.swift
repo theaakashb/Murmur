@@ -7,17 +7,23 @@ extension AppController {
     /// The shared flow for one model; the transcription, dictionary and live-words models refuse while dictating.
     private func flow(_ slot: ReferenceWritableKeyPath<AppController, ModelSlot>, gated: Bool = true, ready: ModelReady.Kind? = nil) -> ModelFlow<AppController> {
         var flow = ModelFlow(owner: self, slot: slot)
-        if let ready, !preview {
-            flow.askToNotify = { [weak self] in self?.readyNotifier.requestPermission() }
-            flow.announceReady = { [weak self] in
+        if let ready, environment.sendsNotifications {
+            flow.notify = (ask: { [weak self] in self?.readyNotifier.requestPermission() }, announce: { [weak self] in
                 guard let self else { return }
                 self.readyNotifier.post(ready, model: self[keyPath: slot].facts.displayName, shortcut: self.shortcutName)
-            }
+            })
         }
         if gated {
-            flow.downloadGate = { [weak self] in self.flatMap { ModelGate.downloadRefusal(isBusy: $0.isBusy, preview: $0.preview, downloading: $0[keyPath: slot].inFlight) } }
-            flow.removeGate = { [weak self] in self.flatMap { ModelGate.removeRefusal(isBusy: $0.isBusy, preview: $0.preview, downloading: $0[keyPath: slot].inFlight) } }
+            flow.downloadGate = { [weak self] in self.flatMap { ModelGate.downloadRefusal(isBusy: $0.isBusy, downloadsEnabled: $0.environment.downloadsModels, downloading: $0[keyPath: slot].inFlight) } }
+            flow.removeGate = { [weak self] in self.flatMap { ModelGate.removeRefusal(isBusy: $0.isBusy, downloadsEnabled: $0.environment.downloadsModels, downloading: $0[keyPath: slot].inFlight) } }
         }
+        return flow
+    }
+
+    /// A speech or dictionary model's removal: the helpers stop first, releasing their open model files before they are deleted.
+    private func removeFlow(_ slot: ReferenceWritableKeyPath<AppController, ModelSlot>) -> ModelFlow<AppController> {
+        var flow = flow(slot)
+        flow.release = { [weak self] go in self?.warm.stopNow(); self?.meetingWarm.stopNow(); go() }
         return flow
     }
 
@@ -31,22 +37,14 @@ extension AppController {
         }
         flow.download()
     }
-    func cancelModelDownload() { modelSlot.downloader?.cancel() }
-    func removeModel() {
-        var flow = flow(\.modelSlot)
-        flow.release = { [weak self] go in self?.warm.stopNow(); self?.meetingWarm.stopNow(); go() } // Release the helper's open model files before deleting them.
-        flow.remove()
-    }
     func downloadDictionaryModel() {
         var flow = flow(\.dictionarySlot)
         flow.willDownload = { [weak self] in self?.dictionarySupportFailed = false }
         flow.didDownload = { [weak self] _ in self?.prewarm() } // Compiles the new model now, not on the next dictation.
         flow.download()
     }
-    func cancelDictionaryModelDownload() { dictionarySlot.downloader?.cancel() }
     func removeDictionaryModel() {
-        var flow = flow(\.dictionarySlot)
-        flow.release = { [weak self] go in self?.warm.stopNow(); self?.meetingWarm.stopNow(); go() }
+        var flow = removeFlow(\.dictionarySlot)
         flow.didRemove = { [weak self] in self?.dictionarySupportFailed = false; self?.prewarm() }
         flow.remove()
     }
@@ -55,7 +53,6 @@ extension AppController {
         flow.didDownload = { _ in Task { await LocalCleanupRunner.shared.shutdown() } }
         flow.download()
     }
-    func cancelLocalModelDownload() { localSlot.downloader?.cancel() }
     func removeLocalModel() {
         var flow = flow(\.localSlot, gated: false)
         flow.release = { go in
@@ -71,7 +68,7 @@ extension AppController {
     /// Checks the live folder's hashes once per launch, then loads the model once with no audio, so
     /// its first compile (about 10 s) happens now rather than in a recording. Off the main thread.
     func prepareLiveWords() {
-        guard !preview, !liveWordsVerified, !preparingLiveWords, liveWordsSlot.row.isReady, let folder = liveWordsSlot.downloader?.target,
+        guard environment.runsHelper, !liveWordsVerified, !preparingLiveWords, liveWordsSlot.row.isReady, let folder = liveWordsSlot.downloader?.target,
               let helper = BundledModels.helper, let manifest = BundledModels.pins else { return }
         preparingLiveWords = true
         DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -79,7 +76,7 @@ extension AppController {
                 DispatchQueue.main.async { self?.preparingLiveWords = false; self?.liveWordsSlot.message = "Live words failed verification. Remove them and download again." }
                 return
             }
-            let compile = Process(); compile.executableURL = helper; compile.arguments = [folder.path, "--stream", String(AudioFormat.sampleRate)]
+            let compile = Process(); compile.executableURL = helper; compile.arguments = [folder.path, HelperWire.stream, String(AudioFormat.sampleRate)]
             compile.standardInput = FileHandle.nullDevice; compile.standardOutput = FileHandle.nullDevice; compile.standardError = FileHandle.nullDevice
             if (try? compile.run()) != nil { compile.waitUntilExit() }
             DispatchQueue.main.async { self?.preparingLiveWords = false; self?.liveWordsVerified = true }
@@ -87,18 +84,18 @@ extension AppController {
     }
     func startLiveWords() {
         stopLiveWords()
-        guard LiveWordsFacts.starts(enabled: liveWords, ready: liveWordsVerified, cloudTranscription: sessionTranscriber != nil, onCloud: liveWordsOnCloud),
-              !preview, let capture, let rate = capture.recordingFormat?.sampleRate,
+        guard LiveWordsFacts.starts(enabled: liveWords, ready: liveWordsVerified, customTranscription: dictation.transcriber != nil, onCustom: liveWordsOnCustom),
+              environment.runsHelper, let capture, let rate = capture.recordingFormat?.sampleRate,
               let helper = BundledModels.helper, let folder = liveWordsSlot.downloader?.target else { return }
         let token = generation
-        liveText = ""
+        meter.liveText = ""
         guard let stream = LiveStream(helper: helper, folder: folder, sampleRate: rate, onText: { [weak self] text in
             guard let self, self.generation == token, self.live != nil else { return }
-            self.liveText = text
+            self.meter.liveText = text
         }) else { return }
         live = stream
         capture.setTee { stream.feed($0) }
-        bubble.show(phase: phase, message: message, screen: destinationScreen)
+        bubble.show(phase: phase, message: message, screen: dictation.screen)
     }
     /// Keeps the last text up until the Processing bubble replaces it; the next start clears it.
     func stopLiveWords() {
@@ -111,7 +108,6 @@ extension AppController {
         flow.didDownload = { [weak self] _ in self?.prepareLiveWords() }
         flow.download()
     }
-    func cancelLiveWordsDownload() { liveWordsSlot.downloader?.cancel() }
     func removeLiveWords() {
         var flow = flow(\.liveWordsSlot)
         flow.didRemove = { [weak self] in self?.liveWordsVerified = false }
@@ -150,6 +146,8 @@ extension AppController {
     var requiredSpeechModel: DictationLanguages.LocalModel {
         transcriptionRoute == .local ? chosenSpeechModel : .parakeetEnglish
     }
+    /// Dictation needs the local speech model only on the local route; the welcome guide and the Finish Setup banner both read this.
+    var speechModelSatisfied: Bool { transcriptionRoute != .local || requiredSpeechSlot.row.isReady }
     var requiredSpeechSlot: ModelSlot { self[keyPath: speechModelSlot(for: requiredSpeechModel)] }
 
     func speechModelPath(for model: DictationLanguages.LocalModel) -> String? {
@@ -167,25 +165,22 @@ extension AppController {
     }
 
     func cancelRequiredSpeechModel() { requiredSpeechSlot.downloader?.cancel() }
-
     /// The meeting languages' model (Settings → Meetings), downloaded like dictation's.
     func downloadMeetingSpeechModel() { downloadSpeechModel(meetingSpeechModel) }
     /// Meetings setup downloads the model for languages it has not saved yet.
     func downloadSpeechModel(_ model: DictationLanguages.LocalModel) {
         if model == .parakeetEnglish { downloadModel() } else { flow(speechModelSlot(for: model)).download() }
     }
-    func cancelMeetingSpeechModel() { meetingSpeechSlot.downloader?.cancel() }
-    func removeMeetingSpeechModel() {
-        if meetingSpeechModel == .parakeetEnglish { removeModel(); return }
-        var flow = flow(speechModelSlot(for: meetingSpeechModel))
-        flow.release = { [weak self] go in self?.warm.stopNow(); self?.meetingWarm.stopNow(); go() }
-        flow.remove()
-    }
+    func removeMeetingSpeechModel() { removeFlow(speechModelSlot(for: meetingSpeechModel)).remove() }
 
-    func removeRequiredSpeechModel() {
-        if requiredSpeechModel == .parakeetEnglish { removeModel(); return }
-        var flow = flow(speechModelSlot(for: requiredSpeechModel))
-        flow.release = { [weak self] go in self?.warm.stopNow(); self?.meetingWarm.stopNow(); go() }
-        flow.remove()
+    func removeRequiredSpeechModel() { removeFlow(speechModelSlot(for: requiredSpeechModel)).remove() }
+
+    /// Whether dictation can use this model now. English may live in a folder the user chose, so its files are checked there.
+    func speechModelReady(_ model: DictationLanguages.LocalModel) -> Bool {
+        model == .parakeetEnglish ? modelFilesAvailable() : self[keyPath: speechModelSlot(for: model)].row.isReady
+    }
+    /// Whether this model's own download is running; a custom English folder is not what the English slot downloads.
+    func speechModelInFlight(_ model: DictationLanguages.LocalModel) -> Bool {
+        self[keyPath: speechModelSlot(for: model)].inFlight && (model != .parakeetEnglish || !usesCustomModelFolder)
     }
 }

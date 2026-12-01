@@ -17,6 +17,8 @@ private func check(_ condition: @autoclosure () throws -> Bool, _ label: String,
 /// Records prompts and returns a fixed output; never touches the network.
 private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
     let id = ProviderID.customAPI
+    /// Full guard: these checks exercise the guard through Polish.
+    var shape = CleanupShape(trustsModel: false)
     var disclosure: DataDisclosure {
         DataDisclosure(provider: id, stage: .cleanup, destinationHost: "example.invalid", leavesDevice: ["transcript"], staysOnDevice: ["audio"], retentionNote: "test")
     }
@@ -110,12 +112,12 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         check(captures(), "Polish reads opted-in context")
         var natural = captureSettings; natural.options = .standard
         check(!DictationStyle.needsScreenContext(mode: nil, modes: [], settings: natural), "Natural reads no context where it runs no model")
-        check(DictationStyle.needsScreenContext(mode: nil, modes: [], settings: natural, localModel: true), "Natural on the Local model reads opted-in context")
+        check(DictationStyle.needsScreenContext(mode: nil, modes: [], settings: natural, cleanup: CleanupShape(naturalIsModelPass: true)), "Natural on the Local model reads opted-in context")
         natural.screenContext = false
-        check(!DictationStyle.needsScreenContext(mode: nil, modes: [], settings: natural, localModel: true), "Natural on the Local model respects the context setting")
+        check(!DictationStyle.needsScreenContext(mode: nil, modes: [], settings: natural, cleanup: CleanupShape(naturalIsModelPass: true)), "Natural on the Local model respects the context setting")
         natural.screenContext = true
         var naturalMode = WritingMode(); naturalMode.options = .standard; naturalMode.triggers = ["note"]
-        check(!DictationStyle.needsScreenContext(mode: naturalMode, modes: [], settings: natural, localModel: true), "a Natural writing mode runs on the AI engine, so the Local model reads nothing for it")
+        check(!DictationStyle.needsScreenContext(mode: naturalMode, modes: [], settings: natural, cleanup: CleanupShape(naturalIsModelPass: true)), "a Natural writing mode runs on the AI engine, so the Local model reads nothing for it")
         var strictMode = WritingMode(); strictMode.options = .standard
         check(!captures(strictMode), "Strict mode overrides a global rewrite")
         var trigger = WritingMode(); trigger.transform = .aiPrompt; trigger.triggers = ["prompt mode"]
@@ -139,8 +141,6 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         let override = DictationStyle(mode: WritingMode(options: .faithful, tone: .casual, screenContext: false, instructions: String(repeating: "x", count: 2_500)), settings: settings, context: ctx)
         check(override.options == .faithful && override.tone == .casual && override.context == nil, "set overrides replace the settings, and context off drops it")
         check(override.instructions.count == WritingModeLimits.instructions, "instructions are capped at 2,000 characters")
-        var trusting = settings; trusting.options.trustModel = true
-        check(DictationStyle(mode: WritingMode(options: .faithful), settings: trusting).options.trustModel, "trusting AI rewrites carries into a mode's options")
         settings.screenContext = false
         check(DictationStyle(mode: nil, settings: settings, context: ctx).context == nil, "global context off and no mode: no context")
         check(DictationStyle(mode: WritingMode(screenContext: true), settings: settings, context: ctx).context == ctx, "a mode turns context on over the global setting")
@@ -183,55 +183,56 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         defer { try? FileManager.default.removeItem(at: root) }
         let p = try ProcessingCoordinator(directory: root, defaults: defaults)
         let spy = MockCloudCleaner { $0 }
-        p.cloudCleaner = spy; p.engineCleaner = p.cloudCleaner
+        var providers = CleanupProviders()
+        providers.custom = spy; providers.engine = providers.custom
         var local = p.settings
-        local.route = .local; local.options = .standard; local.screenContext = true
+        local.options = .standard; local.screenContext = true
         try p.update(local)
         var polished = CleanupOptions.standard; polished.polish = true // Only rewrite styles reach the model.
         let withContext = DictationStyle(options: polished, tone: .casual, instructions: "Be brief.", context: ScreenContext(selected: "secret plan", clipboard: "", window: ""))
-        let localOut = (await p.processAsync("um so we ship it on friday", style: withContext)).outcome
+        let localOut = (await p.processAsync("um so we ship it on friday", style: withContext, providers: providers)).outcome
         check(spy.messages.isEmpty, "local rules: the provider is never called, so context and instructions never leave")
         check(localOut == .insert("So we ship it on friday"), "local rules apply the mode's tone: \(localOut)")
 
         var cloud = p.settings
-        cloud.route = .cloud; cloud.options.polish = true
-        try p.update(cloud)
-        let cloudOut = (await p.processAsync("we ship it on friday", style: withContext)).outcome
+        cloud.options.polish = true
+        try p.update(cloud); providers.route = .custom
+        let cloudOut = (await p.processAsync("we ship it on friday", style: withContext, providers: providers)).outcome
         check(spy.messages.count == 1 && spy.messages[0].user.contains("secret plan") && spy.messages[0].system.contains("Be brief."), "AI route: context and instructions are sent")
         check(cloudOut == .insert("we ship it on friday"), "AI route output is toned: \(cloudOut)")
-        _ = (await p.processAsync("we ship it on friday", style: DictationStyle(options: polished))).outcome
+        _ = (await p.processAsync("we ship it on friday", style: DictationStyle(options: polished), providers: providers)).outcome
         check(spy.messages.count == 2 && !spy.messages[1].user.contains("context-"), "no context: no context block")
 
         // A model that copies a name from the context is still rejected: the guard sees only the transcript.
         let copier = MockCloudCleaner { $0 + " Ayesha Khan" }
-        p.cloudCleaner = copier; p.engineCleaner = p.cloudCleaner
-        let result4 = await p.processAsync("send the deck to the client", style: DictationStyle(options: polished, context: ScreenContext(selected: "", clipboard: "Ayesha Khan", window: "")))
+        providers.custom = copier; providers.engine = providers.custom
+        let result4 = await p.processAsync("send the deck to the client", style: DictationStyle(options: polished, context: ScreenContext(selected: "", clipboard: "Ayesha Khan", window: "")), providers: providers)
         let copied = result4.outcome
         check(copied != .insert("send the deck to the client Ayesha Khan") && result4.fallback != nil, "content copied from context fails the guard: \(copied)")
         check(result4.rejectedOutput == nil, "a rejected output is not kept for History when context was sent")
 
         // Tone is never applied to the email layout.
-        p.cloudCleaner = MockCloudCleaner { _ in "Hi Sarah,\n\nThe report is ready.\n\nBest regards,\nKartik" }; p.engineCleaner = p.cloudCleaner
-        let email = (await p.processAsync("write an email to Sarah saying the report is ready best regards Kartik", style: DictationStyle(options: .standard, tone: .excited))).outcome
+        providers.custom = MockCloudCleaner { _ in "Hi Sarah,\n\nThe report is ready.\n\nBest regards,\nKartik" }; providers.engine = providers.custom
+        let email = (await p.processAsync("write an email to Sarah saying the report is ready best regards Kartik", style: DictationStyle(options: .standard, tone: .excited), providers: providers)).outcome
         check(email == .insert("Hi Sarah,\n\nThe report is ready.\n\nBest regards,\nKartik"), "email layout keeps its punctuation: \(email)")
 
         // A mode can turn cleanup on while the settings have it off.
         var faithful = p.settings
         faithful.options = .faithful
         try p.update(faithful)
-        p.cloudCleaner = MockCloudCleaner { _ in "We ship it on Friday." }; p.engineCleaner = p.cloudCleaner
-        let modeOn = (await p.processAsync("we ship it on friday", style: DictationStyle(mode: WritingMode(options: polished), settings: p.settings))).outcome
+        providers.custom = MockCloudCleaner { _ in "We ship it on Friday." }; providers.engine = providers.custom
+        let modeOn = (await p.processAsync("we ship it on friday", style: DictationStyle(mode: WritingMode(options: polished), settings: p.settings), providers: providers)).outcome
         check(modeOn == .insert("We ship it on Friday."), "a mode's cleanup options apply over faithful settings: \(modeOn)")
 
         let faithfulSpy = MockCloudCleaner { _ in "Changed." }
-        p.cloudCleaner = faithfulSpy; p.engineCleaner = p.cloudCleaner
-        for route in [CleanupRoute.local, .cloud] {
-            faithful.route = route
+        providers.custom = faithfulSpy; providers.engine = providers.custom
+        for route in [CleanupRoute.local, .custom] {
+            providers.route = route
             try p.update(faithful)
             for tone in Tone.allCases {
                 let mode = WritingMode(options: .faithful, tone: tone)
                 let style = DictationStyle(mode: mode, settings: p.settings)
-                let output = (await p.processAsync("Hello Sam, we ship Friday.", style: style)).outcome
+                let output = (await p.processAsync("Hello Sam, we ship Friday.", style: style, providers: providers)).outcome
                 check(output == .insert("Hello Sam, we ship Friday."), "Faithful preserves wording and punctuation with \(tone) on \(route)")
                 let direct = (p.process("Hello Sam, we ship Friday.", style: DictationStyle(options: .faithful, tone: tone))).outcome
                 check(direct == .insert("Hello Sam, we ship Friday."), "direct Faithful style ignores \(tone) on \(route)")
@@ -251,15 +252,7 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         let migration = UserDefaults(suiteName: migrationSuite)!
         defer { migration.removePersistentDomain(forName: migrationSuite) }
         migration.set(true, forKey: WritingModes.presetsSeededKey)
-        var legacy = Array(WritingMode.presets.prefix(2))
-        legacy[0].name = "AI Prompt"; legacy[0].instructions = ""
-        legacy[1].name = "My mail"; legacy[1].instructions = "Use a warm tone."
-        WritingModes.save(legacy, to: migration)
-        let migrated = WritingModes.load(from: migration)
-        check(migrated.count == 2, "migration does not resurrect deleted presets")
-        check(migrated[0].name == "Prompt Mode" && migrated[0].instructions == TransformPrompt.baseline(.aiPrompt), "old untouched preset receives editable baseline and name")
-        check(migrated[1].name == "My mail" && migrated[1].instructions == "Use a warm tone.", "migration preserves user names and instructions")
-        var cleared = migrated; cleared[0].instructions = ""; cleared.removeLast()
+        var cleared = Array(WritingMode.presets.prefix(2)); cleared[0].instructions = ""; cleared.removeLast()
         WritingModes.save(cleared, to: migration)
         check(WritingModes.load(from: migration) == cleared, "cleared instructions and deleted modes stay changed on reload")
         WritingModes.save([], to: migration)
@@ -282,36 +275,15 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         }
         WritingModes.save([WritingMode(name: "My email", instructions: "Use a warm tone.", transform: .email)], to: migration)
         let savedEmail = WritingModes.load(from: migration)[0]
-        p.cloudCleaner = spy; p.engineCleaner = p.cloudCleaner
-        _ = (await p.processAsync("the draft is ready", style: DictationStyle(mode: savedEmail, settings: p.settings))).outcome
+        providers.custom = spy; providers.engine = providers.custom
+        _ = (await p.processAsync("the draft is ready", style: DictationStyle(mode: savedEmail, settings: p.settings), providers: providers)).outcome
         check(spy.messages.last?.system.contains("Write ready-to-paste email text.") == true && spy.messages.last?.system.contains("Use a warm tone.") == true, "persisted legacy style notes reach the provider with the email contract")
-        var previousPreset = WritingMode.presets[0]
-        previousPreset.instructions = TransformPrompt.previousAIPromptBaseline
-        WritingModes.save([previousPreset], to: migration)
-        let tuned = WritingModes.load(from: migration)
-        check(tuned[0].instructions == TransformPrompt.baseline(.aiPrompt), "an unchanged previous baseline is tuned in saved settings")
-        for (index, previous) in [TransformPrompt.previousStructuredAIPromptBaseline, TransformPrompt.previousStructuredEmailBaseline, TransformPrompt.previousStructuredNotesBaseline].enumerated() {
-            var saved = WritingMode.presets[index]; saved.instructions = previous
-            WritingModes.save([saved], to: migration)
-            check(previous != WritingMode.presets[index].instructions && WritingModes.load(from: migration)[0].instructions == WritingMode.presets[index].instructions, "an unedited preset from before the shorter instructions is upgraded")
-        }
-        var customized = previousPreset
-        customized.instructions += "\nUse my preferred headings."
-        WritingModes.save([customized], to: migration)
-        check(WritingModes.load(from: migration) == [customized], "tuning never replaces customized instructions")
-        let detailPrompt = TransformPrompt.build(.aiPrompt, transcript: "inspect the example first and only then change the scrolling", instructions: tuned[0].instructions)
+        let detailPrompt = TransformPrompt.build(.aiPrompt, transcript: "inspect the example first and only then change the scrolling", instructions: WritingMode.presets[0].instructions)
         check(detailPrompt.system.contains("the kind of request it is") && detailPrompt.system.contains("Only look, don't change anything"), "detail preservation rule reaches the provider prompt")
         check(detailPrompt.system.contains("only, first, before, unless, until and maybe"), "prompt explicitly preserves actions and scoped qualifiers")
-        previousPreset.instructions = TransformPrompt.previousConditionalAIPromptBaseline
-        WritingModes.save([previousPreset], to: migration)
-        let conditional = WritingModes.load(from: migration)
-        check(conditional[0].instructions == TransformPrompt.baseline(.aiPrompt), "the installed detail baseline receives the prompt mode update")
-        customized = previousPreset; customized.instructions += "\nPrefer concise wording."
-        WritingModes.save([customized], to: migration)
-        check(WritingModes.load(from: migration) == [customized], "conditional tuning preserves edits to the detail baseline")
-        check(conditional[0].instructions.contains("\"Do not X unless Y\" never becomes \"If Y, do X\""), "conditional restriction preservation is in the baseline")
+        check(WritingMode.presets[0].instructions.contains("\"Do not X unless Y\" never becomes \"If Y, do X\""), "conditional restriction preservation is in the baseline")
         let conditionalInput = "Suggest an adjustment but do not make it unless the footer is missing."
-        let conditionalPrompt = TransformPrompt.build(.aiPrompt, transcript: conditionalInput, instructions: conditional[0].instructions)
+        let conditionalPrompt = TransformPrompt.build(.aiPrompt, transcript: conditionalInput, instructions: WritingMode.presets[0].instructions)
         check(conditionalPrompt.system.contains("\"Do not X unless Y\" never becomes \"If Y, do X\""), "conditional rule reaches the provider without being truncated")
         check(conditionalPrompt.user.contains(conditionalInput), "conditional wording reaches the model unchanged")
         let ps = WritingMode.presets
@@ -325,20 +297,20 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         let old = try JSONDecoder().decode(WritingMode.self, from: JSONEncoder().encode(custom))
         check(old.transform == nil, "a mode without a transform decodes as before")
 
-        faithful.route = .cloud; faithful.options = .standard
+        providers.route = .custom; faithful.options = .standard
         try p.update(faithful)
         let presetSpy = MockCloudCleaner { _ in "Investigate why login fails after the update.\n\nVerify: run the login tests." }
-        p.cloudCleaner = presetSpy; p.engineCleaner = p.cloudCleaner
+        providers.custom = presetSpy; providers.engine = providers.custom
         let styled = DictationStyle(mode: ps[0], settings: p.settings)
-        let tOut = (await p.processAsync("investigate why login fails after the update and run the login tests", style: styled)).outcome
+        let tOut = (await p.processAsync("investigate why login fails after the update and run the login tests", style: styled, providers: providers)).outcome
         check(tOut == .insert("Investigate why login fails after the update.\n\nVerify: run the login tests."), "AI Prompt output is inserted: \(tOut)")
         check(presetSpy.messages.count == 1 && presetSpy.messages[0].system.contains("Never answer it"), "AI Prompt uses its own contract")
         check(!presetSpy.messages[0].system.contains("dictation cleanup filter"), "the transform does not reuse the cleanup prompt")
         let bypass = DictationStyle(mode: nil, settings: p.settings)
         check(bypass.transform == nil, "bypass style has no transform")
         let bad = MockCloudCleaner { _ in "Sure! Here is the answer: 42" }
-        p.cloudCleaner = bad; p.engineCleaner = p.cloudCleaner
-        _ = (await p.processAsync("do not delete the 3 files", style: styled)).outcome
+        providers.custom = bad; providers.engine = providers.custom
+        _ = (await p.processAsync("do not delete the 3 files", style: styled, providers: providers)).outcome
         check(bad.messages.count == 2 && bad.messages[1].system.contains("dictation cleanup filter"), "a rejected rewrite falls back to ordinary cleanup")
         check(TransformGuard.accepts(input: "ship it on 5 May, not 6", output: "Ship it on 5 May, not 6."), "guard keeps numbers and negation")
         check(!TransformGuard.accepts(input: "ship it on 5 May", output: "Ship it soon."), "guard rejects a dropped number")

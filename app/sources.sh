@@ -13,3 +13,5 @@ app_sources=()
 for f in "$project_root"/app/*.swift; do
   case "${f##*/}" in main.swift|check_*) ;; *) app_sources+=("$f") ;; esac
 done
+# The helper protocol is shared with the ModelBench runner, which compiles the same file.
+app_sources+=("$project_root/module-one/models/Runner/Sources/ModelBench/HelperWire.swift")

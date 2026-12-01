@@ -10,11 +10,6 @@ import Carbon
 import ServiceManagement
 @preconcurrency import Dispatch
 
-/// Content-free timing and stop reasons, alongside the capture and shortcut timing. Shared by Controller*.swift and
-/// ModelHelper.swift; Capture.swift and Shortcut.swift keep their own so the capture probe and spike harness compile alone.
-let timingLog = Logger(subsystem: "cc.clouddev.dictation", category: "timing")
-
-
 extension InsertionStatus {
     init(_ result: InsertionResult.Status) {
         switch result { case .verified: self = .verified; case .unverified: self = .unverified; case .failed: self = .failed }
@@ -26,8 +21,8 @@ enum Phase: String { case ready = "Ready", listening = "Listening", processing =
 
 /// A screen the window should show, asked for by a menu item, a controller flow or the UI fixture.
 enum ScreenRequest: Equatable {
-    case home, guide, insights, meetings, history, settings, settingsSearch
-    case settingsPane(SettingsPane)
+    case home, guide, insights, meetings, history, settings
+    case settingsPane(SettingsPane, anchor: String = SettingsAnchor.top)
     case historyEntry(String)
 }
 
@@ -40,9 +35,8 @@ enum ScreenRequest: Equatable {
     @Published var modelDirectory: String
     @Published var dictationLanguages = Prefs.dictationLanguages.fallback
     @Published var shortcut = Prefs.shortcut.fallback
-    @Published var voiceLevel = 0.0
     @Published var showMenuBar = Prefs.showMenuBar.fallback
-    /// Off by default; applies as soon as it changes.
+    /// On by default; applies as soon as it changes.
     @Published var showInDock = Prefs.showInDock.fallback
     @Published var dictationIndicator = Prefs.dictationIndicator.fallback
     @Published var meetingIndicator = Prefs.meetingIndicator.fallback
@@ -50,7 +44,7 @@ enum ScreenRequest: Equatable {
     @Published var screenRequest: ScreenRequest?
     /// CoreAudio UID of the chosen microphone; empty means the system default.
     @Published var inputDeviceUID = Prefs.inputDeviceUID.fallback
-    /// Connected microphones, cached: Settings re-renders with every voice-level tick.
+    /// Connected microphones, cached: listing them on every Settings render is a device scan.
     @Published private(set) var inputDevices = Capture.inputDevices()
     func refreshInputDevices() { inputDevices = Capture.inputDevices() }
     /// The system's login item state (SMAppService), not a stored setting; off until the user turns it on.
@@ -66,14 +60,10 @@ enum ScreenRequest: Equatable {
     @Published var pressToToggle = Prefs.pressToToggle.fallback
     /// Short system sounds when recording starts and stops; none on insertion.
     @Published var recordingSounds = Prefs.recordingSounds.fallback
-    /// Diagnostic recordings: removed from Settings, so always off; see `DiagnosticRecordings`.
-    @Published var keepRecordings = Prefs.keepRecordings.fallback
     /// Live words in the bubble while recording; needs the optional download.
     @Published var liveWords = Prefs.liveWords.fallback
     /// Live words also while transcription runs in the cloud; off by default (user, Oct 15, 2026).
-    @Published var liveWordsOnCloud = Prefs.liveWordsOnCloud.fallback
-    /// The running preview transcript. Display only: never saved, logged, learned from or cleaned.
-    @Published var liveText = ""
+    @Published var liveWordsOnCustom = Prefs.liveWordsOnCustom.fallback
     @Published var liveWordsSlot: ModelSlot
     var liveWordsActive: Bool { live != nil || liveWordsFixture }
     /// The UI fixture's synthetic preview (check_ui.swift); never set in the app.
@@ -158,8 +148,8 @@ enum ScreenRequest: Equatable {
     var appliedTranscriptionIsLocal: Bool { appliedRoutes.transcription == .local }
     /// What a stage would send off this Mac with the settings as edited, or nil when nothing leaves.
     /// Reads no key (SwiftUI calls it on every render); shows the configured route's disclosure.
-    func routeDisclosure(_ stage: ProcessingStage) -> String? { DisclosureText.summary(RoutePlan.make(routeSettings, cleanupSendsText: true) { _ in nil }, stage: stage) }
-    var canCancelRequest: Bool { cloudRequest.isActive }
+    func routeDisclosure(_ stage: ProcessingStage) -> String? { RoutePlan.make(routeSettings, cleanupSendsText: true) { _ in nil }.stages.first { $0.stage == stage }?.summary }
+    var canCancelRequest: Bool { providerRequest.isActive }
     var isBusy: Bool { phase == .listening || phase == .processing || (sessionAvailable && session.state != .idle) }
     var openSettings: (() -> Void)?
     var updateMenu: (() -> Void)?
@@ -169,6 +159,8 @@ enum ScreenRequest: Equatable {
     lazy var tips = TipPresenter(controller: self)
     /// Meeting notes: its own capture and store, sharing the warm helper.
     let meetingRecorder = MeetingRecorder()
+    /// Voice level and live words, observed only by the bubble. One object with the meeting meters: it is the recorder's, so a meeting's clock needs no controller.
+    var meter: LiveMeter { meetingRecorder.meter }
     /// Settings → Meetings → speaker separation: the switch and its optional download.
     let speakerSettings = SpeakerModelSettings()
     var store: HistoryStore?
@@ -187,40 +179,21 @@ enum ScreenRequest: Equatable {
     var retry: RetryAudio?
     var processing: ProcessingCoordinator?
     var appliedRoutes: RouteSettings
-    // Preview and the developer probe never touch the login Keychain.
+    // The fixture and the developer probe never touch the login Keychain (`AppEnvironment`).
     let professionalHint = ProfessionalHint(defaults: .standard)
-    lazy var credentials: CredentialStore = preview ? InMemoryCredentialStore() : KeychainCredentialStore()
-    let cloudRequest = CloudRequest()
-    var cloudDone: (() -> Void)?
-    var cloudStage: ProcessingStage?
+    lazy var credentials: CredentialStore = environment.makeCredentials()
+    let providerRequest = ProviderRequest()
+    var requestDone: (() -> Void)?
+    var requestStage: ProcessingStage?
     /// Voice edit (VoiceEdit.swift): armed by the chord, adopted by the next start, spent by this recording's transcript.
     var pendingVoiceEdit: VoiceEditSession?
     var voiceEdit: VoiceEditSession?
     var voiceEditPressedAt: TimeInterval = 0
     /// `EditTrigger.sameKey`: the dictation key, when text is selected. Otherwise a recorded `CustomShortcut`.
     @Published var voiceEditShortcut = Prefs.voiceEditShortcut.fallback
-    /// This session's cloud transcriber, chosen at start; nil means local Parakeet.
-    var sessionTranscriber: TranscriptionProvider?
-    private var sessionLanguages = DictationLanguages.english
     var capture: Capture?
-    /// The field focused when recording started. Clearing it ends the session's mode and context too.
-    var destination: FocusSnapshot? { didSet { if destination == nil { sessionMode = nil; sessionContext = nil } } }
-    /// The app or website mode matched when recording started (a trigger word can still override it).
-    /// Only the mode is kept: the page URL is read once at start and never stored or logged.
-    private var sessionMode: WritingMode?
-    /// Screen text captured at start, in memory only, for AI cleanup when the resolved mode allows it.
-    private var sessionContext: ScreenContext?
-    var destinationScreen: NSScreen?
-    private var insertThisSession = true
-    // Uptime marks for timing logs only: when the key was released, and when cleanup began.
-    private var finishedAt = 0.0, cleanupStartedAt = 0.0, transcribeStartedAt = 0.0
-    /// Where kept recordings go; nil while the setting is off or History is.
-    private let recordings = DiagnosticRecordings()
-    /// Kept only while History is saved: a diagnostic recording must not outlive History's own switch.
-    private func applyRecordingSetting() {
-        recordings.directory = keepRecordings && appliedHistoryMode.persistsTranscripts && !preview ? store.map { DiagnosticRecordings.directory(inHistory: $0.directory) } : nil
-    }
-    private var leadingSpaceThisSession = false
+    /// The dictation in progress or last finished; a new one replaces it at start (`DictationSession.swift`).
+    var dictation = DictationSession()
     private var shortcutGeneration = UUID()
     var listener: ShortcutListener?
     private var source: CFRunLoopSource?
@@ -246,18 +219,17 @@ enum ScreenRequest: Equatable {
     private var monitor: Timer?
     private var expiry: Timer?
     private var runner: Process?
-    private var recordingFailed = false
     var generation = UUID()
     var appliedRetention: HistoryRetention
-    private var activeModelDirectory = ""
-    private var listeningStarted = Date()
     private var phaseBeforeEarly: (Phase, String)?
     private var statusShown = UUID()
     private var applyScheduled = false
+    /// A settings change arrived while a dictation was running; it applies once the status settles.
+    private var settingsPending = false
     private var folderWatch: AnyCancellable?
-    var preview = false
+    private var notificationObservers: [NSObjectProtocol] = []
+    let environment: AppEnvironment
     let readyNotifier = ModelReadyNotifier()
-    private var previewDirectory: URL?
     private lazy var session: CaptureSession = {
         let session = CaptureSession(store: retry!, start: { [weak self] url in
             guard let self else { throw CaptureError("Application stopped") }
@@ -267,13 +239,13 @@ enum ScreenRequest: Equatable {
         }, stop: { [weak self] in
             guard let self else { return false }
             self.capture?.stop()
-            self.recordingFailed = self.recordingFailed || self.capture?.failed == true
+            self.dictation.recordingFailed = self.dictation.recordingFailed || self.capture?.failed == true
             let hasAudio = (self.capture?.frames ?? 0) > 0
             self.capture = nil
             return hasAudio
         }, process: { [weak self] url, done in
             guard let self else { done(); return }
-            if self.recordingFailed {
+            if self.dictation.recordingFailed {
                 self.chunkJobs.removeValue(forKey: url)?.discard()
                 self.setPhase(.error, "Recording was interrupted. Partial audio is saved for retry.")
                 done()
@@ -312,7 +284,6 @@ enum ScreenRequest: Equatable {
         }
     }
     @Published var modeRecovery: ModeRecovery?
-    let recoveryRequest = CloudRequest()
     /// Latest insertable dictation, including verified deliveries, kept in memory for ⌃⌘V.
     var lastDictationText: String?
     var watch: Watch?
@@ -323,7 +294,7 @@ enum ScreenRequest: Equatable {
     var meetingPanelChanged: (() -> Void)?
     lazy var meetingConsent = MeetingConsentPresenter()
 
-    init(preview: Bool = false) {
+    init(environment: AppEnvironment = .live()) {
         let defaults = UserDefaults.standard
         let home = FileManager.default.homeDirectoryForCurrentUser, pins = BundledModels.pins
         modelSlot = ModelSlot(.batch, pins: pins, home: home)
@@ -345,16 +316,14 @@ enum ScreenRequest: Equatable {
         let routes = RouteSettings.load(from: defaults)
         transcriptionRoute = routes.transcription; cleanupChoice = routes.cleanup
         customAPIBaseURL = routes.customAPIBaseURL; customTranscriptionAPIBaseURL = routes.customTranscriptionAPIBaseURL; customAPIModel = routes.customAPIModel; customTranscriptionModel = routes.customTranscriptionModel; customAPIReasoningEffort = routes.customAPIReasoningEffort; appliedRoutes = routes
-        self.preview = preview
+        self.environment = environment
         loadSettings(from: defaults)
         do {
-            let base = preview ? FileManager.default.temporaryDirectory.appendingPathComponent("Dictation-preview-" + UUID().uuidString) : MurmurDataLocations.applicationSupport
-            if preview { previewDirectory = base }
+            let base = environment.dataDirectory
             dataDirectory = base
             let locations = MurmurDataLocations.standard(base: base)
             store = try makeHistoryStore(locations.history)
             if let store { records = HistoryRouter(disk: historyDisk(store), persists: appliedHistoryMode.persistsTranscripts) }
-            applyRecordingSetting()
             retry = try RetryAudio(directory: locations.retryAudio)
             // Chunk files live only while their recording is transcribed; any left by a crash go now.
             try? FileManager.default.removeItem(at: locations.chunks)
@@ -363,18 +332,13 @@ enum ScreenRequest: Equatable {
             vocabularyFile = locations.dictionary.appendingPathComponent("parakeet-vocabulary.json")
             do { processing = try ProcessingCoordinator.inApp(directory: locations.dictionary) }
             catch { processing = nil; dictionaryMessage = "The dictionary could not be read. Dictations are held in History until it is repaired." }
-            if let processing, processing.settings.route != routes.cleanup.processingRoute {
-                var next = processing.settings; next.route = routes.cleanup.processingRoute; try? processing.update(next)
-            }
             if let retry {
                 for file in try FileManager.default.contentsOfDirectory(at: retry.directory, includingPropertiesForKeys: nil) where file.lastPathComponent.hasPrefix(".result-") {
                     try FileManager.default.removeItem(at: file)
                 }
             }
             // One damaged file must not stop Murmur: move it aside, say so, and still expire it on schedule.
-            if let moved = try store?.quarantineUnreadable(), moved > 0 {
-                historyNotice = HistoryStore.quarantineNotice(moved)
-            }
+            _ = try store?.entries()
             try store?.purge(retention: appliedRetention)
             configureMeetings(locations)
             historySaved(); refreshRecoveryAudio(); refreshDictionary(); refreshCues()
@@ -386,13 +350,6 @@ enum ScreenRequest: Equatable {
             else { self[keyPath: slot].message = ModelReady.updateRowMessage }
         }
         warm.onDictionaryStatus = { [weak self] failed in DispatchQueue.main.async { self?.dictionarySupportFailed = failed } }
-        if !preview {
-            do { try RouteSettings.migrateCustomAPI(in: defaults, credentials: credentials) }
-            catch {
-                keyMessages[.customTranscription] = KeyText.storeFailed
-                keyMessages[.customCleanup] = KeyText.storeFailed
-            }
-        }
         refreshKeys()
         // Choose Folder, Use Default and a finished download all change the folder, even with
         // Settings closed; apply each so the folder survives a relaunch.
@@ -407,8 +364,8 @@ enum ScreenRequest: Equatable {
         started = true; prewarm(); if liveWords { prepareLiveWords() }
         noNap = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Respond to the dictation shortcut without delay")
         refreshPermissions()
-        if !preview { configureShortcut() }
-        if !preview {
+        if environment.listensForShortcut { configureShortcut() }
+        if environment.checksForUpdates {
             updateStatus = sparkleUpdater.start(checksEnabled: updateChecksEnabled)
             if Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") != nil {
                 updateChecksEnabled = sparkleUpdater.automaticallyChecksForUpdates
@@ -416,22 +373,21 @@ enum ScreenRequest: Equatable {
             installUpdatesAutomatically = sparkleUpdater.automaticallyDownloadsUpdates
         }
         for name in [AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.refreshInputDevices() } }
+            notificationObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.refreshInputDevices() } })
         }
         // Returning from System Settings reactivates Murmur: re-check grants and start the shortcut once Input Monitoring is allowed.
-        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        notificationObservers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.refreshPermissions()
-                if !self.preview && self.listener == nil && CGPreflightListenEventAccess() { self.configureShortcut(); if self.listener != nil { self.message = "Input Monitoring allowed. The shortcut is ready." } }
+                if self.environment.listensForShortcut && self.listener == nil && CGPreflightListenEventAccess() { self.configureShortcut(); if self.listener != nil { self.message = "Input Monitoring allowed. The shortcut is ready." } }
             }
-        }
+        })
         monitor = Timer.scheduledTimer(withTimeInterval: MeetingLimits.tickInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.voiceLevel = self.capture?.currentLevel ?? 0
-                self.meetingRecorder.tick()
-                if !self.preview { self.callOffers.tick(); self.tips.tick() }
+                self.meter.voiceLevel = self.capture?.currentLevel ?? 0
+                if self.environment.showsTipsAndCallOffers { self.callOffers.tick(); self.tips.tick() }
                 for (audio, job) in self.chunkJobs where !FileManager.default.fileExists(atPath: audio.path) { job.discard(); self.chunkJobs[audio] = nil }
                 for slot in self.modelSlots where self[keyPath: slot].inFlight {
                     if let status = self[keyPath: slot].downloader?.status(), status != self[keyPath: slot].status { self[keyPath: slot].status = status }
@@ -442,7 +398,7 @@ enum ScreenRequest: Equatable {
                    (!capture.engine.isRunning && !capture.restart()) || capture.failed {
                     let running = capture.engine.isRunning, writeFailed = capture.failed
                     timingLog.notice("capture-interrupted engine-running=\(running, privacy: .public) write-error=\(writeFailed, privacy: .public)")
-                    self.recordingFailed = true; self.stopRecording()
+                    self.dictation.recordingFailed = true; self.stopRecording()
                 }
             }
         }
@@ -451,11 +407,7 @@ enum ScreenRequest: Equatable {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 do {
-                    try self.retry?.purge(); try self.store?.purge(retention: self.appliedRetention)
-                    if let history = self.store?.directory { try DiagnosticRecordings.purge(history: history) }
-                    if let cutoff = self.appliedRetention.cutoff() { self.records?.purgeSessionOnly(recordedAtOrBefore: cutoff) }
-                    self.meetingRecorder.purge(cutoff: self.appliedRetention.cutoff())
-                    try self.enforceHistoryCap(); self.refreshHistory(); self.refreshRecoveryAudio()
+                    try self.purgeExpired(sweepingAll: true); self.refreshHistory(); self.refreshRecoveryAudio()
                 }
                 catch {
                     if self.isBusy { self.message = "Data expiry failed. Open History after this dictation to review saved data." }
@@ -466,21 +418,21 @@ enum ScreenRequest: Equatable {
     }
     var sessionAvailable: Bool { retry != nil && store != nil }
     func setOpenAtLogin(_ on: Bool) {
-        guard !preview else { openAtLogin = on; return }
+        guard environment.managesLoginItem else { openAtLogin = on; return }
         do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
         catch { message = on ? "Murmur could not be added to Login Items. Add it in System Settings → General → Login Items." : "Murmur could not be removed from Login Items. Remove it in System Settings → General → Login Items." }
         openAtLogin = SMAppService.mainApp.status == .enabled
     }
     func refreshPermissions() {
         // Login Items can be changed in System Settings; this runs whenever Murmur is reactivated.
-        if !preview { openAtLogin = SMAppService.mainApp.status == .enabled }
+        if environment.managesLoginItem { openAtLogin = SMAppService.mainApp.status == .enabled }
         permissionsSummary = "Microphone: \(permission().rawValue) · Accessibility: \(AXIsProcessTrusted() ? "allowed" : "needed") · Input Monitoring: \(CGPreflightListenEventAccess() ? "allowed" : "needed")"
     }
     func requestMicrophone() {
         AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in DispatchQueue.main.async { self?.refreshPermissions() } }
     }
     func requestPermission(_ permission: Permission) {
-        guard !preview else { return }
+        guard environment.promptsForPermissions else { return }
         switch permission {
         case .microphone:
             if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined { requestMicrophone() }
@@ -494,7 +446,7 @@ enum ScreenRequest: Equatable {
     }
 
     func openPermissionSettings(_ permission: Permission) {
-        guard !preview else { return }
+        guard environment.promptsForPermissions else { return }
         let pane = switch permission { case .inputMonitoring: "Privacy_ListenEvent"; case .microphone: "Privacy_Microphone"; case .accessibility: "Privacy_Accessibility" }
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") { NSWorkspace.shared.open(url) }
     }
@@ -517,10 +469,11 @@ enum ScreenRequest: Equatable {
     }
     func refreshPermissionsAndShortcut() {
         refreshPermissions()
-        if !preview, listener == nil, !isBusy, CGPreflightListenEventAccess() { configureShortcut() }
+        if environment.listensForShortcut, listener == nil, !isBusy, CGPreflightListenEventAccess() { configureShortcut() }
     }
     func applySettings() {
-        guard !isBusy else { message = "Finish the current dictation before changing settings."; return }
+        guard !isBusy else { settingsPending = true; message = "Settings will apply when this dictation ends."; return }
+        settingsPending = false
         let retentionChanged = retention != appliedRetention
         let historyChanged = historyMode != appliedHistoryMode
         let expired: [HistoryEntry]
@@ -548,7 +501,7 @@ enum ScreenRequest: Equatable {
         if meetingRecorder.persists != historyMode.persistsTranscripts { meetingRecorder.persists = historyMode.persistsTranscripts; meetingRecorder.reload() }
         let defaults = UserDefaults.standard
         defaults[Prefs.modelDirectory] = modelDirectory; saveSettings(to: defaults)
-        applyRecordingSetting(); if liveWords { prepareLiveWords() }
+        if liveWords { prepareLiveWords() }
         Capture.preferredInputUID = inputDeviceUID.isEmpty ? nil : inputDeviceUID
         if let processing {
             if !learningEnabled || (learningRequiresReadableField && watch?.keys != nil) {
@@ -556,20 +509,21 @@ enum ScreenRequest: Equatable {
                 stopWatching()
             }
             var next = processing.settings
-            next.options = ProcessingSettings.options(fillers: cleanupFillers, corrections: cleanupCorrections, lists: cleanupLists, punctuation: cleanupPunctuation, polish: cleanupPolish, professional: cleanupProfessional, spoken: cleanupSpoken)
-            next.learningEnabled = learningEnabled; next.route = routes.cleanup.processingRoute
+            next.options = cleanupOptions
+            next.learningEnabled = learningEnabled
             next.screenContext = screenContext
             do { try processing.update(next) } catch { setPhase(.error, "Could not save cleanup and learning settings.") }
         }
-        if !preview { sparkleUpdater.setPreferences(checks: updateChecksEnabled, installs: installUpdatesAutomatically) }
+        if environment.checksForUpdates { sparkleUpdater.setPreferences(checks: updateChecksEnabled, installs: installUpdatesAutomatically) }
         // Unrelated switches must not scan disk and recompute Insights during their animation.
         if retentionChanged {
-            do { try store?.purge(retention: appliedRetention); meetingRecorder.purge(cutoff: appliedRetention.cutoff()); try enforceHistoryCap() }
+            do { try purgeExpired(sweepingAll: false) }
             catch { setPhase(.error, "Could not apply history retention.") }
         }
         if retentionChanged || historyChanged { refreshHistory() }
-        refreshPermissions(); if !preview { configureShortcut() }
-        if phase == .ready { message = idleMessage }
+        refreshPermissions(); if environment.listensForShortcut { configureShortcut() }
+        // A status still on screen (an insertion result, Undo) stays; only the idle hint follows the shortcut mode.
+        if phase == .ready, !hasStatusToShow { message = idleMessage }
         updateMenu?()
     }
     func routePlan(_ routes: RouteSettings, cleanupSendsText: Bool) -> RoutePlan {
@@ -588,12 +542,12 @@ enum ScreenRequest: Equatable {
         guard CGPreflightListenEventAccess() else { message = "Allow Input Monitoring, then click Refresh Permissions to enable the shortcut."; return }
         let binding = ShortcutBinding(stored: shortcut)
         let token = shortcutGeneration
-        let next = ShortcutListener(binding: binding, processingSeconds: 0, onAction: { [weak self] action, done in
+        let next = ShortcutListener(binding: binding, onAction: { [weak self] action, done in
             guard let self, self.shortcutGeneration == token else { done(); return }
             self.handle(action, done: done)
         })
         guard let tap = next.createTap(), let nextSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) else { message = "The shortcut could not start. Check Input Monitoring and Accessibility."; return }
-        next.onEscapeWhileProcessing = { [weak self] in self?.cancelCloudRequest() }
+        next.onEscapeWhileProcessing = { [weak self] in self?.cancelProviderRequest() }
         next.onCopyChord = { [weak self] in self?.copyLatestRawTranscript() }
         next.onPasteChord = { [weak self] in self?.pasteLastDictation() }
         next.onRevertChord = { [weak self] in self?.revertToRaw() }
@@ -641,7 +595,7 @@ enum ScreenRequest: Equatable {
         guard !isBusy else { message = "Finish the current dictation before recording a shortcut."; return false }
         removeShortcut(); return true
     }
-    func resumeShortcutAfterRecorder() { if !preview && listener == nil { configureShortcut() } }
+    func resumeShortcutAfterRecorder() { if environment.listensForShortcut && listener == nil { configureShortcut() } }
     var shortcutName: String { ShortcutBinding(stored: shortcut).displayName }
     private func removeShortcut() {
         shortcutGeneration = UUID()
@@ -658,7 +612,7 @@ enum ScreenRequest: Equatable {
             undo.discard()
             guard !IsSecureEventInputEnabled() else { refuse("Dictation is unavailable while Secure Input is active.", done: done); return }
             guard permission() == .authorized else { refuse("Allow Microphone access in Settings before dictating.", done: done); return }
-            // An unconfigured cloud route refuses; it never falls back to local.
+            // An unconfigured Custom Provider route refuses; it never falls back to local.
             // A mode may turn cleanup on even when the Cleanup settings have it all off.
             // With the dictation key and a readable selection this recording is a voice edit; with none, it dictates as before.
             if pendingVoiceEdit == nil, let edit = voiceEditForDictationKey() {
@@ -674,52 +628,50 @@ enum ScreenRequest: Equatable {
             let sendsText = !editing && languages == .english && ((processing?.settings.options.anyEnabled ?? false) || writingModes.contains { $0.enabled && $0.options?.anyEnabled == true })
             let plan = routePlan(appliedRoutes, cleanupSendsText: sendsText)
             if let refusal = plan.refusal { refuse(refusal, done: done); return }
-            let slot = self[keyPath: speechModelSlot(for: languages.localModel)]
             let modelPath = speechModelPath(for: languages.localModel)
-            let available = languages.localModel == .parakeetEnglish ? modelFilesAvailable() : slot.row.isReady
-            if plan.usesLocalModel, let refusal = ModelGate.startRefusal(modelAvailable: available, runtimeAvailable: BundledModels.helper != nil, downloadingActiveModel: slot.inFlight && (languages.localModel != .parakeetEnglish || !usesCustomModelFolder)) {
+            if plan.usesLocalModel, let refusal = ModelGate.startRefusal(modelAvailable: speechModelReady(languages.localModel), runtimeAvailable: BundledModels.helper != nil, downloadingActiveModel: speechModelInFlight(languages.localModel)) {
                 refuse(refusal, done: done); return
             }
-            sessionLanguages = languages
-            sessionTranscriber = plan.transcriber; processing?.cloudCleaner = plan.cleaner; processing?.engineCleaner = engineProvider()
+            var next = DictationSession(languages: languages, transcriber: plan.transcriber)
+            next.providers = CleanupProviders(route: appliedRoutes.cleanup.processingRoute, custom: plan.cleaner, engine: engineProvider())
             (plan.cleaner as? LocalModelCleanupProvider)?.prewarm()
-            destination = try? captureFocus()
-            if destination?.secure == true { refuse("Password fields cannot receive dictation.", done: done); return }
-            if destination?.pid == getpid() { destination = nil }
-            insertThisSession = automaticInsertion; leadingSpaceThisSession = intelligentLeadingSpace; activeModelDirectory = modelPath ?? modelDirectory
-            listeningStarted = Date(); generation = UUID(); recoveryEntryID = nil; recordingFailed = false
+            next.destination = try? captureFocus()
+            if next.destination?.secure == true { refuse("Password fields cannot receive dictation.", done: done); return }
+            if next.destination?.pid == getpid() { next.destination = nil }
+            next.insert = automaticInsertion; next.leadingSpace = intelligentLeadingSpace; next.modelDirectory = modelPath ?? modelDirectory
+            generation = UUID(); recoveryEntryID = nil
             voiceEdit = pendingVoiceEdit.map { var edit = $0; edit.generation = generation; return edit }; pendingVoiceEdit = nil
-            destinationScreen = screenForDestination(destination)
+            next.screen = screenForDestination(next.destination)
+            dictation = next
             if languages == .english { captureModeAndContext(aiCleanup: plan.cleaner != nil && voiceEdit == nil) }
-            else { sessionMode = nil; sessionContext = nil }
         }
         let wasListening = session.state == .listening
         if wasListening, action == .finish {
             let now = ProcessInfo.processInfo.systemUptime
-            finishedAt = Self.holdRelease.take().flatMap { now - $0 < 3 ? $0 : nil } ?? now
-            session.releasedAt = finishedAt
+            dictation.finishedAt = Self.holdRelease.take().flatMap { now - $0 < 3 ? $0 : nil } ?? now
+            session.releasedAt = dictation.finishedAt
         }
         // An early capture already played its start sound when it began (onQueuedPress).
         let adoptsEarly = session.early != nil
         session.receive(action, completed: done)
         if action == .start, session.state == .listening, !adoptsEarly { cue(.start) }
-        if action == .start, session.state == .listening, sessionLanguages == .english { startLiveWords() }
+        if action == .start, session.state == .listening, dictation.languages == .english { startLiveWords() }
         if session.state != .listening { stopLiveWords() }
         if wasListening, action == .finish || (action == .cancel && listener?.cancelIsExplicit == true) { cue(.stop) }
         // Show processing at release, not after the release tail, so the stop feels immediate.
         if wasListening, action == .finish, session.state == .processing { setPhase(.processing, "Finishing recording…") }
-        if action == .start, session.state == .listening, sessionTranscriber == nil, sessionLanguages.localModel == .parakeetEnglish, let capture, let audio = session.audio { attachChunks(capture, audio: audio) }
+        if action == .start, session.state == .listening, dictation.transcriber == nil, dictation.languages.localModel == .parakeetEnglish, let capture, let audio = session.audio { attachChunks(capture, audio: audio) }
         if action == .cancel {
-            destination = nil
+            dictation.destination = nil
             if undo.isOpen {
                 setPhase(.ready, "Recording canceled. Undo is available for \(Int(undo.lifetime)) seconds.")
-                bubble.showUndo(screen: destinationScreen)
+                bubble.showUndo(screen: dictation.screen)
                 DispatchQueue.main.asyncAfter(deadline: .now() + undo.lifetime) { [weak self] in if self?.undo.isOpen == false { self?.undo.discard() } }
             } else { setPhase(.ready, "Recording canceled."); bubble.hide() }
         }
         else if action == .start && session.state == .idle { setPhase(.error, "The microphone could not start. Check the selected input device.") }
         else if action == .finish && session.state == .idle && phase == .listening {
-            destination = nil; setPhase(.error, "No audio was captured. Check your microphone and try again.")
+            dictation.destination = nil; setPhase(.error, "No audio was captured. Check your microphone and try again.")
         }
     }
     /// Writing mode for the app (and page) focused at start, and screen context when an AI route will
@@ -727,37 +679,37 @@ enum ScreenRequest: Equatable {
     /// mode lists a website, and is used here and dropped. Screen text is read only with screen context
     /// on (globally or in a mode), never under Secure Input or in a secure field, and stays in memory.
     private func captureModeAndContext(aiCleanup: Bool) {
-        sessionMode = nil; sessionContext = nil
+        dictation.mode = nil; dictation.context = nil
         let front = NSWorkspace.shared.frontmostApplication
-        let pid = destination?.pid ?? front?.processIdentifier
+        let pid = dictation.destination?.pid ?? front?.processIdentifier
         guard let pid, pid != getpid() else { return }
         let modes = writingModes
         if modes.contains(where: \.enabled) {
-            let url = WritingModes.needsURL(modes) ? focusedPageURL(pid: pid, from: destination?.element) : nil
-            sessionMode = WritingModes.match(modes, bundleID: destination?.bundleID ?? front?.bundleIdentifier, url: url)
+            let url = WritingModes.needsURL(modes) ? focusedPageURL(pid: pid, from: dictation.destination?.element) : nil
+            dictation.mode = WritingModes.match(modes, bundleID: dictation.destination?.bundleID ?? front?.bundleIdentifier, url: url)
         }
         // Read only if this dictation could use it: the start mode (or the global setting) has it on,
         // or a mode that a trigger word could still pick does.
-        guard aiCleanup || processing?.engineCleaner != nil, let settings = processing?.settings,
-              DictationStyle.needsScreenContext(mode: sessionMode, modes: modes, settings: settings, localModel: processing?.cloudCleaner?.id == .localModel),
-              !IsSecureEventInputEnabled(), destination?.secure != true else { return }
+        guard aiCleanup || dictation.providers.engine != nil, let settings = processing?.settings,
+              DictationStyle.needsScreenContext(mode: dictation.mode, modes: modes, settings: settings, cleanup: dictation.providers.custom?.shape),
+              !IsSecureEventInputEnabled(), dictation.destination?.secure != true else { return }
         let pasteboard = NSPasteboard.general
         let types = pasteboard.types?.map(\.rawValue) ?? []
         // Never read the string of an item marked as a password or otherwise private.
         let clipboard = types.contains(where: ScreenContext.privateTypes.contains) ? nil : pasteboard.string(forType: .string)
-        let selected = destination.flatMap { focusedSelectedText($0.element) }
+        let selected = dictation.destination.flatMap { focusedSelectedText($0.element) }
         let token = generation
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let window = focusedWindowText(pid: pid, limit: ScreenContext.windowLimit)
             DispatchQueue.main.async {
                 guard let self, self.generation == token else { return }
-                self.sessionContext = ScreenContext.make(selected: selected, clipboard: clipboard, clipboardTypes: types, window: window,
-                                                         secureInput: IsSecureEventInputEnabled(), secureField: self.destination?.secure == true)
+                self.dictation.context = ScreenContext.make(selected: selected, clipboard: clipboard, clipboardTypes: types, window: window,
+                                                            secureInput: IsSecureEventInputEnabled(), secureField: self.dictation.destination?.secure == true)
             }
         }
     }
     private func attachChunks(_ capture: Capture, audio: URL) {
-        let models = URL(fileURLWithPath: activeModelDirectory)
+        let models = URL(fileURLWithPath: dictation.modelDirectory)
         guard let runtime = helperRuntime else { return }
         let warm = warm
         let job = ChunkJob { url, boundary, done in
@@ -770,12 +722,12 @@ enum ScreenRequest: Equatable {
         }
         if capture.attachChunks({ job.receive($0) }) { chunkJobs[audio] = job }
     }
-    private func modelFilesAvailable() -> Bool {
+    func modelFilesAvailable() -> Bool {
         guard let files = modelSlot.downloader?.manifest.files else { return false }
         let folder = URL(fileURLWithPath: modelDirectory)
         return files.allSatisfy { ((try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent($0.rfilename).path))?[.size] as? NSNumber)?.int64Value == $0.size }
     }
-    private func screenForDestination(_ destination: FocusSnapshot?) -> NSScreen? {
+    func screenForDestination(_ destination: FocusSnapshot?) -> NSScreen? {
         if let destination {
             var rawPosition: CFTypeRef?, rawSize: CFTypeRef?
             if AXUIElementCopyAttributeValue(destination.element, kAXPositionAttribute as CFString, &rawPosition) == .success,
@@ -812,25 +764,19 @@ enum ScreenRequest: Equatable {
     }
     func stopRecording() { guard let listener else { return }; listener.emit(listener.machine.finish()) }
     func cancelRecording() {
-        if cloudRequest.isActive { cancelCloudRequest(); return }
+        if providerRequest.isActive { cancelProviderRequest(); return }
         guard let listener else { return }; listener.cancelByUser()
     }
     /// A canceled recording kept for Undo: 16 kHz mono samples in memory, never on disk,
     /// plus what its start captured, so Undo processes it as if it had finished normally.
     private struct Canceled {
-        let samples: [Float]
-        let destination: FocusSnapshot?, mode: WritingMode?, context: ScreenContext?, screen: NSScreen?
-        let transcriber: TranscriptionProvider?, cleaner: CleanupProvider?
-        let languages: DictationLanguages
-        let insert: Bool, leadingSpace: Bool, modelDirectory: String, started: Date
+        let session: DictationSession, samples: [Float]
     }
     private let undo = UndoWindow<Canceled>()
     /// Only a cancel the user asked for (Escape, the menu) can be undone; a lone tap records nothing.
     private func holdForUndo(_ url: URL) {
         guard listener?.cancelIsExplicit == true, let samples = Self.samples16k(url), !samples.isEmpty else { return }
-        undo.hold(Canceled(samples: samples, destination: destination, mode: sessionMode, context: sessionContext, screen: destinationScreen,
-                           transcriber: sessionTranscriber, cleaner: processing?.cloudCleaner, languages: sessionLanguages, insert: insertThisSession,
-                           leadingSpace: leadingSpaceThisSession, modelDirectory: activeModelDirectory, started: listeningStarted))
+        undo.hold(Canceled(session: dictation, samples: samples))
     }
     /// The recording as 16 kHz mono floats, the helper's input rate (a five-minute recording is about 19 MB).
     static func samples16k(_ url: URL) -> [Float]? {
@@ -855,11 +801,10 @@ enum ScreenRequest: Equatable {
         guard let listener, listener.machine.state == .idle, sessionAvailable, !isBusy, let item = undo.take() else { bubble.hide(); return }
         _ = listener.runAsProcessing { [weak self] done in
             guard let self else { done(); return }
-            self.destination = item.destination; self.sessionMode = item.mode; self.sessionContext = item.context
-            self.destinationScreen = item.screen; self.sessionTranscriber = item.transcriber; self.processing?.cloudCleaner = item.cleaner; self.processing?.engineCleaner = self.engineProvider()
-            self.insertThisSession = item.insert; self.leadingSpaceThisSession = item.leadingSpace
-            self.sessionLanguages = item.languages
-            self.activeModelDirectory = item.modelDirectory; self.listeningStarted = item.started
+            self.dictation = item.session; self.dictation.finishedAt = 0
+            self.dictation.providers.engine = self.engineProvider()
+            // Undo runs under the cleanup route in force now, as before: a route switched off during the window is not used.
+            self.dictation.providers.route = self.appliedRoutes.cleanup.processingRoute
             self.generation = UUID(); self.recoveryEntryID = nil
             self.transcribe(nil, held: item.samples, done: done)
         }
@@ -867,18 +812,18 @@ enum ScreenRequest: Equatable {
     private enum Cue: String { case start = "Tink", stop = "Pop" }
     /// Measured October 15, 2026: both cues mixed at full level into a recording added no words,
     /// and a recording of only the cues transcribed as empty, so the stop cue can play at release.
-    private func cue(_ cue: Cue) { if recordingSounds && !preview { NSSound(named: cue.rawValue)?.play() } }
+    private func cue(_ cue: Cue) { if recordingSounds && environment.playsSounds { NSSound(named: cue.rawValue)?.play() } }
     /// Escape or Cancel during a cloud request cancels its Task (and HTTP request); nothing from
     /// this session is inserted. Audio is deleted, as for a canceled recording; a transcript that
     /// was already saved stays in History.
-    func cancelCloudRequest() {
-        guard cloudRequest.isActive, let done = cloudDone else { return }
-        generation = UUID(); cloudRequest.cancel(); cloudDone = nil
-        let stage = cloudStage; cloudStage = nil
+    func cancelProviderRequest() {
+        guard providerRequest.isActive, let done = requestDone else { return }
+        generation = UUID(); providerRequest.cancel(); requestDone = nil
+        let stage = requestStage; requestStage = nil
         if stage == .transcription, let audio = session.audio { try? FileManager.default.removeItem(at: audio) }
-        destination = nil
+        dictation.destination = nil
         let editing = voiceEdit != nil; voiceEdit = nil
-        setPhase(.ready, editing && stage != .transcription ? "Edit canceled. Your text was not changed." : stage == .transcription ? CloudTranscription.message(.cancelled) ?? "Canceled." : "Canceled. The raw transcript is saved in History and was not inserted.")
+        setPhase(.ready, editing && stage != .transcription ? "Edit canceled. Your text was not changed." : stage == .transcription ? ProviderTranscription.message(.cancelled) ?? "Canceled." : "Canceled. The raw transcript is saved in History and was not inserted.")
         bubble.hide(); historySaved(); done()
     }
     /// A dictation that could not be pasted, shown in the bubble with Copy. Any other status replaces it.
@@ -909,27 +854,29 @@ enum ScreenRequest: Equatable {
         recoveryAudio = phase == .error && sessionAvailable && session.state == .processing ? session.audio.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil } : nil
         refreshRecoveryAudio()
         updateMenu?()
-        bubble.show(phase: phase, message: message, screen: destinationScreen)
+        bubble.show(phase: phase, message: message, screen: dictation.screen)
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: announcement ?? message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        // After the hop the session has gone idle; if it has not, the status dismissal retries.
+        if settingsPending, phase != .listening, phase != .processing {
+            DispatchQueue.main.async { [weak self] in if let self, self.settingsPending, !self.isBusy { self.applySettings() } }
+        }
     }
-    /// This dictation's recording length, kept with its History entry for Insights.
-    private var sessionSeconds: Double?
     nonisolated private static func audioSeconds(_ url: URL) -> Double? {
         guard let file = try? AVAudioFile(forReading: url), file.fileFormat.sampleRate > 0 else { return nil }
         return Double(file.length) / file.fileFormat.sampleRate
     }
     /// `held`: an undone cancel's samples, in memory only. There is then no file: no chunks,
     /// no one-shot fallback and no retry audio.
-    private func transcribe(_ audio: URL?, held: [Float]? = nil, done: @escaping () -> Void) {
-        sessionSeconds = held.map { Double($0.count) / Double(AudioFormat.sampleRate) } ?? audio.flatMap(Self.audioSeconds)
-        transcribeStartedAt = ProcessInfo.processInfo.systemUptime
-        if let provider = sessionTranscriber { transcribeInCloud(audio, held: held, with: provider, done: done); return }
+    func transcribe(_ audio: URL?, held: [Float]? = nil, done: @escaping () -> Void) {
+        dictation.seconds = held.map { Double($0.count) / Double(AudioFormat.sampleRate) } ?? audio.flatMap(Self.audioSeconds)
+        dictation.transcribeStartedAt = ProcessInfo.processInfo.systemUptime
+        if let provider = dictation.transcriber { transcribeWithProvider(audio, held: held, with: provider, done: done); return }
         setPhase(.processing, "Transcribing on this Mac…")
-        let token = generation; let models = URL(fileURLWithPath: activeModelDirectory)
+        let token = generation; let models = URL(fileURLWithPath: dictation.modelDirectory)
         guard let runtime = helperRuntime, let store = records else { setPhase(.error, "The model runtime is unavailable. Audio is saved for retry."); done(); return }
-        let timestamp = listeningStarted
+        let timestamp = dictation.started
         let began = ProcessInfo.processInfo.systemUptime
-        runtime.launch(models: models, model: sessionLanguages.localModel, qos: .userInitiated) { [weak self] launch in
+        runtime.launch(models: models, model: dictation.languages.localModel, qos: .userInitiated) { [weak self] launch in
             let helper = runtime.helper
             defer { timingLog.notice("model-verify took=\(ProcessInfo.processInfo.systemUptime - began, format: .fixed(precision: 3))") }
             guard let launch
@@ -976,7 +923,7 @@ enum ScreenRequest: Equatable {
     }
     private func launchRunner(_ helper: URL, launch: HelperLaunch, audio: URL, store: HistoryRouter<HistoryEntry>, timestamp: Date, token: UUID, done: @escaping () -> Void) {
         let pipe = Pipe(), output = pipe.fileHandleForReading
-        let task = Process(); task.executableURL = helper; task.arguments = [launch.models.path, audio.path, "--single"] + launch.arguments
+        let task = Process(); task.executableURL = helper; task.arguments = [launch.models.path, audio.path, HelperWire.single] + launch.arguments
         task.standardOutput = pipe; task.standardError = FileHandle.nullDevice
         do { try task.run(); runner = task; try? pipe.fileHandleForWriting.close() } catch { try? output.close(); try? pipe.fileHandleForWriting.close(); setPhase(.error, "Transcription could not start. Audio is saved for retry."); done(); return }
         let timeout = DispatchWorkItem { if task.isRunning { task.terminate(); DispatchQueue.global().asyncAfter(deadline: .now() + 2) { if task.isRunning { kill(task.processIdentifier, SIGKILL) } } } }
@@ -1001,18 +948,23 @@ enum ScreenRequest: Equatable {
         }
     }
     nonisolated private static let heldDiscarded = "The canceled recording was discarded."
+    /// A transcript's first History entry, saved before cleanup so nothing is lost; the audio is dropped once it is saved.
+    nonisolated private static func saveTranscript(_ text: String, at timestamp: Date, audio: URL?, store: HistoryRouter<HistoryEntry>, provider: TranscriptionProvider? = nil, detail: TranscriptionDetail? = nil) throws -> HistoryEntry {
+        var entry = HistoryEntry(id: UUID().uuidString, recordedAt: timestamp, rawText: text, finalText: text, insertionStatus: InsertionStatus.savedNotInserted.rawValue)
+        if let provider { entry.transcriptionProvider = provider.id.rawValue; entry.transcriptionModel = provider.modelID; entry.transcription = detail }
+        try store.save(entry)
+        if let audio { try? FileManager.default.removeItem(at: audio) }
+        return entry
+    }
     /// Shared by the warm and one-shot helpers: parse the last JSON line, save, then deliver. Runs off main.
     nonisolated private func handleTranscript(_ result: Result<Data, Error>, audio: URL?, store: HistoryRouter<HistoryEntry>, timestamp: Date, token: UUID, done: @escaping () -> Void) {
         do {
             let data = try result.get()
             guard let last = String(data: data, encoding: .utf8)?.split(separator: "\n").last,
-                  let text = helperAnswer(Data(last.utf8))?["text"] as? String else { throw CaptureError("No usable transcript") }
+                  let text = HelperWire.Answer(line: Data(last.utf8))?.text else { throw CaptureError("No usable transcript") }
             // The model ran and answered, but heard nothing; audio stays until the retry window ends.
             guard text.contains(where: { $0.isLetter || $0.isNumber }) else { throw NoSpeech() }
-            var savedEntry = HistoryEntry(id: UUID().uuidString, recordedAt: timestamp, rawText: text, finalText: text, insertionStatus: InsertionStatus.savedNotInserted.rawValue)
-            if let audio { savedEntry.recordingFile = recordings.keep(audio, entryID: savedEntry.id) }
-            try store.save(savedEntry)
-            if let audio { try? FileManager.default.removeItem(at: audio) }
+            let savedEntry = try Self.saveTranscript(text, at: timestamp, audio: audio, store: store)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == token else { return }
                 self.runner = nil
@@ -1027,21 +979,21 @@ enum ScreenRequest: Equatable {
     }
     /// Cloud transcription: one provider call in a cancellable Task, never the local model.
     /// The result then follows the local path: history save, processing, insertion.
-    private func transcribeInCloud(_ audio: URL?, held: [Float]?, with provider: TranscriptionProvider, done: @escaping () -> Void) {
+    private func transcribeWithProvider(_ audio: URL?, held: [Float]?, with provider: TranscriptionProvider, done: @escaping () -> Void) {
         guard let store = records else { setPhase(.error, "Private storage is unavailable. \(audio == nil ? Self.heldDiscarded : "Audio is saved for retry.")"); done(); return }
-        let token = generation; let timestamp = listeningStarted
+        let token = generation; let timestamp = dictation.started
         let began = ProcessInfo.processInfo.systemUptime
-        cloudStage = .transcription; cloudDone = done
+        requestStage = .transcription; requestDone = done
         let heldWAV = held.map { WAVAudio.encodePCM16($0, sampleRate: AudioFormat.sampleRate) }
-        let languages = sessionLanguages
-        cloudRequest.start({
-            if let heldWAV { return await CloudTranscription.runDetailed(provider: provider, audioData: heldWAV, languages: languages) }
-            guard let audio else { return await CloudTranscription.runDetailed(provider: provider, audioData: Data(), languages: languages) }
-            return await CloudTranscription.runDetailed(provider: provider, audioFile: audio, languages: languages)
-        }) { [weak self] (result: (outcome: CloudTranscriptionOutcome, detail: CloudTranscriptionDetail)) in
+        let languages = dictation.languages
+        providerRequest.start({
+            if let heldWAV { return await ProviderTranscription.runDetailed(provider: provider, audioData: heldWAV, languages: languages) }
+            guard let audio else { return await ProviderTranscription.runDetailed(provider: provider, audioData: Data(), languages: languages) }
+            return await ProviderTranscription.runDetailed(provider: provider, audioFile: audio, languages: languages)
+        }) { [weak self] (result: (outcome: ProviderTranscriptionOutcome, detail: ProviderTranscriptionDetail)) in
             guard let self, self.generation == token else { return }
             let outcome = result.outcome
-            self.cloudStage = nil; self.cloudDone = nil
+            self.requestStage = nil; self.requestDone = nil
             timingLog.notice("cloud-transcribe took=\(ProcessInfo.processInfo.systemUptime - began, format: .fixed(precision: 3)) outcome=\(Self.transcriptionOutcomeName(outcome), privacy: .public)")
             let text: String
             switch outcome {
@@ -1050,17 +1002,14 @@ enum ScreenRequest: Equatable {
                 if case .noSpeech = outcome { timingLog.notice("\(result.detail.noSpeechLogLine, privacy: .public)") }
                 // Audio stays for retry (until the retry window ends) unless the provider error discards it.
                 if case .failed(_, false) = outcome, let audio { try? FileManager.default.removeItem(at: audio) }
-                var message = CloudTranscription.message(outcome) ?? CloudTranscription.unknownFailure
+                var message = ProviderTranscription.message(outcome) ?? ProviderTranscription.unknownFailure
                 if audio == nil, case .failed(let reason, _) = outcome { message = reason + " " + Self.heldDiscarded }
                 if case .noSpeech = outcome { self.setPhase(.error, message, quick: true) } else { self.setPhase(.error, message) }
                 done(); return
             }
-            var entry = HistoryEntry(id: UUID().uuidString, recordedAt: timestamp, rawText: text, finalText: text, insertionStatus: InsertionStatus.savedNotInserted.rawValue)
-            entry.transcriptionProvider = provider.id.rawValue; entry.transcriptionModel = provider.modelID
-            entry.transcription = Self.transcriptionDetail(result.detail)
-            if let audio { entry.recordingFile = self.recordings.keep(audio, entryID: entry.id) }
-            do { try store.save(entry) } catch { self.setPhase(.error, "Could not save the transcript. \(audio == nil ? Self.heldDiscarded : "Audio is saved for retry for up to \(RetryWindow.text).")"); done(); return }
-            if let audio { try? FileManager.default.removeItem(at: audio) }
+            let entry: HistoryEntry
+            do { entry = try Self.saveTranscript(text, at: timestamp, audio: audio, store: store, provider: provider, detail: Self.transcriptionDetail(result.detail)) }
+            catch { self.setPhase(.error, "Could not save the transcript. \(audio == nil ? Self.heldDiscarded : "Audio is saved for retry for up to \(RetryWindow.text).")"); done(); return }
             self.deliver(entry, store: store, token: token, done: done)
         }
         setPhase(.processing, "Transcribing with \(provider.id.displayName)…")
@@ -1069,21 +1018,20 @@ enum ScreenRequest: Equatable {
     /// any other cleanup route makes one provider call in a cancellable Task (no local fallback).
     private func deliver(_ savedEntry: HistoryEntry, store: HistoryRouter<HistoryEntry>, token: UUID, done: @escaping () -> Void) {
         if let edit = voiceEdit, edit.generation == token { runVoiceEdit(edit, instruction: savedEntry.rawText, entry: savedEntry, store: store, done: done); return }
-        cleanupStartedAt = ProcessInfo.processInfo.systemUptime
+        dictation.cleanupStartedAt = ProcessInfo.processInfo.systemUptime
         // Saved with the next write of this entry; no extra disk write before insertion.
-        var savedEntry = savedEntry; savedEntry.seconds = sessionSeconds
-        savedEntry.timing = StageTiming(transcription: cleanupStartedAt - transcribeStartedAt)
+        var savedEntry = savedEntry; savedEntry.seconds = dictation.seconds
+        savedEntry.timing = StageTiming(transcription: dictation.cleanupStartedAt - dictation.transcribeStartedAt)
         // finishedAt is 0 until a key release is seen (a History retry, Undo): no release stage then.
-        if finishedAt > 0 {
-            let waited = max(0, transcribeStartedAt - finishedAt)
+        if dictation.finishedAt > 0 {
+            let waited = max(0, dictation.transcribeStartedAt - dictation.finishedAt)
             savedEntry.timing?.capture = waited
             timingLog.notice("release-to-transcribe took=\(waited, format: .fixed(precision: 3))")
         }
         recoveryEntryID = savedEntry.id
-        if sessionLanguages != .english {
-            sessionContext = nil
-            savedEntry.transcriptionProvider = sessionTranscriber?.id.rawValue ?? "local"
-            savedEntry.transcriptionModel = sessionTranscriber?.modelID ?? sessionLanguages.localModel.facts.repository
+        stampTranscription(&savedEntry)
+        if dictation.languages != .english {
+            dictation.context = nil
             let text = processing?.dictionary.apply(to: savedEntry.rawText, manualVariantsOnly: true) ?? savedEntry.rawText
             complete(ProcessingResult(outcome: .insert(text), cleanupPath: .off), entry: savedEntry, store: store, done: done)
             return
@@ -1091,33 +1039,37 @@ enum ScreenRequest: Equatable {
         // A trigger word beats the app or website matched at start; it is cut from the text, not from History's raw transcript.
         let trigger = WritingModes.trigger(writingModes, in: savedEntry.rawText)
         let text = trigger?.text ?? savedEntry.rawText
-        let style = processing.map { DictationStyle(mode: trigger?.mode ?? sessionMode, settings: $0.settings, context: sessionContext) }
-        sessionContext = nil
+        let style = processing.map { DictationStyle(mode: trigger?.mode ?? dictation.mode, settings: $0.settings, context: dictation.context) }
+        dictation.context = nil
         // Provenance: identifiers and settings only, never text, context or keys.
-        let mode = trigger?.mode ?? sessionMode, info = Bundle.main.infoDictionary
+        let mode = trigger?.mode ?? dictation.mode, info = Bundle.main.infoDictionary
         savedEntry.cleanupOptions = style?.options; savedEntry.writingModeID = mode?.id.uuidString; savedEntry.writingModeName = mode?.name
-        savedEntry.transcriptionProvider = sessionTranscriber?.id.rawValue ?? "local"
-        savedEntry.transcriptionModel = sessionTranscriber == nil ? ModelFacts.batch.repository : sessionTranscriber?.modelID
         savedEntry.appVersion = (info?["CFBundleShortVersionString"] as? String).map { v in (info?["CFBundleVersion"] as? String).map { "\(v) (\($0))" } ?? v }
         // Counts and the app only, never the screen text; `complete` keeps them only when the result says the context was sent.
         var detail = CleanupDetail(contextUsed: false)
         if let context = style?.context {
-            detail.contextApp = destination?.bundleID
+            detail.contextApp = dictation.destination?.bundleID
             detail.contextChars = ["selected": context.selected.count, "clipboard": context.clipboard.count, "window": context.window.count]
         }
         savedEntry.cleanup = detail
-        guard let processing, processing.settings.route != .local || style?.usesEngine == true else {
-            complete(processing?.process(text, style: style) ?? ProcessingResult(outcome: .heldForRecovery(raw: text, reason: .cleanerFailed)), entry: savedEntry, store: store, done: done); return
+        let providers = dictation.providers
+        guard let processing, providers.route != .local || style?.usesEngine == true else {
+            complete(processing?.process(text, style: style, providers: providers) ?? ProcessingResult(outcome: .heldForRecovery(raw: text, reason: .cleanerFailed)), entry: savedEntry, store: store, done: done); return
         }
-        cloudStage = .cleanup; cloudDone = done
-        cloudRequest.start({ await processing.processAsync(text, style: style) }) { [weak self] outcome in
+        requestStage = .cleanup; requestDone = done
+        providerRequest.start({ await processing.processAsync(text, style: style, providers: providers) }) { [weak self] outcome in
             guard let self, self.generation == token else { return }
-            self.cloudStage = nil; self.cloudDone = nil
+            self.requestStage = nil; self.requestDone = nil
             self.complete(outcome, entry: savedEntry, store: store, done: done)
         }
-        setPhase(.processing, "Cleaning up with \(processing.cloudCleaner?.id.displayName ?? "the cleanup provider")…")
+        setPhase(.processing, "Cleaning up with \(providers.custom?.id.displayName ?? "the cleanup provider")…")
     }
-    private static func transcriptionDetail(_ detail: CloudTranscriptionDetail) -> TranscriptionDetail {
+    /// Which transcriber heard this dictation: identifiers only.
+    private func stampTranscription(_ entry: inout HistoryEntry) {
+        entry.transcriptionProvider = dictation.transcriber?.id.rawValue ?? "local"
+        entry.transcriptionModel = dictation.transcriber?.modelID ?? dictation.languages.localModel.facts.repository
+    }
+    private static func transcriptionDetail(_ detail: ProviderTranscriptionDetail) -> TranscriptionDetail {
         TranscriptionDetail(
             segments: detail.segments?.map { SegmentDetail(text: $0.text, start: $0.start, end: $0.end, avgLogprob: $0.avgLogprob, noSpeechProb: $0.noSpeechProb,
                                                            compressionRatio: $0.compressionRatio, loudWindows: $0.loudWindows, dropped: $0.dropped) },
@@ -1126,7 +1078,7 @@ enum ScreenRequest: Equatable {
             precheck: detail.precheck.rawValue)
     }
     /// Content-free outcome name for the timing log.
-    private static func transcriptionOutcomeName(_ outcome: CloudTranscriptionOutcome) -> String {
+    private static func transcriptionOutcomeName(_ outcome: ProviderTranscriptionOutcome) -> String {
         switch outcome {
         case .transcript: return "transcript"
         case .noSpeech: return "noSpeech"
@@ -1138,10 +1090,10 @@ enum ScreenRequest: Equatable {
         let outcome = result.outcome
         var entry = savedEntry
         // Consumed here for every outcome, so a later retry never measures from an old key release.
-        let released = finishedAt; finishedAt = 0
+        let released = dictation.finishedAt; dictation.finishedAt = 0
         entry.cleanupOutcome = result.cleanupPath
         entry.cues = result.cues > 0 ? result.cues : nil
-        entry.timing?.cleanup = ProcessInfo.processInfo.systemUptime - cleanupStartedAt
+        entry.timing?.cleanup = ProcessInfo.processInfo.systemUptime - dictation.cleanupStartedAt
         if processing != nil {
             var detail = entry.cleanup ?? CleanupDetail()
             detail.contextUsed = result.contextUsed
@@ -1151,11 +1103,11 @@ enum ScreenRequest: Equatable {
             detail.providerError = result.providerError?.kind
             entry.cleanup = detail
         }
-        timingLog.notice("cleanup took=\(ProcessInfo.processInfo.systemUptime - self.cleanupStartedAt, format: .fixed(precision: 3)) path=\(result.cleanupPath?.rawValue ?? "none", privacy: .public)")
+        timingLog.notice("cleanup took=\(ProcessInfo.processInfo.systemUptime - self.dictation.cleanupStartedAt, format: .fixed(precision: 3)) path=\(result.cleanupPath?.rawValue ?? "none", privacy: .public)")
         // A writing-mode dictation ran on the AI engine, whatever the cleanup route is.
-        if sessionLanguages == .english {
-            entry.cleanupProvider = result.engine?.rawValue ?? (processing?.settings.route == .local ? "local-rules" : processing?.cloudCleaner?.id.rawValue)
-            entry.cleanupModel = result.engine != nil ? processing?.engineCleaner?.modelID : processing?.cloudCleaner?.modelID
+        if dictation.languages == .english {
+            entry.cleanupProvider = result.engine?.rawValue ?? (dictation.providers.route == .local ? "local-rules" : dictation.providers.custom?.id.rawValue)
+            entry.cleanupModel = result.engine != nil ? dictation.providers.engine?.modelID : dictation.providers.custom?.modelID
         }
         entry.contextUsed = result.contextUsed
         let text = entry.rawText
@@ -1196,8 +1148,8 @@ enum ScreenRequest: Equatable {
         }
         lastDictationText = processed
         professionalHint.consider(entryID: entry.id, raw: text, professionalActive: cleanupProfessional && cleanupChoice.runsModelLevels)
-        if !preview { tips.recordDictation(final: processed, seconds: entry.seconds) }
-        if insertThisSession {
+        if environment.showsTipsAndCallOffers { tips.recordDictation(final: processed, seconds: entry.seconds) }
+        if dictation.insert {
             // Murmur never pastes into itself, but a text view in its own window (the Report an Issue box) takes the text directly.
             if NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid(), let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isEditable, !editor.isFieldEditor {
                 editor.insertText(processed, replacementRange: editor.selectedRange())
@@ -1211,7 +1163,7 @@ enum ScreenRequest: Equatable {
             // Insert where the cursor is now, even if focus moved while recording or processing.
             let target = (try? captureFocus()).flatMap { $0.pid == getpid() ? nil : $0 }
             // Persist uncertainty before the one permitted delivery attempt.
-            let insertionText = textWithLeadingSpace(processed, value: target?.value, selection: target?.selection, enabled: leadingSpaceThisSession)
+            let insertionText = textWithLeadingSpace(processed, value: target?.value, selection: target?.selection, enabled: dictation.leadingSpace)
             entry = entry.with(finalText: insertionText, fallback: fallback, rejected: rejected)
             let delivery = Delivery.deliver(&entry, status: \.insertionStatus, pending: InsertionStatus.insertionPending.rawValue, save: { try store.save($0) }) { entry in
                 // The text appearing is the signal; insertion's verification waits block the main
@@ -1222,7 +1174,7 @@ enum ScreenRequest: Equatable {
                 // custom text view, no accessible focus) gets a plain paste.
                 let readable = target.map { insertionTextRole($0.role) && $0.value != nil && $0.selection != nil } ?? false
                 let cleanupTook = entry.timing?.cleanup ?? 0
-                entry.timing?.handoff = inserting - (cleanupStartedAt + cleanupTook)
+                entry.timing?.handoff = inserting - (dictation.cleanupStartedAt + cleanupTook)
                 let insertion = readable ? insertText(entry.finalText, into: target!) : pasteIntoFrontmostApp(entry.finalText)
                 timingLog.notice("insert app=\(target?.bundleID ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none", privacy: .public) role=\(target?.role ?? "none", privacy: .public) status=\(insertion.status.rawValue, privacy: .public) took=\(ProcessInfo.processInfo.systemUptime - inserting, format: .fixed(precision: 3)) detail=\(insertion.detail, privacy: .public)")
                 let inserted = ProcessInfo.processInfo.systemUptime
@@ -1245,7 +1197,7 @@ enum ScreenRequest: Equatable {
             switch delivery {
             case .delivered(let insertion):
                 // An expansion is the user's stored text, not a dictation to learn spellings from.
-                if sessionLanguages == .english, entry.cues == nil { watchCorrections(insertion, text: entry.finalText, entryID: entry.id, at: target?.selection?.location, pid: target?.pid ?? NSWorkspace.shared.frontmostApplication?.processIdentifier) }
+                if dictation.languages == .english, entry.cues == nil { watchCorrections(insertion, text: entry.finalText, entryID: entry.id, at: target?.selection?.location, pid: target?.pid ?? NSWorkspace.shared.frontmostApplication?.processIdentifier) }
                 showInsertionResult(insertion, entryID: entry.id, text: entry.finalText)
                 if insertion.status != .failed { offerModeRecovery(entry: entry, inserted: entry.finalText, insertion: insertion, target: target) }
                 // A provider failure is not silent: a bad key or quota would otherwise degrade every dictation.
@@ -1265,7 +1217,7 @@ enum ScreenRequest: Equatable {
         endDictation(done)
     }
     /// The end of every path through `complete`: nothing is pending for this dictation's field, History is current, the press is released.
-    private func endDictation(_ done: () -> Void) { destination = nil; historySaved(); done() }
+    private func endDictation(_ done: () -> Void) { dictation.destination = nil; historySaved(); done() }
     // Keep the warning visible until a later dictation confirms recovery or uses an intentional local route.
     @Published private(set) var cleanupWarning = false
     func recordCleanup(outcome: CleanupPath?, fallback: CleanupFailureReason?, error: ProviderError? = nil) {
@@ -1274,55 +1226,16 @@ enum ScreenRequest: Equatable {
         else if fallback == .cleanerFailed || error != nil { cleanupWarning = true }
         if previous != cleanupWarning { updateMenu?() }
     }
-
-
-    // Explicit developer check of the production pipeline, using a synthetic file
-    // and an exact disposable destination. Never enabled during ordinary launch.
-    func checkSavedAudio(_ audio: URL, expectedApp: String, completion: @escaping () -> Void) {
-        // Canvas editors (Google Docs) expose no focused field; the frontmost app must still match.
-        let focused = try? captureFocus()
-        guard sessionAvailable, modelFilesAvailable(), let front = NSWorkspace.shared.frontmostApplication,
-              front.bundleIdentifier == expectedApp, front.processIdentifier != getpid(), focused?.secure != true,
-              focused == nil || focused?.pid == front.processIdentifier else {
-            fputs("app-check=refused destination-or-model-unavailable\n", stderr); completion(); return
-        }
-        guard !isBusy, let retry else { completion(); return }
-        let ownedAudio: URL
-        do { ownedAudio = try copyProbeAudio(audio, into: retry) } catch {
-            fputs("app-check=refused audio-copy-failed\n", stderr); completion(); return
-        }
-        // The probe is local only: it never sends audio or text to a provider.
-        if let processing {
-            var local = processing.settings; local.route = .local
-            do { try processing.update(local, persist: false) }
-            catch { fputs("app-check=refused local-settings-failed\n", stderr); completion(); return }
-        }
-        sessionLanguages = .english
-        sessionTranscriber = nil; processing?.cloudCleaner = nil; processing?.engineCleaner = nil
-        destination = focused; insertThisSession = true; leadingSpaceThisSession = intelligentLeadingSpace
-        activeModelDirectory = modelDirectory; listeningStarted = Date(); generation = UUID()
-        destinationScreen = screenForDestination(focused); recoveryEntryID = nil
-        transcribe(ownedAudio) { [weak self] in
-            print("app-check=complete state=\(self?.phase.rawValue ?? "unknown")")
-            fflush(stdout)
-            // Stay up through the correction window so the probe can exercise learning.
-            @MainActor func waitForWatch() {
-                guard let self, self.watch != nil else { print("app-check=watch-ended"); fflush(stdout); completion(); return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { waitForWatch() } }
-            }
-            waitForWatch()
-        }
-    }
     func refreshRecoveryAudio() {
         guard let retry else { hasRecoveryAudio = false; return }
         hasRecoveryAudio = ((try? FileManager.default.contentsOfDirectory(at: retry.directory, includingPropertiesForKeys: nil)) ?? []).contains { $0.pathExtension == "wav" }
     }
-    func useFaithfulTranscription() { cleanupFillers = false; cleanupCorrections = false; cleanupLists = false; cleanupPunctuation = false; cleanupSpoken = false }
+    func useFaithfulTranscription() { for flag in CleanupOptions.Flag.toggles { self[keyPath: flag.global] = false } }
     /// Starts (or restarts, when what it loads changed) the warm helper in the background, so the
     /// next dictation does not wait for a model load.
     func prewarm() {
         let model = requiredSpeechModel
-        guard !preview, let runtime = helperRuntime, let path = speechModelPath(for: model),
+        guard environment.runsHelper, let runtime = helperRuntime, let path = speechModelPath(for: model),
               model == .parakeetEnglish || requiredSpeechSlot.row.isReady else { return }
         let warm = warm
         runtime.launch(models: URL(fileURLWithPath: path), model: model, qos: .utility) { launch in
@@ -1358,13 +1271,14 @@ enum ScreenRequest: Equatable {
     // MARK: Update checks
 
     func checkForUpdates() {
-        guard !preview else { return }
+        guard environment.checksForUpdates else { return }
         updateStatus = sparkleUpdater.checkForUpdates()
     }
 
     func shutdown() {
+        notificationObservers.forEach(NotificationCenter.default.removeObserver); notificationObservers = []
         undo.discard(); stopLiveWords(); liveWordsSlot.downloader?.cancel()
-        generation = UUID(); cloudRequest.cancel(); monitor?.invalidate(); expiry?.invalidate(); removeShortcut()
+        generation = UUID(); providerRequest.cancel(); monitor?.invalidate(); expiry?.invalidate(); removeShortcut()
         watchTick(ending: true)
         flushClipboardRestore()
         modelSlot.downloader?.cancel()  // Verified and partial files stay staged; Retry resumes them.
@@ -1381,20 +1295,6 @@ enum ScreenRequest: Equatable {
         }
         warm.stopNow(); meetingWarm.stopNow()
         bubble.hide()
-        if let previewDirectory { try? FileManager.default.removeItem(at: previewDirectory) }
+        if environment.deletesDataOnQuit, let dataDirectory { try? FileManager.default.removeItem(at: dataDirectory) }
     }
-}
-
-// Probe inputs belong to the caller; only the private copy follows retry cleanup.
-func copyProbeAudio(_ audio: URL, into retry: RetryAudio) throws -> URL {
-    let ownedAudio = try retry.create()
-    do {
-        let input = try FileHandle(forReadingFrom: audio)
-        defer { try? input.close() }
-        let output = try FileHandle(forWritingTo: ownedAudio)
-        defer { try? output.close() }
-        while let data = try input.read(upToCount: 1024 * 1024), !data.isEmpty { try output.write(contentsOf: data) }
-        try output.synchronize()
-        return ownedAudio
-    } catch { try? retry.delete(ownedAudio); throw error }
 }

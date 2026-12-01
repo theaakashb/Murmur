@@ -134,15 +134,6 @@ func segment(_ speaker: String, _ start: Double, _ end: Double) -> SpeakerSegmen
             plain.renameSpeaker(1, to: "Priya")
             check(plain.notes?.outdated == nil && plain.notes?.summary == "Priya spoke.", "a plain rename relabels the notes in place")
 
-            // Names expire with their meeting: they live only in its record.
-            let root = FileManager.default.temporaryDirectory.appendingPathComponent("murmur-speakers-\(UUID().uuidString)")
-            defer { try? FileManager.default.removeItem(at: root) }
-            let store = try MeetingStore(directory: root)
-            var old = meeting
-            old = Meeting(id: old.id, recordedAt: Date().addingTimeInterval(-40 * 86400), seconds: old.seconds, source: old.source, lines: old.lines, speakers: old.speakers)
-            try store.save(old)
-            try store.purge(cutoff: Date().addingTimeInterval(-30 * 86400))
-            check(try store.meetings().isEmpty, "retention removes the meeting and its speaker names together")
         }
 
         // Older records decode without the speaker fields.
@@ -165,6 +156,13 @@ func segment(_ speaker: String, _ start: Double, _ end: Double) -> SpeakerSegmen
             let saved = String(decoding: try JSONEncoder().encode(meeting), as: UTF8.self)
             check(!saved.contains("embedding") && !saved.contains("speakerDatabase") && !saved.contains("S1"), "the saved meeting holds no embedding, database or raw speaker id")
             check(MeetingSpeakers.segments(Data("not json".utf8)) == nil, "a broken reply is a failure, not an empty result")
+            // The helper wire: request lines round-trip, and the bytes are the ones the helper has always read.
+            let requests: [(HelperWire.Request, String)] = [(.path("/a b/c.wav"), "/a b/c.wav"), (.samples("AAAA"), #"{"samples":"AAAA"}"#),
+                (.timed("/t/x.wav"), #"{"timed":"\/t\/x.wav"}"#), (.boundary("/t/x.wav"), #"{"boundary":"\/t\/x.wav"}"#)]
+            for (request, line) in requests { check(request.line == line && HelperWire.Request(line: line) == request, "wire request \(line)") }
+            check(HelperWire.Request(line: #"{"other":"x"}"#) == nil && HelperWire.Request(line: "{broken") == nil, "an unknown or broken request line does not decode")
+            let answer = HelperWire.Answer(line: Data(#"{"text":"hi","words":[[0,1.5]],"replacements":[{"from":"a","to":"b"}],"ready":true,"vocabulary_error":true,"load_seconds":1}"#.utf8))
+            check(answer?.text == "hi" && answer?.words == [[0, 1.5]] && answer?.replacements?.first?.to == "b" && answer?.ready == true && answer?.vocabularyError == true, "wire answer keys")
         }
 
         // Kept Them audio: one 16 kHz mono 16-bit WAV, written at chunk times, gone after 24 h or when not pending.
@@ -221,10 +219,10 @@ func segment(_ speaker: String, _ start: Double, _ end: Double) -> SpeakerSegmen
             let runner = SpeakerRunner()
             let done = DispatchSemaphore(value: 0)
             nonisolated(unsafe) var answer: [SpeakerSegment]?
-            runner.run("a", helper: quick, models: dir, audio: dir, threshold: 0.6) { answer = $0; done.signal() }
+            runner.run("a", helper: quick, models: dir, audio: dir, check: { true }, threshold: 0.6) { answer = $0; done.signal() }
             check(done.wait(timeout: .now() + 10) == .success && answer == [segment("0", 0, 1)], "the helper's segments come back")
             nonisolated(unsafe) var called = false
-            runner.run("b", helper: slow, models: dir, audio: dir, threshold: 0.6) { _ in called = true }
+            runner.run("b", helper: slow, models: dir, audio: dir, check: { true }, threshold: 0.6) { _ in called = true }
             Thread.sleep(forTimeInterval: 0.3)
             runner.cancel("b")
             Thread.sleep(forTimeInterval: 0.5)

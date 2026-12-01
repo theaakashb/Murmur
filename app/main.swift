@@ -7,7 +7,7 @@ import Combine
     let controller: AppController
     init(options: LaunchOptions) {
         self.options = options
-        controller = AppController(preview: options.preview || options.testAudio != nil)
+        controller = AppController(environment: options.preview || options.testAudio != nil ? .fixture() : .live())
         super.init()
     }
     var window: NSWindow?
@@ -28,9 +28,9 @@ import Combine
         // The meeting indicator shows whether or not the menu bar icon is otherwise visible.
         controller.meetingPanelChanged = { [weak self] in self?.meetingPanel.update() }
         meetingPanel.onPlacement = { [weak self] in self?.refreshMenu() }
-        meetingClock = controller.meetingRecorder.$elapsed.sink { [weak self] seconds in self?.showMeetingClock(seconds) }
+        meetingClock = controller.meetingRecorder.meter.$elapsed.sink { [weak self] seconds in self?.showMeetingClock(seconds) }
         // Open at login is on by default once; after that the Settings toggle decides.
-        if !options.preview && options.testAudio == nil && !UserDefaults.standard[Prefs.openAtLoginDefaulted] {
+        if controller.environment.managesLoginItem && !UserDefaults.standard[Prefs.openAtLoginDefaulted] {
             controller.setOpenAtLogin(true); UserDefaults.standard[Prefs.openAtLoginDefaulted] = true
         }
         // A login-item launch starts quietly; any launch the user makes opens Settings.
@@ -38,7 +38,7 @@ import Combine
         let launchedAtLogin = event?.eventID == kAEOpenApplication
             && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
         controller.start(); refreshMenu()
-        if !options.preview && options.testAudio == nil { controller.announceModelUpdates() }
+        if controller.environment.sendsNotifications { controller.announceModelUpdates() }
         if let audio = options.testAudio, let expectedApp = options.expectedApp {
             controller.checkSavedAudio(URL(fileURLWithPath: audio), expectedApp: expectedApp) { NSApp.terminate(nil) }
         } else if options.preview || !launchedAtLogin { showWindow() }
@@ -115,7 +115,7 @@ import Combine
         statusItem?.length = meetingPanel.inMenuBar ? NSStatusItem.variableLength : NSStatusItem.squareLength
         statusItem?.button?.imagePosition = meetingPanel.inMenuBar ? .imageLeading : .imageOnly
         statusItem?.button?.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
-        showMeetingClock(controller.meetingRecorder.elapsed)
+        showMeetingClock(controller.meetingRecorder.meter.elapsed)
         statusItem?.button?.image = recording ? NSImage(systemSymbolName: "record.circle", accessibilityDescription: "Murmur: recording meeting notes")
             : controller.cleanupWarning ? NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Murmur: AI cleanup unavailable") : Logo.menuBarImage
         let menu = NSMenu()
@@ -163,7 +163,6 @@ import Combine
     }
     @objc func openHistory() { controller.screenRequest = .history; showWindow() }
     @objc func openReportIssue() { reportIssue.show(controller.diagnostics(), shortcut: controller.shortcutName) }
-    /// Replays the welcome guide from its first step.
     @objc func openGuide() { controller.screenRequest = .guide; showWindow() }
     /// Keep configuration/recording errors visible even when Sparkle cannot open its dialog.
     @objc func checkForUpdates() { showWindow(); controller.checkForUpdates() }

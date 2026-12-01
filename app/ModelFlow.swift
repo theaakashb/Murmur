@@ -15,8 +15,7 @@ import AppKit
     var pushProgress = false
     var didDownload: (Result<Void, ModelDownloadError>) -> Void = { _ in }
     /// Asks for notification permission as the download starts, and announces a finished one.
-    var askToNotify: () -> Void = {}
-    var announceReady: () -> Void = {}
+    var notify: (ask: () -> Void, announce: () -> Void)?
     /// Runs the removal after the user confirmed; release what holds the files first, then call `go`.
     var release: (_ go: @escaping () -> Void) -> Void = { $0() }
     var didRemove: () -> Void = {}
@@ -37,7 +36,7 @@ import AppKit
         // A dictation may have started while the alert was open.
         if let refusal = downloadGate() { update { $0.message = refusal }; return }
         update { $0.inFlight = true; $0.message = "" }
-        willDownload(); askToNotify()
+        willDownload(); notify?.ask()
         update { $0.status = .downloading(ModelDownloadProgress(bytesDone: 0, totalBytes: downloader.downloadSize)) }
         let facts = state.facts, this = self
         downloader.start(progress: pushProgress ? { progress in
@@ -46,12 +45,10 @@ import AppKit
             DispatchQueue.main.async { MainActor.assumeIsolated {
                 if case .success = result { for old in this.state?.retiredFolders(home: FileManager.default.homeDirectoryForCurrentUser) ?? [] { try? FileManager.default.removeItem(at: old) } }
                 this.update { $0.inFlight = false; $0.status = downloader.status(); $0.message = facts.completionMessage(result) }
-                if this.owner != nil { this.didDownload(result); if case .success = result { this.announceReady() } }
+                if this.owner != nil { this.didDownload(result); if case .success = result { this.notify?.announce() } }
             } }
         }
     }
-
-    func cancel() { state?.downloader?.cancel() }
 
     func remove() {
         guard let state, let downloader = state.downloader else { return }

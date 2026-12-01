@@ -1,6 +1,6 @@
 import Foundation
 
-// Deterministic checks for Dictionary.swift, Learning.swift and Retention.swift over a temp directory.
+// Deterministic checks for Dictionary.swift, Learning.swift, HistoryCap.swift and DataLocations.swift over a temp directory.
 
 private var failures = 0
 private var passes = 0
@@ -67,7 +67,6 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
             check(commands.apply(to: "Kocia Mark") == "question mark", "command target keeps its form at a sentence start")
             check(commands.apply(to: "kocia mark please") == "question mark please", "command target wins over a longer entry")
             check(commands.apply(to: "ask mark") == "ask Marc", "other entries still apply")
-            check(commands.vocabularyTerms == ["Marc", "Kocia Inc"], "command target excluded from transcription vocabulary")
             check(!commands.relevantEntries(for: "kocia mark").contains { $0.id == command.id }
                   && !commands.relevantEntries(for: "question mark").contains { $0.id == command.id }, "command target excluded from cleanup hints")
         }
@@ -89,11 +88,10 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
         try store.update(offKube)
         check(store.relevantEntries(for: "deploy it to coopernetties").isEmpty, "disabled entry is never near")
         try store.delete(id: kube.id); try store.delete(id: cloud.id)
-        check(store.vocabularyTerms == ["Akme", "New York City", "New Yorker", "kubectl", "iPhone"], "vocabulary terms: enabled preferred spellings in order")
 
         // Validation, edit, disable, delete.
-        do { try store.add(preferred: "Other", variants: ["acme"]); check(false, "duplicate variant accepted") } catch { check(true, "") }
-        do { try store.add(preferred: "X", variants: ["a,b"]); check(false, "punctuated variant accepted") } catch { check(true, "") }
+        do { try store.add(preferred: "Other", variants: ["acme"]); check(false, "duplicate variant accepted") } catch { }
+        do { try store.add(preferred: "X", variants: ["a,b"]); check(false, "punctuated variant accepted") } catch { }
         var edited = acme
         edited.enabled = false
         try store.update(edited)
@@ -260,7 +258,7 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
             let session = UUID()
             try dict.add(preferred: "clouddev", variants: [])
             try check(ledger.record(obs(session, "cloud", "clouddev")) == .provisional, "old candidate recorded")
-            ledger.isCommonWord = { $0 == "cloud" }
+            dict.isCommonWord = { $0 == "cloud" }
             try check(ledger.settle(sessionID: session).isEmpty && learned(dict).isEmpty, "old unsafe candidate is not promoted")
         }
 
@@ -273,7 +271,6 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
             check(dict.apply(to: "Ask Acme today") == "Ask Acme today", "provisional evidence replaces nothing")
             try check(ledger.settle(sessionID: a).map(\.preferred) == ["Akme"], "one fix learns")
             check(learned(dict).count == 1 && learned(dict)[0].variants == ["Acme"], "one fix adds the misheard form as a variant")
-            check(dict.vocabularyTerms == ["Akme"], "learned spelling reaches transcription vocabulary")
             check(dict.apply(to: "Ask Acme today") == "Ask Akme today", "one fix replaces from the next dictation")
             check(ledger.evidence.isEmpty, "evidence consumed on promotion")
             try check(ledger.record(obs(b, "acme", "AKME", 10)) == .provisional, "repeat fix (case differs) records")
@@ -509,7 +506,7 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
             let d = dir.appendingPathComponent("case-tiers")
             let dict = try DictionaryStore(directory: d)
             let ledger = try CorrectionLedger(directory: d, dictionary: dict)
-            ledger.isCommonWord = { ["call", "the"].contains($0) }
+            dict.isCommonWord = { ["call", "the"].contains($0) }
             let first = UUID(); try ledger.record(obs(first, "call jira", "call Jira")); try ledger.settle(sessionID: first)
             check(learned(dict).map(\.preferred) == ["Jira"] && learned(dict)[0].variants == ["jira"], "case fix: one fix adds the variant")
             check(dict.apply(to: "open jira now") == "open Jira now", "case fix applies")
@@ -546,25 +543,16 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
             check(learned(dict).isEmpty, "legacy promotion decodes and reversal withdraws it")
         }
 
-        // Migration: an old first-tier hint and its settled evidence are not promoted at load or by an
-        // unrelated settle; the next fix of that pair adds the variant, and Undo withdraws only that.
+        // A retired promotion kind in a saved ledger must not make the whole ledger unreadable.
         do {
-            let d = dir.appendingPathComponent("legacy-hint")
+            let d = dir.appendingPathComponent("retired-kind")
             let dict = try DictionaryStore(directory: d)
             let entry = try dict.add(preferred: "Akme", variants: [], source: .learned)
             let old = UUID()
             let legacy = #"{"evidence":[{"correction":{"observedAt":0,"sessionID":"\#(old.uuidString)","source":"Acme","target":"Akme"},"settled":true}],"learningEnabled":true,"promotions":[{"entryID":"\#(entry.id.uuidString)","kind":"hint","pair":{"source":"acme","target":"akme"},"sessions":["\#(old.uuidString)"]}],"suppressed":[],"tombstones":[],"version":1}"#
             try PrivateFiles.write(Data(legacy.utf8), to: d.appendingPathComponent(CorrectionLedger.fileName))
             let ledger = try CorrectionLedger(directory: d, dictionary: dict)
-            check(ledger.evidence.count == 1 && learned(dict)[0].variants.isEmpty && dict.apply(to: "Ask Acme") == "Ask Acme", "old hint not promoted at load")
-            let x = UUID(); try ledger.record(obs(x, "Zorblat", "Zorblatt")); try ledger.settle(sessionID: x)
-            check(dict.apply(to: "Ask Acme") == "Ask Acme", "an unrelated settle does not promote old evidence")
-            let y = UUID(); try ledger.record(obs(y, "Acme", "Akme")); let upgraded = try ledger.settle(sessionID: y)
-            check(upgraded.map(\.id) == [entry.id] && dict.apply(to: "Ask Acme") == "Ask Akme" && ledger.evidence.allSatisfy { $0.target != "Akme" },
-                  "the next fix upgrades the old hint and is announced")
-            try ledger.undoLearned(entryID: entry.id)
-            check(learned(dict).map(\.variants).contains([]) && dict.apply(to: "Ask Acme") == "Ask Acme"
-                  && ledger.tombstones.contains(.init(source: "acme", target: "akme")), "Undo of the upgrade removes and tombstones the variant")
+            check(ledger.evidence.count == 1, "a ledger with a retired promotion kind still loads")
         }
 
         // Manual entry already owns the source: no duplicate learned entry.
@@ -578,7 +566,7 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
         // The ledger passes its lexicon to the filter: an ordinary-word swap is still never learned.
         do {
             let (dict, ledger) = try fresh("lexicon")
-            ledger.isCommonWord = { ["lunch", "launch"].contains($0) }
+            dict.isCommonWord = { ["lunch", "launch"].contains($0) }
             let s = UUID()
             try check(try ledger.record(obs(s, "lunch", "launch")) == .rejected(.ordinaryWords), "ledger uses lexicon")
             try check(ledger.settle(sessionID: s).isEmpty && learned(dict).isEmpty, "ordinary-word swap rejected under one-fix learning")
@@ -587,11 +575,11 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
         // History, October 2026: one fix of a garbled name in pasted text.
         do {
             let (dict, ledger) = try fresh("garbled")
-            ledger.isCommonWord = { ["errors", "across", "the", "or", "codex", "app", "latest", "version"].contains($0) }
+            dict.isCommonWord = { ["errors", "across", "the", "or", "codex", "app", "latest", "version"].contains($0) }
             let s = UUID()
             try ledger.record(obs(s, "errors across the ChadJuT or Codex app", "errors across the ChatGPT or Codex app"))
             try check(try ledger.settle(sessionID: s).map(\.preferred) == ["ChatGPT"], "ChadJuT fix learned from one edit")
-            check(dict.apply(to: "the ChadJuT app", isCommonWord: ledger.isCommonWord) == "the ChatGPT app", "learned form replaced")
+            check(dict.apply(to: "the ChadJuT app", isCommonWord: dict.isCommonWord) == "the ChatGPT app", "learned form replaced")
         }
 
         // Learning off records nothing.

@@ -29,8 +29,6 @@ struct HelperRuntime: Sendable {
     }
 }
 
-func helperAnswer(_ line: Data?) -> [String: Any]? { line.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } }
-
 /// What the transcription helper loads: the model folder plus, when dictionary support is
 /// installed and verified and the dictionary has enabled entries, `--ctc DIR --vocabulary FILE`.
 /// `key` changes whenever any of those change, which restarts the warm helper. Built only by
@@ -51,7 +49,7 @@ struct HelperLaunch: Equatable {
         if model == .parakeetEnglish, let vocabulary, let terms = try? Data(contentsOf: vocabulary), !terms.isEmpty,
            (try? ModelVerificationCache.shared.verify(dictionaryModel, manifest: manifest, model: .dictionary)) != nil,
            let ctc = try? ModelVerificationCache.fingerprint(dictionaryModel, manifest: manifest, model: .dictionary) {
-            arguments = ["--ctc", dictionaryModel.path, "--vocabulary", vocabulary.path]
+            arguments = [HelperWire.ctc, dictionaryModel.path, HelperWire.vocabulary, vocabulary.path]
             key += "|" + ctc.joined(separator: ",") + "|" + SHA256.hash(data: terms).map { String(format: "%02x", $0) }.joined()
         }
         return HelperLaunch(models: models, dictionaryArguments: arguments, runnerFlag: model.runnerFlag, key: key)
@@ -73,21 +71,20 @@ final class WarmRunner: @unchecked Sendable {
     func prepare(helper: URL, launch: HelperLaunch) { queue.async { [self] in _ = start(helper, launch) } }
     /// `boundary`: a clip spanning a chunk cut; the answer lists dictionary replacements, not text.
     func transcribe(_ audio: URL, helper: URL, launch: HelperLaunch, boundary: Bool = false, completion: @escaping (Data?) -> Void) {
-        send(boundary ? (try? JSONSerialization.data(withJSONObject: ["boundary": audio.path])).map { String(decoding: $0, as: UTF8.self) } : audio.path,
-             helper: helper, launch: launch, completion: completion)
+        send(boundary ? .boundary(audio.path) : .path(audio.path), helper: helper, launch: launch, completion: completion)
     }
     /// A meeting's Them chunk with speaker separation on: the answer adds `words`.
     func transcribeTimed(_ audio: URL, helper: URL, launch: HelperLaunch, completion: @escaping (Data?) -> Void) {
-        send((try? JSONSerialization.data(withJSONObject: ["timed": audio.path])).map { String(decoding: $0, as: UTF8.self) }, helper: helper, launch: launch, completion: completion)
+        send(.timed(audio.path), helper: helper, launch: launch, completion: completion)
     }
     /// 16 kHz mono samples held in memory (an undone cancel); the answer is like an audio path's.
     func transcribe(samples: [Float], helper: URL, launch: HelperLaunch, completion: @escaping (Data?) -> Void) {
         let encoded = samples.withUnsafeBytes { Data($0).base64EncodedString() }
-        send(#"{"samples":""# + encoded + #""}"#, helper: helper, launch: launch, completion: completion)
+        send(.samples(encoded), helper: helper, launch: launch, completion: completion)
     }
-    private func send(_ line: String?, helper: URL, launch: HelperLaunch, completion: @escaping (Data?) -> Void) {
+    private func send(_ request: HelperWire.Request, helper: URL, launch: HelperLaunch, completion: @escaping (Data?) -> Void) {
         queue.async { [self] in
-            guard let line, !line.contains("\n"), start(helper, launch), let input,
+            guard let line = request.line, !line.contains("\n"), start(helper, launch), let input,
                   (try? input.write(contentsOf: Data((line + "\n").utf8))) != nil,
                   let line = readLine(timeout: 300) else { stopLocked(); completion(nil); return }
             completion(line)
@@ -100,16 +97,15 @@ final class WarmRunner: @unchecked Sendable {
         if let task, task.isRunning, self.key == launch.key { return true }
         stopLocked()
         let next = Process(), toChild = Pipe(), fromChild = Pipe()
-        next.executableURL = helper; next.arguments = [launch.models.path, "--serve"] + launch.arguments
+        next.executableURL = helper; next.arguments = [launch.models.path, HelperWire.serve] + launch.arguments
         next.standardInput = toChild; next.standardOutput = fromChild; next.standardError = FileHandle.nullDevice
         do { try next.run() } catch { return false }
         task = next; input = toChild.fileHandleForWriting; output = fromChild.fileHandleForReading; self.key = launch.key; buffered = Data()
         // The first load may compile Core ML graphs before reporting ready.
         let readyTimeout: TimeInterval = launch.runnerFlag != nil ? 180 : launch.dictionaryArguments.isEmpty ? 60 : 120
         guard let ready = readLine(timeout: readyTimeout),
-              let status = try? JSONSerialization.jsonObject(with: ready) as? [String: Any],
-              status["ready"] as? Bool == true else { stopLocked(); return false }
-        if !launch.dictionaryArguments.isEmpty { onDictionaryStatus?(status["vocabulary_error"] as? Bool ?? false) }
+              let status = HelperWire.Answer(line: ready), status.ready == true else { stopLocked(); return false }
+        if !launch.dictionaryArguments.isEmpty { onDictionaryStatus?(status.vocabularyError ?? false) }
         timingLog.notice("warm-runner ready pid=\(next.processIdentifier)")
         return true
     }
@@ -182,14 +178,14 @@ final class ChunkJob: @unchecked Sendable {
         guard let next else { return }
         transcribe(next.url, next.boundary) { [self] line in
             try? FileManager.default.removeItem(at: next.url)
-            let answer = helperAnswer(line)
+            let answer = HelperWire.Answer(line: line)
             if next.boundary {
                 // A boundary that fails only skips its repair.
-                let found = (answer?["replacements"] as? [[String: String]] ?? []).compactMap { r in r["from"].flatMap { f in r["to"].map { (f, $0) } } }
+                let found = (answer?.replacements ?? []).map { ($0.from, $0.to) }
                 lock.withLock { inFlight = false; boundariesOpen -= 1; if !found.isEmpty { repairs[next.index] = found } }
                 settle(); pump(); return
             }
-            let text = answer?["text"] as? String
+            let text = answer?.text
             let dropped: [URL] = lock.withLock {
                 inFlight = false
                 if let text { texts[next.index] = text; return [] }
@@ -244,7 +240,7 @@ final class LiveStream: @unchecked Sendable {
     /// `onText` runs on the main thread with the running transcript.
     init?(helper: URL, folder: URL, sampleRate: Double, onText: @escaping (String) -> Void) {
         let toChild = Pipe(), fromChild = Pipe()
-        task.executableURL = helper; task.arguments = [folder.path, "--stream", String(Int(sampleRate))]
+        task.executableURL = helper; task.arguments = [folder.path, HelperWire.stream, String(Int(sampleRate))]
         task.standardInput = toChild; task.standardOutput = fromChild; task.standardError = FileHandle.nullDevice
         do { try task.run() } catch { return nil }
         input = toChild.fileHandleForWriting
@@ -257,7 +253,7 @@ final class LiveStream: @unchecked Sendable {
                 buffered.append(chunk)
                 while let newline = buffered.firstIndex(of: 0x0A) {
                     let line = buffered[buffered.startIndex..<newline]; buffered = Data(buffered[(newline + 1)...])
-                    if let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any], let text = object["partial"] as? String {
+                    if let text = HelperWire.Answer(line: Data(line))?.partial {
                         DispatchQueue.main.async { onText(text) }
                     }
                 }
@@ -291,89 +287,4 @@ final class LiveStream: @unchecked Sendable {
         DispatchQueue.global().asyncAfter(deadline: .now() + 1) { [task] in if task.isRunning { task.terminate() } }
         queue.async { [input] in try? input.close() }
     }
-}
-
-/// Starts capture on a dedicated queue as soon as the tap thread sees a shortcut press, so a slow
-/// main thread does not delay the microphone. The session adopts it; anything unclaimed is deleted.
-final class PreStart: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "murmur.prestart", qos: .userInteractive)
-    private var pending: (capture: Capture, url: URL, id: UUID)?
-    func begin(store: RetryAudio) {
-        queue.async { [self] in
-            guard pending == nil, !IsSecureEventInputEnabled(), permission() == .authorized, let url = try? store.create() else { return }
-            let capture = Capture()
-            do { try capture.start(url: url) } catch { try? store.delete(url); return }
-            let id = UUID(); pending = (capture, url, id)
-            timingLog.notice("prestart engine running at=\(ProcessInfo.processInfo.systemUptime, format: .fixed(precision: 3))")
-            // ponytail: unclaimed after 10 s means the main thread never handled the press.
-            queue.asyncAfter(deadline: .now() + 10) { [self] in if pending?.id == id { drop(store) } }
-        }
-    }
-    func take() -> (Capture, URL)? { queue.sync { defer { pending = nil }; return pending.map { ($0.capture, $0.url) } } }
-    func discard(store: RetryAudio) { queue.sync { drop(store) } }
-    private func drop(_ store: RetryAudio) {
-        guard let p = pending else { return }
-        pending = nil; p.capture.stop(); try? store.delete(p.url)
-    }
-}
-
-// Chunk transcript text, used by ChunkJob. Capture.swift keeps the audio half of Chunker.
-extension Chunker {
-    /// Applies a boundary clip's dictionary replacement to the two chunk texts around its cut, when
-    /// the replaced words are the last 1–3 words of `tail` plus the first 1–3 of `head` (letters
-    /// only, so a word the cut split in two also matches). The term goes at the end of `tail`; the
-    /// cut's own punctuation on the tail side is dropped, the head's following punctuation kept.
-    /// nil when the replacement does not cross this cut (chunks already handle the rest).
-    static func repair(tail: String, head: String, from: String, to: String) -> (tail: String, head: String)? {
-        func letters(_ text: Substring) -> String { String(text.lowercased().filter { $0.isLetter || $0.isNumber }) }
-        let target = letters(Substring(from))
-        let tailWords = tail.split(separator: " "), headWords = head.split(separator: " ")
-        guard !target.isEmpty, !tailWords.isEmpty, !headWords.isEmpty else { return nil }
-        for t in 1...min(3, tailWords.count) {
-            for h in 1...min(3, headWords.count) {
-                let spoken = tailWords.suffix(t).map(letters).joined() + headWords.prefix(h).map(letters).joined()
-                guard spoken == target else { continue }
-                let last = headWords[h - 1]
-                let trailing = String(last.reversed().prefix { !$0.isLetter && !$0.isNumber }.reversed())
-                let newTail = (tailWords.dropLast(t).map(String.init) + [to + trailing]).joined(separator: " ")
-                return (newTail, headWords.dropFirst(h).joined(separator: " "))
-            }
-        }
-        return nil
-    }
-
-    /// Joins chunk transcripts. The model punctuates every chunk as if the speaker stopped there:
-    /// it ends each with a period and capitalizes each first word. A cut at a sentence-length
-    /// pause (`sentenceEnds[i]`) keeps or adds the period. At any other cut, an unpunctuated
-    /// chunk's capitalized next word is lowercased. A sentence never ends on a word like "the" or
-    /// "and", so that period always goes. Only words in `lowercaseStarts` lose a capital, so names
-    /// and "I" keep theirs.
-    static func join(_ texts: [String], sentenceEnds: [Bool]) -> String {
-        var out = "", sentenceBreak = false
-        for (i, raw) in texts.enumerated() {
-            var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty {
-                if !out.isEmpty {
-                    let lastWord = String(out.split(separator: " ").last ?? "").lowercased().trimmingCharacters(in: .punctuationCharacters)
-                    let firstWord = String(text.prefix { $0.isLetter || $0 == "'" || $0 == "’" })
-                    let dangling = danglingWords.contains(lastWord)
-                    if !sentenceBreak || dangling {
-                        let lower = lowercaseStarts.contains(firstWord.lowercased()) && firstWord.first?.isUppercase == true
-                        // A model period is real unless the sentence would end on a word like "the";
-                        // a short pause alone does not prove the speaker kept going.
-                        let period = out.last == "." && !out.hasSuffix("..")
-                        if period && dangling { out.removeLast() }
-                        if lower && (!period || dangling) { text = firstWord.lowercased() + text.dropFirst(firstWord.count) }
-                    } else if let last = out.last, !".?!".contains(last) { out += "." }
-                    out += " "
-                }
-                out += text
-            }
-            sentenceBreak = i < sentenceEnds.count && sentenceEnds[i]
-        }
-        return out
-    }
-    static let danglingWords: Set<String> = ["a", "an", "the", "and", "or", "but", "nor", "of", "my", "your", "our", "their", "its", "than", "because"]
-    /// Common words that start a chunk only because the model capitalized it.
-    static let lowercaseStarts: Set<String> = danglingWords.union(["to", "in", "on", "at", "for", "with", "from", "by", "into", "as", "that", "which", "who", "is", "are", "was", "were", "be", "been", "will", "would", "could", "should", "can", "may", "might", "must", "do", "does", "did", "have", "has", "had", "this", "these", "those", "his", "her", "very", "so", "if", "when", "while", "where", "like", "about", "some", "any", "every", "each", "no", "not", "it", "it's", "we", "you", "they", "he", "she", "there", "here", "then", "more", "most", "less", "also", "just", "all", "one", "two", "what", "how", "why", "now", "even", "only", "still", "other", "another", "such", "make", "made", "get", "got", "go", "going", "see", "use", "used", "new", "same", "up", "out", "over", "after", "before", "between", "through", "during", "without", "within", "instead", "rather", "well", "really", "much", "many", "few", "things", "thing", "way", "people"])
 }

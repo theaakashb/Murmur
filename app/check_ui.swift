@@ -18,6 +18,48 @@ extension AppController {
     }
 }
 
+extension MeetingRecorder {
+    /// Synthetic meetings, and optionally a synthetic live one; no capture.
+    func showFixture(_ finished: [Meeting], live: Meeting?, leftovers: [String: Int] = [:], separating: Set<String> = [], unsaved: Set<String> = []) {
+        meetings = finished; self.unsaved = unsaved; self.live = live; self.leftovers = leftovers; self.separating = separating
+        meter.meLevel = 0.55; meter.themLevel = 0.35; meter.elapsed = live?.seconds ?? 0
+        clock?.invalidate(); clock = nil // no capture behind the fixture to tick
+        onLiveChange?()
+    }
+}
+
+extension SpeakerModelSettings {
+    func showFixture(enabled: Bool, status: ModelStatus) { self.enabled = enabled; slot.status = status }
+}
+
+extension ProfessionalHint {
+    /// Opens an offer without the gate.
+    func offer(_ id: String) { state.offerID = id }
+}
+
+extension AppController {
+    /// Synthetic UI fixture only (check_ui.sh --voice-edit): the bubble for each state, with no capture, no engine call and no text.
+    func showVoiceEditFixture(_ state: String) {
+        switch state {
+        case "custom": setPhase(.processing, "Editing with your Custom Provider (api.example.com)…", showsMessage: true)
+        case "no-engine": setPhase(.error, "Apple Intelligence needs macOS 26. Voice edit works with Apple Intelligence (macOS 26) or your own API key.")
+        case "declined": setPhase(.error, "Apple Intelligence declined this text. The selection was not changed.")
+        case "too-long": setPhase(.error, "The selection is too long for Apple Intelligence (3000 characters at most). Select less.")
+        case "applied": setPhase(.ready, "Edited with Apple Intelligence. ⌘Z in the app undoes it.", pasteFailure: PasteFailure(entryID: nil, text: "Synthetic original selection.", title: "Original selection"))
+        default: setPhase(.processing, "Editing on this Mac…", showsMessage: true)
+        }
+    }
+}
+
+extension NSPanel {
+    /// Writes the panel's current content as a PNG (screen capture needs a permission).
+    func writeSnapshot(to url: URL) {
+        guard let view = contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+    }
+}
+
 @MainActor final class FixtureDelegate: NSObject, NSApplicationDelegate {
     var controller: AppController?
     @objc func quit() { NSApp.terminate(nil) }
@@ -25,8 +67,15 @@ extension AppController {
     func applicationWillTerminate(_ notification: Notification) { controller?.shutdown() }
 }
 
+/// Noon today: every fixture timestamp derives from one instant, so renders do not depend on when the run starts.
+let fixtureNow = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date())!
+
 @main struct UIFixture {
     @MainActor static func main() {
+        if CommandLine.arguments.contains("--help") {
+            for (flag, meaning) in fixtureFlags { print(flag.padding(toLength: 28, withPad: " ", startingAt: 0), meaning) }
+            return
+        }
         let application = NSApplication.shared
         application.setActivationPolicy(.regular)
         let delegate = FixtureDelegate()
@@ -36,6 +85,8 @@ extension AppController {
         item.submenu = appMenu; menu.addItem(item); menu.addItem(standardEditMenuItem()); application.mainMenu = menu
         let light = CommandLine.arguments.contains("--light")
         let args = CommandLine.arguments
+        // --scroll-to ID snapshots a settings section below the fold.
+        let scrollTarget = args.firstIndex(of: "--scroll-to").flatMap { args.dropFirst($0 + 1).first } ?? SettingsAnchor.top
         UserDefaults.standard[Prefs.sidebarCollapsed] = args.contains("--sidebar-collapsed")
         // --system-appearance leaves the app's appearance alone, so the bubble shows it follows macOS.
         if !args.contains("--system-appearance") { application.appearance = NSAppearance(named: light ? .aqua : .darkAqua) }
@@ -51,14 +102,14 @@ extension AppController {
         _ = WindowType.display(64); _ = WindowType.body(14)
         precondition(NSFont(name: "InstrumentSerif-Regular", size: 64) != nil)
         precondition(NSFont(name: "DMSans-9ptRegular", size: 14) != nil)
-        let controller = AppController(preview: true)
+        let controller = AppController(environment: .fixture())
         controller.dictationLanguages = ["en"]
         if let flag = args.firstIndex(of: "--dictation-languages"), args.indices.contains(flag + 1) {
             controller.dictationLanguages = args[flag + 1].split(separator: ",").map(String.init)
         }
         if args.contains("--local-transcription") { controller.transcriptionRoute = .local }
         if CommandLine.arguments.contains("--custom-transcription") {
-            controller.transcriptionRoute = .cloud
+            controller.transcriptionRoute = .custom
         }
         // Applying an unrelated switch must not reload History on the main thread.
         controller.applySettings()
@@ -94,23 +145,28 @@ extension AppController {
         let opaque = CommandLine.arguments.contains("--opaque")
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: compact ? 880 : 1000, height: compact ? 680 : args.contains("--tall") ? 1100 : 680), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = "Murmur UI Check"; window.titleVisibility = .hidden; window.titlebarAppearsTransparent = true; window.backgroundColor = Palette.paperNS
-        window.contentView = NSHostingView(rootView: SettingsView(controller: controller,
-            editingModeID: args.contains("--mode-editor") ? WritingMode.presets[0].id : nil).environment(\.utilityOpaquePreview, opaque))
+        // Opens the settings search over General with a synthetic query.
+        let searching = args.contains("--settings-search")
+        if searching { UserDefaults.standard[Prefs.settingsSection] = SettingsPane.general.rawValue }
+        window.contentView = NSHostingView(rootView: SettingsView(controller: controller, screen: searching ? .settings : .home,
+            settingsQuery: searching ? "meeting" : "", settingsSearchOpen: searching,
+            editingModeID: args.contains("--mode-editor") ? WritingMode.presets[0].id : nil,
+            meetingsTab: args.contains("--transcript") ? .transcript : args.contains("--lecture-notes") ? .lecture : .notes).environment(\.utilityOpaquePreview, opaque))
         window.contentMinSize = NSSize(width: 880, height: 680)
         window.isReleasedWhenClosed = false
         window.center(); window.makeKeyAndOrderFront(nil)
         var entries = [
-            HistoryEntry(id: UUID().uuidString, recordedAt: Date(), rawText: "Synthetic transcript pasted into an unreadable field. Long text wraps for visual inspection.\nSecond synthetic paragraph keeps this fixture free of real transcript content.", finalText: "Synthetic transcript pasted into an unreadable field. Long text wraps for visual inspection.\nSecond synthetic paragraph keeps this fixture free of real transcript content.", insertionStatus: InsertionStatus.unverified.rawValue),
-            { var e = HistoryEntry(id: UUID().uuidString, recordedAt: Date().addingTimeInterval(-1800), rawText: "um so the synthetic meeting is at three pm on tuesday we should uh bring the slides", finalText: "So the synthetic meeting is at 3 PM on Tuesday. We should bring the slides.", insertionStatus: (args.contains("--history-diff") ? InsertionStatus.savedNotInserted : InsertionStatus.verified).rawValue)
+            HistoryEntry(id: UUID().uuidString, recordedAt: fixtureNow, rawText: "Synthetic transcript pasted into an unreadable field. Long text wraps for visual inspection.\nSecond synthetic paragraph keeps this fixture free of real transcript content.", finalText: "Synthetic transcript pasted into an unreadable field. Long text wraps for visual inspection.\nSecond synthetic paragraph keeps this fixture free of real transcript content.", insertionStatus: InsertionStatus.unverified.rawValue),
+            { var e = HistoryEntry(id: UUID().uuidString, recordedAt: fixtureNow.addingTimeInterval(-1800), rawText: "um so the synthetic meeting is at three pm on tuesday we should uh bring the slides", finalText: "So the synthetic meeting is at 3 PM on Tuesday. We should bring the slides.", insertionStatus: (args.contains("--history-diff") ? InsertionStatus.savedNotInserted : InsertionStatus.verified).rawValue)
               e.transcriptionProvider = "local"; e.cleanupProvider = "local-model"; e.cleanupOutcome = .modelAccepted; return e }(),
-            HistoryEntry(id: UUID().uuidString, recordedAt: Date().addingTimeInterval(-3600), rawText: "Synthetic verified transcript.", finalText: "Synthetic verified transcript.", insertionStatus: InsertionStatus.verified.rawValue)
+            HistoryEntry(id: UUID().uuidString, recordedAt: fixtureNow.addingTimeInterval(-3600), rawText: "Synthetic verified transcript.", finalText: "Synthetic verified transcript.", insertionStatus: InsertionStatus.verified.rawValue)
         ]
         entries[0].cleanupOptions = CleanupOptions(professional: true); entries[0].cleanupFallback = CleanupFailureReason.unexplainedDeletion.rawValue
         entries[0].cleanupOutcome = .localRules
         if CommandLine.arguments.contains("--paste-failed") { entries[0].insertionStatus = InsertionStatus.failed.rawValue }
         // --history-edit: a voice edit entry (synthetic selection, instruction and result), opened in History.
         if args.contains("--history-edit") {
-            var e = HistoryEntry(id: UUID().uuidString, recordedAt: Date(), rawText: "make this friendlier and fix the typo", finalText: "Hi Sam, thanks for sending the draft. I made a few small fixes.", insertionStatus: InsertionStatus.edited.rawValue)
+            var e = HistoryEntry(id: UUID().uuidString, recordedAt: fixtureNow, rawText: "make this friendlier and fix the typo", finalText: "Hi Sam, thanks for sending the draft. I made a few small fixes.", insertionStatus: InsertionStatus.edited.rawValue)
             e.writingModeName = "Voice edit"; e.editOriginal = "hi sam, thx for sending the draft. i made a few small fixs"; entries.insert(e, at: 0)
         }
         if CommandLine.arguments.contains("--empty") { entries = [] }
@@ -120,7 +176,7 @@ extension AppController {
             let text = "Synthetic dictation about the quarterly plan with um enough words to measure a speaking pace."
             for day in 0..<24 where day % 7 != 5 && day != 9 {
                 for n in 0..<(1 + day % 3) {
-                    var entry = HistoryEntry(id: UUID().uuidString, recordedAt: Date().addingTimeInterval(-Double(day) * 86400 - Double(n) * 1800),
+                    var entry = HistoryEntry(id: UUID().uuidString, recordedAt: fixtureNow.addingTimeInterval(-Double(day) * 86400 - Double(n) * 1800),
                                              rawText: text, finalText: text.replacingOccurrences(of: "um ", with: ""), insertionStatus: InsertionStatus.unverified.rawValue)
                     entry.seconds = 6.5 + Double(n); entry.app = apps[(day + n) % apps.count]
                     entries.append(entry)
@@ -129,16 +185,16 @@ extension AppController {
         }
         if CommandLine.arguments.contains("--matrix") && !CommandLine.arguments.contains("--empty") {
             entries += [
-                HistoryEntry(id: UUID().uuidString, recordedAt: Date().addingTimeInterval(-7200), rawText: "Synthetic failed paste before cleanup.", finalText: "Synthetic failed paste.", insertionStatus: InsertionStatus.failed.rawValue),
-                HistoryEntry(id: UUID().uuidString, recordedAt: Date().addingTimeInterval(-10800), rawText: "Synthetic pending delivery. Check the target before recovering this text.\nSecond line for wrapping.", finalText: "Synthetic pending delivery. Check the target before recovering this text.\nSecond line for wrapping.", insertionStatus: InsertionStatus.insertionPending.rawValue),
-                HistoryEntry(id: UUID().uuidString, recordedAt: Date().addingTimeInterval(-14400), rawText: "Synthetic saved output.", finalText: "Synthetic saved output.", insertionStatus: InsertionStatus.savedNotInserted.rawValue),
-                HistoryEntry(id: UUID().uuidString, recordedAt: Date().addingTimeInterval(-18000), rawText: "Synthetic cleanup hold.", finalText: "", insertionStatus: InsertionStatus.heldCleanup.rawValue),
-                HistoryEntry(id: UUID().uuidString, recordedAt: Date().addingTimeInterval(-21600), rawText: "Synthetic transcript hold.", finalText: "", insertionStatus: InsertionStatus.heldTranscript.rawValue)
+                HistoryEntry(id: UUID().uuidString, recordedAt: fixtureNow.addingTimeInterval(-7200), rawText: "Synthetic failed paste before cleanup.", finalText: "Synthetic failed paste.", insertionStatus: InsertionStatus.failed.rawValue),
+                HistoryEntry(id: UUID().uuidString, recordedAt: fixtureNow.addingTimeInterval(-10800), rawText: "Synthetic pending delivery. Check the target before recovering this text.\nSecond line for wrapping.", finalText: "Synthetic pending delivery. Check the target before recovering this text.\nSecond line for wrapping.", insertionStatus: InsertionStatus.insertionPending.rawValue),
+                HistoryEntry(id: UUID().uuidString, recordedAt: fixtureNow.addingTimeInterval(-14400), rawText: "Synthetic saved output.", finalText: "Synthetic saved output.", insertionStatus: InsertionStatus.savedNotInserted.rawValue),
+                HistoryEntry(id: UUID().uuidString, recordedAt: fixtureNow.addingTimeInterval(-18000), rawText: "Synthetic cleanup hold.", finalText: "", insertionStatus: InsertionStatus.heldCleanup.rawValue),
+                HistoryEntry(id: UUID().uuidString, recordedAt: fixtureNow.addingTimeInterval(-21600), rawText: "Synthetic transcript hold.", finalText: "", insertionStatus: InsertionStatus.heldTranscript.rawValue)
             ]
         }
         // --professional-hint: an open Professional offer on a synthetic run-on dictation.
         let hintText = "so I wanted to tell you about the plan for the launch and we should get the designs done and then the copy and then the review and then ship it on Thursday no I mean Friday and also tell the team about the new pricing page and the docs and the changelog and make sure support knows"
-        let hintEntry = HistoryEntry(id: UUID().uuidString, recordedAt: Date().addingTimeInterval(-300), rawText: hintText, finalText: hintText, insertionStatus: InsertionStatus.verified.rawValue)
+        let hintEntry = HistoryEntry(id: UUID().uuidString, recordedAt: fixtureNow.addingTimeInterval(-300), rawText: hintText, finalText: hintText, insertionStatus: InsertionStatus.verified.rawValue)
         if CommandLine.arguments.contains("--professional-hint") { entries.insert(hintEntry, at: 0) }
         let sessionOnlyID = entries.first(where: { $0.status == .savedNotInserted })?.id
         do {
@@ -173,11 +229,11 @@ extension AppController {
             if args.contains("--insights") || args.contains("--history-off") { controller.screenRequest = .insights }
             if args.contains("--history") { controller.screenRequest = .history }
             if args.contains("--settings") { controller.screenRequest = .settings }
-            if args.contains("--dictionary") { controller.screenRequest = .settingsPane(.dictionary) }
-            if args.contains("--cues") { controller.screenRequest = .settingsPane(.cues) }
-            if args.contains("--cleanup-pane") { controller.screenRequest = .settingsPane(.cleanup) }
-            if args.contains("--modes-pane") { controller.screenRequest = .settingsPane(.modes) }
-            if args.contains("--transcription-pane") { controller.screenRequest = .settingsPane(.transcription) }
+            if args.contains("--dictionary") { controller.screenRequest = .settingsPane(.dictionary, anchor: scrollTarget) }
+            if args.contains("--cues") { controller.screenRequest = .settingsPane(.cues, anchor: scrollTarget) }
+            if args.contains("--cleanup-pane") { controller.screenRequest = .settingsPane(.cleanup, anchor: scrollTarget) }
+            if args.contains("--modes-pane") { controller.screenRequest = .settingsPane(.modes, anchor: scrollTarget) }
+            if args.contains("--transcription-pane") { controller.screenRequest = .settingsPane(.transcription, anchor: scrollTarget) }
             // --cleanup-style -1|0|1|2: Faithful, Strict, Polish or Professional, with an AI model stored.
             if let flag = args.firstIndex(of: "--cleanup-style"), args.indices.contains(flag + 1), let style = Int(args[flag + 1]) {
                 controller.cleanupChoice = args.contains("--custom-cleanup") ? .customAPI : .localModel; controller.cleanupPolish = style >= 1; controller.cleanupProfessional = style == 2
@@ -195,15 +251,14 @@ extension AppController {
                 }
             }
             if let flag = args.firstIndex(of: "--section"), args.indices.contains(flag + 1) {
-                if let pane = Int(args[flag + 1]).flatMap(SettingsPane.init(rawValue:)) { controller.screenRequest = .settingsPane(pane) }
+                if let pane = Int(args[flag + 1]).flatMap(SettingsPane.init(rawValue:)) { controller.screenRequest = .settingsPane(pane, anchor: scrollTarget) }
             }
             if args.contains("--speaker-settings") { controller.speakerSettings.showFixture(enabled: true, status: args.contains("--ready") ? .ready : .notDownloaded) }
             // --meeting-setup shows the Meetings page's first-time setup; --meeting-languages a,b saves meeting languages.
             controller.meetingLanguages = args.contains("--meeting-setup") ? [] : args.firstIndex(of: "--meeting-languages").map { args[$0 + 1].split(separator: ",").map(String.init) } ?? ["en"]
             if args.contains("--meeting-setup") { controller.screenRequest = .meetings }
-            if args.contains("--meeting-settings") { controller.meetingsUseCustomProvider = args.contains("--cloud"); controller.screenRequest = .settingsPane(.meetings) }
-            if args.contains("--settings-search") { controller.screenRequest = .settingsSearch }
-            controller.voiceLevel = 0.6
+            if args.contains("--meeting-settings") { controller.meetingsUseCustomProvider = args.contains("--custom"); controller.screenRequest = .settingsPane(.meetings, anchor: scrollTarget) }
+            controller.meter.voiceLevel = 0.6
             controller.phase = CommandLine.arguments.contains("--processing") ? .processing : CommandLine.arguments.contains("--listening") ? .listening : CommandLine.arguments.contains("--saved") ? .saved : .error
             controller.message = CommandLine.arguments.contains("--credential-warning")
                 ? "Save the API key again for this server address."
@@ -211,7 +266,7 @@ extension AppController {
             if args.contains("--quiet") { controller.dismissStatus() }
             if CommandLine.arguments.contains("--recovery") { controller.hasRecoveryAudio = true }
             if CommandLine.arguments.contains("--live-words") {
-                controller.liveWordsFixture = true; controller.liveText = ("Synthetic live words keep the newest tail of a long dictation on two lines, with only the last word dimm")
+                controller.liveWordsFixture = true; controller.meter.liveText = ("Synthetic live words keep the newest tail of a long dictation on two lines, with only the last word dimm")
             }
             controller.bubble.show(phase: controller.phase, message: controller.message)
             if args.contains("--loop-bubble") {
@@ -241,15 +296,15 @@ extension AppController {
             if let i = args.firstIndex(of: "--mode-recovery") {
                 let name = args.indices.contains(i + 1) ? args[i + 1] : ""
                 controller.showModeRecoveryFixture(stage: name == "copy" ? .copy("x") : name == "reverted" ? .reverted : .offer, mode: args.contains("--used-mode"))
-                if let path = ProcessInfo.processInfo.environment["MURMUR_PILL_PNG"] { controller.bubble.writeSnapshot(to: URL(fileURLWithPath: path)) }
+                if let path = ProcessInfo.processInfo.environment["MURMUR_PILL_PNG"] { controller.bubble.panel.writeSnapshot(to: URL(fileURLWithPath: path)) }
             }
             if let i = args.firstIndex(of: "--voice-edit") {
                 controller.showVoiceEditFixture(args.indices.contains(i + 1) ? args[i + 1] : "")
-                if let path = ProcessInfo.processInfo.environment["MURMUR_PILL_PNG"] { controller.bubble.writeSnapshot(to: URL(fileURLWithPath: path)) }
+                if let path = ProcessInfo.processInfo.environment["MURMUR_PILL_PNG"] { controller.bubble.panel.writeSnapshot(to: URL(fileURLWithPath: path)) }
             }
             if CommandLine.arguments.contains("--undo") {
                 controller.bubble.showUndo(screen: nil)
-                if let path = ProcessInfo.processInfo.environment["MURMUR_PILL_PNG"] { controller.bubble.writeSnapshot(to: URL(fileURLWithPath: path)) }
+                if let path = ProcessInfo.processInfo.environment["MURMUR_PILL_PNG"] { controller.bubble.panel.writeSnapshot(to: URL(fileURLWithPath: path)) }
             }
             if CommandLine.arguments.contains("--learned") { controller.bubble.showLearned("Aakash", entryID: UUID(), screen: nil) }
             // Meeting detection: --call-offer shows Zoom's offer, --call-offer-browser Arc's. The fixture's
@@ -267,13 +322,13 @@ extension AppController {
                 UserDefaults.standard.set(10_000, forKey: Tips.rungKey); controller.screenRequest = .home
             }
             if args.contains("--explore-dots") {
-                UserDefaults.standard.set(Date().addingTimeInterval(-10 * 86_400), forKey: Tips.firstUseKey)
-                controller.screenRequest = .settingsPane(args.contains("--tab") ? .cues : .general)
+                UserDefaults.standard.set(fixtureNow.addingTimeInterval(-10 * 86_400), forKey: Tips.firstUseKey)
+                controller.screenRequest = .settingsPane(args.contains("--tab") ? .cues : .general, anchor: scrollTarget)
             }
             controller.tips.changed() // seeded after the first render
             if args.contains("--tip-milestone") || args.contains("--tip-voice-edit") {
                 controller.tips.show(args.contains("--tip-milestone") ? .milestone(.init(words: 10_000, secondsSaved: 9_000)) : .voiceEdit)
-                if let path = ProcessInfo.processInfo.environment["MURMUR_TIP_PNG"] { controller.tips.writeSnapshot(to: URL(fileURLWithPath: path)) }
+                if let path = ProcessInfo.processInfo.environment["MURMUR_TIP_PNG"] { controller.tips.panel.writeSnapshot(to: URL(fileURLWithPath: path)) }
             }
             if CommandLine.arguments.contains("--keep-notice") {
                 Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in
@@ -296,7 +351,7 @@ extension AppController {
             UserDefaults.standard[Prefs.meetingPanelCollapsed] = args.contains("--collapsed")
             UserDefaults.standard.removeObject(forKey: Prefs.meetingPanelTopRight.key)
             if args.contains("--meetings") || args.contains("--meeting-live") || args.contains("--consent") {
-                var call = Meeting(id: UUID().uuidString, recordedAt: Date().addingTimeInterval(-7200), source: MeetingSource(name: "Zoom", bundleID: "us.zoom.xos"))
+                var call = Meeting(id: UUID().uuidString, recordedAt: fixtureNow.addingTimeInterval(-7200), source: MeetingSource(name: "Zoom", bundleID: "us.zoom.xos"))
                 call.insert(stream: .them, start: 2, end: 16, text: "Thanks for joining. Let's go over the synthetic launch plan for next week.")
                 call.insert(stream: .me, start: 3, end: 17, text: "Sure. let's go over the synthetic launch plan for next week")
                 call.insert(stream: .me, start: 18, end: 31, text: "I can draft the checklist by Thursday if that works for everyone.")
@@ -318,7 +373,7 @@ extension AppController {
                     // With --speakers the notes name the speaker ("Speaker 2"), and the rename below relabels them.
                     let them = MeetingSpeakers.label(call.lines[3], in: call)
                     var notes = MeetingNotes(title: "Synthetic launch checklist plan", summary: "The call went over the synthetic launch plan for next week. Me offered to draft the checklist by Thursday, and \(them) asked for it in the team channel.",
-                                             route: "Apple Intelligence (on-device)", writtenAt: Date())
+                                             route: "Apple Intelligence (on-device)", writtenAt: fixtureNow)
                     notes.keyPoints = [NoteItem(text: "The synthetic launch plan is for next week", lines: [ids[0]])]
                     notes.decisions = [NoteItem(text: "Share the checklist in the team channel", lines: [ids[2], ids[3]])]
                     notes.actions = [NoteItem(text: "Draft the checklist", lines: [ids[2], ids[3]], owner: "Me", due: "Thursday", done: false),
@@ -328,10 +383,10 @@ extension AppController {
                     call.notes = notes
                 }
                 if args.contains("--speakers") { call.renameSpeaker(2, to: "Priya") }
-                var solo = Meeting(id: UUID().uuidString, recordedAt: Date().addingTimeInterval(-86400 * 2), source: .microphoneOnly)
+                var solo = Meeting(id: UUID().uuidString, recordedAt: fixtureNow.addingTimeInterval(-86400 * 2), source: .microphoneOnly)
                 solo.insert(stream: .me, start: 0, end: 12, text: "Synthetic voice memo recorded with only the microphone.")
                 solo.finished = true
-                var live = Meeting(id: UUID().uuidString, recordedAt: Date(), source: MeetingSource(name: "Google Chrome", bundleID: "com.google.Chrome"))
+                var live = Meeting(id: UUID().uuidString, recordedAt: fixtureNow, source: MeetingSource(name: "Google Chrome", bundleID: "com.google.Chrome"))
                 live.insert(stream: .them, start: 0, end: 14, text: "Synthetic participant line in a live meeting.")
                 live.insert(stream: .me, start: 14, end: 28, text: "Synthetic reply that wraps onto a second line in the narrow live panel.")
                 live.seconds = 754
@@ -341,8 +396,6 @@ extension AppController {
                 recorder.showFixture([call, solo], live: args.contains("--meeting-live") ? live : nil, leftovers: [solo.id: 2], separating: args.contains("--separating") ? [call.id] : [], unsaved: args.contains("--unsaved") ? [solo.id] : [])
                 if args.contains("--consent") { recorder.consentPending = .everything }
                 if args.contains("--notes-choice") { recorder.notesChoicePending = call.id }
-                if args.contains("--transcript") { MeetingsPage.initialTab = .transcript }
-                if args.contains("--lecture-notes") { MeetingsPage.initialTab = .lecture }
                 controller.screenRequest = .meetings
                 fixtureMeetingPanel = panel
             }
@@ -355,14 +408,26 @@ extension AppController {
             }
             if CommandLine.arguments.contains("--bubble-only") { window.orderOut(nil) }
             // --snapshot PATH renders the window offscreen to a PNG and quits; works with the screen locked.
+            // Animations (switches, charts) finish at load-dependent times: render every 0.5 s from 2 s until two renders match, so a run under load matches a quiet one.
             if let flag = args.firstIndex(of: "--snapshot"), args.indices.contains(flag + 1) {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                    if let view = args.contains("--report-issue") ? fixtureReportIssue.window?.contentView : args.contains("--meeting-live") ? fixtureMeetingPanel?.view : window.contentView, let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
-                        view.cacheDisplay(in: view.bounds, to: image)
-                        try? image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[flag + 1]))
-                    }
-                    application.terminate(nil)
+                @MainActor func render() -> Data? {
+                    guard let view = args.contains("--report-issue") ? fixtureReportIssue.window?.contentView : args.contains("--meeting-live") ? fixtureMeetingPanel?.view : window.contentView,
+                          let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+                    view.cacheDisplay(in: view.bounds, to: image)
+                    return image.representation(using: .png, properties: [:])
                 }
+                @MainActor func settle(previous: Data?, attempt: Int) {
+                    let current = render()
+                    if current == previous || attempt == 12 {
+                        try? current?.write(to: URL(fileURLWithPath: args[flag + 1]))
+                        controller.meetingRecorder.notesChoicePending = nil
+                        window.attachedSheet.map { window.endSheet($0) }
+                        application.terminate(nil)
+                    } else {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settle(previous: current, attempt: attempt + 1) }
+                    }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { settle(previous: nil, attempt: 0) }
             }
             print("Fixture content: \(window.contentLayoutRect.size), full window: \(window.frame.size)"); fflush(stdout)
         }
@@ -386,3 +451,90 @@ extension AppController {
                           left: notch ? NSRect(x: full.minX, y: full.maxY - band, width: side, height: band) : nil,
                           right: notch ? NSRect(x: full.maxX - side, y: full.maxY - band, width: side, height: band) : nil, notchHeight: band)
 }
+
+/// Every flag the fixture parses; `--help` prints this. Fixtures run with temporary storage, synthetic data, no capture or insertion.
+/// Always add `--snapshot PATH` for unattended runs (renders the window to a PNG and quits). Env MURMUR_TIP_PNG / MURMUR_PILL_PNG write the tip card / bubble pill to a PNG.
+let fixtureFlags: [(flag: String, meaning: String)] = [
+    ("--help", "print this table and exit"),
+    ("--snapshot PATH", "render the window offscreen to a PNG and quit (works with the screen locked; sheets are not captured)"),
+    ("--light", "light appearance (default dark)"),
+    ("--system-appearance", "leave the app appearance alone so the bubble follows macOS"),
+    ("--compact", "minimum production window size"),
+    ("--tall", "1100 points tall window"),
+    ("--opaque", "opaque rendering as with Reduce Transparency"),
+    ("--sidebar-collapsed", "start with the sidebar collapsed"),
+    ("--bubble-only", "hide the window and show only the floating bubble"),
+    ("--quiet", "dismiss the status bubble"),
+    ("--empty", "no history entries"),
+    ("--matrix", "seed History delivery and held-result states, one session-only"),
+    ("--history-off", "History mode off (shows the History-off state)"),
+    ("--history", "open History"),
+    ("--history-diff", "open History on a saved-not-inserted entry with its word diff"),
+    ("--history-edit", "add a voice-edit entry and open History"),
+    ("--diff-only", "show only the word-diff view"),
+    ("--professional-hint", "seed an entry with the Professional hint offer"),
+    ("--insights", "seed timed dictations over 24 days and open Insights"),
+    ("--settings", "open Settings"),
+    ("--settings-search", "open Settings search with the query \"meeting\""),
+    ("--scroll-to ID", "with a settings pane flag: scroll to that section anchor"),
+    ("--section N", "open the Settings pane with raw value N"),
+    ("--cleanup-pane", "open Settings, Cleanup pane"),
+    ("--modes-pane", "open Settings, Modes pane"),
+    ("--transcription-pane", "open Settings, Transcription pane"),
+    ("--dictionary", "seed three dictionary entries and open the Dictionary pane"),
+    ("--cues", "seed two voice cues and open the Cues pane"),
+    ("--mode-editor", "seed the writing-mode presets and open the Prompt Mode editor"),
+    ("--cleanup-style N", "cleanup choice -1 Faithful, 0 Strict, 1 Polish, 2 Professional, with a model stored"),
+    ("--custom-cleanup", "with --cleanup-style: custom provider instead of the local model"),
+    ("--local-model STATE", "local cleanup model row: ready, downloading, failed, notice, update"),
+    ("--local-transcription", "transcription route Local"),
+    ("--custom-transcription", "transcription route Custom provider"),
+    ("--dictation-languages a,b", "dictation languages to show"),
+    ("--guide N", "open the welcome guide at step 0 to 7 (7 is the welcome screen) (without it the guide is marked finished)"),
+    ("--home-milestone", "seed a 10,000-word milestone on Home"),
+    ("--explore-dots", "seed first use 10 days ago so Settings shows the explore dots"),
+    ("--tab", "with --explore-dots: open the Cues pane instead of General"),
+    ("--tip-milestone", "show the milestone tip card"),
+    ("--tip-voice-edit", "show the voice-edit tip card"),
+    ("--listening", "bubble: listening"),
+    ("--processing", "bubble: processing"),
+    ("--saved", "bubble: saved"),
+    ("--live-words", "with --listening: live-words preview"),
+    ("--credential-warning", "bubble error: save the API key again"),
+    ("--recovery", "bubble: recovery audio available"),
+    ("--paste-failed", "paste-failure card with synthetic text"),
+    ("--not-pasted", "the same card for a dictation saved with Insert at the cursor off"),
+    ("--undo", "Undo card without its timer"),
+    ("--learned", "the learned-word notice"),
+    ("--keep-notice", "repeat the learned-word notice every 3 seconds"),
+    ("--loop-bubble", "show and hide the bubble every 2 seconds"),
+    ("--notch", "synthetic notched screen for the bubble"),
+    ("--no-notch", "synthetic screen without a notch"),
+    ("--mode-recovery STAGE", "writing-mode recovery pill: offer, copy or reverted"),
+    ("--used-mode", "with --mode-recovery: the dictation used a mode"),
+    ("--voice-edit RESULT", "voice-edit pill: custom, no-engine, declined, too-long or applied"),
+    ("--call-offer", "call-detection offer for Zoom"),
+    ("--call-offer-browser", "call-detection offer for Arc"),
+    ("--never", "seed the Never list shown in Meetings settings"),
+    ("--meetings", "seed two synthetic meetings (hidden echo, leftover parts) and open Meetings"),
+    ("--meeting-live", "also show the live panel with a synthetic recording"),
+    ("--collapsed", "live panel collapsed"),
+    ("--fake-notch", "live panel docks beside a synthetic 14-inch notch"),
+    ("--consent", "open the one-time consent sheet"),
+    ("--notes-choice", "open the first-Stop notes route question"),
+    ("--meeting-notes", "give the first meeting notes and open its Notes tab"),
+    ("--lecture-notes", "open the Meetings lecture-notes tab"),
+    ("--outdated", "mark the notes out of date"),
+    ("--transcript", "open the Transcript tab"),
+    ("--unsaved", "mark the second meeting not saved to disk"),
+    ("--speakers", "first meeting with three separated speakers, one renamed"),
+    ("--separating", "first meeting with speaker separation pending"),
+    ("--meeting-setup", "open Meetings first-time setup (no meeting languages)"),
+    ("--meeting-languages a,b", "saved meeting languages (default en)"),
+    ("--meeting-settings", "open Settings, Meetings pane"),
+    ("--custom", "with --meeting-settings: meetings use a custom provider"),
+    ("--speaker-settings", "show the speaker-separation model settings"),
+    ("--ready", "with --speaker-settings: model downloaded"),
+    ("--report-issue", "open the Report an Issue window"),
+    ("--report-details", "with --report-issue: details section expanded"),
+]

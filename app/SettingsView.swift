@@ -3,63 +3,6 @@ import SwiftUI
 
 // The main window: SettingsView state, body, sidebar, search overlay, banners and shared form helpers.
 
-/// How much cleanup does: Faithful leaves the words, Strict runs rules on this Mac, Polish and Professional need an AI model.
-enum CleanupStyle: CaseIterable {
-    case faithful, strict, polish, professional
-    var label: String {
-        switch self { case .faithful: "Faithful"; case .strict: "Natural"; case .polish: "Polish"; case .professional: "Professional" }
-    }
-    var needsModel: Bool { self == .polish || self == .professional }
-    init(_ o: CleanupOptions) { self = !o.anyEnabled ? .faithful : o.professional ? .professional : o.polish ? .polish : .strict }
-    var help: String {
-        switch self {
-        case .faithful: "Keeps the words as dictated, apart from dictionary spellings: “Um, let’s meet Tuesday, no, I mean, Thursday, at the cafe.”"
-        case .strict: "Removes fillers and applies clear spoken corrections, otherwise keeping your wording: “Let’s meet Thursday at the cafe.”"
-        case .polish: "Also resolves backtracks and false starts, and fixes small grammar slips, keeping your voice: “Let’s meet Thursday at the cafe.”"
-        case .professional: "Rewrites into clear, professional writing of what you meant: “Let’s meet on Thursday at the café.”"
-        }
-    }
-}
-
-/// The five cleanup switches, shown in Settings → Cleanup and in each writing mode's editor.
-enum CleanupToggle: CaseIterable {
-    case fillers, corrections, lists, punctuation, spoken
-    var title: String {
-        switch self {
-        case .fillers: "Remove filler words"
-        case .corrections: "Apply spoken corrections"
-        case .lists: "Format spoken lists"
-        case .punctuation: "Fix punctuation and capitalization"
-        case .spoken: "Spoken commands and numbers"
-        }
-    }
-    /// The mode editor words the last one more briefly.
-    func help(inMode: Bool) -> String {
-        switch self {
-        case .fillers: "Takes out “um”, “uh” and similar."
-        case .corrections: "Uses your final wording for clear corrections, including “Monday. Actually, Thursday.” Ambiguous corrections stay."
-        case .lists: "Turns “one, two, three” into a numbered list."
-        case .punctuation: "Adds commas, periods and capitals."
-        case .spoken: inMode ? "“comma”, “new paragraph”, numbers as digits, “at the rate” → @."
-            : "“comma”, “new paragraph”, “two hundred thousand” → 200,000, “at the rate” → @, and “write an email to…” layout."
-        }
-    }
-    var global: ReferenceWritableKeyPath<AppController, Bool> {
-        switch self { case .fillers: \.cleanupFillers; case .corrections: \.cleanupCorrections; case .lists: \.cleanupLists; case .punctuation: \.cleanupPunctuation; case .spoken: \.cleanupSpoken }
-    }
-    var option: WritableKeyPath<CleanupOptions, Bool> {
-        switch self { case .fillers: \.fillers; case .corrections: \.corrections; case .lists: \.lists; case .punctuation: \.punctuation; case .spoken: \.spoken }
-    }
-}
-
-/// The three macOS permissions dictation needs; Settings, Home and the welcome guide list them the same way.
-enum Permission: CaseIterable {
-    case microphone, accessibility, inputMonitoring
-    var title: String {
-        switch self { case .microphone: "Microphone"; case .accessibility: "Accessibility"; case .inputMonitoring: "Input Monitoring" }
-    }
-}
-
 struct SettingsView: View {
     @ObservedObject var controller: AppController
     enum Screen { case home, insights, meetings, settings, history, setup }
@@ -82,9 +25,9 @@ struct SettingsView: View {
     @State var editingTextID: String?
     @State var textDraft = ""
     @State var searchText = ""
-    @State private var settingsQuery = ""
-    @State private var settingsSearchOpen = false
-    @State private var settingsTarget = "top"
+    @State var settingsQuery = ""
+    @State var settingsSearchOpen = false
+    @State private var settingsTarget = SettingsAnchor.top
     @State private var settingsNavigationID = UUID()
     @FocusState private var settingsSearchFocused: Bool
     @State var newPreferred = ""
@@ -102,6 +45,7 @@ struct SettingsView: View {
     @State var keyDraft = ""
     @State private var checkedSetup = false
     @State var editingModeID: UUID?
+    var meetingsTab = MeetingsPage.DetailTab.notes
     @AppStorage(Prefs.sidebarCollapsed.key) var sidebarCollapsed = Prefs.sidebarCollapsed.fallback
     @AppStorage(Prefs.showDetailedSettingsInfo.key) var showDetailedSettingsInfo = Prefs.showDetailedSettingsInfo.fallback
     /// API address and model apply when editing ends (Return or leaving the field), not per keystroke.
@@ -129,7 +73,7 @@ struct SettingsView: View {
                             switch screen {
                             case .home: home
                             case .insights: insightsView
-                            case .meetings: MeetingsPage(controller: controller, recorder: controller.meetingRecorder)
+                            case .meetings: MeetingsPage(controller: controller, recorder: controller.meetingRecorder, tab: meetingsTab)
                             case .settings: settings.environment(\.editorialSurface, true).environment(\.settingsSurface, true)
                             default: history
                             }
@@ -153,7 +97,7 @@ struct SettingsView: View {
             if !checkedSetup {
                 checkedSetup = true
                 guideStep = WelcomeGuide.resumeStep()
-                if WelcomeGuide.opensAtLaunch(alreadySetUp: setupComplete) { screen = .setup }
+                if WelcomeGuide.opensAtLaunch() { screen = .setup }
             }
             showRequestedScreen()
         }
@@ -168,16 +112,12 @@ struct SettingsView: View {
         guard let request = controller.screenRequest else { return }
         controller.screenRequest = nil
         switch request {
-        case .settingsSearch:
-            screen = .settings; section = .general
-            settingsQuery = "meeting"; settingsSearchOpen = true
         case .guide: replayGuide()
         case .insights: screen = .insights
         case .meetings: screen = .meetings
         case .settings: screen = .settings
-        case .settingsPane(let pane):
-            // --scroll-to ID is for check_ui snapshots of sections below the fold.
-            settingsTarget = CommandLine.arguments.firstIndex(of: "--scroll-to").flatMap { CommandLine.arguments.dropFirst($0 + 1).first } ?? "top"
+        case .settingsPane(let pane, let anchor):
+            settingsTarget = anchor
             settingsNavigationID = UUID(); section = pane; screen = .settings
         case .history:
             screen = .history
@@ -254,14 +194,14 @@ struct SettingsView: View {
             }
         }
         .padding(.horizontal, 12).frame(height: 44)
-        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Palette.ink20, lineWidth: 1))
+        .inputBox()
     }
 
     func progressBar(_ fraction: Double) -> some View {
         GeometryReader { geometry in
             Rectangle().fill(Palette.accent).frame(width: geometry.size.width * fraction)
         }
-        .frame(height: 8).overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Palette.ink20, lineWidth: 1))
+        .frame(height: 8).inputBox()
         .accessibilityElement().accessibilityLabel("Download progress").accessibilityValue("\(Int(fraction * 100)) percent")
     }
 
@@ -283,10 +223,8 @@ struct SettingsView: View {
     }
 
     var setupComplete: Bool {
-        controller.microphoneAuthorized && controller.accessibilityAuthorized && controller.inputMonitoringAuthorized && modelSatisfied
+        controller.microphoneAuthorized && controller.accessibilityAuthorized && controller.inputMonitoringAuthorized && controller.speechModelSatisfied
     }
-
-    var modelSatisfied: Bool { controller.requiredSpeechSlot.row.isReady || controller.transcriptionRoute != .local }
 
     @ViewBuilder var sidebar: some View {
         if screen == .settings { settingsSidebar } else { appSidebar }
@@ -352,7 +290,7 @@ struct SettingsView: View {
                     ForEach(SettingsPane.groups, id: \.self) { pane in
                         if pane == .privacy { Divider().padding(.vertical, 12) }
                         navigationRow(pane.title, icon: pane.icon, selected: section.group == pane, dot: controller.tips.dots.contains { $0.group == pane }) {
-                            section = pane; settingsTarget = "top"
+                            section = pane; settingsTarget = SettingsAnchor.top
                         }
                     }
                 }
@@ -421,10 +359,13 @@ struct SettingsView: View {
     }
 
     private func openSetting(_ result: SettingsSearch.Result) {
-        if result.target == "model-folder" || result.target == "transcription-advanced" { showAdvanced = true }
-        if result.target == "cleanup-advanced" { showCleanupAdvanced = true }
-        if result.target == "meeting-advanced" { showMeetingAdvanced = true }
-        if result.target == "live-words" { showLiveModel = true }
+        switch result.reveal {
+        case .advanced: showAdvanced = true
+        case .cleanupAdvanced: showCleanupAdvanced = true
+        case .meetingAdvanced: showMeetingAdvanced = true
+        case .liveModel: showLiveModel = true
+        case nil: break
+        }
         settingsTarget = result.target; settingsNavigationID = UUID()
         section = result.section; screen = .settings
         settingsSearchOpen = false; settingsQuery = ""; settingsSearchFocused = false
@@ -464,7 +405,7 @@ struct SettingsView: View {
         if !setupComplete {
             HStack {
                 Text(controller.accessibilityAuthorized && controller.inputMonitoringAuthorized
-                     ? (modelSatisfied ? "Murmur needs the microphone before you can dictate." : "Murmur needs the microphone and its speech model before you can dictate.")
+                     ? (controller.speechModelSatisfied ? "Murmur needs the microphone before you can dictate." : "Murmur needs the microphone and its speech model before you can dictate.")
                      : "Accessibility and Input Monitoring are needed before Murmur can type for you.")
                     .font(WindowType.body(14))
                 Spacer(minLength: 12)
@@ -479,34 +420,38 @@ struct SettingsView: View {
         }
     }
 
+    @ViewBuilder private var paneTabs: some View {
+        let tabs = section.tabs
+        if !tabs.isEmpty {
+            HStack(spacing: 0) {
+                ForEach(tabs, id: \.self) { value in
+                    Button { section = value; settingsTarget = SettingsAnchor.top } label: {
+                        HStack(spacing: 5) {
+                            Text(value.name).font(.system(size: 13, weight: .medium))
+                            if controller.tips.dots.contains(value) { ExploreDot() }
+                        }
+                            .foregroundStyle(section == value ? Palette.ink : Palette.ink70)
+                            .padding(.vertical, 12)
+                            .tabUnderline(section == value)
+                            .padding(.horizontal, 12).contentShape(Rectangle()) // whole tab cell is clickable, not just the glyphs
+                    }.buttonStyle(.plain).accessibilityAddTraits(section == value ? .isSelected : [])
+                        .accessibilityLabel(controller.tips.dots.contains(value) ? "\(value.name), new" : value.name)
+                }
+                Spacer(minLength: 0)
+            }.padding(.leading, -12).overlay(alignment: .bottom) { softRule }.padding(.bottom, 24)
+        }
+    }
+
     var settings: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(section.title).id("top")
+                    Text(section.title).id(SettingsAnchor.top)
                         .font(.system(size: 25, weight: .medium)).tracking(-0.5)
                     Text(section.lede)
                         .font(.system(size: 13)).foregroundStyle(EditorialPalette.ink70)
                         .padding(.top, 6).padding(.bottom, 24)
-                    let tabs = section.tabs
-                    if !tabs.isEmpty {
-                        HStack(spacing: 0) {
-                            ForEach(tabs, id: \.self) { value in
-                                Button { section = value; settingsTarget = "top" } label: {
-                                    HStack(spacing: 5) {
-                                        Text(value.name).font(.system(size: 13, weight: .medium))
-                                        if controller.tips.dots.contains(value) { ExploreDot() }
-                                    }
-                                        .foregroundStyle(section == value ? Palette.ink : Palette.ink70)
-                                        .padding(.vertical, 12)
-                                        .overlay(alignment: .bottom) { Rectangle().fill(section == value ? Palette.accent : .clear).frame(height: 2) }
-                                        .padding(.horizontal, 12).contentShape(Rectangle()) // whole tab cell is clickable, not just the glyphs
-                                }.buttonStyle(.plain).accessibilityAddTraits(section == value ? .isSelected : [])
-                                    .accessibilityLabel(controller.tips.dots.contains(value) ? "\(value.name), new" : value.name)
-                            }
-                            Spacer(minLength: 0)
-                        }.padding(.leading, -12).overlay(alignment: .bottom) { softRule }.padding(.bottom, 24)
-                    }
+                    paneTabs
                     PaneIntro(pane: section, tips: controller.tips)
                     sectionBody.disabled(controller.isBusy)
                     if controller.isBusy { help("Finish dictating to change settings.", color: EditorialPalette.ink70).padding(.top, 12) }
@@ -518,8 +463,8 @@ struct SettingsView: View {
             }
             .onAppear { DispatchQueue.main.async { proxy.scrollTo(settingsTarget, anchor: .top) } }
             .onChange(of: settingsNavigationID) { DispatchQueue.main.async { proxy.scrollTo(settingsTarget, anchor: .top) } }
-            .background(EditorialPalette.paper)
-            .tint(EditorialPalette.accent)
+            .background(Palette.paper)
+            .tint(Palette.accent)
             .onAppear { controller.tips.opened(section) }
             .id(section)
         }

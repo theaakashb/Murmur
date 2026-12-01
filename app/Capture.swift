@@ -1,11 +1,9 @@
 import Foundation
 import AVFoundation
 import CoreAudio
+import Carbon.HIToolbox
 import Darwin
 import os
-
-/// Content-free capture timing (seconds of uptime), for diagnosing audio lost at start.
-private let captureLog = Logger(subsystem: "cc.clouddev.dictation", category: "timing")
 
 struct CaptureError: Error, CustomStringConvertible {
     let description: String
@@ -106,7 +104,7 @@ final class Capture {
     func cut(after uptime: TimeInterval) {
         queue.async { [self] in
             cutoff = min(cutoff, uptime)
-            captureLog.notice("release-cut after=\(uptime, format: .fixed(precision: 3))")
+            timingLog.notice("release-cut after=\(uptime, format: .fixed(precision: 3))")
         }
     }
 
@@ -130,7 +128,7 @@ final class Capture {
     private func pinInput() {
         guard let uid = Self.resolvedInputUID(), var device = Self.deviceID(uid: uid), let unit = engine.inputNode.audioUnit else { return }
         let status = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &device, UInt32(MemoryLayout<AudioDeviceID>.size))
-        if status != noErr { captureLog.notice("input-device-set failed status=\(status)") }
+        if status != noErr { timingLog.notice("input-device-set failed status=\(status)") }
     }
 
     /// Dictation passes only `url`. A meeting's microphone passes no file, a fixed 16 kHz
@@ -161,7 +159,7 @@ final class Capture {
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
             _ = self?.restart()
         }
-        captureLog.notice("engine-start called=\(self.started, format: .fixed(precision: 3)) took=\(running - self.started, format: .fixed(precision: 3)) rate=\(format.sampleRate, format: .fixed(precision: 0))")
+        timingLog.notice("engine-start called=\(self.started, format: .fixed(precision: 3)) took=\(running - self.started, format: .fixed(precision: 3)) rate=\(format.sampleRate, format: .fixed(precision: 0))")
     }
 
     /// Taps the input in `tapFormat`, converting to the file's format when they differ.
@@ -191,7 +189,7 @@ final class Capture {
                 }
                 if firstBuffer == nil {
                     firstBuffer = received - started
-                    captureLog.notice("first-buffer at=\(received, format: .fixed(precision: 3)) after-start=\(received - self.started, format: .fixed(precision: 3))")
+                    timingLog.notice("first-buffer at=\(received, format: .fixed(precision: 3)) after-start=\(received - self.started, format: .fixed(precision: 3))")
                 }
                 do { try file?.write(from: copy); frames += AVAudioFramePosition(copy.frameLength) }
                 catch { writeError = error }
@@ -226,7 +224,7 @@ final class Capture {
             guard tapFormat.sampleRate > 0, tapFormat.channelCount > 0 else { return false }
             installTap(tapFormat)
             do { try engine.start() } catch { engine.inputNode.removeTap(onBus: 0); return false }
-            captureLog.notice("capture-restarted rate=\(tapFormat.sampleRate, format: .fixed(precision: 0))")
+            timingLog.notice("capture-restarted rate=\(tapFormat.sampleRate, format: .fixed(precision: 0))")
             return true
         }
     }
@@ -237,15 +235,39 @@ final class Capture {
         unregister()
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
-        // The last chunk is cut here; chunks nobody attached to (a cloud route) are deleted.
+        // The last chunk is cut here; chunks nobody attached to (a Custom Provider route) are deleted.
         queue.sync { file = nil; tee = nil; chunker?.finish(); chunker?.discardUnclaimed() }
         let now = ProcessInfo.processInfo.systemUptime
         let rate = format?.sampleRate ?? 0
         let recorded = rate > 0 ? Double(frames) / rate : 0
         // How much of the release tail was silent at its end; the whole tail (>= 0.4) means a shorter tail would lose nothing.
         let quiet = queue.sync { () -> TimeInterval? in cutoff.isFinite ? cutoff - (lastLoud ?? started) : nil }
-        if let quiet { captureLog.notice("tail-quiet took=\(max(0, quiet), format: .fixed(precision: 3))") }
-        captureLog.notice("capture-stop at=\(now, format: .fixed(precision: 3)) wall=\(now - self.started, format: .fixed(precision: 3)) recorded=\(recorded, format: .fixed(precision: 3))")
+        if let quiet { timingLog.notice("tail-quiet took=\(max(0, quiet), format: .fixed(precision: 3))") }
+        timingLog.notice("capture-stop at=\(now, format: .fixed(precision: 3)) wall=\(now - self.started, format: .fixed(precision: 3)) recorded=\(recorded, format: .fixed(precision: 3))")
+    }
+}
+
+/// Starts capture on a dedicated queue as soon as the tap thread sees a shortcut press, so a slow
+/// main thread does not delay the microphone. The session adopts it; anything unclaimed is deleted.
+final class PreStart: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "murmur.prestart", qos: .userInteractive)
+    private var pending: (capture: Capture, url: URL, id: UUID)?
+    func begin(store: RetryAudio) {
+        queue.async { [self] in
+            guard pending == nil, !IsSecureEventInputEnabled(), permission() == .authorized, let url = try? store.create() else { return }
+            let capture = Capture()
+            do { try capture.start(url: url) } catch { try? store.delete(url); return }
+            let id = UUID(); pending = (capture, url, id)
+            timingLog.notice("prestart engine running at=\(ProcessInfo.processInfo.systemUptime, format: .fixed(precision: 3))")
+            // ponytail: unclaimed after 10 s means the main thread never handled the press.
+            queue.asyncAfter(deadline: .now() + 10) { [self] in if pending?.id == id { drop(store) } }
+        }
+    }
+    func take() -> (Capture, URL)? { queue.sync { defer { pending = nil }; return pending.map { ($0.capture, $0.url) } } }
+    func discard(store: RetryAudio) { queue.sync { drop(store) } }
+    private func drop(_ store: RetryAudio) {
+        guard let p = pending else { return }
+        pending = nil; p.capture.stop(); try? store.delete(p.url)
     }
 }
 
@@ -410,8 +432,7 @@ final class Chunker {
             if !FileManager.default.fileExists(atPath: directory.path) {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             }
-            let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
-            guard fd >= 0 else { throw CaptureError("Cannot create chunk file") }
+            guard let fd = PrivateFiles.createExclusive(url) else { throw CaptureError("Cannot create chunk file") }
             close(fd)
             let file = try AVAudioFile(forWriting: url, settings: fileSettings ?? format.settings, commonFormat: format.commonFormat, interleaved: format.isInterleaved)
             for buffer in audio { try file.write(from: buffer) }
@@ -426,6 +447,67 @@ final class Chunker {
     }
 
     private func send(_ event: Event) { if let handler { handler(event) } else { pending.append(event) } }
+}
+
+// Chunk transcript text, used by ChunkJob; the audio half of Chunker is above.
+extension Chunker {
+    /// Applies a boundary clip's dictionary replacement to the two chunk texts around its cut, when
+    /// the replaced words are the last 1–3 words of `tail` plus the first 1–3 of `head` (letters
+    /// only, so a word the cut split in two also matches). The term goes at the end of `tail`; the
+    /// cut's own punctuation on the tail side is dropped, the head's following punctuation kept.
+    /// nil when the replacement does not cross this cut (chunks already handle the rest).
+    static func repair(tail: String, head: String, from: String, to: String) -> (tail: String, head: String)? {
+        func letters(_ text: Substring) -> String { String(text.lowercased().filter { $0.isLetter || $0.isNumber }) }
+        let target = letters(Substring(from))
+        let tailWords = tail.split(separator: " "), headWords = head.split(separator: " ")
+        guard !target.isEmpty, !tailWords.isEmpty, !headWords.isEmpty else { return nil }
+        for t in 1...min(3, tailWords.count) {
+            for h in 1...min(3, headWords.count) {
+                let spoken = tailWords.suffix(t).map(letters).joined() + headWords.prefix(h).map(letters).joined()
+                guard spoken == target else { continue }
+                let last = headWords[h - 1]
+                let trailing = String(last.reversed().prefix { !$0.isLetter && !$0.isNumber }.reversed())
+                let newTail = (tailWords.dropLast(t).map(String.init) + [to + trailing]).joined(separator: " ")
+                return (newTail, headWords.dropFirst(h).joined(separator: " "))
+            }
+        }
+        return nil
+    }
+
+    /// Joins chunk transcripts. The model punctuates every chunk as if the speaker stopped there:
+    /// it ends each with a period and capitalizes each first word. A cut at a sentence-length
+    /// pause (`sentenceEnds[i]`) keeps or adds the period. At any other cut, an unpunctuated
+    /// chunk's capitalized next word is lowercased. A sentence never ends on a word like "the" or
+    /// "and", so that period always goes. Only words in `lowercaseStarts` lose a capital, so names
+    /// and "I" keep theirs.
+    static func join(_ texts: [String], sentenceEnds: [Bool]) -> String {
+        var out = "", sentenceBreak = false
+        for (i, raw) in texts.enumerated() {
+            var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty {
+                if !out.isEmpty {
+                    let lastWord = String(out.split(separator: " ").last ?? "").lowercased().trimmingCharacters(in: .punctuationCharacters)
+                    let firstWord = String(text.prefix { $0.isLetter || $0 == "'" || $0 == "’" })
+                    let dangling = danglingWords.contains(lastWord)
+                    if !sentenceBreak || dangling {
+                        let lower = lowercaseStarts.contains(firstWord.lowercased()) && firstWord.first?.isUppercase == true
+                        // A model period is real unless the sentence would end on a word like "the";
+                        // a short pause alone does not prove the speaker kept going.
+                        let period = out.last == "." && !out.hasSuffix("..")
+                        if period && dangling { out.removeLast() }
+                        if lower && (!period || dangling) { text = firstWord.lowercased() + text.dropFirst(firstWord.count) }
+                    } else if let last = out.last, !".?!".contains(last) { out += "." }
+                    out += " "
+                }
+                out += text
+            }
+            sentenceBreak = i < sentenceEnds.count && sentenceEnds[i]
+        }
+        return out
+    }
+    static let danglingWords: Set<String> = ["a", "an", "the", "and", "or", "but", "nor", "of", "my", "your", "our", "their", "its", "than", "because"]
+    /// Common words that start a chunk only because the model capitalized it.
+    static let lowercaseStarts: Set<String> = danglingWords.union(["to", "in", "on", "at", "for", "with", "from", "by", "into", "as", "that", "which", "who", "is", "are", "was", "were", "be", "been", "will", "would", "could", "should", "can", "may", "might", "must", "do", "does", "did", "have", "has", "had", "this", "these", "those", "his", "her", "very", "so", "if", "when", "while", "where", "like", "about", "some", "any", "every", "each", "no", "not", "it", "it's", "we", "you", "they", "he", "she", "there", "here", "then", "more", "most", "less", "also", "just", "all", "one", "two", "what", "how", "why", "now", "even", "only", "still", "other", "another", "such", "make", "made", "get", "got", "go", "going", "see", "use", "used", "new", "same", "up", "out", "over", "after", "before", "between", "through", "during", "without", "within", "instead", "rather", "well", "really", "much", "many", "few", "things", "thing", "way", "people"])
 }
 
 struct RetryAudio {
@@ -451,8 +533,7 @@ struct RetryAudio {
     func create(now: Date = Date()) throws -> URL {
         let url = directory.appendingPathComponent("\(UUID().uuidString).wav")
         // Exclusive create and 0600 before AVAudioFile writes any samples.
-        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else { throw CaptureError("Cannot create private recording file") }
+        guard let fd = PrivateFiles.createExclusive(url) else { throw CaptureError("Cannot create private recording file") }
         close(fd)
         try FileManager.default.setAttributes([.creationDate: now], ofItemAtPath: url.path)
         return url

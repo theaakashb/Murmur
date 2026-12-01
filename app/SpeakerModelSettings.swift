@@ -1,6 +1,6 @@
 import AppKit
 
-// Speaker-model download controller for Settings, and the NSAlert helper for destructive prompts.
+// Speaker-model download controller for Settings.
 
 extension ModelFacts {
     /// The meeting speaker model; the credits come from SpeakerFacts.
@@ -26,13 +26,13 @@ extension ModelFacts {
     @Published var enabled: Bool { didSet { defaults.set(enabled, forKey: SpeakerFacts.key); refresh() } }
     @Published var separateRoom: Bool { didSet { defaults.set(separateRoom, forKey: SpeakerFacts.roomKey); refresh() } }
     @Published var slot: ModelSlot
-    var row: ModelRowPresentation { ModelRowPresentation.make(slot.downloader == nil && !fixture ? nil : slot.status) }
-    var summary: String { slot.facts.summary(downloadSize: slot.downloader?.downloadSize ?? 21_599_417) }
+    var row: ModelRowPresentation { ModelRowPresentation.make(slot.downloader == nil ? nil : slot.status) }
+    var summary: String { slot.summary }
     private let defaults: UserDefaults
-    private var verified = false, verifying = false, fixture = false
+    private var verified = false, verifying = false
     private weak var recorder: MeetingRecorder?
     private var isBusy: () -> Bool = { false }
-    private var preview = false
+    private var runsHelper = true, downloadsModels = true
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -42,8 +42,8 @@ extension ModelFacts {
         slot.status = slot.downloader?.status() ?? .notDownloaded
     }
 
-    func attach(_ recorder: MeetingRecorder, preview: Bool, isBusy: @escaping () -> Bool) {
-        self.recorder = recorder; self.preview = preview; self.isBusy = isBusy
+    func attach(_ recorder: MeetingRecorder, runsHelper: Bool, downloadsModels: Bool, isBusy: @escaping () -> Bool) {
+        self.recorder = recorder; self.runsHelper = runsHelper; self.downloadsModels = downloadsModels; self.isBusy = isBusy
         refresh()
     }
 
@@ -58,11 +58,9 @@ extension ModelFacts {
 
     /// Hashes the folder once (off the main thread), then hands it to the recorder while enabled.
     func refresh() {
-        guard let recorder, !preview else { return }
-        recorder.speakerModel = enabled && verified ? slot.downloader?.target : nil
-        recorder.separateRoomSpeakers = enabled && separateRoom
-        let wanted = enabled && (row.isReady || slot.inFlight)
-        if recorder.speakersWanted != wanted { recorder.speakersWanted = wanted; if !wanted { recorder.reload() } }
+        guard let recorder, runsHelper else { return }
+        recorder.configureSpeakers(.init(model: enabled && verified ? slot.downloader?.target : nil, separateRoom: enabled && separateRoom,
+                                         wanted: enabled && (row.isReady || slot.inFlight)))
         guard enabled, !verified, !verifying, !slot.inFlight, row.isReady else { return }
         verifying = true
         let check = verifyModel
@@ -79,9 +77,9 @@ extension ModelFacts {
 
     private var flow: ModelFlow<SpeakerModelSettings> {
         var flow = ModelFlow(owner: self, slot: \.slot)
-        flow.downloadGate = { [weak self] in self.flatMap { ModelGate.downloadRefusal(isBusy: $0.isBusy(), preview: $0.preview, downloading: $0.slot.inFlight) } }
+        flow.downloadGate = { [weak self] in self.flatMap { ModelGate.downloadRefusal(isBusy: $0.isBusy(), downloadsEnabled: $0.downloadsModels, downloading: $0.slot.inFlight) } }
         flow.removeGate = { [weak self] in
-            self.flatMap { ModelGate.removeRefusal(isBusy: $0.isBusy(), preview: $0.preview, downloading: $0.slot.inFlight)
+            self.flatMap { ModelGate.removeRefusal(isBusy: $0.isBusy(), downloadsEnabled: $0.downloadsModels, downloading: $0.slot.inFlight)
                 ?? ($0.recorder?.separating.isEmpty == false ? "Speakers are being separated now. Remove the model when that finishes, or Skip it." : nil) }
         }
         flow.willDownload = { [weak self] in self?.verified = false; self?.refresh() }
@@ -92,18 +90,5 @@ extension ModelFacts {
         return flow
     }
     func download() { flow.download() }
-    func cancelDownload() { slot.downloader?.cancel() }
     func remove() { flow.remove() }
-
-    /// UI fixture only (check_ui.swift).
-    func showFixture(enabled: Bool, status: ModelStatus) { fixture = true; self.enabled = enabled; slot.status = status }
-}
-
-extension NSAlert {
-    /// Destructive first button, Cancel as the Return default so a stray keypress deletes nothing.
-    func runDestructive() -> NSApplication.ModalResponse {
-        buttons.first?.hasDestructiveAction = true
-        if buttons.count > 1 { buttons[0].keyEquivalent = ""; buttons[1].keyEquivalent = "\r" }
-        return runModal()
-    }
 }

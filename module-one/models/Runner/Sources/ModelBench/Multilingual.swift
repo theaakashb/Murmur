@@ -4,20 +4,20 @@ import WhisperKit
 
 extension ModelBench {
     static func multilingual(_ engine: String, arguments: [String]) async throws {
-        guard arguments.count == 2 || (arguments.count == 3 && arguments[2] == "--single") else {
+        guard arguments.count == 2 || (arguments.count == 3 && arguments[2] == HelperWire.single) else {
             throw NSError(domain: usage, code: 1)
         }
         let folder = URL(fileURLWithPath: arguments[0])
         let transcribe: ([Float]) async throws -> String
         switch engine {
-        case "--parakeet-tdt":
+        case HelperWire.parakeetTDT:
             let models = try AsrModels.loadLocal(from: folder, version: .v3)
             let manager = AsrManager(models: models)
             transcribe = { samples in
                 var state = try TdtDecoderState()
                 return try await manager.transcribe(samples, decoderState: &state).text
             }
-        case "--whisper-turbo":
+        case HelperWire.whisperTurbo:
             let directory = folder.appendingPathComponent("dictionlabs_whisper-large-v3-turbo-q6q8")
             // WhisperKit can otherwise try the Hub when local tokenizer parsing fails.
             setenv("HF_ENDPOINT", "file:///dev/null", 1)
@@ -34,7 +34,7 @@ extension ModelBench {
             throw NSError(domain: usage, code: 1)
         }
 
-        if arguments[1] != "--serve" {
+        if arguments[1] != HelperWire.serve {
             try await emit(["text": transcribe(readSamples(arguments[1]))])
             return
         }
@@ -42,15 +42,16 @@ extension ModelBench {
         while let line = readLine() {
             do {
                 let samples: [Float]
-                if line.hasPrefix("{") {
-                    guard let request = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: String],
-                          let encoded = request["samples"], let data = Data(base64Encoded: encoded),
-                          !data.isEmpty, data.count % 4 == 0 else {
+                switch HelperWire.Request(line: line) {
+                case .path(let path)?:
+                    samples = try readSamples(path)
+                case .samples(let encoded)?:
+                    guard let data = Data(base64Encoded: encoded), !data.isEmpty, data.count % 4 == 0 else {
                         try emit(["error": "invalid audio request"]); continue
                     }
                     samples = floats(data)
-                } else {
-                    samples = try readSamples(line)
+                default:
+                    try emit(["error": "invalid audio request"]); continue
                 }
                 try await emit(["text": transcribe(samples)])
             } catch {

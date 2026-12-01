@@ -99,11 +99,12 @@ func asr(_ warm: WarmRunner, _ helper: URL, _ launch: HelperLaunch, _ wav: URL) 
         // Times processAsync (dictionary, rules, optional model call, guard) for each text. A fallback or provider error is counted as failed.
         func cleanup(_ label: String, route: CleanupRoute, provider: CleanupProvider?, level: String, texts: [String: [String]], first: Bool = false) async {
             let o = CleanupOptions(fillers: true, corrections: true, lists: true, punctuation: true, polish: level != "strict", professional: level == "professional", spoken: true)
-            var s = p.settings; s.route = route; s.options = o; try? p.update(s, persist: false); p.cloudCleaner = provider
+            var s = p.settings; s.options = o; try? p.update(s, persist: false)
+            let providers = CleanupProviders(route: route, custom: provider)
             for b in buckets {
                 var xs: [Double] = [], failed = 0, fallbacks = 0
                 for (i, t) in (texts[b.name] ?? []).enumerated() {
-                    let start = now(); let r = await p.processAsync(t); let dt = now() - start
+                    let start = now(); let r = await p.processAsync(t, providers: providers); let dt = now() - start
                     if r.providerError != nil { failed += 1 } else if first && b.name == "short" && i == 0 { cell(label + ", first call (cold)", b.name, [dt], failed: 0) } else { xs.append(dt); if provider != nil && r.fallback != nil { fallbacks += 1 } }
                 }
                 cell(label, b.name, xs, failed: failed, fallbacks: fallbacks)
@@ -113,7 +114,7 @@ func asr(_ warm: WarmRunner, _ helper: URL, _ launch: HelperLaunch, _ wav: URL) 
         if stages.contains("apple") {
             let apple = AppleCleanupProvider()
             if let why = apple.status() { print("| Apple Intelligence | - | 0 | - | - | - | - | unavailable: \(why.userMessage) |") } else {
-                for level in ["polish", "professional"] { await cleanup("Apple on-device cleanup (\(level.capitalized))", route: .cloud, provider: apple, level: level, texts: transcripts, first: level == "polish") }
+                for level in ["polish", "professional"] { await cleanup("Apple on-device cleanup (\(level.capitalized))", route: .custom, provider: apple, level: level, texts: transcripts, first: level == "polish") }
             }
         }
     }

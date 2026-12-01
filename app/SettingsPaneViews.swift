@@ -18,7 +18,7 @@ extension SettingsView {
             } else {
                 let shared = controller.transcriptionRoute == .local && controller.meetingSpeechModel == controller.requiredSpeechModel
                 modelRow(controller.meetingSpeechSlot, readyText: "Model ready ✓", download: controller.downloadMeetingSpeechModel,
-                         cancel: controller.cancelMeetingSpeechModel, remove: controller.removeMeetingSpeechModel,
+                         remove: controller.removeMeetingSpeechModel,
                          extras: shared ? [AnyView(help("Also used by dictation: removing it here removes it for dictation too."))] : [])
                 help("Audio stays on this Mac.")
             }
@@ -34,7 +34,7 @@ extension SettingsView {
             HStack(spacing: 4) {
                 eyebrow("Minimized meeting indicator")
                 SettingInfoButton(text: "Where the recording timer sits when you minimize the meeting panel. Click it to bring the panel back. A display without a notch always uses the menu bar, and the menu bar item appears for the recording even if the menu bar icon is turned off.")
-            }.padding(.top, 20).id("meeting-indicator")
+            }.padding(.top, 20).id(SettingsAnchor.meetingIndicator)
             segmented([(MeetingIndicator.notch, "Beside the notch"), (MeetingIndicator.menuBar, "Menu bar")], $controller.meetingIndicator)
         }
     }
@@ -42,8 +42,8 @@ extension SettingsView {
     var meetingSettings: some View {
         VStack(alignment: .leading, spacing: 12) {
             meetingRoutes
-            CallDetectionRows(presenter: controller.callOffers).id("call-detection")
-            SpeakerSettingsSection(settings: controller.speakerSettings).id("speaker-separation")
+            CallDetectionRows(presenter: controller.callOffers).id(SettingsAnchor.callDetection)
+            SpeakerSettingsSection(settings: controller.speakerSettings).id(SettingsAnchor.speakerSeparation)
             meetingAdvanced
         }
     }
@@ -54,7 +54,7 @@ extension SettingsView {
         let customOn = controller.meetingsUseCustomProvider
         let same = meetingSameProvider ?? (controller.customAPIBaseURL == controller.customTranscriptionAPIBaseURL)
         return VStack(alignment: .leading, spacing: 12) {
-            advancedButton($showMeetingAdvanced, locked: customOn).padding(.top, 20).id("meeting-advanced")
+            advancedButton($showMeetingAdvanced, locked: customOn).padding(.top, 20).id(SettingsAnchor.meetingAdvanced)
             if showMeetingAdvanced || customOn {
                 toggleRow("Use a Custom Provider for meetings", "Sends meeting audio for transcription, and the transcript for notes, to OpenAI-compatible endpoints you choose.",
                           isOn: Binding(get: { customOn }, set: { controller.meetingsUseCustomProvider = $0 }))
@@ -75,17 +75,21 @@ extension SettingsView {
                     if same { keyRow(.customTranscription, also: .customCleanup, title: "Custom Provider") }
                     else { keyRow(.customTranscription); keyRow(.customCleanup) }
                     help("Transcription needs POST /v1/audio/transcriptions and notes POST /v1/chat/completions. These are the same Custom Provider settings as in Transcription and Cleanup.")
-                    if let note = controller.meetingCloudNote { disclosure(note.note + "\n\n" + note.disclosure) }
+                    if let note = controller.meetingCustomNote { disclosure(note.note + "\n\n" + note.disclosure) }
                     if controller.meetingNotesSetupProblem(.customAPI) == nil { disclosure(controller.meetingNotesDisclosure(.customAPI)) }
                 }
             }
         }
     }
 
+    private func apiField(_ placeholder: String, _ text: Binding<String>) -> some View {
+        field(placeholder, text: text).focused($apiFieldFocused).onSubmit(controller.settingsChanged)
+    }
+
     private func meetingField(_ label: String, _ placeholder: String, _ text: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(label).font(Font.system(size: 14, weight: .semibold))
-            field(placeholder, text: text).focused($apiFieldFocused).onSubmit(controller.settingsChanged)
+            apiField(placeholder, text)
         }
     }
 
@@ -114,12 +118,12 @@ extension SettingsView {
             toggleRow("Start and stop sounds", "A short sound when recording starts and when it stops or is canceled. No sound when text is inserted.", isOn: $controller.recordingSounds)
             softRule.padding(.top, 12)
             eyebrow("Live preview").padding(.top, 24)
-            toggleRow(ModelFacts.liveWords.displayName, ModelFacts.liveWords.explanation, isOn: $controller.liveWords).id("live-words")
+            toggleRow(ModelFacts.liveWords.displayName, ModelFacts.liveWords.explanation, isOn: $controller.liveWords).id(SettingsAnchor.liveWords)
             if controller.liveWords {
                 DisclosureGroup("Live preview model", isExpanded: $showLiveModel) {
                     liveWordsModel.padding(.vertical, 10)
                 }.font(.system(size: 13)).padding(.vertical, 12)
-                toggleRow("Show live words on cloud routes", "Off: when transcription runs in the cloud, the bubble shows only the level meter and the extra model does not start. The preview always runs on this Mac.", isOn: $controller.liveWordsOnCloud)
+                toggleRow("Show live words on cloud routes", "Off: when transcription runs in the cloud, the bubble shows only the level meter and the extra model does not start. The preview always runs on this Mac.", isOn: $controller.liveWordsOnCustom)
             }
 
         }
@@ -139,16 +143,16 @@ extension SettingsView {
             toggleRow("Show in Dock", "Adds Murmur to the Dock and the app switcher. With both icons hidden, reopen Murmur from Finder or Spotlight.", isOn: $controller.showInDock)
             toggleRow("Open at login", "Starts Murmur in the background when you log in, so the shortcut is ready.", isOn: Binding(get: { controller.openAtLogin }, set: controller.setOpenAtLogin))
             titled("Dictation indicator", "Where the recording indicator and its notices, such as Undo, appear. A display without a notch always uses the bottom of the screen.")
-                .padding(.top, 12).id("dictation-indicator")
+                .padding(.top, 12).id(SettingsAnchor.dictationIndicator)
             segmented([(DictationIndicator.notch, "Beside the notch"), (DictationIndicator.bottom, "Bottom of the screen")], $controller.dictationIndicator).padding(.top, 8).padding(.bottom, 12)
 
-            eyebrow("Tips").padding(.top, 24).id("tips")
+            eyebrow("Tips").padding(.top, 24).id(SettingsAnchor.tips)
             toggleRow("Show tips", "Milestones, and now and then a tip about a feature you have not tried. At most one a day; everything is decided on this Mac.", isOn: $controller.tips.enabled)
             Button("Show Tips Again") { controller.tips.showAgain() }.buttonStyle(InkButtonStyle(kind: .outline)).padding(.top, 8).padding(.bottom, 12)
                 .help("Brings back tips you dismissed and the dots on settings you have not opened.")
 
             Toggle("Show detailed info", isOn: $showDetailedSettingsInfo)
-                .font(Font.system(size: 13)).toggleStyle(.checkbox).padding(.top, 12).id("detailed-info")
+                .font(Font.system(size: 13)).toggleStyle(.checkbox).padding(.top, 12).id(SettingsAnchor.detailedInfo)
 
         }
     }
@@ -170,26 +174,26 @@ extension SettingsView {
     var transcription: some View {
         VStack(alignment: .leading, spacing: 0) {
             dictationLanguagePicker
-            modelRow(controller.requiredSpeechSlot, readyText: "Model ready ✓", download: controller.downloadRequiredSpeechModel, cancel: controller.cancelRequiredSpeechModel, remove: controller.removeRequiredSpeechModel)
+            modelRow(controller.requiredSpeechSlot, readyText: "Model ready ✓", download: controller.downloadRequiredSpeechModel, remove: controller.removeRequiredSpeechModel)
             .padding(.vertical, 18).padding(.top, 20)
 
             transcriptionRoutes
 
-            let customOn = controller.transcriptionRoute == .cloud
-            advancedButton($showAdvanced, locked: customOn).padding(.top, 28).id("transcription-advanced")
+            let customOn = controller.transcriptionRoute == .custom
+            advancedButton($showAdvanced, locked: customOn).padding(.top, 28).id(SettingsAnchor.transcriptionAdvanced)
             if showAdvanced || customOn {
                 toggleRow("Use a Custom Provider for transcription", "Sends audio to your own OpenAI-compatible endpoint instead of transcribing on this Mac.",
-                          isOn: Binding(get: { customOn }, set: { controller.transcriptionRoute = $0 ? .cloud : .local }))
+                          isOn: Binding(get: { customOn }, set: { controller.transcriptionRoute = $0 ? .custom : .local }))
                     .disabled(controller.speechModelDownloading)
                 if customOn {
-                    cloudTranscriptionSettings
+                    customTranscriptionSettings
                     disclosure(controller.routeDisclosure(.transcription)).padding(.top, 16)
                 }
             }
             if showAdvanced && controller.requiredSpeechModel == .parakeetEnglish {
                 HStack(spacing: 16) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Model folder").id("model-folder").font(Font.system(size: 16, weight: .semibold))
+                        Text("Model folder").id(SettingsAnchor.modelFolder).font(Font.system(size: 16, weight: .semibold))
                         help((controller.usesCustomModelFolder ? "Custom folder" : "Default folder") + " · " + (controller.modelAvailable ? "model files found ✓" : "no model files in this folder"))
                         if !controller.modelDirectory.isEmpty {
                             Text(URL(fileURLWithPath: controller.modelDirectory).lastPathComponent)
@@ -222,15 +226,13 @@ extension SettingsView {
         }
     }
 
-    var cloudTranscriptionSettings: some View {
+    var customTranscriptionSettings: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Transcription API base URL").font(Font.system(size: 14, weight: .semibold))
-                field(RouteSettings.placeholderAPIURL, text: $controller.customTranscriptionAPIBaseURL)
-                    .focused($apiFieldFocused).onSubmit(controller.settingsChanged)
+                apiField(RouteSettings.placeholderAPIURL, $controller.customTranscriptionAPIBaseURL)
                 Text("Transcription model name").font(Font.system(size: 14, weight: .semibold))
-                field(RouteSettings.placeholderModel, text: $controller.customTranscriptionModel)
-                    .focused($apiFieldFocused).onSubmit(controller.settingsChanged)
+                apiField(RouteSettings.placeholderModel, $controller.customTranscriptionModel)
                 keyRow(.customTranscription)
                 help("Needs an OpenAI-compatible /v1/audio/transcriptions endpoint. Separate from cleanup.")
             }.padding(.top, 16)
@@ -250,7 +252,7 @@ extension SettingsView {
         if let text {
             Text(text)
                 .font(Font.system(size: 14)).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
-                .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(EditorialPalette.accent16)
+                .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(Palette.accent16)
         }
     }
 
@@ -284,7 +286,7 @@ extension SettingsView {
         let slot = controller.localSlot, row = slot.row
         // Narrow (compact setup) windows stack the buttons under the name and status instead of squeezing them.
         let hint = !row.isReady && row.progress == nil && row.actions.contains(.download)
-        return modelRow(slot, narrow: true, download: controller.downloadLocalModel, cancel: controller.cancelLocalModelDownload, remove: controller.removeLocalModel,
+        return modelRow(slot, narrow: true, download: controller.downloadLocalModel, remove: controller.removeLocalModel,
                         extras: hint ? [AnyView(help("Until it is downloaded, dictations are cleaned with Local rules."))] : [])
             .padding(.top, 16)
     }
@@ -293,18 +295,18 @@ extension SettingsView {
         VStack(alignment: .leading, spacing: 0) {
             cleanupChoices
             rule.padding(.top, 20)
-            ForEach(CleanupToggle.allCases, id: \.self) { toggle in
+            ForEach(CleanupOptions.Flag.toggles, id: \.self) { toggle in
                 toggleRow(toggle.title, toggle.help(inMode: false), isOn: $controller[dynamicMember: toggle.global])
             }
             help("If an AI rewrite is rejected, clear spoken corrections can still apply. The raw transcript stays in History.").padding(.top, 16)
 
-            toggleRow("Suggest Professional", "Now and then, in History, Murmur notes when Professional would have tidied a dictation. It decides on this Mac and sends nothing.", isOn: Binding(get: { controller.professionalHint.enabled }, set: { UserDefaults.standard.set($0, forKey: ProfessionalHint.enabledKey); controller.objectWillChange.send() }))
+            toggleRow("Suggest Professional", "Now and then, in History, Murmur notes when Professional would have tidied a dictation. It decides on this Mac and sends nothing.", isOn: Binding(get: { controller.professionalHint.enabled }, set: { controller.professionalHint.enabled = $0; controller.objectWillChange.send() }))
                 .padding(.top, 12)
             toggleRow("Use screen context", "AI cleanup also gets the selected text, the clipboard and the focused window's text, as reference for spelling names and terms. Never read under Secure Input, in password fields, or from clipboard items marked as passwords. Not used by Local rules. Modes can turn it on or off.", isOn: $controller.screenContext)
-                .padding(.top, 12).disabled(!cleanupStyle.wrappedValue.needsModel && !(cleanupStyle.wrappedValue == .strict && controller.cleanupChoice == .localModel)).id("screen-context")
+                .padding(.top, 12).disabled(!cleanupStyle.wrappedValue.needsModel && !(cleanupStyle.wrappedValue == .strict && controller.cleanupChoice == .localModel)).id(SettingsAnchor.screenContext)
             if cleanupStyle.wrappedValue != .faithful {
                 let customOn = controller.cleanupChoice == .customAPI
-                advancedButton($showCleanupAdvanced, locked: customOn).padding(.top, 28).id("cleanup-advanced")
+                advancedButton($showCleanupAdvanced, locked: customOn).padding(.top, 28).id(SettingsAnchor.cleanupAdvanced)
                 if showCleanupAdvanced || customOn {
                     toggleRow("Use a Custom Provider for cleanup", "Sends cleanup to your own OpenAI-compatible endpoint instead of the choice above.",
                               isOn: Binding(get: { customOn }, set: { controller.cleanupChoice = $0 ? .customAPI : .localModel }))
@@ -317,14 +319,11 @@ extension SettingsView {
     var customCleanupSettings: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Cleanup API base URL").font(Font.system(size: 14, weight: .semibold))
-            field(RouteSettings.placeholderAPIURL, text: $controller.customAPIBaseURL)
-                .focused($apiFieldFocused).onSubmit(controller.settingsChanged)
+            apiField(RouteSettings.placeholderAPIURL, $controller.customAPIBaseURL)
             Text("Model name").font(Font.system(size: 14, weight: .semibold)).padding(.top, 4)
-            field(RouteSettings.placeholderModel, text: $controller.customAPIModel)
-                .focused($apiFieldFocused).onSubmit(controller.settingsChanged)
+            apiField(RouteSettings.placeholderModel, $controller.customAPIModel)
             Text("Reasoning effort").font(Font.system(size: 14, weight: .semibold)).padding(.top, 4)
-            field("none sent", text: $controller.customAPIReasoningEffort)
-                .focused($apiFieldFocused).onSubmit(controller.settingsChanged)
+            apiField("none sent", $controller.customAPIReasoningEffort)
             help("Sent as reasoning_effort with each cleanup. Low is fastest on reasoning models. Clear it if your provider rejects the request.")
             keyRow(.customCleanup)
             help("This provider needs OpenAI-compatible POST /v1/chat/completions. Its address and API key are separate from transcription. Enter the provider's exact model ID. A key is sent only over HTTPS; local endpoints can be used without one.")
@@ -382,8 +381,7 @@ extension SettingsView {
             guard let value else { mode.wrappedValue.options = nil; return }
             guard value != .faithful else { mode.wrappedValue.options = .faithful; return }
             let current = mode.wrappedValue.options.flatMap { $0.anyEnabled ? $0 : nil }
-            var o = current ?? CleanupOptions(fillers: controller.cleanupFillers, corrections: controller.cleanupCorrections, lists: controller.cleanupLists,
-                                              punctuation: controller.cleanupPunctuation, spoken: controller.cleanupSpoken)
+            var o = current ?? controller.cleanupOptions
             if !o.anyEnabled { o = .standard } // Over Faithful settings, start from the defaults.
             o.polish = value.needsModel; o.professional = value == .professional
             mode.wrappedValue.options = o
@@ -427,7 +425,7 @@ extension SettingsView {
             TextEditor(text: Binding(get: { mode.wrappedValue.instructions }, set: { mode.wrappedValue.instructions = String($0.prefix(WritingModeLimits.instructions)) }))
                 .font(Font.system(size: 15)).scrollContentBackground(.hidden)
                 .frame(height: m.transform == nil ? 120 : 240).padding(8)
-                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(EditorialPalette.ink20, lineWidth: 1))
+                .inputBox(EditorialPalette.ink20)
                 .accessibilityLabel("Custom instructions").padding(.top, 8)
             help("\(m.instructions.count) of \(WritingModeLimits.instructions) characters. " + (m.transform == nil
                  ? "Sent only to AI cleanup routes. Cleanup still preserves what you said."
@@ -463,8 +461,8 @@ extension SettingsView {
             eyebrow("Cleanup").padding(.top, 20)
             segmented([(CleanupStyle?.none, "Same as Cleanup")] + CleanupStyle.allCases.map { ($0, $0.label) }, modeStyle(mode), size: 13).padding(.top, 8)
             if let o = m.options, o.anyEnabled {
-                ForEach(CleanupToggle.allCases, id: \.self) { toggle in
-                    toggleRow(toggle.title, toggle.help(inMode: true), isOn: modeFlag(mode, toggle.option))
+                ForEach(CleanupOptions.Flag.toggles, id: \.self) { toggle in
+                    toggleRow(toggle.title, toggle.help(inMode: true), isOn: modeFlag(mode, toggle.path))
                 }
             }
 
@@ -486,33 +484,33 @@ extension SettingsView {
     }
 
     private var liveWordsModel: some View {
-        modelRow(controller.liveWordsSlot, quiet: true, download: controller.downloadLiveWords, cancel: controller.cancelLiveWordsDownload, remove: controller.removeLiveWords)
+        modelRow(controller.liveWordsSlot, quiet: true, download: controller.downloadLiveWords, remove: controller.removeLiveWords)
     }
 
     var dictionaryModel: some View {
         let failed = controller.dictionarySupportFailed
-        return modelRow(controller.dictionarySlot, showReady: !failed, download: controller.downloadDictionaryModel, cancel: controller.cancelDictionaryModelDownload, remove: controller.removeDictionaryModel,
+        return modelRow(controller.dictionarySlot, showReady: !failed, download: controller.downloadDictionaryModel, remove: controller.removeDictionaryModel,
                         extras: [AnyView(help(ModelFacts.dictionary.explanation))]
                             + (failed ? [AnyView(Text(ModelFacts.dictionary.unavailableMessage).font(Font.system(size: 14, weight: .semibold)).fixedSize(horizontal: false, vertical: true))] : []))
             .padding(.vertical, 18).padding(.top, 20)
     }
 
     func modelRow(_ slot: ModelSlot, readyText: String = "Ready ✓", showReady: Bool = true, quiet: Bool = false, narrow: Bool = false,
-                  download: @escaping () -> Void, cancel: @escaping () -> Void, remove: @escaping () -> Void, extras: [AnyView] = []) -> some View {
+                  download: @escaping () -> Void, remove: @escaping () -> Void, extras: [AnyView] = []) -> some View {
         let name = Text(slot.facts.title)
         return ModelRowView(
             slot: slot,
             title: quiet ? AnyView(name.font(Font.system(size: 14, weight: .medium)).fixedSize(horizontal: false, vertical: true))
                 : narrow ? AnyView(name.font(Font.system(size: 18, weight: .semibold)).fixedSize()) : AnyView(name.font(Font.system(size: 18, weight: .semibold))),
             license: slot.license.map(ModelFacts.licenseText),
-            ready: showReady ? AnyView(mono(readyText, color: EditorialPalette.accentInk)) : nil,
+            ready: showReady ? AnyView(mono(readyText, color: Palette.accentInk)) : nil,
             status: { text in
                 quiet ? AnyView(Text(text).font(Font.system(size: 13)).foregroundStyle(EditorialPalette.ink70).fixedSize(horizontal: false, vertical: true))
                     : AnyView(Text(text).font(Font.system(size: 14, weight: .semibold)).fixedSize(horizontal: false, vertical: true))
             },
             progress: { AnyView(progressBar($0)) },
             message: { AnyView(help($0)) },
-            statusTop: quiet ? 0 : 5, spacing: quiet ? 8 : 12, narrow: narrow, extras: extras, download: download, cancel: cancel, remove: remove)
+            statusTop: quiet ? 0 : 5, spacing: quiet ? 8 : 12, narrow: narrow, extras: extras, download: download, remove: remove)
     }
 
     var dictionary: some View {
@@ -585,21 +583,16 @@ extension SettingsView {
             }
             .opacity(entry.enabled ? 1 : 0.45)
             Spacer()
-            mono(entry.source == .learned ? "Learned" : "Manual", size: 11, color: EditorialPalette.accentInk)
-                .padding(.horizontal, 8).padding(.vertical, 3).background(EditorialPalette.accent16)
+            mono(entry.source == .learned ? "Learned" : "Manual", size: 11, color: Palette.accentInk)
+                .padding(.horizontal, 8).padding(.vertical, 3).background(Palette.accent16)
             Toggle(isOn: Binding(get: { entry.enabled }, set: { on in
                 controller.updateDictionaryEntry(entry, preferred: entry.preferred, variants: entry.variants.joined(separator: ", "), enabled: on)
             })) { EmptyView() }
                 .toggleStyle(MurmurToggleStyle()).fixedSize().accessibilityLabel("Use \(entry.preferred)")
-            Button("Edit") {
+            EntryRowButtons(name: entry.preferred, edit: {
                 editPreferred = entry.preferred; editVariants = entry.variants.joined(separator: ", ")
                 controller.dictionaryMessage = ""; editingEntryID = entry.id
-            }
-            .buttonStyle(.plain).font(Font.system(size: 14, weight: .semibold)).frame(height: 44).accessibilityLabel("Edit \(entry.preferred)")
-            Button { controller.deleteDictionaryEntry(entry) } label: {
-                Text("×").font(Font.system(size: 18)).frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).help("Delete \(entry.preferred)").accessibilityLabel("Delete \(entry.preferred)")
+            }, delete: { controller.deleteDictionaryEntry(entry) })
         }
     }
 
@@ -645,10 +638,7 @@ extension SettingsView {
         return HStack(spacing: 8) {
             field("Preferred spelling", text: $editPreferred).frame(minWidth: 100, idealWidth: 160, maxWidth: 220).onSubmit(save)
             field("Heard as, comma-separated (optional)", text: $editVariants).onSubmit(save)
-            Button("Save", action: save).buttonStyle(InkButtonStyle(kind: .filled)).fixedSize()
-                .disabled(editPreferred.isBlank())
-            Button("Cancel") { controller.dictionaryMessage = ""; editingEntryID = nil }.buttonStyle(InkButtonStyle(kind: .outline)).fixedSize()
-                .keyboardShortcut(.cancelAction)
+            SaveCancelButtons(saveDisabled: editPreferred.isBlank(), save: save, cancel: { controller.dictionaryMessage = ""; editingEntryID = nil })
         }
     }
 
@@ -687,13 +677,13 @@ extension SettingsView {
                 Button("Restore…", action: controller.restoreData).buttonStyle(InkButtonStyle(kind: .outline))
                 Button("Back Up…", action: controller.backupData).buttonStyle(InkButtonStyle())
             }
-            .padding(.vertical, 18).padding(.top, 36).id("backup-data")
+            .padding(.vertical, 18).padding(.top, 36).id(SettingsAnchor.backupData)
             HStack(spacing: 20) {
                 titled("Delete all data", DeleteAllDataText.explanation)
                 Spacer()
                 Button("Delete All Data…", role: .destructive, action: controller.deleteAllData).buttonStyle(InkButtonStyle())
             }
-            .padding(.vertical, 18).id("delete-data")
+            .padding(.vertical, 18).id(SettingsAnchor.deleteData)
         }
     }
 
@@ -716,7 +706,7 @@ extension SettingsView {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title ?? provider.displayName).font(Font.system(size: 16, weight: .semibold))
-                    mono(has ? "Saved in Keychain ✓" : KeyText.none, color: has ? EditorialPalette.accentInk : EditorialPalette.ink70)
+                    mono(has ? "Saved in Keychain ✓" : KeyText.none, color: has ? Palette.accentInk : EditorialPalette.ink70)
                 }
                 Spacer()
                 if has {
@@ -736,7 +726,7 @@ extension SettingsView {
             if let address {
                 help(needsAddress ? "Enter the server address before adding a key." : "Server address: \(address)")
                 if controller.customAPIKeyNeedsConfirmation(provider) {
-                    help("Save the API key again to confirm this server address. The existing key stays in Keychain and will not be sent until confirmed.", color: EditorialPalette.accentInk)
+                    help("Save the API key again to confirm this server address. The existing key stays in Keychain and will not be sent until confirmed.", color: Palette.accentInk)
                 }
             }
             if let message = controller.keyMessages[provider], !message.isEmpty { help(message) }
@@ -761,76 +751,6 @@ extension SettingsView {
     }
 }
 
-/// Records a custom shortcut. While it waits, the global tap is off so the current
-/// shortcut can't start a dictation or be swallowed. Escape stops waiting; a refused key says why.
-struct ShortcutPresetPicker: View {
-    @ObservedObject var controller: AppController
-    var body: some View {
-        Picker("Dictation shortcut", selection: $controller.shortcut) {
-            ForEach(ShortcutBinding.presets, id: \.id) { Text($0.name).tag($0.id) }
-            if !ShortcutBinding.presets.contains(where: { $0.id == controller.shortcut }) {
-                Text("Custom shortcut").tag(controller.shortcut)
-            }
-        }.labelsHidden().frame(maxWidth: 190)
-    }
-}
-
-struct ShortcutRecorder: View {
-    @ObservedObject var controller: AppController
-    /// The setting this records into: the dictation shortcut, or voice edit's separate one (VoiceEditSettings.swift).
-    var target: ReferenceWritableKeyPath<AppController, String> = \.shortcut
-    var resetTo = ShortcutBinding.defaultID
-    @State private var monitor: Any?
-    @State private var refusal: String?
-    private var custom: CustomShortcut? { if case .custom(let shortcut) = ShortcutBinding(stored: controller[keyPath: target]) { return shortcut }; return nil }
-    private var forEdit: Bool { target == \.voiceEditShortcut }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                Text(monitor != nil ? "Press the keys…" : custom.map { "Custom: \($0.label)" } ?? "Or record your own")
-                    .font(WindowType.body(14, weight: .medium)).accessibilityAddTraits(.updatesFrequently)
-                Spacer(minLength: 8)
-                Button(monitor != nil ? "Stop" : "Record Shortcut…") { monitor != nil ? stop() : start() }.buttonStyle(InkButtonStyle(kind: .outline))
-                if custom != nil && monitor == nil {
-                    Button("Reset") { refusal = nil; controller[keyPath: target] = resetTo }.buttonStyle(InkButtonStyle(kind: .outline))
-                }
-            }
-            if let refusal { Text(refusal).font(WindowType.body(13)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
-            else if monitor != nil {
-                Text("Use ⌘, ⌥ or ⌃ with a key, or an F-key. Built-in F1–F12 work only with fn held or with “Use F1, F2, etc. keys as standard function keys” on. Escape stops.")
-                    .font(WindowType.body(13)).foregroundStyle(Palette.ink70).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .onDisappear { stop() }
-    }
-    private func start() {
-        guard monitor == nil, controller.pauseShortcutForRecorder() else { return }
-        refusal = nil
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            let flags = (event.cgEvent?.flags ?? []).intersection(CustomShortcut.relevant)
-            let code = Int64(event.keyCode)
-            if code == 53 && flags.isEmpty { stop(); return nil }
-            let reason = forEdit ? CustomShortcut.editRefusal(keyCode: code, modifiers: flags, dictation: controller.shortcut)
-                : CustomShortcut.refusal(keyCode: code, modifiers: flags) ?? controller.voiceEditConflict(keyCode: code, modifiers: flags)
-            if let reason { refusal = reason; return nil }
-            controller[keyPath: target] = CustomShortcut(keyCode: code, modifiers: flags, key: Self.keyName(event)).stored
-            refusal = nil; stop(); return nil
-        }
-    }
-    private func stop() {
-        guard let monitor else { return }
-        NSEvent.removeMonitor(monitor); self.monitor = nil
-        controller.resumeShortcutAfterRecorder()
-    }
-    private static let named: [UInt16: String] = [49: "Space", 36: "Return", 48: "Tab", 51: "Delete", 117: "Forward Delete", 123: "←", 124: "→", 125: "↓", 126: "↑",
-        115: "Home", 119: "End", 116: "Page Up", 121: "Page Down", 122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6", 98: "F7", 100: "F8",
-        101: "F9", 109: "F10", 103: "F11", 111: "F12", 105: "F13", 107: "F14", 113: "F15", 106: "F16", 64: "F17", 79: "F18", 80: "F19", 90: "F20"]
-    static func keyName(_ event: NSEvent) -> String {
-        // Control characters (keypad Enter, Clear) have no printable name; CustomShortcut falls back to the key code.
-        named[event.keyCode] ?? (event.charactersIgnoringModifiers ?? "").uppercased().filter { !$0.isWhitespace && !($0.asciiValue.map { $0 < 32 || $0 == 127 } ?? false) }
-    }
-}
-
 private struct ModeListEditor: View {
     @Binding var items: [String]
     let placeholder: String
@@ -847,7 +767,7 @@ private struct ModeListEditor: View {
             }
             HStack(spacing: 8) {
                 TextField(placeholder, text: $draft).textFieldStyle(.plain).font(WindowType.body(15)).accessibilityLabel(label)
-                    .padding(.horizontal, 12).frame(height: 44).overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Palette.ink20, lineWidth: 1))
+                    .padding(.horizontal, 12).frame(height: 44).inputBox()
                     .onSubmit(add)
                 Button("Add", action: add).buttonStyle(InkButtonStyle(kind: .outline)).fixedSize()
                     .disabled(draft.isBlank())
@@ -898,6 +818,36 @@ private struct CallDetectionRows: View {
                             .accessibilityLabel("Offer again for \(CallOfferPresenter.name(id))")
                     }
                 }
+            }
+        }
+    }
+}
+
+struct SpeakerSettingsSection: View {
+    @ObservedObject var settings: SpeakerModelSettings
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            monoLabel("Speakers", size: 11, color: Palette.accentInk).padding(.top, 18)
+            Toggle(isOn: $settings.enabled) {
+                HStack(spacing: 4) {
+                    Text(SpeakerFacts.displayName).font(.system(size: 16, weight: .semibold))
+                    SettingInfoButton(text: SpeakerFacts.explanation(room: settings.separateRoom) + (settings.row.isReady ? "" : "\n\nUntil it is downloaded, the call’s side is labelled Them and no audio is kept."))
+                }
+            }
+            .toggleStyle(MurmurToggleStyle())
+            if settings.enabled {
+                Toggle("Separate speakers in microphone-only recordings", isOn: $settings.separateRoom)
+                    .toggleStyle(MurmurToggleStyle())
+                lede("For microphone-only recordings, microphone audio is kept on this Mac until speaker separation finishes, up to \(RetryWindow.text), then deleted.")
+                ModelRowView(
+                    slot: settings.slot,
+                    title: AnyView(Text(settings.slot.facts.title).font(WindowType.body(14, weight: .medium)).fixedSize(horizontal: false, vertical: true)),
+                    license: SpeakerFacts.credits,
+                    ready: AnyView(monoLabel("Ready ✓", color: Palette.accentInk)),
+                    status: { AnyView(lede($0)) },
+                    progress: { AnyView(ProgressView(value: $0).accessibilityLabel("Download progress")) },
+                    message: { AnyView(lede($0, color: Palette.ink)) },
+                    statusTop: 0, spacing: 10, download: settings.download, remove: settings.remove)
             }
         }
     }

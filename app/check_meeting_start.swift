@@ -7,7 +7,7 @@ import SwiftUI
         app.setActivationPolicy(.accessory)
         let presenter = MeetingConsentPresenter()
         var answers: [Bool] = []
-        presenter.show(source: .microphoneOnly) { answers.append($0) }
+        presenter.show(source: .microphoneOnly, body: "Test.") { answers.append($0) }
         func consent() -> (NSWindow, MeetingConsentSheet) {
             let window = app.windows.first { $0.isVisible && $0.title == "Start Meeting Notes" }!
             return (window, (window.contentView as! NSHostingView<MeetingConsentSheet>).rootView)
@@ -17,8 +17,8 @@ import SwiftUI
         precondition(app.windows.filter(\.isVisible).count == 1, "Consent needs no Settings window")
         cancel.done(false)
         precondition(answers == [false] && !first.isVisible)
-        presenter.show(source: .microphoneOnly) { answers.append($0) }
-        presenter.show(source: .everything) { answers.append($0) }
+        presenter.show(source: .microphoneOnly, body: "Test.") { answers.append($0) }
+        presenter.show(source: .everything, body: "Test.") { answers.append($0) }
         let (second, accept) = consent()
         precondition(accept.source == .everything, "The latest selected source is used")
         precondition(app.windows.filter(\.isVisible).count == 1)
@@ -55,5 +55,14 @@ import SwiftUI
         panel.update()
         precondition(placements == whileRecording + 1, "with no meeting, updates change nothing")
         print("Meeting start checks passed (standalone consent, cancel, accept, source replacement, minimized indicator in the notch or the menu bar).")
+    }
+}
+
+extension MeetingRecorder {
+    fileprivate func showFixture(_ finished: [Meeting], live: Meeting?, leftovers: [String: Int] = [:], separating: Set<String> = [], unsaved: Set<String> = []) {
+        meetings = finished; self.unsaved = unsaved; self.live = live; self.leftovers = leftovers; self.separating = separating
+        meter.meLevel = 0.55; meter.themLevel = 0.35; meter.elapsed = live?.seconds ?? 0
+        clock?.invalidate(); clock = nil
+        onLiveChange?()
     }
 }

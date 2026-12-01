@@ -43,7 +43,6 @@ enum Insights: Equatable {
         var wordsChanged = 0
         /// Most words first; ties by bundle ID so the order is stable.
         var apps: [AppCount] = []
-        /// Dictations with no app recorded.
         var withoutApp = 0
         /// Start of each local day with at least one dictation.
         var days: Set<Date> = []
@@ -77,7 +76,7 @@ enum Insights: Equatable {
             if let length = item.seconds, length.isFinite, length > 0 {
                 stats.timedDictations += 1
                 spoken += standardWords(item.rawText); seconds += length
-                saved += standardWords(final) / typingWPM * 60 - length
+                saved += secondsSaved(final: final, seconds: length)
             }
             if let app = item.app, !app.isEmpty { apps[app, default: 0] += 1; appWords[app, default: 0] += count } else { stats.withoutApp += 1 }
             stats.days.insert(calendar.startOfDay(for: item.recordedAt))
@@ -96,6 +95,12 @@ enum Insights: Equatable {
     /// The typing-test word: five characters, spaces included.
     static func standardWords(_ text: String) -> Double {
         Double(text.trimmingCharacters(in: .whitespacesAndNewlines).count) / 5
+    }
+
+    /// Seconds saved by one dictation against typing it at `typingWPM`; 0 without a usable duration. Negative when speaking was slower.
+    static func secondsSaved(final: String, seconds: Double?) -> Double {
+        guard let seconds, seconds.isFinite, seconds > 0 else { return 0 }
+        return standardWords(final) / typingWPM * 60 - seconds
     }
 
     /// Replaced, removed or added words between raw and final, a replacement counting once.

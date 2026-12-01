@@ -31,12 +31,11 @@ struct RuleCleaner: Cleaner {
         // A . ? or ! ends a sentence only before whitespace, so "gmail.com" keeps its case. A period after a
         // dotted abbreviation or a title does not: "the U.S. at 9 a.m. today", "Dr. Patel".
         // ponytail: "in the U.S. Next year" stays lowercase; the cloud model punctuates those.
-        let titles: Set<String> = ["mr", "mrs", "ms", "dr", "st", "vs"]
         var out = "", start = true, ended = false, word = ""
         for c in text {
             if start, c.isLetter { out += c.uppercased(); word = String(c); start = false; ended = false; continue }
             if c.isLetter || c.isNumber { start = false; ended = false }
-            else if c == "." { if word.last != "." { ended = !word.contains(".") && !titles.contains(word.lowercased()) } }
+            else if c == "." { if word.last != "." { ended = !word.contains(".") && !CleanupLexicon.sentenceCapitalizationTitles.contains(word.lowercased()) } }
             else if "?!".contains(c) { ended = true }
             else if c == "\n" || (c.isWhitespace && ended) { start = true }
             word = c.isWhitespace ? "" : word + String(c)
@@ -144,36 +143,23 @@ struct RuleCleaner: Cleaner {
     }
 
 
-    enum Cue { case sorry, no, iMean, actually, orRather, noWait, scratch }
-
-    static let cuePatterns: [([String], Cue)] = [
-        (["scratch", "that"], .scratch), (["no", "wait"], .noWait), (["wait", "no"], .noWait),
-        (["i", "mean"], .iMean), (["i", "meant"], .iMean), (["or", "rather"], .orRather),
-        (["sorry"], .sorry), (["actually"], .actually), (["no"], .no),
-    ]
     static let apologyLead: Set<String> = ["i'm", "im", "am", "so", "very", "really", "was", "were", "be", "been", "feel", "felt", "say", "said", "is", "are", "terribly", "truly", "i", "you're", "we're", "he's", "she's", "they're", "awfully", "sincerely"]
     static let anchors: Set<String> = ["at", "on", "in", "to", "for", "with", "from", "by", "the", "a", "an", "my", "your", "his", "her", "our", "their", "this", "into", "onto", "before", "after", "until"]
-    static let weekdays: Set<String> = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
-    static let months: Set<String> = ["january", "february", "march", "april", "june", "july", "august", "september", "october", "november", "december"]
-    /// "may" is a modal, so `months` omits it: `category` accepts only a capitalized "May", the guard's lowercase word lists accept it always.
-    static let monthsAndMay: Set<String> = months.union(["may"])
-    static let relativeTimes: Set<String> = ["today", "tomorrow", "tonight", "yesterday", "morning", "afternoon", "evening", "noon", "midnight"]
-    static let colors: Set<String> = ["red", "blue", "green", "yellow", "black", "white", "orange", "purple", "pink", "gray", "grey", "brown", "silver", "gold"]
 
     static func category(_ t: [CleanupToken], _ i: Int) -> String? {
         let w = t[i].lower
-        if weekdays.contains(w) { return "weekday" }
-        if months.contains(w) || t[i].text == "May" { return "month" }
-        if relativeTimes.contains(w) { return "time" }
-        if colors.contains(w) { return "color" }
+        if CleanupLexicon.weekdays.contains(w) { return "weekday" }
+        if CleanupLexicon.months.contains(w) || t[i].text == "May" { return "month" }
+        if CleanupLexicon.relativeTimes.contains(w) { return "time" }
+        if CleanupLexicon.colors.contains(w) { return "color" }
         if CleanupText.ordinals[w] != nil { return "ordinal" }
         if CleanupText.numberValue(w) != nil { return "number" }
         if t[i].text.first?.isUppercase == true, w != "i", !w.hasPrefix("i'"), !CleanupText.isSentenceStart(t, i) { return "name" }
         return nil
     }
 
-    static func matchCue(_ t: [CleanupToken], at i: Int) -> (Cue, Int)? {
-        for (words, cue) in cuePatterns {
+    static func matchCue(_ t: [CleanupToken], at i: Int) -> (CleanupLexicon.Cue, Int)? {
+        for (words, cue) in CleanupLexicon.cuePatterns {
             var idx = i, last = i, ok = true
             for (n, w) in words.enumerated() {
                 if n > 0 {
@@ -230,14 +216,7 @@ struct RuleCleaner: Cleaner {
 
     // "Actually" crosses a period only for a one-word repair fragment; a full sentence may
     // introduce a new fact. "Scratch that" already accepts a preceding period.
-    // Every `cuePatterns` cue except "scratch that"; "wait no" may carry a comma, "actually" only before a one-word repair.
-    static let splitCue = try! NSRegularExpression(pattern: #"(?<=[\p{L}\p{N}])\. (?:(Oh|Ah),? )?("# + cuePatterns.filter { $0.1 != .scratch }.map { cue -> String in
-        switch cue.0 {
-        case ["wait", "no"]: return "wait,? no"
-        case ["actually"]: return #"actually(?=[.,] +[\p{L}\p{N}]+[.!?](?:\s|$))"#
-        default: return cue.0.joined(separator: " ")
-        }
-    }.joined(separator: "|") + #")[.,] +(\p{L}+|\p{N}+)"#, options: .caseInsensitive)
+    static let splitCue = try! NSRegularExpression(pattern: #"(?<=[\p{L}\p{N}])\. (?:(Oh|Ah),? )?("# + CleanupLexicon.splitCueAlternation + #")[.,] +(\p{L}+|\p{N}+)"#, options: .caseInsensitive)
 
     static func mergeSplitCues(_ text: String) -> String {
         let ns = text as NSString
@@ -249,7 +228,7 @@ struct RuleCleaner: Cleaner {
             var word = ns.substring(with: m.range(at: 3))
             // Only words known to be lowercase mid-sentence; names, weekdays and months keep their capital.
             let lower = word.lowercased()
-            if relativeTimes.contains(lower) || colors.contains(lower) || anchors.contains(lower)
+            if CleanupLexicon.relativeTimes.contains(lower) || CleanupLexicon.colors.contains(lower) || anchors.contains(lower)
                 || CleanupText.ordinals[lower] != nil || CleanupText.numberValue(lower) != nil { word = lower }
             let replacement = ", \(lead)\(cue), \(word)"
             if cue == "actually" {
@@ -364,7 +343,6 @@ struct RuleCleaner: Cleaner {
     }
 
 
-    static let strongListCues: Set<String> = ["list", "checklist", "agenda", "steps", "to-do", "todo", "to-dos", "todos", "items", "groceries"]
     static let cardinalWords = [""] + (1...10).map { n in CleanupText.cardinals.first { $0.value == n }!.key }
     static let ordinalWords = [""] + (1...10).map { n in CleanupText.ordinals.first { $0.value == n && !$0.key.hasSuffix("ly") }!.key }
 
@@ -399,7 +377,7 @@ struct RuleCleaner: Cleaner {
             // A list noun counts as a cue only near the end of the lead-in ("my to-do list for today",
             // "the steps are"), not as a modifier earlier in it ("our list price went up").
             let leadWords = cueTokens.filter { $0.kind == .word }
-            let leadHasCue = leadWords.suffix(4).contains { strongListCues.contains($0.lower) }
+            let leadHasCue = leadWords.suffix(4).contains { CleanupLexicon.strongListCues.contains($0.lower) }
             guard leadEndsColon || leadHasCue else { continue }
             if !leadIsPrevSentence, let p = CleanupText.prevNonSpace(t, m1), !(t[p].text == ":" || t[p].isComma || t[p].kind == .word) { continue }
 
@@ -461,14 +439,6 @@ struct RuleCleaner: Cleaner {
 
 
 extension RuleCleaner {
-    /// Dictated marks and layout. "dash" is an em dash between words; "hyphen" joins its neighbors.
-    static let markCommands: [([String], String)] = [
-        (["new", "paragraph"], "\n\n"), (["new", "line"], "\n"), (["question", "mark"], "?"), (["exclamation", "mark"], "!"),
-        (["exclamation", "point"], "!"), (["full", "stop"], "."), (["period"], "."), (["comma"], ","), (["colon"], ":"),
-        (["semicolon"], ";"), (["hyphen"], "-"), (["dash"], "\u{2014}"),
-    ]
-    /// Spoken forms of "@", before a handle; `Dictionary` targets them too.
-    static let atPhrases: [[String]] = [["at", "the", "rate"], ["at", "sign"]]
     /// A word before a command that makes it an ordinary noun: "a period", "the colon", "notice period", "a new line".
     static let commandBlockersBefore: Set<String> = [
         "a", "an", "the", "this", "that", "these", "those", "my", "your", "his", "her", "our", "their", "its", "of", "per",
@@ -485,7 +455,7 @@ extension RuleCleaner {
         "when", "between", "cancer", "key", "sign", "symbol", "character", "button", "mark", "marks",
     ]
     /// Words a dash or hyphen never follows as a command: "I'll dash home", "we dash off".
-    static let dashBlockersBefore: Set<String> = CleanupGuard.modals.union(["i", "we", "you", "they", "he", "she", "to", "i'll", "we'll", "you'll", "they'll", "let's", "quick"])
+    static let dashBlockersBefore: Set<String> = CleanupLexicon.modals.union(["i", "we", "you", "they", "he", "she", "to", "i'll", "we'll", "you'll", "they'll", "let's", "quick"])
     static let domainEndings: Set<String> = ["com", "org", "net", "io", "co", "ai", "dev", "app", "edu", "gov", "uk"]
     static let spokenScales: [String: Int] = ["thousand": 1_000, "lakh": 100_000, "lakhs": 100_000, "million": 1_000_000, "crore": 10_000_000, "crores": 10_000_000, "billion": 1_000_000_000]
     static let indianScales: Set<String> = ["lakh", "lakhs", "crore", "crores"]
@@ -552,7 +522,7 @@ extension RuleCleaner {
         let t = CleanupText.tokenize(text)
         let lowerWords = t.filter { $0.kind == .word }.map(\.lower)
         // A command said on its own writes just the mark.
-        if let (_, mark) = markCommands.first(where: { $0.0 == lowerWords }), !t.contains(where: { $0.kind == .punct && ["\"", "\u{201C}", "\u{201D}"].contains($0.text) }) {
+        if let (_, mark) = CleanupLexicon.markCommands.first(where: { $0.0 == lowerWords }), !t.contains(where: { $0.kind == .punct && ["\"", "\u{201C}", "\u{201D}"].contains($0.text) }) {
             return mark
         }
         let mask = CleanupText.quotedMask(t)
@@ -626,7 +596,7 @@ extension RuleCleaner {
             let tok = t[i]
             guard tok.kind == .word, let w = word(i) else { emit(tok); i += 1; continue }
 
-            if let (ws, mark) = markCommands.first(where: { phrase(i, $0.0) != nil }), let e = phrase(i, ws) {
+            if let (ws, mark) = CleanupLexicon.markCommands.first(where: { phrase(i, $0.0) != nil }), let e = phrase(i, ws) {
                 let prev = prevWord(), next = after(e).flatMap(word)
                 let isDash = mark == "-" || mark == "\u{2014}"
                 var allowed = prev != nil && !commandBlockersBefore.contains(prev!) && !(next.map { commandBlockersAfter.contains($0) || CleanupText.cardinals[$0] != nil || Int($0) != nil } ?? false)
@@ -662,9 +632,9 @@ extension RuleCleaner {
             }
             // "at the rate KV" / "at sign KV" -> "@KV"; "name at the rate gmail dot com" -> "name@gmail.com".
             // Not "at the rate of", "at the rate we're going" or "at the rate things are going".
-            if w == "at", let e = atPhrases.lazy.compactMap({ phrase(i, $0) }).first, let x = after(e), let handle = word(x),
-               handle != "of", !CleanupGuard.grammarWords.contains(handle), !CleanupGuard.persons.contains(where: { $0.contains(handle) }),
-               !CleanupGuard.modals.contains(handle), CleanupText.numberValue(handle) == nil {
+            if w == "at", let e = CleanupLexicon.atPhrases.lazy.compactMap({ phrase(i, $0) }).first, let x = after(e), let handle = word(x),
+               handle != "of", !CleanupLexicon.grammarWords.contains(handle), !CleanupLexicon.persons.contains(where: { $0.contains(handle) }),
+               !CleanupLexicon.modals.contains(handle), CleanupText.numberValue(handle) == nil {
                 var parts = [t[x]], end = x
                 while let d = after(end), word(d) == "dot", let tld = after(d), let ending = word(tld), domainEndings.contains(ending) {
                     parts += [CleanupToken(kind: .punct, text: "."), t[tld]]; end = tld
@@ -679,7 +649,7 @@ extension RuleCleaner {
             }
             // "example dot com" -> "example.com".
             if w == "dot", let n = after(i), let ending = word(n), domainEndings.contains(ending), i >= 2, t[i - 1].kind == .space,
-               let p = word(i - 2), !CleanupGuard.grammarWords.contains(p), out.last?.kind == .space {
+               let p = word(i - 2), !CleanupLexicon.grammarWords.contains(p), out.last?.kind == .space {
                 out.removeLast(); out += [CleanupToken(kind: .punct, text: "."), t[n]]
                 changed = true; i = n + 1; continue
             }
@@ -716,7 +686,7 @@ extension RuleCleaner {
         let ns = text as NSString
         guard let m = emailFrame.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else { return nil }
         func plain(_ s: String) -> Bool {
-            s.split(separator: " ").allSatisfy { w in let l = w.lowercased(); return !CleanupGuard.grammarWords.contains(l) && CleanupText.numberValue(l) == nil }
+            s.split(separator: " ").allSatisfy { w in let l = w.lowercased(); return !CleanupLexicon.grammarWords.contains(l) && CleanupText.numberValue(l) == nil }
         }
         func titled(_ s: String) -> String { s.split(whereSeparator: \.isWhitespace).map { CleanupText.capitalized(String($0)) }.joined(separator: " ") }
         let recipient = ns.substring(with: m.range(at: 1))

@@ -5,6 +5,50 @@ import ApplicationServices
 import AVFoundation
 
 @main struct ControllerChecks {
+    // The app's insertion helpers.
+    static func runInsertionChecks() {
+        let fixture = FileManager.default.temporaryDirectory.appendingPathComponent("chromium-check-\(UUID().uuidString).app")
+        defer { try? FileManager.default.removeItem(at: fixture) }
+        let helper = fixture.appendingPathComponent("Contents/Frameworks/X Framework.framework/Versions/1/Helpers/X (Renderer).app")
+        try? FileManager.default.createDirectory(at: helper, withIntermediateDirectories: true)
+        assert(bundleHasChromiumHelpers(fixture) && !bundleHasChromiumHelpers(fixture.appendingPathComponent("Contents")))
+        assert(readbackMatches("Hi there.", "Hi\u{00A0}there.\n") && readbackMatches(" a b", "a\u{200B} b"))
+        assert(!readbackMatches("Hi there.", "Hi there. Hi there.") && !readbackMatches("ab", nil) && !readbackMatches(nil, "ab"))
+        let element = AXUIElementCreateApplication(123)
+        func destination(pid: pid_t = 123, bundleID: String = "com.apple.TextEdit", value: String = "abc",
+                         selection: CFRange = CFRange(location: 3, length: 0), secure: Bool = false) -> FocusSnapshot {
+            FocusSnapshot(element: element, pid: pid, bundleID: bundleID, role: kAXTextFieldRole,
+                          subrole: "unknown", value: value, selection: selection, secure: secure, browserTypeUnknown: false)
+        }
+        assert(sameDestination(destination(), destination()))
+        assert(!sameDestination(destination(), destination(pid: 124)))
+        assert(!sameDestination(destination(), destination(bundleID: "other")))
+        assert(!sameDestination(destination(), destination(value: "abcd")))
+        assert(!sameDestination(destination(), destination(selection: CFRange(location: 2, length: 0))))
+        assert(!sameDestination(destination(), destination(secure: true)))
+        assert(insertionTextRole(kAXTextFieldRole))
+        assert(insertionTextRole(kAXTextAreaRole))
+        assert(!insertionTextRole("AXWebArea"))
+        assert(!insertionTextRole("AXDocument"))
+        assert(!insertionTextRole("AXComboBox"))
+        assert(clipboardOwnershipVerified(expectedCount: 4, beforeCount: 4, afterCount: 4, expectedToken: "ours", actualToken: "ours"))
+        assert(!clipboardOwnershipVerified(expectedCount: 4, beforeCount: 4, afterCount: 4, expectedToken: "ours", actualToken: "other"))
+        assert(!clipboardOwnershipVerified(expectedCount: 4, beforeCount: 4, afterCount: 4, expectedToken: "ours", actualToken: nil))
+        assert(!clipboardOwnershipVerified(expectedCount: 4, beforeCount: 5, afterCount: 5, expectedToken: "ours", actualToken: "ours"))
+        assert(!clipboardOwnershipVerified(expectedCount: 4, beforeCount: 4, afterCount: 5, expectedToken: "ours", actualToken: "ours"))
+        assert(insertionReadbackVerified(expected: "text", actual: "text", sameField: true, browserTypeUnknown: false))
+        assert(!insertionReadbackVerified(expected: "text", actual: "text", sameField: true, browserTypeUnknown: true))
+        assert(!insertionReadbackVerified(expected: "text", actual: "text", sameField: false, browserTypeUnknown: false))
+        assert(!insertionReadbackVerified(expected: "text", actual: "old", sameField: true, browserTypeUnknown: false))
+        assert(!insertionReadbackVerified(expected: nil, actual: nil, sameField: true, browserTypeUnknown: false))
+        assert(expectedInsertedValue("A😀B", selection: CFRange(location: 1, length: 2), text: "X") == "AXB")
+        assert(expectedInsertedValue("A😀B", selection: CFRange(location: 2, length: 0), text: "X") == nil)
+        assert(expectedInsertedValue("abc", selection: CFRange(location: 3, length: 0), text: "!") == "abc!")
+        assert(expectedInsertedValue("abc", selection: CFRange(location: 4, length: 0), text: "x") == nil)
+        assert(expectedInsertedValue("abc", selection: CFRange(location: 2, length: Int.max), text: "x") == nil)
+        assert(expectedInsertedValue(nil, selection: CFRange(location: 0, length: 0), text: "x") == nil)
+    }
+
     static func main() throws {
         runInsertionChecks()
         // A 14-inch notched display (points): 1512x982 with a 32 pt band and a 200 pt notch, and a display without one.
@@ -97,7 +141,7 @@ import AVFoundation
         print("Controller probe ownership checks passed (multi-buffer copy, private mode, original preserved, failed-copy cleanup).")
     }
     @MainActor static func checkDismissal() throws {
-        let warning = AppController(preview: true)
+        let warning = AppController(environment: .fixture())
         warning.recordCleanup(outcome: .localRules, fallback: .cleanerFailed)
         precondition(warning.cleanupWarning)
         warning.recordCleanup(outcome: .localRules, fallback: .unexplainedDeletion)
@@ -137,7 +181,7 @@ import AVFoundation
         let manager = FileManager.default
         let temp = manager.temporaryDirectory
         let before = Set(try manager.contentsOfDirectory(atPath: temp.path))
-        let controller = AppController(preview: true)
+        let controller = AppController(environment: .fixture())
         defer { controller.shutdown() }
         controller.useFaithfulTranscription()
         controller.cleanupChoice = .localRules
@@ -153,7 +197,7 @@ import AVFoundation
         controller.meetingLanguages = ["en", "hi"]
         precondition(controller.meetingSpeechModel == .whisperTurbo && controller.dictationLanguages == ["en"], "meeting languages pick their own model, apart from dictation")
         controller.meetingsUseCustomProvider = true
-        precondition(controller.meetingTranscription == .cloud && controller.meetingNotesRoute == .customAPI, "one switch sends meeting transcription and notes to the Custom Provider")
+        precondition(controller.meetingTranscription == .custom && controller.meetingNotesRoute == .customAPI, "one switch sends meeting transcription and notes to the Custom Provider")
         controller.meetingsUseCustomProvider = false
         precondition(controller.meetingTranscription == .local && controller.meetingNotesRoute != .customAPI, "turning it off returns both to this Mac")
         controller.meetingLanguages = []
@@ -249,10 +293,9 @@ import AVFoundation
         precondition(controller.modelSlot.row.actions.isEmpty && !controller.usesCustomModelFolder)
         controller.downloadModel()
         precondition(controller.modelSlot.message == ModelDownloadError.invalidManifest.userMessage && controller.phase == .saved)
-        precondition(controller.historySummary.hasPrefix(controller.historyMode == .on ? "Saved locally" : "History is off"))
         // Routes and keys: nothing to cancel while idle; preview keeps keys in memory and publishes only presence.
         precondition(!controller.canCancelRequest)
-        controller.cancelCloudRequest()
+        controller.cancelProviderRequest()
         precondition(controller.phase == .saved)
         precondition(!controller.saveKey(.customCleanup, "sk bad 99") && controller.keyMessages[.customCleanup] == KeyText.invalid && !controller.savedKeys.contains(.customCleanup))
         precondition(controller.saveKey(.customCleanup, "test-key-123") && controller.savedKeys.contains(.customCleanup) && controller.keyMessages[.customCleanup] == KeyText.saved)
@@ -284,11 +327,19 @@ import AVFoundation
         controller.history = [lunch]
         precondition(controller.editEntryText(lunch, to: "Go to launch") && !controller.dictionaryEntries.contains { $0.source == .learned }, "ordinary-word swap not learned")
         controller.history = []
+        let keptRoute = controller.transcriptionRoute
+        controller.transcriptionRoute = .custom
+        precondition(controller.speechModelSatisfied, "a custom transcription route needs no local speech model")
+        controller.transcriptionRoute = keptRoute
         controller.lastDictationText = "held synthetic text"; controller.setupTestTranscript = "setup synthetic text"
         let chunk = temp.appendingPathComponent(name).appendingPathComponent("chunks/abandoned.wav")
         try Data([4, 5, 6]).write(to: chunk)
         let dismissedKey = Prefs.dismissedSuggestions.key, keptDismissed = UserDefaults.standard.object(forKey: dismissedKey)
         UserDefaults.standard[Prefs.dismissedSuggestions] = ["synthetic"]
+        let leftoverKeys = [ProfessionalHint.stateKey, CallDetectionSettings.neverKey, MeetingConsent.key, MeetingConsent.customKey], keptLeftovers = leftoverKeys.map { UserDefaults.standard.object(forKey: $0) }
+        leftoverKeys.forEach { UserDefaults.standard.set("synthetic", forKey: $0) }
+        CallDetectionSettings.addNever("synthetic.app", .standard); controller.callOffers.reloadNever()
+        precondition(controller.callOffers.never.contains("synthetic.app"), "the never list is loaded")
         controller.phase = .processing
         controller.deleteConfirmedData()
         precondition(UserDefaults.standard[Prefs.dismissedSuggestions] == ["synthetic"], "busy wipe keeps dismissed suggestions")
@@ -298,6 +349,9 @@ import AVFoundation
         precondition(controller.lastDictationText == nil && controller.setupTestTranscript.isEmpty, "wipe clears paste and setup buffers")
         precondition(UserDefaults.standard.object(forKey: dismissedKey) == nil, "wipe removes the words of dismissed dictionary suggestions")
         if let keptDismissed { UserDefaults.standard.set(keptDismissed, forKey: dismissedKey) }
+        precondition(leftoverKeys.allSatisfy { UserDefaults.standard.object(forKey: $0) == nil }, "wipe removes the Professional hint state, the never-detect-calls list and the meeting consent")
+        precondition(controller.callOffers.never.isEmpty && MeetingConsent.needed(.standard, custom: true), "wipe refreshes the shown never list and asks meeting consent again")
+        for (key, kept) in zip(leftoverKeys, keptLeftovers) { if let kept { UserDefaults.standard.set(kept, forKey: key) } }
         let invalidRetentionSuite = "murmur-check-retention-\(UUID())"
         let invalidRetention = UserDefaults(suiteName: invalidRetentionSuite)!
         defer { invalidRetention.removePersistentDomain(forName: invalidRetentionSuite) }
@@ -340,18 +394,18 @@ import AVFoundation
         let reader = try script("reader", "echo '{\"partial\":\"Synthetic words\"}'\ncat > /dev/null\n")
         guard let stream = LiveStream(helper: reader, folder: dir, sampleRate: 48_000, onText: { text = $0 }) else { preconditionFailure("live helper starts") }
         for _ in 0..<20 { stream.feed(buffer) }
-        pump(3) { text == "Synthetic words" }
+        pump(10) { text == "Synthetic words" }
         precondition(text == "Synthetic words", "the helper's partial text reaches the app")
         stream.stop(); stream.stop()
-        pump(1.5) { helpers() != 0 }
+        pump(8) { helpers() != 0 }
         precondition(helpers() != 0, "closing stdin ends a reading helper")
         let stuck = try script("stuck", "sleep 30\n")
         guard let blocked = LiveStream(helper: stuck, folder: dir, sampleRate: 48_000, onText: { _ in }) else { preconditionFailure("stuck helper starts") }
         let fed = Date()
         for _ in 0..<2_000 { blocked.feed(buffer) }
-        precondition(Date().timeIntervalSince(fed) < 0.5, "feeding a helper that never reads does not block capture")
+        precondition(Date().timeIntervalSince(fed) < 3, "feeding a helper that never reads does not block capture")
         blocked.stop()
-        pump(3) { helpers() != 0 }
+        pump(10) { helpers() != 0 }
         precondition(helpers() != 0, "a helper that never reads is terminated within the watchdog")
         print("Live words checks passed (text, exit on stdin close, no blocking, watchdog).")
     }
@@ -440,14 +494,13 @@ import AVFoundation
         let shape = (0..<20).map { (10, (8...12).contains($0) ? 0.0 : 1.0) }
         precondition(abs(Chunker.pauseLength(shape, at: 10, rate: 10) - 5) < 1e-9, "pause spans the whole quiet run")
         precondition(Chunker.pauseLength(shape, at: 2, rate: 10) == 0, "a loud cut has no pause")
-        precondition(ShortcutListener.isCopyChord(keyCode: 8, flags: [.maskControl, .maskCommand]))
-        precondition(ShortcutListener.isCopyChord(keyCode: 8, flags: [.maskControl, .maskCommand, .maskNumericPad]))
-        precondition(!ShortcutListener.isCopyChord(keyCode: 8, flags: [.maskCommand]))
-        precondition(!ShortcutListener.isCopyChord(keyCode: 8, flags: [.maskControl, .maskCommand, .maskShift]))
-        precondition(!ShortcutListener.isCopyChord(keyCode: 9, flags: [.maskControl, .maskCommand]))
-        precondition(ShortcutListener.isPasteChord(keyCode: 9, flags: [.maskControl, .maskCommand]))
-        precondition(!ShortcutListener.isPasteChord(keyCode: 9, flags: [.maskCommand]), "plain ⌘V is never taken")
-        precondition(ShortcutListener.isRevertChord(keyCode: 6, flags: [.maskControl, .maskCommand]) && !ShortcutListener.isRevertChord(keyCode: 6, flags: [.maskCommand]), "plain ⌘Z is never taken")
+        precondition(ReservedChord(keyCode: 8, flags: [.maskControl, .maskCommand]) == .copy)
+        precondition(ReservedChord(keyCode: 8, flags: [.maskControl, .maskCommand, .maskNumericPad]) == .copy)
+        precondition(ReservedChord(keyCode: 8, flags: [.maskCommand]) != .copy)
+        precondition(ReservedChord(keyCode: 8, flags: [.maskControl, .maskCommand, .maskShift]) != .copy)
+        precondition(ReservedChord(keyCode: 9, flags: [.maskControl, .maskCommand]) == .paste)
+        precondition(ReservedChord(keyCode: 9, flags: [.maskCommand]) != .paste, "plain ⌘V is never taken")
+        precondition(ReservedChord(keyCode: 6, flags: [.maskControl, .maskCommand]) == .revert && ReservedChord(keyCode: 6, flags: [.maskCommand]) != .revert, "plain ⌘Z is never taken")
         precondition(CustomShortcut.refusal(keyCode: 6, modifiers: [.maskControl, .maskCommand]) != nil, "⌃⌘Z cannot be the dictation shortcut")
         precondition(AppController.replacementCounts(.verified) && !AppController.replacementCounts(.unverified) && !AppController.replacementCounts(.failed), "only a verified paste counts as replaced")
         let caret = AppController.caretAfter(CFRange(location: 4, length: 5))

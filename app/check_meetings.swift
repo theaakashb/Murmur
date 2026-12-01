@@ -1,4 +1,5 @@
 // Meeting notes checks. No audio, no taps, no network.
+import CryptoKit
 import Foundation
 
 nonisolated(unsafe) var failures = 0
@@ -20,7 +21,7 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             lecture.finished = true
             lecture.notes = MeetingNotes(summary: "Meeting preserved", route: "fixture", writtenAt: Date())
             var lectureCalls = 0
-            let lectureResult = try await MeetingNotesWriter.write(lecture, route: .appleIntelligence, routeName: "fixture", lecture: true) { system, _ in
+            let lectureResult = try await MeetingNotesWriter.write(lecture, route: .appleIntelligence, routeName: "fixture", kind: .lecture) { system, _ in
                 lectureCalls += 1
                 check(system.contains("Format: lecture study notes"), "lecture format reaches every request")
                 return "POINT | L1 | Gravity attracts objects.\nDECISION | L1 | A falling apple illustrates gravity."
@@ -36,12 +37,26 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
                 longLecture.insert(stream: .me, start: Double(n * 20), end: Double(n * 20 + 10), text: String(repeating: "Gravity attracts objects. ", count: 130))
             }
             var maps = 0, merges = 0
-            _ = try await MeetingNotesWriter.write(longLecture, route: .appleIntelligence, routeName: "fixture", lecture: true) { system, user in
+            _ = try await MeetingNotesWriter.write(longLecture, route: .appleIntelligence, routeName: "fixture", kind: .lecture) { system, user in
                 check(system.contains("Format: lecture study notes"), "long lecture keeps format")
                 if user.contains("<parts-") { merges += 1 } else { maps += 1 }
                 return "POINT | L1 | Gravity attracts objects."
             }
             check(maps > 1 && merges > 0, "long lecture extracts and merges with lecture format")
+
+            // The exact prompts sent to the model, for both kinds, one request and chunked with a merge, plain and structured.
+            var sent = ""
+            for lectureKind in [false, true] {
+                for structured in [false, true] {
+                    for subject in [lecture, longLecture] {
+                        _ = try await MeetingNotesWriter.write(subject, route: .appleIntelligence, routeName: "fixture", structured: structured, nonce: { "n" }, kind: lectureKind ? .lecture : .meeting) { system, user in
+                            sent += "\(system)\u{0}\(user)\u{1}"; return "POINT | L1 | Gravity attracts objects."
+                        }
+                    }
+                }
+            }
+            let sentHash = SHA256.hash(data: Data(sent.utf8)).map { String(format: "%02x", $0) }.joined()
+            check(sentHash == "09195bb40255dcf5127cca45be970bbc46e3ca5510cee044901ee54b9c9ff83e", "notes prompts are byte-identical for meeting and lecture notes")
 
             let legacyData = try JSONEncoder().encode(lecture)
             var legacyObject = try JSONSerialization.jsonObject(with: legacyData) as! [String: Any]
@@ -85,9 +100,6 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             let mode = (try FileManager.default.attributesOfItem(atPath: store.directory.appendingPathComponent(new.id + ".json").path)[.posixPermissions] as? NSNumber)?.intValue
             check(mode == 0o600, "meeting file is owner-only")
             check(try store.meetings().first?.lines.first?.text == "Synthetic line.", "lines round-trip")
-            let expired = try store.purge(cutoff: Date().addingTimeInterval(-30 * 86400))
-            check(try expired == [old.id] && (store.meetings()).map(\.id) == [new.id], "30-day retention expires the old meeting")
-            check(try store.purge(cutoff: nil).isEmpty, "Forever expires nothing")
             check((try? store.delete("../escape")) == nil, "ids must be UUIDs")
             check(!listed.contains { $0.id == "not-a-uuid" } && !FileManager.default.fileExists(atPath: forgedFile.path), "invalid loaded identifiers are quarantined before deletion or retention")
 
@@ -195,24 +207,24 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             defer { defaults.removePersistentDomain(forName: defaultsSuite) }
             check(MeetingTranscription.load(defaults) == .local, "default is On this Mac")
             defaults.set("cloud", forKey: MeetingTranscription.key)
-            check(MeetingTranscription.load(defaults) == .cloud, "Cloud is remembered")
+            check(MeetingTranscription.load(defaults) == .custom, "a stored \"cloud\" still loads as the Custom Provider")
             defaults.set("bogus", forKey: MeetingTranscription.key)
             check(MeetingTranscription.load(defaults) == .local, "an unknown value means local")
 
             var cloudCalls = 0, localCalls = 0
-            var cloudAnswer = MeetingCloudResult.text("cloud words")
-            let cloud: MeetingRoute.Cloud = { _, done in cloudCalls += 1; done(cloudAnswer) }
+            var cloudAnswer = MeetingCustomResult.text("cloud words")
+            let custom: MeetingRoute.Custom = { _, done in cloudCalls += 1; done(cloudAnswer) }
             let local: MeetingRoute.Local = { _, done in localCalls += 1; done("local words") }
             var got: ChunkText?
             let url = URL(fileURLWithPath: "/x/me-0.wav")
-            let localOnly = MeetingRoute.transcriber(cloud: nil, local: local)
+            let localOnly = MeetingRoute.transcriber(custom: nil, local: local)
             localOnly(url) { got = $0 }
             check(got == ChunkText(text: "local words") && cloudCalls == 0, "On this Mac never calls the cloud")
             cloudAnswer = .failed
             localOnly(url) { got = $0 }
             check(cloudCalls == 0, "a local meeting stays local whatever the cloud would answer")
             // The route is captured when the meeting starts; the setting changing later does not matter.
-            let cloudMeeting = MeetingRoute.transcriber(cloud: cloud, local: local)
+            let cloudMeeting = MeetingRoute.transcriber(custom: custom, local: local)
             defaults.set("local", forKey: MeetingTranscription.key)
             cloudAnswer = .text("cloud words")
             cloudMeeting(url) { got = $0 }
@@ -231,7 +243,7 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             meeting.insert(stream: .me, start: 0, end: 5, text: "Fallback line.", localFallback: true)
             meeting.insert(stream: .me, start: 5, end: 9, text: "Cloud line.")
             check(meeting.lines.map(\.localFallback) == [true, nil], "fallback lines are marked; others carry nothing")
-            let note = MeetingRoute.cloudNote(provider: "Custom Provider", host: "api.example.com")
+            let note = MeetingRoute.customNote(provider: "Custom Provider", host: "api.example.com")
             check(note.contains("other participants") && note.contains("api.example.com") && note.contains("230 MB") && note.contains("cost"), "cloud note names the host, the voices, the volume, cost and Google's storage")
         }
 
@@ -293,6 +305,18 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             check(!MeetingConsent.needed(defaults), "acknowledged once")
             defaults.set(MeetingConsent.version - 1, forKey: MeetingConsent.key)
             check(MeetingConsent.needed(defaults), "an older acknowledgement asks again")
+            MeetingConsent.acknowledge(defaults)
+            check(!MeetingConsent.needed(defaults, custom: false) && MeetingConsent.needed(defaults, custom: true), "a local acknowledgement does not cover the Custom Provider")
+            MeetingConsent.acknowledge(defaults, custom: true)
+            check(!MeetingConsent.needed(defaults, custom: true) && !MeetingConsent.needed(defaults), "acknowledging the Custom Provider covers both")
+            check(MeetingConsent.sendsToCustom(transcription: .custom, notes: nil) && MeetingConsent.sendsToCustom(transcription: .local, notes: .customAPI) && !MeetingConsent.sendsToCustom(transcription: .local, notes: .appleIntelligence), "which routes send to the Custom Provider")
+            let local = MeetingConsent.body(transcription: .local, notes: .appleIntelligence), plain = MeetingConsent.body(transcription: .local, notes: nil)
+            check(local == plain && local.contains("transcribes both on this Mac") && !local.contains("custom API"), "local routes say the audio stays on this Mac")
+            let audioOut = MeetingConsent.body(transcription: .custom, notes: .none), notesOut = MeetingConsent.body(transcription: .local, notes: .customAPI), bothOut = MeetingConsent.body(transcription: .custom, notes: .customAPI)
+            check(audioOut.contains("sends both to your custom API provider") && !audioOut.contains("on this Mac"), "custom transcription says the audio goes to the custom API provider")
+            check(notesOut.contains("transcribes both on this Mac") && notesOut.contains("sends the transcript to your custom API provider"), "custom notes say the transcript goes to the custom API provider")
+            check(bothOut.contains("sends both to your custom API provider") && bothOut.contains("sends the transcript there"), "custom for both says both leave")
+            check(MeetingConsent.notice(transcription: .local, notes: nil).hasSuffix("transcribes the audio on my Mac.") && MeetingConsent.notice(transcription: .custom, notes: nil).contains("custom API provider") && !MeetingConsent.notice(transcription: .custom, notes: .customAPI).contains("my Mac"), "the pasted notice follows the route")
         }
 
         // Export: hidden echo left out; transcript text cannot become Markdown structure.
@@ -479,7 +503,7 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
                   && MeetingNotesPrompt.merge([Draft(), Draft()], nonce: "n").system.hasSuffix(rulesEnd)
                   && MeetingNotesPrompt.merge([Draft(), Draft()], nonce: "n", speakers: ["Ana"]).system.hasSuffix(rulesEnd), "prompts end with the item caps")
             var lastSystem = ""
-            _ = try await MeetingNotesWriter.write(long2, route: .appleIntelligence, routeName: "Apple Intelligence", lecture: true) { system, _ in lastSystem = system; return "POINT | L1 | x" }
+            _ = try await MeetingNotesWriter.write(long2, route: .appleIntelligence, routeName: "Apple Intelligence", kind: .lecture) { system, _ in lastSystem = system; return "POINT | L1 | x" }
             check(lastSystem.hasSuffix(MeetingNotesLimits.instruction + "\n" + MeetingNotesPrompt.lectureRules), "lecture rules follow the item caps")
             var big = Draft(); big.title = "T"; big.summary = "S"
             big.points = (0..<20).map { Draft.Item(text: "p\($0)", lines: [1]) }
@@ -532,6 +556,10 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             let cloud = MeetingNotesRoute.disclosure(.customAPI, host: "api.example.com", local: false, retention: "The provider keeps prompts.")
             check(cloud.contains("api.example.com") && cloud.contains("other people’s words") && cloud.contains("speaker names") && cloud.contains("your own notes") && cloud.hasSuffix("The provider keeps prompts."), "the cloud disclosure names the host and what is sent")
             check(MeetingNotesRoute.disclosure(.customAPI, host: "127.0.0.1:8080", local: true, retention: nil).contains("nothing leaves this Mac"), "a loopback endpoint counts as local")
+            for route in [MeetingNotesRoute.none, .appleIntelligence, .customAPI] {
+                let text = MeetingNotesRoute.disclosure(route, host: "127.0.0.1:8080", local: true, retention: nil, audioToCustom: true)
+                check(!text.contains("Nothing leaves") && !text.contains("nothing leaves") && text.contains("audio goes to your custom API provider"), "\(route) notes text says the audio goes to the custom provider")
+            }
         }
 
         // Notes with speaker names: labels in the prompt, grounding, renames afterwards.

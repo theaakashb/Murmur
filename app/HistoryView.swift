@@ -154,7 +154,7 @@ extension SettingsView {
                     eyebrow("Final text")
                     if editingTextID == entry.id {
                         TextEditor(text: $textDraft).font(WindowType.body(16)).scrollContentBackground(.hidden)
-                            .frame(minHeight: 88).padding(8).overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Palette.ink20, lineWidth: 1))
+                            .frame(minHeight: 88).padding(8).inputBox()
                             .accessibilityLabel("Final text").padding(.top, 6)
                         HStack(spacing: 8) {
                             Button("Save") { if controller.editEntryText(entry, to: textDraft) { editingTextID = nil } }

@@ -19,6 +19,12 @@ struct VoiceEditSession {
 }
 
 extension AppController {
+    /// Why the dictation shortcut can't be this key: it is the separate voice edit shortcut.
+    func voiceEditConflict(keyCode: Int64, modifiers: CGEventFlags) -> String? {
+        ShortcutBinding(stored: voiceEditShortcut).matches(keyCode: keyCode, modifiers: modifiers) && voiceEditShortcut != EditTrigger.sameKey
+            ? "That is your voice edit shortcut. Pick another key." : nil
+    }
+
     /// The separate shortcut was pressed on a selection (the tap captured it): starts a voice edit, or finishes the one listening.
     func voiceEditPressed() {
         guard sessionAvailable, let listener else { return }
@@ -59,11 +65,12 @@ extension AppController {
     func voiceEditSession() -> Result<VoiceEditSession, VoiceEditRefusal> {
         func no(_ message: String, dictates: Bool = true) -> Result<VoiceEditSession, VoiceEditRefusal> { .failure(VoiceEditRefusal(message: message, dictates: dictates)) }
         guard !IsSecureEventInputEnabled() else { return no("Voice edit is unavailable while Secure Input is active.") }
-        let routes = routeSettings
+        let routes = appliedRoutes
         let key: (ProviderID) -> APIKey? = { try? CustomAPIKeyBinding.readKey(for: $0, routes: routes, defaults: .standard, credentials: self.credentials) }
-        guard let engine = AIEngine.derive(cleanup: cleanupChoice) else { return no("Voice edit needs Apple Intelligence (macOS 26) or a Custom Provider.") }
-        if let reason = engine.unavailableReason(routes: routes) {
-            return no("\(reason) Voice edit works with Apple Intelligence (macOS 26) or your own API key.")
+        let engine: AIEngine
+        switch voiceEditEngine(routes) {
+        case .success(let chosen): engine = chosen
+        case .failure(let refusal): return .failure(refusal)
         }
         guard let target = try? captureFocus() else { return no("Select some text first.") }
         if target.secure { return no("Voice edit does not work in password fields.") }
@@ -72,9 +79,10 @@ extension AppController {
             return no("Select some text first. Murmur could not read a selection in this app.")
         }
         let name = engine == .appleIntelligence ? "Apple Intelligence" : "your Custom Provider"
-        let cap = engine == .appleIntelligence ? EditPrompt.appleSelectionLimit : EditPrompt.remoteSelectionLimit
+        let provider = engine.provider(routes: routes, key: key)
+        let cap = (provider?.shape ?? (engine == .appleIntelligence ? AppleCleanupProvider().shape : CleanupShape())).selectionLimit
         guard selection.count <= cap else { return no("The selection is too long for \(name) (\(cap) characters at most). Select less.", dictates: false) }
-        guard let provider = engine.provider(routes: routes, key: key) else { return no("Voice edit is not set up. Check AI features in Settings.") }
+        guard let provider else { return no("Voice edit is not set up. Check AI features in Settings.") }
         let onDevice = provider.disclosure.staysOnThisMac
         return .success(VoiceEditSession(engineName: name, destination: onDevice ? "this Mac" : provider.disclosure.destinationHost, onDevice: onDevice, target: target, selection: selection,
                                          run: { try await provider.cleanup(EditPrompt.build(selection: $0, instruction: $1)) }))
@@ -82,9 +90,17 @@ extension AppController {
 
     /// An engine is set up, so the voice-edit tip never leads someone to dictate over their selection instead.
     var voiceEditReady: Bool {
-        let routes = routeSettings
-        guard let engine = AIEngine.derive(cleanup: cleanupChoice) else { return false }
-        return engine.unavailableReason(routes: routes) == nil
+        if case .success = voiceEditEngine(appliedRoutes) { return true }
+        return false
+    }
+
+    /// The engine the cleanup choice has, or the line that says why voice edit cannot use one. Both read the applied route, the one in force.
+    private func voiceEditEngine(_ routes: RouteSettings) -> Result<AIEngine, VoiceEditRefusal> {
+        guard let engine = AIEngine.derive(cleanup: routes.cleanup) else { return .failure(VoiceEditRefusal(message: "Voice edit needs Apple Intelligence (macOS 26) or a Custom Provider.", dictates: true)) }
+        if let reason = engine.unavailableReason(routes: routes) {
+            return .failure(VoiceEditRefusal(message: "\(reason) Voice edit works with Apple Intelligence (macOS 26) or your own API key.", dictates: true))
+        }
+        return .success(engine)
     }
 
     /// The instruction transcript is in, saved like a dictation: one engine call, then a verified replace or a Copy card.
@@ -96,12 +112,12 @@ extension AppController {
         guard words.count <= EditPrompt.instructionLimit else { stop("That instruction is too long. The selection was not changed."); return }
         var saved = entry; saved.writingModeName = "Voice edit"; try? store.save(saved)
         let token = edit.generation, selection = edit.selection, run = edit.run
-        cloudStage = .cleanup; cloudDone = done
-        cloudRequest.start({ () async -> Result<String, Error> in
+        requestStage = .cleanup; requestDone = done
+        providerRequest.start({ () async -> Result<String, Error> in
             do { return .success(try await run(selection, words)) } catch { return .failure(error) }
         }) { [weak self] result in
             guard let self, self.generation == token else { return }
-            self.cloudStage = nil; self.cloudDone = nil; self.voiceEdit = nil
+            self.requestStage = nil; self.requestDone = nil; self.voiceEdit = nil
             self.finishVoiceEdit(edit, instruction: words, result: result, entry: entry, store: store)
             done()
         }
@@ -153,18 +169,6 @@ extension AppController {
         let result = insertText(text, into: current)
         timingLog.notice("voice-edit status=\(result.status.rawValue, privacy: .public) detail=\(result.detail, privacy: .public)")
         return result.status != .failed
-    }
-
-    /// Synthetic UI fixture only (check_ui.sh --voice-edit): the bubble for each state, with no capture, no engine call and no text.
-    func showVoiceEditFixture(_ state: String) {
-        switch state {
-        case "custom": setPhase(.processing, "Editing with your Custom Provider (api.example.com)…", showsMessage: true)
-        case "no-engine": setPhase(.error, "Apple Intelligence needs macOS 26. Voice edit works with Apple Intelligence (macOS 26) or your own API key.")
-        case "declined": setPhase(.error, "Apple Intelligence declined this text. The selection was not changed.")
-        case "too-long": setPhase(.error, "The selection is too long for Apple Intelligence (3000 characters at most). Select less.")
-        case "applied": setPhase(.ready, "Edited with Apple Intelligence. ⌘Z in the app undoes it.", pasteFailure: PasteFailure(entryID: nil, text: "Synthetic original selection.", title: "Original selection"))
-        default: setPhase(.processing, "Editing on this Mac…", showsMessage: true)
-        }
     }
 }
 

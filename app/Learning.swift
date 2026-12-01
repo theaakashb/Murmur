@@ -398,19 +398,24 @@ final class CorrectionLedger {
     }
 
     private struct Promotion: Codable {
-        enum Kind: String, Codable { case hint, variant }
+        enum Kind: String, Codable { case variant }
         let entryID: UUID
         let pair: Pair
         let sessions: [UUID]
-        /// nil: created the entry with `pair.source` as its variant (also every version-1 promotion
-        /// written before tiers). `.hint`: created the entry with no variant (old first tier, read
-        /// only; no longer written). `.variant`: added
-        /// `pair.source` to an entry another promotion created.
+        /// nil: created the entry with `pair.source` as its variant. `.variant`: added `pair.source` to an entry
+        /// another promotion created. An unrecognised value (a retired tier) reads as nil rather than failing the whole ledger.
         var kind: Kind?
-        var replaces: Bool { kind != .hint }
+
+        init(entryID: UUID, pair: Pair, sessions: [UUID], kind: Kind? = nil) { self.entryID = entryID; self.pair = pair; self.sessions = sessions; self.kind = kind }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            entryID = try c.decode(UUID.self, forKey: .entryID); pair = try c.decode(Pair.self, forKey: .pair); sessions = try c.decode([UUID].self, forKey: .sessions)
+            kind = try? c.decodeIfPresent(Kind.self, forKey: .kind)
+        }
+        private enum CodingKeys: String, CodingKey { case entryID, pair, sessions, kind }
     }
 
-    private struct State: Codable {
+    private struct State: VersionedFormat {
         var version = 1
         var learningEnabled = true
         var evidence: [Evidence] = []
@@ -421,11 +426,6 @@ final class CorrectionLedger {
 
     let directory: URL
     let dictionary: DictionaryStore
-    /// The lexicon for the ordinary-words guard (see `CorrectionFilter`): the dictionary store's, so it is injected once, where the store is built.
-    var isCommonWord: ((String) -> Bool)? {
-        get { dictionary.isCommonWord }
-        set { dictionary.isCommonWord = newValue }
-    }
     private var state = State()
     private var file: URL { directory.appendingPathComponent(Self.fileName) }
 
@@ -436,17 +436,11 @@ final class CorrectionLedger {
     }
 
     func reload() throws {
-        try PrivateFiles.prepareDirectory(directory)
-        guard let data = try PrivateFiles.read(file) else { state = State(); return }
-        let decoded = try JSONDecoder().decode(State.self, from: data)
-        guard decoded.version == 1 else { throw StoreError("Unsupported ledger version") }
-        state = decoded
+        state = try PrivateFiles.readVersioned(State.self, in: directory, file: file, unsupported: "Unsupported ledger version") ?? State()
     }
 
     private func save() throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        try PrivateFiles.write(try encoder.encode(state), to: file)
+        try PrivateFiles.writeVersioned(state, to: file)
     }
 
 
@@ -524,7 +518,7 @@ final class CorrectionLedger {
                 var verdict = CandidateVerdict.rejected(.notRespelling)
                 for target in change.targets {
                     verdict = CorrectionFilter.evaluate(source: change.source, target: target,
-                                                        manualPreferred: manualPreferredKeys(), isCommonWord: isCommonWord)
+                                                        manualPreferred: manualPreferredKeys(), isCommonWord: dictionary.isCommonWord)
                     if case .accepted = verdict { break }
                 }
                 switch verdict {
@@ -577,12 +571,12 @@ final class CorrectionLedger {
                     state.suppressed.insert(pair.source)
                     state.evidence.removeAll { $0.pair.source == pair.source }
                     for promotion in state.promotions where promotion.pair.source == pair.source { try withdraw(promotion, tombstone: false) }
-                } else if state.promotions.contains(where: { $0.pair == pair && $0.replaces }) {
+                } else if state.promotions.contains(where: { $0.pair == pair }) {
                     // Already replaced: a repeat fix confirms it and adds nothing.
                     state.evidence.removeAll { $0.pair == pair }
                 } else if let latest = settled.max(by: { $0.correction.observedAt < $1.correction.observedAt }) {
                     if case .rejected = CorrectionFilter.evaluate(source: latest.correction.source, target: latest.correction.target,
-                                                                   manualPreferred: manualPreferredKeys(), isCommonWord: isCommonWord) {
+                                                                   manualPreferred: manualPreferredKeys(), isCommonWord: dictionary.isCommonWord) {
                         state.evidence.removeAll { $0.pair.source == pair.source }
                         continue
                     }
@@ -594,7 +588,7 @@ final class CorrectionLedger {
                         }
                     } else {
                         // One fix: the misheard form is replaced from now on, as another variant of
-                        // the learned entry for this spelling when there is one (including an old hint).
+                        // the learned entry for this spelling when there is one.
                         if var owner = dictionary.entries.first(where: { $0.source == .learned && TermText.fold($0.preferred) == pair.folded }) {
                             owner.variants.append(latest.correction.source)
                             try dictionary.update(owner)

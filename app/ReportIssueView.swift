@@ -45,7 +45,7 @@ struct ReportIssueView: View {
             }
             HStack {
                 Button(copied ? "Copied" : "Copy Report") {
-                    NSPasteboard.general.clearContents(); NSPasteboard.general.setString(report, forType: .string); copied = true
+                    copyToPasteboard(report); copied = true
                 }.buttonStyle(InkButtonStyle(kind: .outline))
                 Spacer()
                 Button("Close", action: close).buttonStyle(InkButtonStyle(kind: .plain)).keyboardShortcut(.cancelAction)
@@ -53,7 +53,7 @@ struct ReportIssueView: View {
                 Button("Email Report") { open(IssueReport.emailURL(body: report)) }.buttonStyle(InkButtonStyle(kind: .filled)).keyboardShortcut(.defaultAction)
             }
         }
-        .padding(24).frame(width: 560).foregroundStyle(Palette.ink).background(Palette.paper)
+        .modalCard(width: 560)
         .onChange(of: description) { copied = false }
         .onChange(of: details) { copied = false }
         .onChange(of: expanded) { refit() }
@@ -81,9 +81,7 @@ struct ReportIssueView: View {
             }
         }
         host = NSHostingView(rootView: ReportIssueView(details: diagnostics.details, shortcut: shortcut, open: { NSWorkspace.shared.open($0) }, close: { [weak next] in next?.close() }, refit: refit, expanded: expanded))
-        next.contentView = host
-        next.setContentSize(host.fittingSize); next.center()
         window = next
-        NSApp.activate(ignoringOtherApps: true); next.makeKeyAndOrderFront(nil)
+        next.present(host)
     }
 }

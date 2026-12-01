@@ -26,7 +26,7 @@ Custom cleanup makes one provider request per dictation. A provider error or rej
 
 - `OpenAICompatible.swift` and `ProviderHTTP.swift` implement custom OpenAI-compatible requests, transport and response validation; `ProviderTypes.swift` holds the shared contracts.
 - `Credentials.swift` stores API keys in the macOS Keychain.
-- `Routes.swift` resolves configured routes and their disclosures; `CloudAudio.swift` prepares upload audio and `KeyCheck.swift` validates keys.
+- `Routes.swift` resolves configured routes and their disclosures; `UploadAudio.swift` prepares upload audio and `KeyCheck.swift` validates keys.
 - `Processing.swift` applies dictionary correction and cleanup guards (`CleanupGuard.swift`). [Vocabulary routing](VOCABULARY.md) explains provider-specific dictionary behavior.
 
 Cloud transcription sends audio. Cloud cleanup sends transcript text, relevant dictionary spellings and any enabled screen context or custom instructions. Cloud meeting notes send transcript content and personal notes. The app treats non-loopback destinations, including LAN hosts, as off-Mac processing.

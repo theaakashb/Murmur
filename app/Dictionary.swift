@@ -3,12 +3,6 @@ import Foundation
 // Custom dictionary: manual and learned term preferences, applied to dictated text.
 // Foundation only, so it builds on Linux checks and on macOS.
 
-/// A message-carrying error shared by the dictionary, cue, learning and private-file stores; the controller shows its text.
-struct StoreError: Error, CustomStringConvertible {
-    let description: String
-    init(_ description: String) { self.description = description }
-}
-
 enum EntrySource: String, Codable { case manual, learned }
 
 struct DictionaryEntry: Codable, Identifiable, Equatable {
@@ -93,7 +87,7 @@ final class DictionaryStore {
     private(set) var entries: [DictionaryEntry] = []
     private var file: URL { directory.appendingPathComponent(Self.fileName) }
 
-    private struct FileFormat: Codable {
+    private struct FileFormat: VersionedFormat {
         var version = 1
         var entries: [DictionaryEntry]
     }
@@ -109,17 +103,11 @@ final class DictionaryStore {
 
     /// Re-reads from disk; an absent file means an empty dictionary (e.g. after Delete all data).
     func reload() throws {
-        try PrivateFiles.prepareDirectory(directory)
-        guard let data = try PrivateFiles.read(file) else { entries = []; return }
-        let decoded = try JSONDecoder().decode(FileFormat.self, from: data)
-        guard decoded.version == 1 else { throw StoreError("Unsupported dictionary version") }
-        entries = decoded.entries
+        entries = try PrivateFiles.readVersioned(FileFormat.self, in: directory, file: file, unsupported: "Unsupported dictionary version")?.entries ?? []
     }
 
     private func save() throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        try PrivateFiles.write(try encoder.encode(FileFormat(entries: entries)), to: file)
+        try PrivateFiles.writeVersioned(FileFormat(entries: entries), to: file)
     }
 
     @discardableResult
@@ -164,9 +152,9 @@ final class DictionaryStore {
     }
 
     /// Spoken commands a dictionary entry may target ("Kocia Mark" -> "question mark").
-    /// Derived from `RuleCleaner.markCommands` (plus `RuleCleaner.atPhrases`) so the two never drift. Dictionary
+    /// Derived from `CleanupLexicon.markCommands` (plus `CleanupLexicon.atPhrases`) so the two never drift. Dictionary
     /// application runs before cleanup (`ProcessingCoordinator.prepare`), so these entries apply first.
-    static let commandPhrases: Set<String> = Set((RuleCleaner.markCommands.map(\.0) + RuleCleaner.atPhrases).map { $0.joined(separator: " ") })
+    static let commandPhrases: Set<String> = Set((CleanupLexicon.markCommands.map(\.0) + CleanupLexicon.atPhrases).map { $0.joined(separator: " ") })
     /// An entry whose preferred form is a spoken command: applied ahead of other entries and kept
     /// out of every transcription boost and cleanup hint (it is not a word to bias toward).
     static func isCommandTarget(_ entry: DictionaryEntry) -> Bool {
@@ -298,24 +286,12 @@ final class DictionaryStore {
 
     static let maxNearMatches = 10
 
-    /// The helper's vocabulary: the same enabled, non-command-target entries as `vocabularyTerms`, each with its
+    /// The helper's vocabulary: every enabled, non-command-target entry, each with its
     /// "heard as" aliases minus learned variants that are ordinary words.
     var helperVocabulary: [[String: Any]] {
         entries.filter { $0.enabled && !Self.isCommandTarget($0) }.map { entry in
             let variants = entry.variants.filter { !Self.skipLearnedVariant($0, entry: entry, isCommonWord: isCommonWord) }
             return variants.isEmpty ? ["text": entry.preferred] : ["text": entry.preferred, "aliases": variants]
-        }
-    }
-
-    /// Enabled preferred spellings for transcription biasing, manual entries first, commas removed
-    /// (callers join with ", "). Unlike `relevantEntries`, this is the whole enabled dictionary,
-    /// because nothing can be filtered before a transcript exists.
-    var vocabularyTerms: [String] {
-        var seen = Set<String>()
-        let enabled = entries.filter { $0.enabled && !Self.isCommandTarget($0) }
-        return (enabled.filter { $0.source == .manual } + enabled.filter { $0.source == .learned }).compactMap { entry in
-            let term = TermText.collapseWhitespace(entry.preferred.replacingOccurrences(of: ",", with: " "))
-            return seen.insert(TermText.fold(term)).inserted ? term : nil
         }
     }
 

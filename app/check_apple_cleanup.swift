@@ -43,7 +43,8 @@ private func provider(_ status: OnDeviceModelUnavailable?, _ model: FakeModel) -
         check(messages.count == 3 && messages.allSatisfy { $0.contains("Apple Intelligence") }, "three distinct availability messages")
 
         let p = try ProcessingCoordinator(directory: root, defaults: defaults)
-        var settings = p.settings; settings.route = .cloud; settings.options = .standard; settings.options.polish = true
+        var providers = CleanupProviders(route: .custom)
+        var settings = p.settings; settings.options = .standard; settings.options.polish = true
         try p.update(settings, persist: false)
         let raw = "um so we should ship it on friday"
         let local = (p.process(raw)).outcome
@@ -51,8 +52,8 @@ private func provider(_ status: OnDeviceModelUnavailable?, _ model: FakeModel) -
         // Unavailable: never calls the model, falls back to local rules, names the reason.
         for reason in [OnDeviceModelUnavailable.deviceNotEligible, .appleIntelligenceOff, .modelNotReady] {
             let model = FakeModel { $0 }
-            p.cloudCleaner = provider(reason, model)
-            let result2 = await p.processAsync(raw)
+            providers.custom = provider(reason, model)
+            let result2 = await p.processAsync(raw, providers: providers)
             let out = result2.outcome
             check(model.calls.isEmpty, "\(reason): model not called")
             check(out == local, "\(reason): local rules output: \(out)")
@@ -62,18 +63,18 @@ private func provider(_ status: OnDeviceModelUnavailable?, _ model: FakeModel) -
         }
 
         // A generation error falls back the same way.
-        p.cloudCleaner = provider(nil, FakeModel { _ in throw ProviderError.contentBlocked(.appleIntelligence) })
-        let result3 = await p.processAsync(raw)
+        providers.custom = provider(nil, FakeModel { _ in throw ProviderError.contentBlocked(.appleIntelligence) })
+        let result3 = await p.processAsync(raw, providers: providers)
         check(result3.outcome == local && result3.providerError == .contentBlocked(.appleIntelligence), "generation error: local rules")
 
         // Available: the model's output passes the guard and is inserted.
-        p.cloudCleaner = provider(nil, FakeModel { _ in "So we should ship it on Friday." })
-        let result4 = await p.processAsync(raw)
+        providers.custom = provider(nil, FakeModel { _ in "So we should ship it on Friday." })
+        let result4 = await p.processAsync(raw, providers: providers)
         check(result4.outcome == .insert("So we should ship it on Friday.") && result4.fallback == nil, "good output inserted")
 
         // An answer instead of cleanup is rejected by the guard and never inserted.
-        p.cloudCleaner = provider(nil, FakeModel { _ in "Sure! Friday works. Here is a plan for the launch." })
-        let result5 = await p.processAsync(raw)
+        providers.custom = provider(nil, FakeModel { _ in "Sure! Friday works. Here is a plan for the launch." })
+        let result5 = await p.processAsync(raw, providers: providers)
         if case .insert(let text) = result5.outcome {
             check(!text.contains("Sure") && !text.contains("plan") && result5.fallback != nil, "guard rejects an answer: \(text)")
             check(result5.providerError == nil, "a rejection is not a provider error")
@@ -83,12 +84,12 @@ private func provider(_ status: OnDeviceModelUnavailable?, _ model: FakeModel) -
         let sentence = "we reviewed the plan and agreed on the next steps for the team."
         let long = Array(repeating: sentence, count: 60).joined(separator: " ")
         let echo = FakeModel { $0 }
-        p.cloudCleaner = provider(nil, echo)
-        _ = (await p.processAsync(long)).outcome
+        providers.custom = provider(nil, echo)
+        _ = (await p.processAsync(long, providers: providers)).outcome
         check(echo.calls.count > 1 && echo.calls.allSatisfy { $0 <= 600 }, "long text split into sections: \(echo.calls)")
         let short = FakeModel { $0 }
-        p.cloudCleaner = provider(nil, short)
-        _ = (await p.processAsync(raw)).outcome
+        providers.custom = provider(nil, short)
+        _ = (await p.processAsync(raw, providers: providers)).outcome
         check(short.calls.count == 1, "short text is one request")
 
         print("\(passes) checks passed, \(failures) failed")

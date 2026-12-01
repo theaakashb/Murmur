@@ -10,10 +10,8 @@ import Foundation
 /// cleanup model can clean them in parallel. Short text and
 /// spoken lists ("first … second …", which must be formatted as one) stay whole.
 enum CleanupSections {
-    /// The rule engine's cues, plus "wait" and "instead", which also open a sentence that repairs the one before it.
-    static let correctionOpening = "^(" + (RuleCleaner.cuePatterns.map { $0.0.joined(separator: " ") } + ["wait", "instead"]).joined(separator: "|") + #")\b"#
     /// `keepingCorrectionsAttached`: a sentence that opens with a correction cue ("No, actually Monday") is never cut off from the one it repairs.
-    static func split(_ text: String, target: Int = CleanupSectioning.defaultTarget, keepingCorrectionsAttached: Bool = false) -> [String] {
+    static func split(_ text: String, target: Int, keepingCorrectionsAttached: Bool = false) -> [String] {
         let words = text.split(whereSeparator: \.isWhitespace).count
         // An email frame stays whole too, so its greeting and sign-off are laid out together.
         guard words >= target * 3 / 2, RuleCleaner.emailLayout(text) == nil,
@@ -25,7 +23,7 @@ enum CleanupSections {
             if let last = word.last, ".?!".contains(last) { parts.append("") }
         }) where !sentence.isEmpty {
             if keepingCorrectionsAttached, current.isEmpty, !sections.isEmpty,
-               sentence.range(of: correctionOpening, options: [.regularExpression, .caseInsensitive]) != nil {
+               sentence.range(of: CleanupLexicon.correctionOpening, options: [.regularExpression, .caseInsensitive]) != nil {
                 current = sections.removeLast(); count = current.split(whereSeparator: \.isWhitespace).count
             }
             current += (current.isEmpty ? "" : " ") + sentence
@@ -44,7 +42,7 @@ enum CleanupPipeline {
     static func process(raw: String, options: CleanupOptions, cleaner: Cleaner, allowedTerms: [String] = []) -> CleanupOutcome {
         if !options.anyEnabled || raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .unchanged(raw) }
         let cleaned: String
-        do { cleaned = try cleaner.clean(raw, options: options) } catch { return .heldForRecovery(raw: raw, reason: .cleanerFailed) }
+        do { cleaned = try cleaner.clean(raw, options: options) } catch { return .rejected(reason: .cleanerFailed) }
         return judge(raw: raw, cleaned: cleaned, options: options, allowedTerms: allowedTerms)
     }
 
@@ -94,7 +92,7 @@ enum CleanupPipeline {
         return out
     }
 
-    static func judge(raw: String, cleaned: String, options: CleanupOptions, allowedTerms: [String],
+    static func judge(raw: String, cleaned: String, options: CleanupOptions, trusted: Bool = false, allowedTerms: [String],
                       soundsLike: (String, String) -> Bool = { _, _ in false }) -> CleanupOutcome {
         // A lone layout command ("new paragraph") is only whitespace, which trimming would drop.
         if options.spoken, !cleaned.isEmpty, !cleaned.contains(where: { $0.isLetter || $0.isNumber }), cleaned == RuleCleaner.spokenCommands(raw) { return .cleaned(cleaned) }
@@ -106,16 +104,16 @@ enum CleanupPipeline {
            (try? RuleCleaner().clean(raw, options: CleanupOptions(fillers: true, corrections: false, lists: false)))?
                .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true { return .cleaned("") }
         // Trusted: only a malfunction is held, not an edit.
-        if options.trustModel && (options.polish || options.professional) {
+        if trusted && (options.polish || options.professional) {
             let reason: CleanupFailureReason? = CleanupGuard.words(output).isEmpty ? .emptyOutput
                 : CleanupGuard.answers(raw: raw, cleaned: output) ? .answerPattern
                 : Double(output.count) > Double(raw.count) * 2 + 10 ? .lengthRatio
                 : CleanupGuard.truncated(raw: CleanupGuard.applyExplicitRepairs(raw), cleaned: output) ? .unexplainedDeletion : nil
-            return reason.map { .heldForRecovery(raw: raw, reason: $0) } ?? .cleaned(output)
+            return reason.map { .rejected(reason: $0) } ?? .cleaned(output)
         }
         switch CleanupGuard.check(raw: raw, cleaned: output, options: options, allowedTerms: allowedTerms, soundsLike: soundsLike) {
         case .pass: return .cleaned(output)
-        case .fail(let reason): return .heldForRecovery(raw: raw, reason: reason)
+        case .fail(let reason): return .rejected(reason: reason)
         }
     }
 }

@@ -1,13 +1,5 @@
 import SwiftUI
 
-extension AppController {
-    /// Why the dictation shortcut can't be this key: it is the separate voice edit shortcut.
-    func voiceEditConflict(keyCode: Int64, modifiers: CGEventFlags) -> String? {
-        ShortcutBinding(stored: voiceEditShortcut).matches(keyCode: keyCode, modifiers: modifiers) && voiceEditShortcut != EditTrigger.sameKey
-            ? "That is your voice edit shortcut. Pick another key." : nil
-    }
-}
-
 /// Settings → Dictation: how voice edit is started. Default is the dictation key itself, when text is selected.
 struct VoiceEditShortcutSettings: View {
     @ObservedObject var controller: AppController

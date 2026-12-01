@@ -1,11 +1,7 @@
 import Foundation
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
 
 // Downloads the pinned Parakeet Unified batch files from Hugging Face, verifies every byte against
-// artifact-pins.json, and moves the verified set into place with one rename. Foundation only, so the
-// checks also run on Linux. Digests are in Digests.swift, the manifest and license in ModelManifest.swift.
+// artifact-pins.json, and moves the verified set into place with one rename. Digests are in Digests.swift, the manifest and license in ModelManifest.swift.
 
 
 /// Every case maps to a short, user-facing message that names no file, path, or URL.

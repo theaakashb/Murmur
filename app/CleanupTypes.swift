@@ -20,30 +20,48 @@ struct CleanupOptions: Codable, Equatable, Hashable, Sendable {
     /// "at the rate", "hashtag", "ten percent", and the explicit "write an email to X saying" layout
     /// (see `RuleCleaner.spokenCommands`).
     var spoken: Bool
-    /// Opt-in for Polish and Professional: accept edits without `CleanupGuard.check`; `CleanupPipeline.judge` still
-    /// rejects an empty output, an answer, or a runaway length.
-    var trustModel: Bool
 
-    init(fillers: Bool = true, corrections: Bool = true, lists: Bool = true, punctuation: Bool = false, polish: Bool = false, professional: Bool = false, spoken: Bool = false, trustModel: Bool = false) {
+    init(fillers: Bool = true, corrections: Bool = true, lists: Bool = true, punctuation: Bool = false, polish: Bool = false, professional: Bool = false, spoken: Bool = false) {
         self.fillers = fillers
         self.corrections = corrections
         self.lists = lists
         self.punctuation = punctuation
-        self.polish = polish || professional
+        self.polish = polish
         self.professional = professional
         self.spoken = spoken
-        self.trustModel = trustModel
+        includePolish()
     }
 
-    /// Saved options from before punctuation or spoken commands existed decode with them off.
+    /// Professional includes Polish.
+    private mutating func includePolish() { polish = polish || professional }
+
+    /// One cleanup switch: the option it sets and where it is stored (`setting`, in Settings.swift). Every list of the switches walks `allCases`.
+    enum Flag: CaseIterable {
+        case fillers, corrections, lists, punctuation, polish, professional, spoken
+        var path: WritableKeyPath<CleanupOptions, Bool> {
+            switch self {
+            case .fillers: \.fillers; case .corrections: \.corrections; case .lists: \.lists; case .punctuation: \.punctuation
+            case .polish: \.polish; case .professional: \.professional; case .spoken: \.spoken
+            }
+        }
+        /// The five edits the user switches on and off; Polish and Professional are the cleanup style.
+        static let toggles: [Flag] = [.fillers, .corrections, .lists, .punctuation, .spoken]
+    }
+
+    init(_ value: (Flag) -> Bool) {
+        self.init()
+        for flag in Flag.allCases { self[keyPath: flag.path] = value(flag) }
+        includePolish()
+    }
+
+    /// Saved options from before punctuation or spoken commands existed decode with them off; a stored `trustModel` is ignored (trust is `CleanupShape.trustsModel`).
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(fillers: try c.decode(Bool.self, forKey: .fillers), corrections: try c.decode(Bool.self, forKey: .corrections),
                   lists: try c.decode(Bool.self, forKey: .lists), punctuation: try c.decodeIfPresent(Bool.self, forKey: .punctuation) ?? false,
                   polish: try c.decodeIfPresent(Bool.self, forKey: .polish) ?? false,
                   professional: try c.decodeIfPresent(Bool.self, forKey: .professional) ?? false,
-                  spoken: try c.decodeIfPresent(Bool.self, forKey: .spoken) ?? false,
-                  trustModel: try c.decodeIfPresent(Bool.self, forKey: .trustModel) ?? false)
+                  spoken: try c.decodeIfPresent(Bool.self, forKey: .spoken) ?? false)
     }
 
     /// Approved default: every comfort on.
@@ -106,11 +124,6 @@ enum ModeTransform: String, Codable, Sendable {
     case aiPrompt, email, notes
 }
 
-/// Words per section when `CleanupSections` splits long text for parallel cleanup (the default; a provider may ask for another).
-enum CleanupSectioning {
-    static let defaultTarget = 100
-}
-
 enum WritingModeLimits {
     /// A writing mode's custom instructions are capped at this many characters.
     static let instructions = 2_000
@@ -170,7 +183,6 @@ enum CleanupFailureReason: String, Codable, Equatable, Sendable, CaseIterable {
 
 /// Which path supplied a dictation's final text, recorded in History. Content-free.
 enum CleanupPath: String, Codable, Equatable, Sendable {
-    /// No cleanup operation was enabled.
     case off
     case modelAccepted
     /// The model's words were rejected; its punctuation was applied to the local cleanup.
@@ -187,12 +199,37 @@ enum CleanupGuardResult: Equatable, Sendable {
 }
 
 
+/// The typed request behind a built prompt, for the managed local model, which builds its own prompt.
+struct CleanupInput: Equatable, Sendable {
+    /// The transcript after Professional's comma-free corrections, before spoken commands: what the local model takes.
+    var raw: String
+    var options: CleanupOptions
+    var terms: [String]
+    /// Screen context, nil when none was given or it is empty.
+    var context: ScreenContext? = nil
+}
+
+struct CleanupMessages: Equatable, Sendable {
+    var system: String
+    var user: String
+    /// Set only by `CleanupPrompt.build`; nil for rewrite presets and meeting notes.
+    var input: CleanupInput? = nil
+    /// Set only by `TransformPrompt.build`: the typed preset request, for the managed local model.
+    var preset: PresetInput? = nil
+}
+
+struct PresetInput: Equatable, Sendable {
+    var kind: ModeTransform
+    var transcript: String
+    var terms: [String]
+}
+
 enum CleanupOutcome: Equatable, Sendable {
     /// Cleanup ran and passed the guard; insert this text.
     case cleaned(String)
     /// All options are off (or the transcript is blank); insert the raw text.
     case unchanged(String)
-    /// Save raw text, show recovery, insert only after an explicit raw-text action.
-    case heldForRecovery(raw: String, reason: CleanupFailureReason)
+    /// The edit was rejected; the caller keeps the raw text.
+    case rejected(reason: CleanupFailureReason)
 }
 

@@ -13,7 +13,7 @@ import AppKit
         let seconds = Int(args.dropFirst().first ?? "") ?? 60
         var conditions = CallDetector.Conditions(enabled: !args.contains("--off"), never: value("--never").map { [$0] } ?? [],
                                                  meetingLive: args.contains("--meeting-live"), dictating: args.contains("--dictating"),
-                                                 ownBundleID: value("--own") ?? "cc.clouddev.dictation")
+                                                 ownBundleID: value("--own") ?? "cc.clouddev.murmur")
         var detector = CallDetector()
         var previous: [String] = []
         let start = Date()

@@ -6,15 +6,16 @@ See the [main README](../README.md) for requirements, setup, privacy and data re
 
 ## Source map
 
-One file per concern; the app is every `app/*.swift` except `main.swift` and `check_*.swift`.
+`ls app/` is the list: the app is every `app/*.swift` except `main.swift` and `check_*.swift` (`sources.sh`), one file per concern, so a new source needs no build edit. Open these first, then follow the naming.
 
-- **Dictation flow:** `Controller.swift` holds app state and the record → transcribe → deliver flow; `Controller+*.swift` hold one feature each (models, learning, meetings, keys, history, dictionary, cues, recovery, report). `Shortcut.swift`, `Capture.swift`, `AudioFormat.swift` (shared sample rate and silence level), `Session.swift`, `Insertion.swift`, `Observation.swift` and `ScreenReading.swift` are the shortcut, microphone, capture session, paste, correction watch and screen-context layers. `ModelHelper.swift` runs the ModelBench transcription helper process.
-- **Text:** `Processing.swift` (settings and coordinator), `Settings.swift` (each persisted setting's key and default, once), `WritingModes.swift`, `Cleanup.swift` (pipeline), `CleanupTypes.swift`, `CleanupText.swift`, `CleanupGuard.swift`, `CleanupPrompt.swift`, `RuleCleaner.swift`, `Dictionary.swift`, `VoiceCues.swift` (voice cues: matcher, joiner and store), `Learning.swift` and `PrivateFiles.swift`. [Vocabulary routing](VOCABULARY.md) describes the transcription safeguards.
-- **Cloud:** `ProviderTypes.swift`, `ProviderHTTP.swift`, `OpenAICompatible.swift`, `AppleCleanup.swift`, `LocalCleanup.swift` (managed local cleanup model and its helper client), `LocalCleanupFacts.swift`, `Credentials.swift`, `Routes.swift`, `CloudAudio.swift` and `KeyCheck.swift`. See [provider integration](PROVIDERS.md).
-- **Storage:** `History.swift`, `HistoryRouter.swift`, `Retention.swift` (retention, caps, data removal), `Delivery.swift` and `Insights.swift`. `Diagnostics.swift` (Foundation only) holds the content-free facts and the prefilled email and GitHub links of Help → Report an Issue; `ReportIssueView.swift` is its window (a description box, with the diagnostics in an editable details section).
-- **Models and updates:** `ModelManifest.swift`, `Digests.swift`, `ModelDownload.swift`, `ModelFiles.swift` (verification, and where the bundled pins and helper live), `ModelText.swift` (one `ModelFacts` descriptor per downloadable model, plus its row state) and `ModelFlow.swift` (the shared download, cancel and remove flow) verify, install and describe pinned model artifacts. `AppUpdater.swift` integrates Sparkle updates; [update packaging](UPDATES.md) covers release configuration and signing.
-- **Meetings:** `Meetings.swift`, `MeetingStore.swift`, `MeetingExport.swift`, `MeetingRecorder.swift`, `MeetingCapture.swift`, `MeetingNotes.swift`, `MeetingSpeakers.swift`, `SpeakerModelSettings.swift`, `CallApps.swift` and `CallDetection.swift`.
-- **Interface:** `DesignSystem.swift`, `SettingsView.swift`, `SettingsPaneViews.swift`, `SettingsPanes.swift`, `VoiceCuesPaneView.swift`, `HomeView.swift`, `HistoryView.swift`, `WelcomeGuide.swift`, `WelcomeGuideView.swift`, `Bubble.swift`, `MeetingsUI.swift` and `CallOfferUI.swift`.
+- **Dictation flow:** `Controller.swift` holds app state and the record, transcribe, deliver flow; `Controller+*.swift` each add one feature (models, history, dictionary, meetings and so on). `Shortcut.swift`, `Capture.swift`, `Session.swift`, `Insertion.swift` and `Observation.swift` are the shortcut, microphone, session, paste and correction-watch layers. `LiveMeter.swift` holds the per-tick values (voice level, live words, meeting meters and clock) that only the bubble and the live meeting views observe. `Log.swift` is the shared timing logger; `ModelHelper.swift` runs the ModelBench transcription helper process.
+- **Text:** `Processing.swift` is the settings and coordinator, `Settings.swift` holds each persisted setting's key and default once, and `Cleanup.swift` is the pipeline with its parts in `Cleanup*.swift`. [Vocabulary routing](VOCABULARY.md) describes the transcription safeguards.
+- **Providers and routes:** `Routes.swift` and `ProviderTypes.swift` first; `OpenAICompatible.swift`, `AppleCleanup.swift` and `LocalCleanup.swift` are the cleanup engines. See [provider integration](PROVIDERS.md).
+- **Storage:** `History*.swift`, `DataLocations.swift` (locations, removal, backup) and `PrivateFiles.swift` (owner-only files). `Diagnostics.swift` is Foundation only: the content-free facts and prefilled links of Help, Report an Issue.
+- **Models and updates:** `ModelText.swift` has one `ModelFacts` descriptor per downloadable model, `ModelFlow.swift` the shared download, cancel and remove flow, `ModelManifest.swift`, `ModelDownload.swift` and `ModelFiles.swift` verify and install the pinned artifacts. `module-one/models/Runner/Sources/ModelBench/HelperWire.swift` (the line protocol with the helper) is compiled into both. `AppUpdater.swift` integrates Sparkle; [update packaging](UPDATES.md) covers release configuration and signing.
+- **Meetings:** `Meetings.swift` (model) and `MeetingStore.swift`; the other `Meeting*.swift`, `Speaker*.swift` and `Call*.swift` files are recording, notes, speakers and call detection.
+- **Interface:** `DesignSystem.swift` first (see [visual rules](DESIGN.md)); `ModelRowView.swift` is the model download row; views are the `*View.swift`, `*UI.swift` and `Settings*.swift` files; `CleanupStyle.swift` holds the cleanup-style and permission types the views and controller share.
+- **Checks:** `check.sh` is the table of checks and their file lists, `check_<name>.swift` one check each, `check_ui.swift` the visual fixture.
 
 Save recoverable text before attempting insertion. Never automatically retry an uncertain paste or send Return. Keep API keys and transcript contents out of logs. Test secure fields, permission loss, clipboard ownership and storage failures when changing these paths; synthetic checks do not establish live cross-app reliability.
 
@@ -53,64 +54,17 @@ runtime/Murmur.app/Contents/MacOS/Murmur --preview
 
 Preview disables shortcut capture and uses temporary history/retry storage. Permission buttons and settings controls are real controls; inspecting preview does not require using them. Prefer `app/check_ui.sh` for a synthetic fixture with an in-memory credential store; `--preview` is not a general sandbox for every setting or Keychain control.
 
-`check_ui.sh` builds and runs the synthetic visual fixture with temporary storage, synthetic transcripts, and an error bubble. It performs no capture or insertion; dismissal asserts that recovery history remains. The fixture has a working Quit menu and closes its temporary storage on normal exit.
+`check_ui.sh` builds and runs the synthetic visual fixture with temporary storage and synthetic data. It performs no capture or insertion; dismissal asserts that recovery history remains. The fixture has a working Quit menu and closes its temporary storage on normal exit. `app/check_ui.sh --help` lists every flag with its meaning (the table is `fixtureFlags` in `check_ui.swift`). Flags combine.
+
+Run unattended with `--snapshot PATH`, which renders the window to a PNG and quits; without it the window stays open. Sheets and the consent and notes-choice windows are not captured, so quit those from the menu. `MURMUR_TIP_PNG=PATH` also writes the tip card and `MURMUR_PILL_PNG=PATH` the bubble pill for the flags that show them. The live-panel flags ignore the real display's notch.
 
 ```sh
-app/check_ui.sh
-app/check_ui.sh --light
-app/check_ui.sh --light --compact --opaque
-app/check_ui.sh --bubble-only
-app/check_ui.sh --credential-warning --recovery --bubble-only
-app/check_ui.sh --listening --bubble-only
-app/check_ui.sh --processing --bubble-only
-app/check_ui.sh --saved --bubble-only
-app/check_ui.sh --saved --learned --keep-notice --bubble-only
-app/check_ui.sh --custom-transcription
-app/check_ui.sh --cleanup-style 1 --section 2
-app/check_ui.sh --light --dictionary
-app/check_ui.sh --cues --snapshot /tmp/murmur-cues.png
-app/check_ui.sh --cues --light --snapshot /tmp/murmur-cues-light.png
-app/check_ui.sh --paste-failed --bubble-only
-app/check_ui.sh --undo --bubble-only
-app/check_ui.sh --not-pasted --bubble-only
-app/check_ui.sh --listening --live-words --bubble-only
-app/check_ui.sh --light --insights
-app/check_ui.sh --insights --tall
-app/check_ui.sh --history-off
-app/check_ui.sh --empty --insights
-app/check_ui.sh --light --guide 1
-app/check_ui.sh --guide 4
-app/check_ui.sh --settings --system-appearance
-app/check_ui.sh --meetings --light
-app/check_ui.sh --meetings --compact --light
-app/check_ui.sh --meeting-live
-app/check_ui.sh --call-offer --saved --bubble-only
-app/check_ui.sh --meeting-settings --never --light
-app/check_ui.sh --meeting-live --collapsed --fake-notch
-app/check_ui.sh --consent
-app/check_ui.sh --meetings --meeting-notes --light
-app/check_ui.sh --meetings --meeting-notes --outdated --tall
-app/check_ui.sh --meetings --transcript --compact --light
-app/check_ui.sh --meetings --notes-choice
-app/check_ui.sh --meeting-settings --tall
-app/check_ui.sh --report-issue --light
+app/check_ui.sh --snapshot /tmp/murmur-home.png
+app/check_ui.sh --light --compact --opaque --snapshot /tmp/murmur-home-light.png
+app/check_ui.sh --meetings --compact --light --snapshot /tmp/murmur-meetings.png
+app/check_ui.sh --meeting-live --snapshot /tmp/murmur-live.png
+app/check_ui.sh --paste-failed --bubble-only --snapshot /tmp/murmur-paste.png
 ```
-
-`--meetings` seeds two synthetic meetings (one with hidden echo, one with leftover parts) and opens Meetings. `--meeting-live` also shows the live panel with a synthetic recording; with `--snapshot` it renders the panel, whose glass draws transparent offscreen. `--call-offer` shows Zoom's detection offer and `--call-offer-browser` Arc's; `--never` seeds the Never list shown with `--meeting-settings`. `--consent` opens the one-time consent sheet; quit it from the menu, since `--snapshot` does not close a sheet. `--meeting-notes` gives the first meeting synthetic notes and opens its Notes tab; `--outdated` marks them out of date. `--unsaved` marks the second meeting as not saved to disk, which shows the warning at the top of Meetings. `--transcript` opens the Transcript tab instead. `--notes-choice` opens the first-Stop notes route question; like `--consent`, quit it from the menu. The live panel fixture never uses the real display's notch; `--fake-notch` (with `--meeting-live --collapsed`) fakes a 14-inch one so the pill docks right of it. `--meeting-settings` opens Settings → Meetings with the meeting transcription and notes routes.
-
-`--report-issue` opens the Report an Issue window with synthetic values; quit it from the menu, since `--snapshot` renders only that window. `--report-details` opens it with the details section expanded. The sheet opens with the empty description box focused, showing a prompt to dictate or type, and the diagnostics collapsed below it; Murmur never pastes into itself, except that a dictation made while an editable text view in its own window has focus (this box) is inserted into it directly.
-
-`--section 3 --mode-editor` seeds the three presets and opens the Prompt Mode instruction editor.
-
-The window opens on Home. `--insights` seeds timed dictations into four apps over 24 days and opens Insights; with `--empty` it shows the empty state, and `--history-off` shows the History-off state. `--guide STEP` opens the welcome guide at step 0–4; without it the fixture marks the guide finished. `--settings` opens Settings, `--tall` makes the window 1100 points tall where the screen allows, and `--system-appearance` stores System (or, with `--light` or `--dark`, that choice) without forcing the app's appearance, so the bubble follows macOS. `--snapshot PATH` renders the window offscreen to a PNG and quits, which works while the screen is locked.
-
-`--live-words` with `--listening` shows the live-words bubble with a synthetic preview. `--paste-failed` shows the paste-failure card with a synthetic three-line text, and `--not-pasted` the same card for a dictation saved with Insert at the cursor off; `--undo` shows the Undo card without its 5-second timer. Settings → General shows the shortcut recorder, the sounds toggle and the Automatic microphone option without a flag.
-
-`--dictionary` seeds three sample entries (one turned off); open Settings → Dictionary to see them. The fixture forces only its own appearance. `--compact` uses the minimum production window size, while `--opaque` forces the same opaque rendering branch used by Reduce Transparency for the settings/History view. The separately hosted floating bubble continues to use actual system accessibility settings.
-
-`--cues` seeds two synthetic cues and opens Settings → Cues.
-
-`--matrix` seeds the History delivery and held-result states in temporary storage, including one session-only row; `--empty` seeds no entries. `--light` sets both the fixture window and Settings appearance.
 
 The developer audio probe requires both flags and must target a disposable field:
 

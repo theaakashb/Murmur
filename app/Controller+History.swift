@@ -5,13 +5,13 @@ extension AppController {
     func refreshHistory() {
         do { history = try records?.entries() ?? []; sessionOnlyIDs = records?.sessionOnlyIDs ?? [] }
         catch { message = "Could not read saved history." }
-        // Once per change, not per render: Settings re-renders with every voice-level tick.
+        // Once per change, not per render: computing it walks all of History.
         insights = Insights.compute(history.filter { !sessionOnlyIDs.contains($0.id) && $0.editOriginal == nil }.map {
             InsightsItem(recordedAt: $0.recordedAt, rawText: $0.rawText, finalText: $0.finalText, seconds: $0.seconds, app: $0.app, expanded: $0.cues != nil)
         }, historyOn: appliedHistoryMode == .on, now: Date(), calendar: .current)
         tips.changed() // dictations and apps earn the Modes dot
     }
-    func copyEntry(_ entry: HistoryEntry) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(entry.finalText, forType: .string) }
+    func copyEntry(_ entry: HistoryEntry) { copyToPasteboard(entry.finalText) }
     /// ⌃⌘C anywhere: the latest dictation's raw transcript, so a held or uninserted one needs no
     /// trip to History. Does nothing when this launch has no transcript yet.
     func copyLatestRawTranscript() {
@@ -19,7 +19,7 @@ extension AppController {
         copyRawEntry(entry)
         if !isBusy { setPhase(.ready, "Raw transcript copied.") }
     }
-    func copyRawEntry(_ entry: HistoryEntry) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(entry.rawText, forType: .string) }
+    func copyRawEntry(_ entry: HistoryEntry) { copyToPasteboard(entry.rawText) }
 
     private func deleteTranscript(_ entry: HistoryEntry) throws {
         try records?.delete(entry)
@@ -71,6 +71,18 @@ extension AppController {
     func historyDisk(_ store: HistoryStore) -> HistoryDisk<HistoryEntry> {
         HistoryDisk(save: store.save, entries: store.entries, delete: store.delete)
     }
+    /// Applies the retention: expires History entries and meetings, then the size cap. The timer also sweeps
+    /// everything else that expires (retry audio, diagnostic recordings, session-only entries); a settings change does not.
+    func purgeExpired(sweepingAll: Bool) throws {
+        if sweepingAll { try retry?.purge() }
+        try store?.purge(retention: appliedRetention)
+        if sweepingAll {
+            if let history = store?.directory { try DiagnosticRecordings.purge(history: history) }
+            if let cutoff = appliedRetention.cutoff() { records?.purgeSessionOnly(recordedAtOrBefore: cutoff) }
+        }
+        meetingRecorder.purge(cutoff: appliedRetention.cutoff())
+        try enforceHistoryCap()
+    }
     /// Drops oldest disk entries over the 50 MB cap for finite retention; warns for Forever.
     func enforceHistoryCap() throws {
         guard let store else { historyCapWarning = nil; return }
@@ -78,6 +90,8 @@ extension AppController {
         let entries = try store.entries()
         // The recorder's list mirrors the saved meetings (the live one excluded); no files are re-read.
         let meetings = meetingRecorder.persists ? meetingRecorder.meetings : []
+        // An unread meetings store would make every meeting file count as other bytes and drop History entries.
+        if meetingRecorder.loadFailed { return }
         let result: HistoryCapResult<CappedHistoryItem>
         if let meetingStore = meetingRecorder.store {
             result = try MeetingCap.enforce(entries: entries.map { ($0.id, $0.recordedAt) }, meetings: meetings, historyDirectory: store.directory, meetingStore: meetingStore,
@@ -114,10 +128,9 @@ extension AppController {
         warm.stop()
         generation = UUID()
         lastDictationText = nil; setupTestTranscript = ""
-        destination = nil; sessionTranscriber = nil
+        dictation.destination = nil; dictation.transcriber = nil
         let locations = MurmurDataLocations.standard(base: base)
-        // Preview and the developer probe never touch the login Keychain.
-        let removeKeys: () throws -> [String] = preview ? { [] } : {
+        let removeKeys: () throws -> [String] = !environment.usesKeychain ? { [] } : {
             try KeychainCredentialStore().deleteAll()
             return ProviderID.allCases.map(\.rawValue)
         }
@@ -131,6 +144,11 @@ extension AppController {
                 UserDefaults.standard.removeObject(forKey: Prefs.dismissedSuggestions.key); dictionarySuggestions = []
                 // Milestone totals and tip state are counts from dictations.
                 Tips.allKeys.forEach(UserDefaults.standard.removeObject(forKey:)); tips.reset()
+                // The Professional hint's offer state and the never-detect-calls list come from dictations and meetings.
+                [ProfessionalHint.stateKey, CallDetectionSettings.neverKey].forEach(UserDefaults.standard.removeObject(forKey:)); professionalHint.state = ProfessionalHintState()
+                callOffers.reloadNever()
+                // Meeting consent is asked again after a wipe.
+                [MeetingConsent.key, MeetingConsent.customKey].forEach(UserDefaults.standard.removeObject(forKey:))
                 recoveryEntryID = nil; recoveryAudio = nil; historyCapWarning = nil; historyNotice = nil
             case .recreateHistory:
                 let next = try makeHistoryStore(locations.history)
