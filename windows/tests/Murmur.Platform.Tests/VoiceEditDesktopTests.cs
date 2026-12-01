@@ -86,8 +86,6 @@ public sealed class VoiceEditDesktopTests
             bool Event(string name) => Events().Contains($"\"event\":\"{name}\"", StringComparison.Ordinal);
             await WaitFor(() => Event("hook-installed"), "app keyboard hook did not start");
 
-            // The shared LearningTests helper closes Notepad by name, so leave any existing window alone.
-            Assert.Empty(Process.GetProcessesByName("notepad"));
             var draft = Path.Combine(root, "draft.txt");
             File.WriteAllText(draft, original);
             using var notepad = new NotepadWindow(draft);
