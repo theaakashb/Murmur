@@ -1,4 +1,4 @@
-// A meetings store that cannot be read must not cost any meeting its kept audio.
+// A meetings store that cannot be read must not cost any meeting its kept audio, and Custom notes wait for their consent.
 import Foundation
 
 nonisolated(unsafe) var failures = 0
@@ -61,6 +61,37 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         launch.reload()
         check(!launch.loadFailed && !fm.fileExists(atPath: chunk2.path), "the next successful read clears the failure and purges again")
+
+        // Custom notes chosen after the meeting's start consent (at the first Stop, or in Settings mid-meeting) send nothing until consent.
+        var spoken = Meeting(id: UUID().uuidString, recordedAt: Date(), source: MeetingSource(name: "Zoom", bundleID: "us.zoom.xos"))
+        spoken.finished = true
+        spoken.lines = [MeetingLine(id: 0, stream: .me, start: 0, end: 1, text: "Synthetic line.")]
+        try store.save(spoken)
+        let consentDefaults = UserDefaults(suiteName: "murmur-meeting-consent-\(UUID().uuidString)")!
+        MeetingConsent.acknowledge(consentDefaults)  // the start consent for local transcription and notes only
+        var route: MeetingNotesRoute? = nil
+        var asked: [String] = []
+        let notes = MeetingRecorder(defaults: consentDefaults)
+        notes.wire(.init(store: store, audioRoot: audioRoot, persists: true, applyDictionary: { $0 }, notesRoute: { route },
+                         notesWriter: { _, _ in throw NotesFailure.failed("unused") }, verifySpeakerModel: { false },
+                         local: .init(transcribe: { _, done in done(nil) }, transcribeTimed: { _, done in done(nil) }, helper: base)))
+        notes.onNotesConsentNeeded = { id, _ in asked.append(id) }
+        notes.notesChoicePending = spoken.id
+        route = .customAPI
+        notes.notesRouteChosen(.customAPI)
+        check(asked == [spoken.id] && !notes.notesWriting.contains(spoken.id), "choosing Custom notes at the first Stop asks for consent and sends nothing")
+        notes.writeNotes(spoken.id)
+        check(asked == [spoken.id, spoken.id] && !notes.notesWriting.contains(spoken.id), "a route switched to Custom mid-meeting asks for consent and sends nothing")
+        notes.notesConsentGiven(spoken.id, kind: .meeting)
+        check(!MeetingConsent.needed(consentDefaults, custom: true) && notes.notesWriting.contains(spoken.id), "after consent the notes are written")
+        route = .appleIntelligence
+        let local = MeetingRecorder(defaults: UserDefaults(suiteName: "murmur-meeting-consent-\(UUID().uuidString)")!)
+        local.wire(.init(store: store, audioRoot: audioRoot, persists: true, applyDictionary: { $0 }, notesRoute: { route },
+                         notesWriter: { _, _ in throw NotesFailure.failed("unused") }, verifySpeakerModel: { false },
+                         local: .init(transcribe: { _, done in done(nil) }, transcribeTimed: { _, done in done(nil) }, helper: base)))
+        local.onNotesConsentNeeded = { _, _ in check(false, "on-device notes never ask for the Custom consent") }
+        local.writeNotes(spoken.id)
+        check(local.notesWriting.contains(spoken.id), "on-device notes are written without the Custom consent")
         if failures > 0 { print("\(failures) FAILED"); exit(1) }
         print("all meeting reload checks passed")
     }

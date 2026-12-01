@@ -2003,47 +2003,50 @@
         }
       ]
     },
-    "clouddevaakash/murmur-cleanup-2b": {
-      "revision": "73e7882be2ebfdf9715f9d1f44ed1c7a25541525",
+    "clouddevaakash/murmur-cleanup-1.2b": {
+      "revision": "af5bdb64b95242e37a20a12f8f179f720fb8718c",
       "files": [
         {
+          "rfilename": "LICENSE",
+          "size": 10644,
+          "git_blob_sha1": "7fb1127cc01c34199fa391322ea59a1d5c8c692e"
+        },
+        {
           "rfilename": "chat_template.jinja",
-          "size": 7991,
-          "git_blob_sha1": "c7c8f996ef89234e681044289ef389a6694fc635"
+          "size": 5487,
+          "git_blob_sha1": "4bba41b1eea86b9f3725ca30a89bb4656e17e25a"
         },
         {
           "rfilename": "config.json",
-          "size": 2461,
-          "git_blob_sha1": "f25914ee62aa5dfc0d455bf720860d2bf189783d"
+          "size": 1645,
+          "git_blob_sha1": "77717b8c51777bc6ee1d979a5b2f56f0fe4c8f3c"
         },
         {
           "rfilename": "model.safetensors",
-          "size": 1176983844,
+          "size": 731678207,
           "lfs": {
-            "sha256": "274edde8fdaf2dd844d40bfc4d01f92dc6e86bfcc1e88feb1abacb72fb73bfd4",
-            "size": 1176983844
+            "sha256": "25923d2c3eb9e96099b2022b91e7ce9a267e37adc58dc43f23c7200728d78b33",
+            "size": 731678207
           }
         },
         {
           "rfilename": "model.safetensors.index.json",
-          "size": 60786,
-          "git_blob_sha1": "11e95f9dfe12e7d2f59d2c3bef3be07515dc4907"
+          "size": 23414,
+          "git_blob_sha1": "9991557bb09800d0cf545399088bd2a6d30fbf4e"
         },
         {
           "rfilename": "tokenizer.json",
-          "size": 19989339,
-          "lfs": {
-            "sha256": "a5cd9732badce41de57e6efce8302930ded1c1188c5f81feb2bd6c24c4a1941f",
-            "size": 19989339
-          }
+          "size": 4733389,
+          "git_blob_sha1": "2e27bba0b0505b2b2124fa9225c9b5dda7531474"
         },
         {
           "rfilename": "tokenizer_config.json",
-          "size": 1534,
-          "git_blob_sha1": "d92dfcb8f506b4b8b990b1925a29a615731d8c56"
+          "size": 552,
+          "git_blob_sha1": "cfff92de50a0c37d5b0387a3edfdf8e02094b1cf"
         }
       ],
       "batch_files": [
+        "LICENSE",
         "chat_template.jinja",
         "config.json",
         "model.safetensors",
@@ -2052,10 +2055,10 @@
         "tokenizer_config.json"
       ],
       "license": {
-        "name": "Apache-2.0",
-        "url": "https://www.apache.org/licenses/LICENSE-2.0"
+        "name": "LFM Open License v1.0",
+        "url": "https://huggingface.co/clouddevaakash/murmur-cleanup-1.2b/blob/af5bdb64b95242e37a20a12f8f179f720fb8718c/LICENSE"
       },
-      "repository_bytes": 1197045955
+      "repository_bytes": 736457706
     }
   }
 }

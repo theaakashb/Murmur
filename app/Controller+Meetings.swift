@@ -63,6 +63,13 @@ extension AppController {
             local: local))
         recorder.onLiveChange = { [weak self] in self?.updateMenu?(); self?.meetingPanelChanged?() }
         recorder.onNotesChoiceNeeded = { [weak self] in self?.screenRequest = .meetings; self?.openSettings?() }
+        recorder.onNotesConsentNeeded = { [weak self] id, kind in
+            guard let self, let meeting = self.meetingRecorder.meetings.first(where: { $0.id == id }) else { return }
+            let body = MeetingConsent.body(transcription: meeting.transcribedBy == nil ? .local : .custom, notes: .customAPI)
+            self.meetingConsent.show(source: meeting.source, body: body) { [weak self] acknowledged in
+                if acknowledged { self?.meetingRecorder.notesConsentGiven(id, kind: kind) }
+            }
+        }
         speakerSettings.attach(recorder, runsHelper: environment.runsHelper, downloadsModels: environment.downloadsModels) { [weak self] in self?.isBusy ?? true }
     }
     /// The disclosure, volume and cost note for Cloud, or nil when no Custom Provider transcriber is configured.

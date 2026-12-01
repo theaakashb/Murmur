@@ -235,6 +235,10 @@ private func read(_ url: URL) -> Data? { try? Data(contentsOf: url) }
         check(Set(live.files.map(\.rfilename)).isSuperset(of: ["vocab.json", "parakeet_unified_decoder.mlmodelc/weights/weight.bin", "parakeet_unified_joint_decision_single_step.mlmodelc/weights/weight.bin"]), "decoder, joint and vocabulary it loads are pinned")
         check(!live.files.contains { $0.rfilename.hasPrefix("parakeet_unified_encoder.mlmodelc") || $0.rfilename.hasPrefix("parakeet_unified_encoder_int8.mlmodelc") }, "no batch encoder in the live set")
         check(live.license == license, "live words show the same license declarations")
+        // The local cleanup model's license file is downloaded into its folder with the weights.
+        let cleanup = try ModelManifest(data: Data(contentsOf: url), repository: "clouddevaakash/murmur-cleanup-1.2b")
+        check(cleanup.files.contains { $0.rfilename == "LICENSE" && $0.size == 10_644 } && cleanup.license.isPinned
+              && cleanup.license.declarations.map(\.name) == ["LFM Open License v1.0"], "cleanup model's LICENSE is pinned in its download and its license declared")
     }
 
     static func installChecks(_ dir: URL) throws {

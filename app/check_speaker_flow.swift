@@ -56,7 +56,9 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
         roomSettings.separateRoom = true
         check(SpeakerModelSettings(defaults: roomDefaults).separateRoom, "room separation opt-in persists")
 
-        let recorder = MeetingRecorder(defaults: UserDefaults(suiteName: "murmur-speaker-flow-\(UUID().uuidString)")!)
+        let flowDefaults = UserDefaults(suiteName: "murmur-speaker-flow-\(UUID().uuidString)")!
+        MeetingConsent.acknowledge(flowDefaults, custom: true)  // given at start, as the notes route is the Custom Provider
+        let recorder = MeetingRecorder(defaults: flowDefaults)
         check(!recorder.hasPendingUpdateWork, "idle meetings allow application updates")
         // Notes are written by the real writer; the stand-in model records what it was sent.
         var prompts: [String: String] = [:], states: [String: SpeakerSeparation.State?] = [:]

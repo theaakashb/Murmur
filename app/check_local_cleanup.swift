@@ -40,18 +40,26 @@ private func alive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
         guard let defaults = UserDefaults(suiteName: suite) else { print("FAIL: no defaults suite"); exit(1) }
         defer { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
 
-        // Retired folders: only directories named the base name or -r<N> below the current revision, and the old model; everything else stays.
+        // Retired folders: only directories named the base name or -r<N> below the current revision, every Murmur Cleanup 2B folder of
+        // that shape (any N), and the old model; everything else stays.
         let models = LocalCleanupIdentity.modelsFolder(home: root)
         let current = LocalCleanupIdentity.directory(home: root)
-        let keptDirectories = [current.lastPathComponent, "murmur-cleanup-2b-r7", "murmur-cleanup-2b-r10", "murmur-cleanup-2b-lite", "murmur-cleanup-2b-r6 copy", "parakeet-other", "my-murmur-cleanup-2b"]
-        for name in keptDirectories + ["murmur-cleanup-2b", "murmur-cleanup-2b-r2", "murmur-cleanup-2b-r3", "murmur-cleanup-2b-r5", "vedu-scribe-0.8b"] {
+        let higher = (LocalCleanupIdentity.folderRevision + 1...LocalCleanupIdentity.folderRevision + 9).map { "murmur-cleanup-1.2b-r\($0)" }
+        let keptDirectories = [current.lastPathComponent, "murmur-cleanup-1.2b-lite", "\(current.lastPathComponent) copy", "murmur-cleanup-2b-lite",
+                               "murmur-cleanup-2b-r6 copy", "parakeet-other", "my-murmur-cleanup-2b", "my-murmur-cleanup-1.2b",
+                               "murmur-cleanup-2b-r-1", "murmur-cleanup-1.2b-r-1", "murmur-cleanup-2b-r+3", "murmur-cleanup-1.2b-r00"] + higher
+        let lower = (0..<LocalCleanupIdentity.folderRevision).map { "murmur-cleanup-1.2b-r\($0)" }
+        let expectedRetired = ["murmur-cleanup-1.2b", "murmur-cleanup-2b", "murmur-cleanup-2b-r2", "murmur-cleanup-2b-r6", "murmur-cleanup-2b-r10",
+                               "vedu-scribe-0.8b"] + lower
+        for name in keptDirectories + expectedRetired {
             try FileManager.default.createDirectory(at: models.appendingPathComponent(name), withIntermediateDirectories: true)
         }
         FileManager.default.createFile(atPath: models.appendingPathComponent("murmur-cleanup-2b-r6.zip").path, contents: Data())
         FileManager.default.createFile(atPath: models.appendingPathComponent("murmur-cleanup-2b-r4").path, contents: Data())
+        FileManager.default.createFile(atPath: models.appendingPathComponent("murmur-cleanup-1.2b-r0.zip").path, contents: Data())
         let retired = LocalCleanupIdentity.retiredFolders(home: root).map(\.lastPathComponent)
-        check(Set(retired) == ["murmur-cleanup-2b", "murmur-cleanup-2b-r2", "murmur-cleanup-2b-r3", "murmur-cleanup-2b-r5", "vedu-scribe-0.8b"],
-              "only the base folder, lower revisions and the old model retire; the current and newer revisions, -lite, copies, files and unrelated folders stay: \(retired)")
+        check(Set(retired) == Set(expectedRetired),
+              "the 1.2B base folder and lower revisions, every 2B folder and the old model retire; the current and newer revisions, -lite, copies, signed or padded revisions, files and unrelated folders stay: \(retired)")
         // The pinned revision in artifact-pins.json is the one recorded in History.
         let pinsURL = URL(fileURLWithPath: "module-one/models/artifact-pins.json")
         if let data = FileManager.default.contents(atPath: pinsURL.path),

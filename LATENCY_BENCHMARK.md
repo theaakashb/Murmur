@@ -33,7 +33,7 @@ Cold start (one process launch or first request; n is small):
 ## Interpretation and limits
 
 - Local transcription is fast: a 45 s clip finishes in about 0.36 s, and 5 s in about 0.06 s. Local rules cleanup is negligible. Apple on-device cleanup is the slow local step and grows with length (about 1 s to 4.5 s). Apple Intelligence is not a cleanup choice in the app; it runs writing modes and voice edit on local routes, so these rows show that engine's speed on this text.
-- Not measured: insertion (needs a focused app and Accessibility), a true first-ever launch (Core ML compile, about 14 s on first load), dictionary boosting, a Custom Provider, and the Local model (Murmur Cleanup 2B), whose latency is on its [model card](https://huggingface.co/clouddevaakash/murmur-cleanup-2b).
+- Not measured: insertion (needs a focused app and Accessibility), a true first-ever launch (Core ML compile, about 14 s on first load), dictionary boosting, a Custom Provider, and the Local model (Murmur Cleanup 1.2B), whose generation time is on its [model card](https://huggingface.co/clouddevaakash/murmur-cleanup-1.2b).
 - The stage tables are not an end-to-end figure; do not add their medians.
 
 ## Reproduce
