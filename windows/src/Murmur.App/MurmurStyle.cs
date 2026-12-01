@@ -72,6 +72,8 @@ internal static class MurmurStyle
         window.ExtendsContentIntoTitleBar = true;
         window.SetTitleBar(caption);
         window.AppWindow.TitleBar.PreferredTheme = App.CaptionTheme;
+        // An unpackaged WinUI window has no icon of its own: without this the taskbar and Alt+Tab show a blank one.
+        window.AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "murmur.ico"));
     }
 
     // Initial dimensions are in device-independent pixels, like the XAML layout.
