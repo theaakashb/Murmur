@@ -2,8 +2,8 @@ using Murmur.Core;
 
 namespace Murmur.App;
 
-/// <summary>Everything the processor may look at: the raw transcript and a snapshot taken when the dictation started. ManualDictionaryOnly: a non-English dictation, which only applies the manual dictionary variants. Context: screen text read when the dictation started (AppServices.CaptureScreenContextAsync), never stored or logged.</summary>
-public sealed record DictationRequest(string RawTranscript, CleanupOptions Options, CleanupChoice Cleanup, ICleanupProvider? Cleaner, string? AppName, WritingMode? Mode, ICleanupProvider? Engine, bool ManualDictionaryOnly = false, ScreenContext? Context = null);
+/// <summary>Everything the processor may look at: the raw transcript and a snapshot taken when the dictation started. ManualDictionaryOnly: a non-English dictation, which only applies the manual dictionary variants. Context: screen text read when the dictation started (AppServices.CaptureScreenContextAsync), never stored or logged. ScreenContextOn: the "Use screen context" setting now (the coordinator's copy is from launch).</summary>
+public sealed record DictationRequest(string RawTranscript, CleanupOptions Options, CleanupChoice Cleanup, ICleanupProvider? Cleaner, string? AppName, WritingMode? Mode, ICleanupProvider? Engine, bool ManualDictionaryOnly = false, ScreenContext? Context = null, bool ScreenContextOn = false);
 
 /// <summary>An empty <see cref="FinalText"/> means only filler words were heard: nothing is inserted. <see cref="Fallback"/> is why the full cleanup was not used.</summary>
 /// <see cref="ContextUsed"/>: screen context went to the cleanup model (History records that, never the text).

@@ -541,7 +541,7 @@ internal sealed partial class Controller : IDisposable
         // A non-English dictation sends nothing to cleanup: only the manual dictionary variants apply (app/Controller.swift deliver).
         var engine = mode is null || !english ? null : AIEngines.Derive(ss.Routes.Cleanup)?.Provider(ss.Routes, s.Key);
         var cleanupStart = Stopwatch.GetTimestamp();
-        var result = await s.Processor.ProcessAsync(new DictationRequest(spoken, ss.Options, ss.Routes.Cleanup, ss.Plan.Cleaner, focus?.ProcessName, mode, engine, ManualDictionaryOnly: !english, Context: screen), ss.Cts.Token);
+        var result = await s.Processor.ProcessAsync(new DictationRequest(spoken, ss.Options, ss.Routes.Cleanup, ss.Plan.Cleaner, focus?.ProcessName, mode, engine, ManualDictionaryOnly: !english, Context: screen, ScreenContextOn: ProcessingSettings.Load(s.Settings).ScreenContext), ss.Cts.Token);
         if (Stale(ss)) return;
         TestEvents.Emit("cleaned", ("path", JsonNamingPolicy.CamelCase.ConvertName(result.Path.ToString())));
         entry = entry.With(result.FinalText, fallback: result.Fallback is { } f ? JsonNamingPolicy.CamelCase.ConvertName(f.ToString()) : null, rejected: result.RejectedOutput) with
