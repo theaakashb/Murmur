@@ -12,7 +12,7 @@ The Mac ships Murmur Cleanup 1.2B (MLX safetensors); Windows ships a GGUF of the
 | `RetiredFolderNames` | Folders of the models this one replaced. Deleted after the new model verifies (in `ModelFlow`) and at launch when the new one is already ready; reported in the row message while the old one lingers (`ModelSlot.ReconcileRetired`) |
 | `RunsModelLevels` | Polish, Professional and Natural run on the Local model route (`CleanupChoice.RunsModelLevels`). Without it they need a Custom Provider; with it, choosing Polish or Professional from Local rules moves to the Local model |
 | `RunsProfessional` | Sends `[tone: formal]` (`ProviderID.RunsProfessional`) |
-| `TakesContextAndPresets` | Sends rewrite presets as `[mode: email\|notes\|prompt]` and screen context as `[screen: ...]` (`LocalModelCleanupProvider`, `CleanupShape`). Windows does not capture screen text yet, so only presets are live |
+| `TakesContextAndPresets` | Sends rewrite presets as `[mode: email\|notes\|prompt]` and screen context as `[screen: ...]` (`LocalModelCleanupProvider`, `CleanupShape`). Windows reads screen text through UI Automation when the setting is on (`FocusProbe.ReadScreenText`, `AppServices.CaptureScreenContextAsync`) |
 | `TrustedLikeCloud` | Polish and Professional are held only to malfunctions by the guard. Otherwise the full guard (numbers, names, negations) applies |
 | `MaximumCharacters` | Longest dictation one request takes |
 

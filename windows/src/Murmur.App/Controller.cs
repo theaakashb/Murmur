@@ -45,6 +45,8 @@ internal sealed partial class Controller : IDisposable
         public IRecorder? Recorder { get; set; }
         public Task<FocusInfo?> Focus { get; set; } = Task.FromResult<FocusInfo?>(null);
         public Task<WritingMode?> Mode { get; set; } = Task.FromResult<WritingMode?>(null);
+        /// <summary>Screen text for AI cleanup, read at the start of the dictation (null when off, unreadable, or a password field). Held in memory only.</summary>
+        public Task<ScreenContext?> Context { get; set; } = Task.FromResult<ScreenContext?>(null);
         public double Tail { get; set; } = 0.2;
         public double FinishedAt { get; set; }
         public CancellationTokenSource Cts { get; init; } = new();
@@ -308,6 +310,9 @@ internal sealed partial class Controller : IDisposable
         // The password check goes through UI Automation, which can block: it runs beside the recording, and a password field discards it.
         ss.Focus = Task.Run(() => FocusProbe.Capture(readText: false));
         if (activeEdit is null && english) ss.Mode = Task.Run(() => s.SelectModeAsync(ss.Focus, ss.Cts.Token));
+        // Screen text is read only for an AI cleanup route (the Mac's aiCleanup guard); EffectiveStyle drops it again on any other route.
+        if (activeEdit is null && english && routes.Cleanup.RunsModelLevels())
+            ss.Context = Task.Run(() => s.CaptureScreenContextAsync(ss.Focus, ss.Mode, plan.Cleaner?.Id == ProviderID.LocalModel, ss.Cts.Token));
         _ = WatchFocus(ss);
         phase = Phase.Listening;
         TestEvents.Emit("recording-started");
@@ -501,6 +506,7 @@ internal sealed partial class Controller : IDisposable
         var transcribeSeconds = Stopwatch.GetElapsedTime(transcribeStart).TotalSeconds;
 
         var mode = await ProcessingDeadline.WaitOr(ss.Mode, ProcessingDeadline.Focus, null); // null for a non-English session: it neither selects nor speaks a mode
+        var screen = await ProcessingDeadline.WaitOr(ss.Context, ProcessingDeadline.Focus, null);
         if (Stale(ss)) return;
         // Mac parity (Controller.deliver): a spoken trigger ("Email mode. …") beats the app or website matched at start. It is cut from the
         // text sent to cleanup, never from History's raw transcript.
@@ -535,12 +541,19 @@ internal sealed partial class Controller : IDisposable
         // A non-English dictation sends nothing to cleanup: only the manual dictionary variants apply (app/Controller.swift deliver).
         var engine = mode is null || !english ? null : AIEngines.Derive(ss.Routes.Cleanup)?.Provider(ss.Routes, s.Key);
         var cleanupStart = Stopwatch.GetTimestamp();
-        var result = await s.Processor.ProcessAsync(new DictationRequest(spoken, ss.Options, ss.Routes.Cleanup, ss.Plan.Cleaner, focus?.ProcessName, mode, engine, ManualDictionaryOnly: !english), ss.Cts.Token);
+        var result = await s.Processor.ProcessAsync(new DictationRequest(spoken, ss.Options, ss.Routes.Cleanup, ss.Plan.Cleaner, focus?.ProcessName, mode, engine, ManualDictionaryOnly: !english, Context: screen), ss.Cts.Token);
         if (Stale(ss)) return;
         TestEvents.Emit("cleaned", ("path", JsonNamingPolicy.CamelCase.ConvertName(result.Path.ToString())));
         entry = entry.With(result.FinalText, fallback: result.Fallback is { } f ? JsonNamingPolicy.CamelCase.ConvertName(f.ToString()) : null, rejected: result.RejectedOutput) with
         {
-            CleanupOutcome = result.Path, AppVersion = AppInfo.Version,
+            CleanupOutcome = result.Path, AppVersion = AppInfo.Version, ContextUsed = result.ContextUsed,
+            // Counts and the app only, never the screen text (app/Controller.swift: kept only when the result says the context was sent).
+            Cleanup = new CleanupDetail
+            {
+                ContextUsed = result.ContextUsed,
+                ContextApp = result.ContextUsed ? focus?.ProcessName : null,
+                ContextChars = result.ContextUsed && screen is not null ? new() { ["selected"] = SwiftText.Count(screen.Selected), ["clipboard"] = SwiftText.Count(screen.Clipboard), ["window"] = SwiftText.Count(screen.Window) } : null,
+            },
             CleanupProvider = english ? ss.Plan.Cleaner?.Id.RawValue() ?? "local-rules" : null, CleanupModel = english ? ss.Plan.Cleaner?.ModelID : null,
             Timing = new StageTiming { Transcription = transcribeSeconds, Cleanup = Stopwatch.GetElapsedTime(cleanupStart).TotalSeconds, Capture = capture.Seconds },
         };

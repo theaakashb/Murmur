@@ -128,7 +128,7 @@ public sealed class LearningTests(ITestOutputHelper output)
     }
 
     /// <summary>A WinForms window in a separate PowerShell process (the reader rejects Murmur's own process), foreground and focused.</summary>
-    sealed class ScriptWindow : IDisposable
+    internal sealed class ScriptWindow : IDisposable
     {
         readonly Process process;
         ScriptWindow(Process p) => process = p;

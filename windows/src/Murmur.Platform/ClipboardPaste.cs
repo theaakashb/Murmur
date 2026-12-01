@@ -285,6 +285,44 @@ public sealed class ClipboardPaste
         finally { CloseHandle(process); }
     }
 
+    /// <summary>The clipboard's text for screen context (the Mac's clipboard part), at most <paramref name="maxCharacters"/>. Null when there is none, when the
+    /// item is marked private (password managers set ExcludeClipboardContentFromMonitorProcessing, or CanIncludeInClipboardHistory / CanUploadToCloudClipboard
+    /// to 0, the Windows counterparts of the nspasteboard Concealed and Transient types), when it is Murmur's own staged dictation, or when the clipboard stays
+    /// busy. Never logged. Call from a worker thread.</summary>
+    public static string? ReadTextForContext(int maxCharacters = 4_000)
+    {
+        if (!TryOpen()) return null;
+        try
+        {
+            if (IsClipboardFormatAvailable(ExcludeFormat) || IsClipboardFormatAvailable(OwnerFormat) || FlagIsOff(HistoryFormat) || FlagIsOff(CloudFormat)) return null;
+            var h = GetClipboardData(CF_UNICODETEXT);
+            if (h == 0) return null;
+            var p = GlobalLock(h);
+            if (p == 0) return null;
+            try
+            {
+                int chars = Math.Min((int)(GlobalSize(h) / 2), maxCharacters);
+                var text = Marshal.PtrToStringUni(p, chars);
+                var end = text.IndexOf('\0');
+                return end >= 0 ? text[..end] : text;
+            }
+            finally { GlobalUnlock(h); }
+        }
+        finally { CloseClipboard(); }
+    }
+
+    /// <summary>With the clipboard open: the format is present and its DWORD is 0 (the app asked to keep this item out of history or the cloud).</summary>
+    static bool FlagIsOff(uint format)
+    {
+        if (!IsClipboardFormatAvailable(format)) return false;
+        var h = GetClipboardData(format);
+        if (h == 0 || GlobalSize(h) < 4) return false;
+        var p = GlobalLock(h);
+        if (p == 0) return false;
+        try { return Marshal.ReadInt32(p) == 0; }
+        finally { GlobalUnlock(h); }
+    }
+
     /// <summary>Test hook: the text currently on the clipboard, or null.</summary>
     internal static string? ReadText()
     {
