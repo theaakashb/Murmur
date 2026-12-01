@@ -147,9 +147,21 @@ internal sealed partial class MainWindow : Window
         MurmurStyle.Named(button, label);
         button.Tag = text;
         button.Click += (_, _) => click();
-        var item = new Border { Child = button, CornerRadius = new CornerRadius(8), Style = MurmurStyle.Style(selected ? "MurmurNavOn" : "MurmurNavOff") };
+        var item = new Border { Child = button, CornerRadius = new CornerRadius(8) };
         navItems[key] = item;
+        NavLook(item, selected);
         return item;
+    }
+
+    /// <summary>The selected nav item: accent wash, accent icon, semibold ink label (the hover stays grey); Narrator hears "Selected".</summary>
+    static void NavLook(Border item, bool on)
+    {
+        item.Style = MurmurStyle.Style(on ? "MurmurNavSelected" : "MurmurNavOff");
+        if (item.Child is not Button { Tag: TextBlock label, Content: StackPanel row } button || row.Children[0] is not FontIcon icon) return;
+        icon.Style = MurmurStyle.Style(on ? "MurmurAccentIcon" : "MurmurMutedIcon");
+        if (!label.Text.All(char.IsUpper)) { label.Style = MurmurStyle.Style(on ? "MurmurSettingLabel" : "MurmurTabOff"); label.FontSize = 16; }
+        label.FontWeight = on ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
+        AutomationProperties.SetItemStatus(button, on ? "Selected" : "");
     }
 
     UIElement MainSidebar()
@@ -208,10 +220,6 @@ internal sealed partial class MainWindow : Window
 
     void Highlight(string pane)
     {
-        foreach (var (key, item) in navItems)
-        {
-            item.Style = MurmurStyle.Style(key == pane ? "MurmurNavOn" : "MurmurNavOff");
-            if (item.Child is Button { Tag: TextBlock label } && !label.Text.All(char.IsUpper)) { label.Style = MurmurStyle.Style(key == pane ? "MurmurSettingLabel" : "MurmurTabOff"); label.FontSize = 16; }
-        }
+        foreach (var (key, item) in navItems) NavLook(item, key == pane);
     }
 }

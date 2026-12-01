@@ -6,7 +6,7 @@ using Microsoft.UI.Xaml.Shapes;
 
 namespace Murmur.App;
 
-/// <summary>The Mac's underline-tab segmented control: muted labels, the selected one in ink with a 2 px accent underline over a hairline.
+/// <summary>The Mac's underline-tab segmented control: mid-grey labels, the selected one in semibold ink with a 3 px accent underline over a hairline; Narrator hears "Selected" on it.
 /// <paramref name="stretch"/> divides the width equally (Cleanup style, routes); otherwise tabs size to their text.</summary>
 internal sealed class Segmented : Grid
 {
@@ -39,7 +39,7 @@ internal sealed class Segmented : Grid
             var dot = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 7, Height = 7, Fill = (Brush)Application.Current.Resources["MurmurAccent"], VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
             AutomationProperties.SetAccessibilityView(dot, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
             content.Children.Add(dot); dots.Add(dot);
-            var bar = new Border { Height = 2, VerticalAlignment = VerticalAlignment.Bottom, Style = MurmurStyle.Style("MurmurBubbleDot"), Opacity = 0 };
+            var bar = new Border { Height = 3, VerticalAlignment = VerticalAlignment.Bottom, Style = MurmurStyle.Style("MurmurBubbleDot"), Opacity = 0 };
             var button = new Button
             {
                 Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(0),
@@ -47,6 +47,8 @@ internal sealed class Segmented : Grid
                 Content = new Grid { Children = { new Border { Child = content, Padding = new Thickness(4, 12, 4, 14) }, bar } }
             };
             AutomationProperties.SetName(button, items[i]);
+            // No grey hover or pressed box: only the underline marks the selected tab (keyboard focus keeps its own focus rectangle).
+            foreach (var key in new[] { "ButtonBackgroundPointerOver", "ButtonBackgroundPressed", "ButtonBackgroundDisabled" }) button.Resources[key] = button.Background;
             button.Click += (_, _) => { if (this.selected != index) { Select(index); changed(index); } };
             ColumnDefinitions.Add(new ColumnDefinition { Width = stretch ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
             if (!stretch && i > 0) button.Margin = new Thickness(32, 0, 0, 0);
@@ -67,7 +69,8 @@ internal sealed class Segmented : Grid
             bool on = i == index;
             labels[i].Style = MurmurStyle.Style(on ? "MurmurSettingLabel" : "MurmurTabOff");
             labels[i].FontSize = fontSize;
-            labels[i].FontWeight = on ? Microsoft.UI.Text.FontWeights.Medium : Microsoft.UI.Text.FontWeights.Normal;
+            labels[i].FontWeight = on ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
+            AutomationProperties.SetItemStatus(buttons[i], on ? "Selected" : "");
             bars[i].Opacity = on ? 1 : 0;
             AutomationProperties.SetAccessibilityView(bars[i], Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
         }
