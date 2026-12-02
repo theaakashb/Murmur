@@ -148,7 +148,7 @@ internal sealed class HomeView(AppServices s, Controller controller, HomeView.Ac
         var state = MurmurStyle.Text(allowed ? "ALLOWED ✓" : "NEEDED", allowed ? "MurmurEyebrow" : "MurmurSectionInk"); state.VerticalAlignment = VerticalAlignment.Center;
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, Children = { state } };
         if (!allowed) right.Children.Add(MurmurStyle.Pill(actionTitle, action, MurmurStyle.PillKind.Outline, height: 32));
-        var row = new Grid { MinHeight = 44, Padding = new Thickness(0, 18, 0, 18), ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } }, Children = { name, right } };
+        var row = new Grid { MinHeight = 44, Padding = new Thickness(0, 18, 0, 18), ColumnSpacing = 14, ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } }, Children = { name, right } };
         Grid.SetColumn(right, 1);
         right.VerticalAlignment = VerticalAlignment.Center;
         return new StackPanel { Children = { row, MurmurStyle.HRule(true) } };
