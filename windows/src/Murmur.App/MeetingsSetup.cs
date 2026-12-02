@@ -76,6 +76,8 @@ internal sealed class MeetingsSetup
         modelHost.Content = MurmurStyle.Card(row.Panel);
     }
 
+    public void Detach() => row?.Detach();
+
     void Finish()
     {
         if (languages.Count == 0) return;

@@ -137,6 +137,9 @@ internal sealed partial class MeetingsView
 
     MeetingsSetup? setup;
 
+    /// <summary>The window closed: the setup's model row stops listening to the controller.</summary>
+    public void Detach() => setup?.Detach();
+
     void Render()
     {
         signature = Signature();

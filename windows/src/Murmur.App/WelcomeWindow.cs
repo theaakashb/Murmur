@@ -47,7 +47,8 @@ internal sealed partial class WelcomeWindow : Window
         MurmurStyle.SetTitleBar(this, caption);
         MurmurStyle.SetInitialSize(this, 1000, 680);
         controller.SetupShowing = step == Step.TryIt;
-        Closed += (_, _) => controller.SetupShowing = false;
+        // A closed window raises no Unloaded: drop the model rows' subscriptions to the controller here.
+        Closed += (_, _) => { controller.SetupShowing = false; modelRow?.Detach(); foreach (var view in settingsViews.Values) view.Detach(); };
         Render();
     }
 
@@ -81,7 +82,8 @@ internal sealed partial class WelcomeWindow : Window
         Step.Microphone => MicrophonePrivacy.Read() != MicrophonePrivacy.State.Blocked && micOk,
         Step.RecordShortcut => s.Settings.Get(Prefs.Shortcut).StartsWith("custom:", StringComparison.Ordinal),
         Step.Transcription or Step.Cleanup => guide.IsConfirmed(st),
-        Step.Model => s.Local.ModelFilesPresent,
+        // As on the Mac (guideInfo .model): the row's own state, and nothing to download when both routes are in the cloud.
+        Step.Model => controller.RequiredSpeechSlot.Row.IsReady || CloudOnly,
         _ => false,
     };
 

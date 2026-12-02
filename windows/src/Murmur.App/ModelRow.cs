@@ -26,7 +26,7 @@ internal sealed class ModelRow
     readonly Func<LocalSpeechModel>? speechModel;
     readonly TextBlock hint = MurmurStyle.Text("", "MurmurCaption");
 
-    /// <summary>Stops a required-model row listening to the controller; the owner calls it before dropping the row.</summary>
+    /// <summary>Stops a required-model row listening to the controller. The owner calls it when it replaces the row and when its window closes.</summary>
     public void Detach() { if (controller is not null && changedHandler is not null) controller.SpeechModelChanged -= changedHandler; }
     readonly Answer answer = new();
     readonly Func<XamlRoot?> root;
@@ -52,8 +52,9 @@ internal sealed class ModelRow
             // Progress arrives ten times a second; the page (Welcome re-renders, Settings re-checks routes and redraws the language list) only needs state changes.
             var last = slot.State;
             changedHandler = () => { Refresh(); if (slot.State == last) return; last = slot.State; changed(); };
+            // No Detach on Panel.Unloaded: WinUI can raise it out of order, and it was the only way a row still on screen could stop hearing its own download
+            // (the Welcome step kept "Download" and "Skip for Now" after a finished download, 2026-12-01). Owners detach on replace and on window close.
             controller.SpeechModelChanged += changedHandler;
-            Panel.Unloaded += (_, _) => Detach();
         }
         else
         flow = new ModelFlow(slot, answer)

@@ -86,7 +86,8 @@ internal sealed class HomeView(AppServices s, Controller controller, HomeView.Ac
 
     static Grid Row(UIElement left, UIElement right, double top, double vertical)
     {
-        var g = new Grid { Margin = new Thickness(0, top, 0, 0), Padding = new Thickness(0, vertical, 0, vertical), ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } } };
+        // ColumnSpacing: the Mac HStack(spacing: 16); without it wrapping text runs into the pill.
+        var g = new Grid { Margin = new Thickness(0, top, 0, 0), Padding = new Thickness(0, vertical, 0, vertical), ColumnSpacing = 16, ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } } };
         ((FrameworkElement)left).VerticalAlignment = VerticalAlignment.Center;
         g.Children.Add(left); Grid.SetColumn((FrameworkElement)right, 1); g.Children.Add(right);
         ((FrameworkElement)right).VerticalAlignment = VerticalAlignment.Center;
@@ -147,7 +148,7 @@ internal sealed class HomeView(AppServices s, Controller controller, HomeView.Ac
         var state = MurmurStyle.Text(allowed ? "ALLOWED ✓" : "NEEDED", allowed ? "MurmurEyebrow" : "MurmurSectionInk"); state.VerticalAlignment = VerticalAlignment.Center;
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, Children = { state } };
         if (!allowed) right.Children.Add(MurmurStyle.Pill(actionTitle, action, MurmurStyle.PillKind.Outline, height: 32));
-        var row = new Grid { MinHeight = 44, Padding = new Thickness(0, 18, 0, 18), ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } }, Children = { name, right } };
+        var row = new Grid { MinHeight = 44, Padding = new Thickness(0, 18, 0, 18), ColumnSpacing = 14, ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } }, Children = { name, right } };
         Grid.SetColumn(right, 1);
         right.VerticalAlignment = VerticalAlignment.Center;
         return new StackPanel { Children = { row, MurmurStyle.HRule(true) } };

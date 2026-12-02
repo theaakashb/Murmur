@@ -175,8 +175,10 @@ internal sealed partial class SettingsView
         RefreshTips();
     }
 
-    /// <summary>Stop listening for tip changes (the window closed).</summary>
-    public void Detach() => controller.TipCards.Changed -= RefreshTips;
+    /// <summary>Stop listening for tip and speech model changes (the window closed). A closed window raises no Unloaded, so its model rows would stay subscribed.</summary>
+    public void Detach() { controller.TipCards.Changed -= RefreshTips; speechRow?.Detach(); meetingRow?.Detach(); }
+
+    ModelRow? speechRow;
 
     string? shownPane;
 
@@ -376,7 +378,6 @@ internal sealed partial class SettingsView
         Heading("Speech recognition");
         // The model row follows the chosen languages: English uses Parakeet, others the model that covers them (PR #102).
         var speechHost = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        ModelRow? speechRow = null;
         void ShowSpeechRow() { speechRow?.Detach(); speechRow = new ModelRow(s, controller.RequiredSpeechSlot, controller, root, go => { s.Local.Release(); go(); }, UpdateModelRoutes, required: true); speechHost.Content = MurmurStyle.Card(speechRow.Panel); }
         var picker = new DictationLanguagePicker(() => s.Settings.Get(Prefs.DictationLanguages), v => { s.Settings.Set(Prefs.DictationLanguages, v); ShowSpeechRow(); UpdateModelRoutes(); foreach (var refresh in refreshNotes) refresh(); }, () => Routes.Transcription == TranscriptionRoute.Local);
         refreshNotes.Add(picker.Refresh);
