@@ -85,6 +85,7 @@ internal sealed partial class MainWindow : Window
             case Page.Home: content.Content = HomePage(); break;
             case Page.Insights: content.Content = new InsightsView(s, () => { settingsPane = "Privacy & Storage"; Navigate(Page.Settings); }).Build(); break;
             case Page.Meetings:
+                meetings?.Detach();
                 meetings = new MeetingsView(s, controller, Root, () => WindowNative.GetWindowHandle(this));
                 content.Content = meetings.View;
                 break;
