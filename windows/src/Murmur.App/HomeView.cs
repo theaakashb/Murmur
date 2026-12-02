@@ -86,7 +86,8 @@ internal sealed class HomeView(AppServices s, Controller controller, HomeView.Ac
 
     static Grid Row(UIElement left, UIElement right, double top, double vertical)
     {
-        var g = new Grid { Margin = new Thickness(0, top, 0, 0), Padding = new Thickness(0, vertical, 0, vertical), ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } } };
+        // ColumnSpacing: the Mac HStack(spacing: 16); without it wrapping text runs into the pill.
+        var g = new Grid { Margin = new Thickness(0, top, 0, 0), Padding = new Thickness(0, vertical, 0, vertical), ColumnSpacing = 16, ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } } };
         ((FrameworkElement)left).VerticalAlignment = VerticalAlignment.Center;
         g.Children.Add(left); Grid.SetColumn((FrameworkElement)right, 1); g.Children.Add(right);
         ((FrameworkElement)right).VerticalAlignment = VerticalAlignment.Center;
