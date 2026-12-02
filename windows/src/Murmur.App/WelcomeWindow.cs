@@ -146,7 +146,7 @@ internal sealed partial class WelcomeWindow : Window
                     var subRow = new Grid { Margin = new Thickness(28, 0, 0, 0), MinHeight = 30, ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } } };
                     var label = T(Info(sub).Title, 13, sub == step); label.VerticalAlignment = VerticalAlignment.Center;
                     subRow.Children.Add(label);
-                    if (Done(sub)) { var tick = new FontIcon { Glyph = "îœ¾", FontSize = 12, Style = MurmurStyle.Style("MurmurAccentIcon") }; Grid.SetColumn(tick, 1); AutomationProperties.SetName(tick, "Ready"); subRow.Children.Add(tick); }
+                    if (Done(sub)) { var tick = new FontIcon { Glyph = "\uE73E", FontSize = 12, Style = MurmurStyle.Style("MurmurAccentIcon") }; Grid.SetColumn(tick, 1); AutomationProperties.SetName(tick, "Ready"); subRow.Children.Add(tick); }
                     var sb = MurmurStyle.Named(new Button { Content = subRow, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0) }, Info(sub).Title);
                     var target = sub;
                     sb.Click += (_, _) => Go(target);
