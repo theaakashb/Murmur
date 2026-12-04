@@ -1,0 +1,96 @@
+// Every word of the first-run guide, in one table (the wording of private-handoff/onboarding-mock/index.html; Windows names where the mock says Mac).
+namespace Murmur.Core;
+
+public sealed record GuideUseText(string Name, string Pain, string Sub, string To, string[] Apps, string[] Sample);
+
+public static class GuideText
+{
+    public static readonly string[] Steps = ["Your writing", "First words", "Your voice", "Everywhere"];
+    public static readonly string[] Phases = ["Welcome", "First words", "Your voice", "Everywhere"];
+    public const string AnyApp = "Another app";
+
+    // One sample per use, in the order Faithful, Natural, Polish, Professional. Synthetic text.
+    public static GuideUseText For(GuideUse use) => use switch
+    {
+        GuideUse.Messages => new("Messages", "Messages I answer all day", "Slack, Teams, WhatsApp", "Message to Sam", ["Slack", "Teams", "WhatsApp"],
+        [
+            "Um, hey Sam, so I’m running like ten minutes late, no wait, fifteen, uh, can you start without me?",
+            "Hey Sam, so I’m running like fifteen minutes late, can you start without me?",
+            "Hey Sam, I’m running fifteen minutes late. Can you start without me?",
+            "Hi Sam, I’m running about fifteen minutes late. Please start without me.",
+        ]),
+        GuideUse.Email => new("Email", "Replies I keep putting off", "Outlook, Gmail, Mail", "Reply to Priya", ["Outlook", "Gmail", "Mail"],
+        [
+            "Uh, thanks Priya, so I read the proposal and, um, I think it’s good, I mean mostly good, can we talk Thursday?",
+            "Thanks Priya, so I read the proposal and I think it’s mostly good, can we talk Thursday?",
+            "Thanks, Priya. I read the proposal and I think it’s mostly good. Can we talk Thursday?",
+            "Thank you, Priya. I have read the proposal and it looks mostly good. Could we discuss it on Thursday?",
+        ]),
+        GuideUse.Notes => new("Notes", "Ideas I lose before I write them down", "Notepad, Notion, Google Docs", "New note", ["Notepad", "Notion", "Google Docs"],
+        [
+            "Okay so idea, um, what if the onboarding just, like, asks one question first, yeah, one question.",
+            "Okay, so idea: what if the onboarding just asks one question first?",
+            "Idea: what if the onboarding asks just one question first?",
+            "Idea: the onboarding could begin with a single question.",
+        ]),
+        _ => new("AI prompts", "Long prompts for AI", "Claude, ChatGPT, Cursor", "Prompt", ["Claude", "ChatGPT", "Cursor"],
+        [
+            "Um, can you look at the login bug, the one where, uh, the session expires early, and, like, find the cause.",
+            "Can you look at the login bug, the one where the session expires early, and find the cause.",
+            "Can you look at the login bug where the session expires early and find the cause?",
+            "Please investigate the login bug in which the session expires early, and identify the cause.",
+        ]),
+    };
+
+    public static string StyleName(CleanupStyle style) => style.ToString();
+    public static string Tone(CleanupStyle style) => style switch
+    {
+        CleanupStyle.Faithful => "Word for word",
+        CleanupStyle.Natural => "You, minus the ums",
+        CleanupStyle.Polish => "You, tidied up",
+        _ => "Rewritten for work",
+    };
+
+    // Page 1
+    public const string WritingTitle = "What would you rather say than type?", WritingShort = "Pick as many as you like.", WritingMore = "Murmur works in any app. Your picks only choose the examples.";
+    // Page 2
+    public const string SayTitle = "Say it out loud.", SayShort = "Talk the way you normally do.", SampleShort = "That’s a sample. You can dictate your own later.";
+    public const string SayMore = "Windows may ask for the microphone. Audio stays on this PC.", SayMoreModel = "The speech model downloads once.", AudioStayed = "Your audio stayed on this PC.";
+    public const string CoachTitle = "Got every word. Now try it a little faster.";
+    public static string WinTitle(double ratio, bool ownSpeed) => $"That was {OnboardingPace.Times(ratio)} faster than {(ownSpeed ? "you type" : "the average person types")}.";
+    public static string AwardTitle(int words) => $"You said {words} words. Murmur typed them.";
+    public static string WinMore(int wpm, bool ownSpeed) => ownSpeed ? "" : $"An estimate. The average person types {wpm} words a minute. ";
+    public const string OwnSpeedBefore = "I type", OwnSpeedAfter = "words a minute.";
+    public const string StartWith = "Start with", Waiting = "Waiting for your voice…", Listening = "Listening…", Language = "English · Change";
+    public const string StartDictating = "Start Dictating", Stop = "Stop and Transcribe", TryAgain = "Try Again", UseSample = "Use a Sample Sentence";
+    public const string Said = "Said", Typed = "Typed", TypedAverage = "Typed, on average";
+    public const string MicDenied = "Murmur can’t hear you yet. Turn on microphone access for desktop apps in Windows settings.";
+    public const string ModelFailed = "The speech model stopped downloading. Check your connection.";
+    public static string ModelWait(int percent) => $"The speech model is still downloading ({percent}%).";
+    public const string OpenSettings = "Open Settings", RetryDownload = "Retry Download";
+    public static string Meter(int percent, bool failed) => failed ? $"Speech model stopped at {percent}%" : percent < 100 ? $"Speech model, {percent}%" : "Speech model ready";
+    // Page 3
+    public const string VoiceTitle = "What do you want to sound like?", VoiceMore = "Murmur rewords what you say before typing it. You can change this in Settings.";
+    public static string VoiceShort(bool sample, int count) => $"Here’s {(sample ? "a sample sentence" : "your sentence")} {(count switch { 2 => "two", 3 => "three", _ => "four" })} ways.";
+    public static string UseStyle(CleanupStyle? style) => style is { } s ? $"Use {s} →" : "Continue →";
+    // Page 4
+    public const string WhereTitle = "Where will you use it first?", WhereShort = "Pick an app and check your shortcut.", WhereMore = "Until the shortcut is set, Murmur can’t type into other apps.";
+    public static string NowPut(string app) => $"Now put it in {app}.";
+    public const string UseAnywhere = "Now use it anywhere.";
+    public const string ShortcutRow = "Use the shortcut in every app", ShortcutWhy = "Murmur listens only for the shortcut and Escape. It pastes your words and never presses Enter.";
+    public const string Ready = "Ready", ChangeKey = "Change Key", PressKey = "Press a key (Esc cancels)…";
+    public static string NowSay(string app) => $"Now say it in {app}.";
+    public static string HoldAndTalk(string app, string key) => $"Open {app}, click where you type, then hold {key} and talk.";
+    public const string WindowStaysOpen = "This window stays open while you do it.";
+    public static string WaitingFor(string app) => $"Waiting for you in {app}…";
+    public static string OpenApp(string app) => $"Open {app}";
+    public const string GoToMyApp = "Go to My App", YourApp = "your app", FirstDictation = "Your first dictation";
+    public static string MinutesBack(int minutes) => $"That’s {minutes} minutes back, every day.";
+    public const string DayShort = "For the average person’s day of writing.";
+    public static string DayMore(int wpm) => $"An estimate, if you dictate everything you’d type. Averages: {wpm} words a minute, {OnboardingPace.DailyWords.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} words a day. Insights tracks your real total.";
+    public const string ThatWasYou = "That was you.";
+    public static string TypedInto(string app, string style) => $"Typed into {app}, in {style}.";
+    public const string Minutes = "min", Seconds = "s";
+    // Footer
+    public const string Back = "← Back", FinishLater = "Finish Later", Continue = "Continue →", Finish = "Finish", ShowDetails = "Show details", HideDetails = "Hide details";
+}

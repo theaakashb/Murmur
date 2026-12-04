@@ -1,55 +1,76 @@
-// Port of app/WelcomeGuide.swift.
+// The four-page first-run guide (private-handoff onboarding contract; the Mac's counterpart is app/WelcomeGuide.swift).
 namespace Murmur.Core;
+
+public enum GuidePage { Writing, FirstWords, Voice, Everywhere }
+
+/// <summary>What the user would rather say than type. The picks only choose the examples.</summary>
+public enum GuideUse { Messages, Email, Notes, Prompts }
+
+/// <summary>How the first dictation is received.</summary>
+public enum FirstTry { Win, Coach, Award }
 
 public sealed class WelcomeGuide(ISettingsStore settings)
 {
     public const int Version = 1;
-    public enum Step { Microphone, Accessibility, InputMonitoring, Model, TryIt, Transcription, Cleanup, Meetings, Welcome, RecordShortcut }
-    public enum Phase { Welcome, GetReady, FirstWords }
-    public const string StepKey = "welcomeGuideStep", CompletedKey = "welcomeGuideCompletedVersion";
-    const string ReviewedKey = "welcomeGuideReviewedChoices";
+    public const string CompletedKey = "welcomeGuideCompletedVersion";
+    public const string PageKey = "welcomeGuidePage", UsesKey = "welcomeGuideUses", FirstKey = "welcomeGuideFirst", StyleKey = "welcomeGuideStyle", WpmKey = "welcomeGuideWpm", DetailsKey = "welcomeGuideDetails";
+    // The previous guide's keys: removed when the new one finishes or is replayed.
+    public const string OldStepKey = "welcomeGuideStep", OldReviewedKey = "welcomeGuideReviewedChoices";
 
-    public static IReadOnlyList<Step> Steps(bool missingRightCtrl = false) =>
-        missingRightCtrl ? [Step.Welcome, Step.Microphone, Step.RecordShortcut, Step.Transcription, Step.Cleanup, Step.Model, Step.TryIt]
-            : [Step.Welcome, Step.Microphone, Step.Transcription, Step.Cleanup, Step.Model, Step.TryIt];
-
-    public static bool IsConfiguration(Step step) => step is Step.Transcription or Step.Cleanup;
-    public static Phase PhaseFor(Step step) => step switch
+    /// <summary>The page to reopen on. A missing, unreadable or out-of-range value is page one; the old guide's saved step lives under another key and is ignored.</summary>
+    public GuidePage Page
     {
-        Step.Welcome => Phase.Welcome,
-        Step.TryIt => Phase.FirstWords,
-        _ => Phase.GetReady,
-    };
-
-    IReadOnlyList<double> Reviewed => settings.Get(ReviewedKey) as IReadOnlyList<double> ?? [];
-
-    public void Confirm(Step step)
-    {
-        if (IsConfiguration(step) && !IsConfirmed(step)) settings.Set(ReviewedKey, Reviewed.Append((double)step).ToArray());
+        get => settings.Get(PageKey) is { } raw && new Setting<int>(PageKey, 0).Read(raw) is var n && Enum.IsDefined((GuidePage)n) ? (GuidePage)n : GuidePage.Writing;
+        set => settings.Set(PageKey, (long)value);
     }
 
-    public bool IsConfirmed(Step step) => Reviewed.Contains((int)step);
-
-    public Step? NextUnconfirmed() => Steps().Where(step => IsConfiguration(step) && !IsConfirmed(step)).Select(step => (Step?)step).FirstOrDefault();
-
-    public Step ResumeStep(bool missingRightCtrl = false)
+    /// <summary>The picks in the order they were made; unknown names are dropped.</summary>
+    public IReadOnlyList<GuideUse> Uses
     {
-        if (settings.Get(StepKey) is not { } raw) return Step.Welcome;
-        var saved = new Setting<int>(StepKey, (int)Step.Welcome).Read(raw);
-        return (Step)saved switch
-        {
-            Step.Accessibility or Step.InputMonitoring => missingRightCtrl ? Step.RecordShortcut : Step.Transcription,
-            Step.RecordShortcut when !missingRightCtrl => Step.Transcription,
-            Step.Meetings => Step.Model,
-            var step when Enum.IsDefined(step) => step,
-            _ => saved < 0 ? Step.Welcome : Step.TryIt,
-        };
+        get => settings.Get(UsesKey) is string raw ? raw.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => Enum.TryParse<GuideUse>(x, out var u) && Enum.IsDefined(u) ? (GuideUse?)u : null).OfType<GuideUse>().Distinct().ToList() : [];
+        set => settings.Set(UsesKey, string.Join(',', value));
     }
 
-    public void Save(Step step) => settings.Set(StepKey, (int)step);
+    /// <summary>The use whose example is shown: the chosen first one while it is still picked, else the first pick, else Messages.</summary>
+    public GuideUse First
+    {
+        get => settings.Get(FirstKey) is string raw && Enum.TryParse<GuideUse>(raw, out var u) && Uses.Contains(u) ? u : Uses.Count > 0 ? Uses[0] : GuideUse.Messages;
+        set => settings.Set(FirstKey, value.ToString());
+    }
+
+    public CleanupStyle? Style
+    {
+        get => settings.Get(StyleKey) is { } raw && new Setting<int>(StyleKey, -1).Read(raw) is var n && Enum.IsDefined((CleanupStyle)n) ? (CleanupStyle)n : null;
+        set { if (value is { } v) settings.Set(StyleKey, (long)v); else settings.Remove(StyleKey); }
+    }
+
+    /// <summary>The user's own typing speed, or null for the average.</summary>
+    public double? OwnWpm
+    {
+        get => settings.Get(WpmKey) is { } raw ? OnboardingPace.OwnWpm(new Setting<double>(WpmKey, 0).Read(raw)) : null;
+        set { if (OnboardingPace.OwnWpm(value) is { } v) settings.Set(WpmKey, v); else settings.Remove(WpmKey); }
+    }
+
+    /// <summary>"Show details" carries across pages.</summary>
+    public bool Details
+    {
+        get => settings.Get(DetailsKey) is true;
+        set => settings.Set(DetailsKey, value);
+    }
+
+    /// <summary>Changing the picks starts the first words over, so the saved style no longer matches what is on screen.</summary>
+    public void Pick(IEnumerable<GuideUse> uses) { Uses = uses.ToList(); Style = null; }
+
+    /// <summary>A slow first try is coached into a second one; the second always gets its award, with the comparison only when it was faster.</summary>
+    public static FirstTry Receive(Pace pace, int tries, bool sample = false) =>
+        pace.Win ? FirstTry.Win : !sample && tries < 2 ? FirstTry.Coach : FirstTry.Award;
+
+    /// <summary>Only styles the current route can run now: Polish and Professional need a model (the Local cleanup model once it is ready, or a Custom Provider).</summary>
+    public static IReadOnlyList<CleanupStyle> UsableStyles(CleanupChoice route, bool localModelReady) =>
+        Enum.GetValues<CleanupStyle>().Where(s => !s.NeedsModel() || route == CleanupChoice.CustomAPI || (localModelReady && LocalCleanupModels.Current.RunsModelLevels)).ToList();
 
     public int CompletedVersion(bool alreadySetUp) => settings.Get(CompletedKey) is { } raw
-        ? new Setting<int>(CompletedKey, 0).Read(raw) : alreadySetUp && settings.Get(StepKey) is null ? 1 : 0;
+        ? new Setting<int>(CompletedKey, 0).Read(raw) : alreadySetUp && settings.Get(OldStepKey) is null && settings.Get(PageKey) is null ? 1 : 0;
 
     public bool OpensAtLaunch(bool alreadySetUp)
     {
@@ -61,12 +82,14 @@ public sealed class WelcomeGuide(ISettingsStore settings)
     public void Complete()
     {
         settings.Set(CompletedKey, Version);
-        settings.Remove(StepKey);
+        Clear();
     }
 
     public void Replay()
     {
-        settings.Remove(ReviewedKey);
-        Save(Step.Welcome);
+        Clear();
+        Page = GuidePage.Writing;
     }
+
+    void Clear() { foreach (var key in new[] { PageKey, UsesKey, FirstKey, StyleKey, WpmKey, OldStepKey, OldReviewedKey }) settings.Remove(key); }
 }
