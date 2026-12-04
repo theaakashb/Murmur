@@ -18,6 +18,9 @@ final class MicCapture {
     private let engine = AVAudioEngine()
     private let lock = NSLock()
     private var samples: [Float] = []
+    private var recording: FileHandle?
+    private var writeFailure: Error?
+    var onWriteFailure: (@Sendable () -> Void)?
     private var capturing = false
     private var observer: NSObjectProtocol?
 
@@ -43,13 +46,14 @@ final class MicCapture {
     func stop() {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
-        lock.lock(); capturing = false; samples = []; lock.unlock()
+        lock.lock(); capturing = false; try? recording?.close(); recording = nil; samples = []; lock.unlock()
     }
 
-    func beginCapture() { lock.lock(); samples = []; capturing = true; lock.unlock() }
+    func beginCapture(file: FileHandle) { lock.lock(); samples = []; writeFailure = nil; recording = file; capturing = true; lock.unlock() }
     func endCapture() -> [Float] {
         lock.lock(); defer { lock.unlock() }
         capturing = false
+        try? recording?.close(); recording = nil
         let s = samples; samples = []
         return s
     }
@@ -72,12 +76,15 @@ final class MicCapture {
 
         lock.lock()
         var hitLimit = false
+        var failed = false
         if capturing {
+            do { try recording?.write(contentsOf: Data(buffer: p)) } catch { writeFailure = error; capturing = false; failed = true }
             samples.append(contentsOf: p)
             if samples.count >= Self.maxSamples { capturing = false; hitLimit = true }
         }
         lock.unlock()
         onLevel?(level)
+        if failed { onWriteFailure?() }
         if hitLimit { onLimit?() }
     }
 }

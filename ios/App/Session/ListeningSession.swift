@@ -24,6 +24,10 @@ final class ListeningSession: ObservableObject {
     private let copy: (String) -> Void
     private let pipeline: () -> DictationPipeline?
     private let mic = MicCapture()
+    private let archive: RecordingArchive
+    private var recordingID: UUID?
+    private var recoveryWasOff = false
+    @Published private(set) var recoverable: [UUID] = []
     private let live = LiveActivityController()
     private var expiresAt: Date?
     private var source = DictationSource.app
@@ -34,16 +38,22 @@ final class ListeningSession: ObservableObject {
     private var observers: [NSObjectProtocol] = []
 
     init(store: SharedStore,
+         archive: RecordingArchive = RecordingArchive(),
          copy: @escaping (String) -> Void = { UIPasteboard.general.string = $0 },
          pipeline: @escaping () -> DictationPipeline? = { DictationPipelines.current }) {
         self.store = store
+        self.archive = archive
         self.copy = copy
         self.pipeline = pipeline
         style = store.session.style
+        refreshRecovery()
+        acknowledgeDeliveries()
         persist()   // a previous run may have died while "listening"
         Darwin.observe(Murmur.Note.startDictation) { [weak self] in Task { @MainActor in await self?.keyboardStart() } }
         Darwin.observe(Murmur.Note.finishDictation) { [weak self] in Task { @MainActor in self?.finishDictation() } }
         Darwin.observe(Murmur.Note.cancelDictation) { [weak self] in Task { @MainActor in self?.cancelDictation() } }
+        Darwin.observe(Murmur.Note.resultDelivered) { [weak self] in Task { @MainActor in self?.acknowledgeDeliveries() } }
+        mic.onWriteFailure = { [weak self] in Task { @MainActor in self?.stop(); self?.lastError = "Recording could not be saved. Free storage and recover the available audio." } }
         mic.onLevel = { [weak self] v in Task { @MainActor in self?.micLevel(v) } }
         mic.onLimit = { [weak self] in Task { @MainActor in self?.finishDictation() } }
         mic.onConfigChange = { [weak self] in Task { @MainActor in self?.routeChanged() } }
@@ -94,7 +104,12 @@ final class ListeningSession: ObservableObject {
         style = store.session.style
         self.source = source
         lastError = nil
-        mic.beginCapture()
+        do {
+            let (id, file) = try archive.create()
+            recordingID = id
+            mic.beginCapture(file: file)
+            refreshRecovery()
+        } catch { lastError = "Could not save recording: \(error.localizedDescription)"; return }
         state = .dictating; expiresAt = nil; remaining = nil
         persist(); live.update(liveState)
     }
@@ -112,12 +127,15 @@ final class ListeningSession: ObservableObject {
         state = .processing; level = 0
         persist(); live.update(liveState)
         let src = source
-        work = Task { await process(samples: samples, source: src) }
+        let id = recordingID
+        recordingID = nil
+        work = Task { await process(samples: samples, source: src, recording: id) }
     }
 
     func cancelDictation() {
         guard state == .dictating else { return }
         _ = mic.endCapture()
+        if let id = recordingID { try? archive.discard(id); recordingID = nil; refreshRecovery() }
         state = .listening; level = 0
         rearm(); persist(); live.update(liveState)
     }
@@ -125,14 +143,16 @@ final class ListeningSession: ObservableObject {
     // MARK: Pipeline and delivery
 
     /// Runs the engines and delivers the result. Internal so tests can drive it without audio.
-    func process(samples: [Float], source: DictationSource) async {
+    func process(samples: [Float], source: DictationSource, recording: UUID? = nil) async {
         defer { settle() }
         guard samples.count >= 4_800 else { lastError = "Nothing heard. Try again."; return }
         guard let p = pipeline() else { lastError = "The dictation engine is not ready."; return }
         do {
-            let r = try await p.run(samples: samples, style: style)
+            var r = try await p.run(samples: samples, style: style)
+            if let recording { r.id = recording }
             guard !r.cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { lastError = "Nothing heard. Try again."; return }
             deliver(r, source: source)
+            if source == .app, let recording { try archive.discard(recording); refreshRecovery() }
         } catch is CancellationError {
         } catch { lastError = error.localizedDescription }
     }
@@ -146,8 +166,37 @@ final class ListeningSession: ObservableObject {
         }
     }
 
+    func refreshRecovery() {
+        do { recoverable = try archive.recordings() } catch { lastError = error.localizedDescription }
+    }
+
+    func retryRecording(_ id: UUID) {
+        guard state != .processing, state != .dictating else { return }
+        do {
+            let samples = try archive.samples(id)
+            recoveryWasOff = state == .off
+            state = .processing
+            work = Task { await process(samples: samples, source: .app, recording: id) }
+        } catch { lastError = error.localizedDescription }
+    }
+
+    func discardRecording(_ id: UUID) {
+        do { try archive.discard(id); refreshRecovery() } catch { lastError = error.localizedDescription }
+    }
+
+    func acknowledgeDeliveries() {
+        for id in recoverable {
+            let name = "delivered-\(id.uuidString).json"
+            guard store.read(String.self, name) == id.uuidString else { continue }
+            do { try archive.discard(id); try FileManager.default.removeItem(at: store.dir.appendingPathComponent(name)) }
+            catch { lastError = error.localizedDescription }
+        }
+        refreshRecovery()
+    }
+
     private func settle() {
         guard state == .processing else { return }
+        if recoveryWasOff { recoveryWasOff = false; state = .off; persist(); return }
         if ListeningPace.endsAfterDictation(KeepListening.stored()) { stop(); return }
         state = .listening
         rearm(); persist(); live.update(liveState)

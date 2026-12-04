@@ -56,3 +56,33 @@ final class SessionIPCTests: XCTestCase {
         XCTAssertFalse(s.session.dictating)
     }
 }
+
+@MainActor
+final class RecordingRecoveryTests: XCTestCase {
+    func testFailedProcessingKeepsAudioForRecovery() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let (id, handle) = try archive.create()
+        let samples = [Float](repeating: 0.1, count: 8_000)
+        try samples.withUnsafeBufferPointer { try handle.write(contentsOf: Data(buffer: $0)) }
+        try handle.close()
+        let session = ListeningSession(store: SharedStore(dir: root.appendingPathComponent("shared")), archive: archive, copy: { _ in }, pipeline: { nil })
+        await session.process(samples: samples, source: .app, recording: id)
+        XCTAssertEqual(try archive.samples(id), samples)
+        XCTAssertNotNil(session.lastError)
+    }
+    func testKeyboardAcknowledgementRemovesOnlyDeliveredRecording() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let (delivered, one) = try archive.create(); try one.close()
+        let (other, two) = try archive.create(); try two.close()
+        let store = SharedStore(dir: root.appendingPathComponent("shared"))
+        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { nil })
+        store.write(delivered.uuidString, "delivered-\(delivered.uuidString).json")
+        session.acknowledgeDeliveries()
+        XCTAssertEqual(Set(try archive.recordings()), Set([other]))
+    }
+
+}

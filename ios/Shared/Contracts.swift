@@ -10,6 +10,7 @@ public enum Murmur {
         public static let finishDictation = "cc.clouddev.murmur.ios.finish" // keyboard -> app
         public static let cancelDictation = "cc.clouddev.murmur.ios.cancel" // keyboard -> app
         public static let stateChanged = "cc.clouddev.murmur.ios.state"     // app -> keyboard
+        public static let resultDelivered = "cc.clouddev.murmur.ios.delivered"
         public static let resultReady = "cc.clouddev.murmur.ios.result"     // app -> keyboard
     }
 }

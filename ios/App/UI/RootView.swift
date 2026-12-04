@@ -23,12 +23,22 @@ private func copy(_ text: String) { UIPasteboard.general.string = text }
 struct HomeView: View {
     @State private var history: [DictationResult] = []
     @State private var dictating = false
+    @ObservedObject private var session = ListeningSession.shared
     var body: some View {
         let words = history.reduce(0) { $0 + Insights.words($1.cleaned).count }
         let minutes = Int((Double(words) / Insights.typingWPM).rounded())
         let days = streak(history)
         ScrollView {
             VStack(spacing: 18) {
+                if let error = session.lastError { Text(error).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
+                ForEach(session.recoverable, id: \.self) { id in
+                    HStack {
+                        Text("Saved recording").font(Fonts.body(14))
+                        Spacer()
+                        Button("Recover") { session.retryRecording(id) }
+                        Button("Discard", role: .destructive) { session.discardRecording(id) }
+                    }.row().disabled(session.state == .dictating || session.state == .processing)
+                }
                 Button { dictating = true } label: {
                     VStack(spacing: 6) {
                         MicIllustration().padding(18).frame(width: 150, height: 150)

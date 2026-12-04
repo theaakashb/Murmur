@@ -113,7 +113,9 @@ final class KeyboardModel: ObservableObject {
         let lead = (proxy.documentContextBeforeInput?.last).map { $0.isWhitespace ? "" : " " } ?? ""
         proxy.insertText(lead + r.cleaned)
         undo = Undo(typed: lead + r.cleaned, rawTyped: lead + r.raw)
+        store.write(r.id.uuidString, "delivered-\(r.id.uuidString).json")
         store.pending = nil
+        Darwin.post(Murmur.Note.resultDelivered)
         phase = .keys
         Haptics.success()
     }
