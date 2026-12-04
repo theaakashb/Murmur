@@ -2,17 +2,61 @@ name: Murmur
 options: { bundleIdPrefix: cc.clouddev.murmur, deploymentTarget: { iOS: "26.0" }, createIntermediateGroups: true }
 configFiles: { Debug: Base.xcconfig, Release: Base.xcconfig }
 settings: { base: { SWIFT_VERSION: "5.0", TARGETED_DEVICE_FAMILY: "1", GENERATE_INFOPLIST_FILE: YES } }
+packages:
+  FluidAudio: { url: "https://github.com/FluidInference/FluidAudio.git", revision: "0b1f46289fe27d95b5e66ad8be46e64f5ee02ae7" }
+  LlamaBinary: { path: Packages/LlamaBinary }
 targets:
   Murmur:
     type: application
     platform: iOS
-    sources: [App, Shared]
+    sources: [App, Shared, Resources, ../app/Insights.swift, ../app/CleanupTypes.swift, ../app/CleanupText.swift, ../app/CleanupLexicon.swift, ../app/CleanupGuard.swift, ../app/RuleCleaner.swift, ../app/Cleanup.swift, ../module-one/cleanup/Runner/Sources/LocalCleanupRunner/PromptHeader.swift]
+    dependencies: [{ package: FluidAudio }, { package: LlamaBinary }, { target: MurmurKeyboard }, { target: MurmurWidgets }]
+    info:
+      path: Plists/Murmur.plist
+      properties:
+        NSMicrophoneUsageDescription: Murmur listens only while you dictate, to turn your voice into text on this phone.
+        UIBackgroundModes: [audio]
+        NSSupportsLiveActivities: true
+        CFBundleURLTypes: [{ CFBundleURLName: cc.clouddev.murmur.ios, CFBundleURLSchemes: [murmur] }]
+    entitlements: { path: Plists/Murmur.entitlements, properties: { com.apple.security.application-groups: [group.cc.clouddev.murmur] } }
     settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: cc.clouddev.murmur.ios, INFOPLIST_KEY_UILaunchScreen_Generation: YES } }
+  MurmurKeyboard:
+    type: app-extension
+    platform: iOS
+    sources: [Keyboard, Shared]
+    info:
+      path: Plists/Keyboard.plist
+      properties:
+        CFBundleDisplayName: Murmur
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
+          NSExtensionAttributes: { IsASCIICapable: false, PrefersRightToLeft: false, PrimaryLanguage: en-US, RequestsOpenAccess: true }
+    entitlements: { path: Plists/Keyboard.entitlements, properties: { com.apple.security.application-groups: [group.cc.clouddev.murmur] } }
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: cc.clouddev.murmur.ios.keyboard } }
+  MurmurWidgets:
+    type: app-extension
+    platform: iOS
+    sources: [Widgets, Shared, App/Session/ListeningActivityAttributes.swift, App/Intents/StopListeningIntent.swift]
+    info:
+      path: Plists/Widgets.plist
+      properties:
+        CFBundleDisplayName: Murmur
+        NSSupportsLiveActivities: true
+        NSExtension: { NSExtensionPointIdentifier: com.apple.widgetkit-extension }
+    entitlements: { path: Plists/Widgets.entitlements, properties: { com.apple.security.application-groups: [group.cc.clouddev.murmur] } }
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: cc.clouddev.murmur.ios.widgets, SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) WIDGET_EXTENSION", APPLICATION_EXTENSION_API_ONLY: YES } }
   MurmurTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [Tests]
+    sources: [Tests, { path: ../app/cleanup-corpus.json, buildPhase: resources }]
     dependencies: [{ target: Murmur }]
     settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: cc.clouddev.murmur.ios.tests } }
+  MurmurUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies: [{ target: Murmur }]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: cc.clouddev.murmur.ios.uitests } }
 schemes:
-  Murmur: { build: { targets: { Murmur: all } }, test: { targets: [MurmurTests] } }
+  Murmur: { build: { targets: { Murmur: all } }, test: { targets: [MurmurTests, MurmurUITests] } }

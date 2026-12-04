@@ -51,6 +51,17 @@
                ReferencedContainer = "container:Murmur.xcodeproj">
             </BuildableReference>
          </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "3C3FBEB6F5E6996F18F6BF09"
+               BuildableName = "MurmurUITests.xctest"
+               BlueprintName = "MurmurUITests"
+               ReferencedContainer = "container:Murmur.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
       <CommandLineArguments>
       </CommandLineArguments>
