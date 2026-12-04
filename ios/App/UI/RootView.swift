@@ -129,7 +129,7 @@ struct DictionaryView: View {
 
 struct SettingsView: View {
     @AppStorage("style") private var styleRaw = Style.polish.rawValue
-    @AppStorage("keepMinutes") private var keep = 5
+    @AppStorage("keepListeningMinutes") private var keep = 5
     @State private var confirmClear = false
     var body: some View {
         NavigationStack {

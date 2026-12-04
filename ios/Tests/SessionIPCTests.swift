@@ -39,6 +39,7 @@ final class SessionIPCTests: XCTestCase {
         await session.process(samples: speech, source: .keyboard)
         XCTAssertTrue(s.history.isEmpty)
         XCTAssertNil(s.pending)
+        XCTAssertEqual(session.lastError, "Nothing heard. Try again.")
     }
 
     func testMissingPipelineReportsError() async {

@@ -27,6 +27,11 @@ final class KeyboardViewController: UIInputViewController {
         KeyboardModel.shared.attach(self)
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        KeyboardModel.shared.detach(self)
+    }
+
     override func textDidChange(_ textInput: UITextInput?) {
         KeyboardModel.shared.refreshUndo()
     }

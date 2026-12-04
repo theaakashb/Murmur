@@ -23,7 +23,9 @@ struct DictationView: View {
                     .buttonStyle(.borderedProminent).clipShape(Circle()).accessibilityLabel("Finish").disabled(session.state != .dictating)
             }.foregroundStyle(Palette.ink)
             Spacer()
-            if let r = session.lastResult, session.state != .dictating {
+            if let error = session.lastError {
+                Text(error).font(Fonts.body(15)).foregroundStyle(Palette.muted)
+            } else if let r = session.lastResult, session.state != .dictating {
                 Text(r.cleaned).font(Fonts.body(18)).foregroundStyle(Palette.ink).frame(maxWidth: .infinity, alignment: .leading)
                 Button(copied ? "Copied" : "Copy") { UIPasteboard.general.string = r.cleaned; copied = true }.buttonStyle(PillButton(kind: .blue))
             } else {

@@ -10,7 +10,7 @@ final class SessionStoreTests: XCTestCase {
         var state = SessionState()
         state.listening = true
         state.dictating = true
-        state.style = .pro
+        state.style = .professional
         writer.session = state
         XCTAssertEqual(reader.session, state)
     }
@@ -20,7 +20,7 @@ final class SessionStoreTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         var store = SharedStore(dir: dir)
         for index in 0..<205 {
-            store.append(DictationResult(raw: "Sample \(index)", cleaned: "Sample \(index)", style: .natural))
+            store.append(DictationResult(raw: "Sample \(index)", cleaned: "Sample \(index)", style: .strict))
         }
         XCTAssertEqual(store.history.count, 200)
         XCTAssertEqual(store.history.first?.raw, "Sample 204")

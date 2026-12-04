@@ -46,6 +46,13 @@ final class KeyboardModel: ObservableObject {
         if phase == .setup, hasFullAccess { phase = .keys }
     }
 
+    func detach(_ c: UIInputViewController) {
+        guard controller === c else { return }
+        controller = nil
+        awaiting = false
+        phase = .keys
+    }
+
     // MARK: Mic and panel
 
     func micTapped() {
@@ -92,7 +99,8 @@ final class KeyboardModel: ObservableObject {
         switch phase {
         case .talking:
             if s.dictating { sawDictating = true }
-            if sawDictating, !s.dictating { awaiting = false; phase = .keys; return }   // ended from the app or the Live Activity
+            if sawDictating, !s.listening { awaiting = false; phase = .keys; return }
+            if sawDictating, !s.dictating { phase = .processing; return }
             levels.removeFirst(); levels.append(s.level)
         case .keys: style = s.style
         default: break

@@ -127,11 +127,11 @@ final class ListeningSession: ObservableObject {
     /// Runs the engines and delivers the result. Internal so tests can drive it without audio.
     func process(samples: [Float], source: DictationSource) async {
         defer { settle() }
-        guard samples.count >= 4_800 else { return }   // under 0.3 s is a mis-tap
+        guard samples.count >= 4_800 else { lastError = "Nothing heard. Try again."; return }
         guard let p = pipeline() else { lastError = "The dictation engine is not ready."; return }
         do {
             let r = try await p.run(samples: samples, style: style)
-            guard !r.cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            guard !r.cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { lastError = "Nothing heard. Try again."; return }
             deliver(r, source: source)
         } catch is CancellationError {
         } catch { lastError = error.localizedDescription }
