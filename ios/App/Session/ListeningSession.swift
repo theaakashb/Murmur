@@ -57,8 +57,8 @@ final class ListeningSession: ObservableObject {
         expirePending()
         persist()   // a previous run may have died while "listening"
         Darwin.observe(Murmur.Note.startDictation) { [weak self] in Task { @MainActor in await self?.keyboardStart() } }
-        Darwin.observe(Murmur.Note.finishDictation) { [weak self] in Task { @MainActor in if self?.source == .keyboard { self?.finishDictation() } } }
-        Darwin.observe(Murmur.Note.cancelDictation) { [weak self] in Task { @MainActor in if self?.source == .keyboard { self?.cancelDictation() } } }
+        Darwin.observe(Murmur.Note.finishDictation) { [weak self] in Task { @MainActor in if self?.keyboardOwnsDictation == true { self?.finishDictation() } } }
+        Darwin.observe(Murmur.Note.cancelDictation) { [weak self] in Task { @MainActor in if self?.keyboardOwnsDictation == true { self?.cancelDictation() } } }
         Darwin.observe(Murmur.Note.resultDelivered) { [weak self] in Task { @MainActor in self?.acknowledgeDeliveries() } }
         mic.onWriteFailure = { [weak self] in Task { @MainActor in self?.recordingWriteFailed() } }
         mic.onLevel = { [weak self] v in Task { @MainActor in self?.micLevel(v) } }
@@ -224,7 +224,7 @@ final class ListeningSession: ObservableObject {
             if let volatileRecording, volatileRecording.id == id { samples = volatileRecording.samples }
             else { samples = try archive.samples(id) }
             recoveryWasOff = state == .off
-            state = .processing
+            state = .processing; persist()   // the keyboard must see "listening", not hop
             work = Task { await process(samples: samples, source: .app, recording: id) }
         } catch { lastError = error.localizedDescription }
     }
@@ -273,8 +273,15 @@ final class ListeningSession: ObservableObject {
         if ListeningPace.isExpired(expiresAt: e, now: Date()) { stop() } else { remaining = ListeningPace.remaining(expiresAt: e, now: Date()) }
     }
 
+    private var keyboardOwnsDictation: Bool { source == .keyboard && requestID != nil && requestID == store.request?.id }
+
     private func keyboardStart() async {
-        guard state == .listening else { return }   // nothing launches from the keyboard
+        // Darwin notes carry no sender: only a request the keyboard wrote a moment ago counts.
+        guard let r = store.request, Date().timeIntervalSince(r.at) < 5 else { return }
+        guard state == .listening else {   // nothing launches from the keyboard
+            if state != .off { tellKeyboard(request: r.id, "Murmur is busy. Try again in a moment.") }
+            return
+        }
         await beginDictation(source: .keyboard)
     }
 

@@ -2,12 +2,12 @@ import SwiftUI
 import CoreText
 
 enum Palette {
-    static let ground = dyn(0xF4F4EF, 0x15171A)
-    static let pane = dyn(0xE5E9FF, 0x252C4D)
+    static let ground = dyn(0xF4F4EF, 0x181818)
+    static let pane = dyn(0xE5E9FF, 0x1C2238)
     static let ink = dyn(0x20221F, 0xF1F1EC)
     static let muted = dyn(0x50594E, 0xB4BCB1)
     static let blue = Color(red: 0x45 / 255, green: 0x68 / 255, blue: 0xE8 / 255)
-    static let card = dyn(0xFFFFFF, 0x1F2226)
+    static let card = dyn(0xFFFFFF, 0x202020)
     static let line = ink.opacity(0.14)
     private static func dyn(_ light: Int, _ dark: Int) -> Color {
         Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light) })

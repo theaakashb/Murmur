@@ -41,7 +41,7 @@ public struct DictationResult: Codable, Equatable, Identifiable {
 }
 
 /// Written by the keyboard before it asks the app to record; results are typed only into the request that asked for them.
-public struct KeyboardRequest: Codable, Equatable { public var id: UUID; public var field: UUID?; public init(id: UUID, field: UUID?) { self.id = id; self.field = field } }
+public struct KeyboardRequest: Codable, Equatable { public var id: UUID; public var field: UUID?; public var at = Date(); public init(id: UUID, field: UUID?) { self.id = id; self.field = field } }
 
 /// File-backed store in the App Group container (JSON). Darwin notes wake the other side.
 public struct SharedStore {
@@ -64,7 +64,7 @@ public struct SharedStore {
     }
     func write<T: Encodable>(_ v: T, _ name: String) {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
-        if let d = try? enc.encode(v) { try? d.write(to: dir.appendingPathComponent(name), options: .atomic) }
+        if let d = try? enc.encode(v) { try? d.write(to: dir.appendingPathComponent(name), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
     }
     public var session: SessionState { get { read(SessionState.self, "session.json") ?? SessionState() } nonmutating set { write(newValue, "session.json") } }
     public var request: KeyboardRequest? { get { read(KeyboardRequest.self, "request.json") } nonmutating set {
@@ -80,7 +80,7 @@ public struct SharedStore {
     }
     public func writeHistoryChecked(_ entries: [DictationResult]) throws {
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
-        try encoder.encode(entries).write(to: dir.appendingPathComponent("history.json"), options: .atomic)
+        try encoder.encode(entries).write(to: dir.appendingPathComponent("history.json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
     public var history: [DictationResult] { get { read([DictationResult].self, "history.json") ?? [] } nonmutating set { write(newValue, "history.json") } }
     public mutating func append(_ r: DictationResult) { var h = history; h.insert(r, at: 0); history = h }
