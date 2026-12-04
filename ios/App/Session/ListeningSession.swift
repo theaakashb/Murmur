@@ -56,8 +56,8 @@ final class ListeningSession: ObservableObject {
         acknowledgeDeliveries()
         persist()   // a previous run may have died while "listening"
         Darwin.observe(Murmur.Note.startDictation) { [weak self] in Task { @MainActor in await self?.keyboardStart() } }
-        Darwin.observe(Murmur.Note.finishDictation) { [weak self] in Task { @MainActor in self?.finishDictation() } }
-        Darwin.observe(Murmur.Note.cancelDictation) { [weak self] in Task { @MainActor in self?.cancelDictation() } }
+        Darwin.observe(Murmur.Note.finishDictation) { [weak self] in Task { @MainActor in if self?.source == .keyboard { self?.finishDictation() } } }
+        Darwin.observe(Murmur.Note.cancelDictation) { [weak self] in Task { @MainActor in if self?.source == .keyboard { self?.cancelDictation() } } }
         Darwin.observe(Murmur.Note.resultDelivered) { [weak self] in Task { @MainActor in self?.acknowledgeDeliveries() } }
         mic.onWriteFailure = { [weak self] in Task { @MainActor in self?.recordingWriteFailed() } }
         mic.onLevel = { [weak self] v in Task { @MainActor in self?.micLevel(v) } }
@@ -93,6 +93,8 @@ final class ListeningSession: ObservableObject {
     func stop() {
         epoch += 1   // any task still running belongs to the old dictation
         guard state != .off else { return }
+        recoveryWasOff = false
+        if source == .keyboard, state != .listening, let r = requestID { tellKeyboard(request: r, "Listening stopped.") }
         work?.cancel(); work = nil
         timer?.invalidate(); timer = nil
         if state == .dictating {
@@ -303,6 +305,7 @@ final class ListeningSession: ObservableObject {
         var s = store.session   // keep the style the keyboard may have just set
         s.listening = state != .off
         s.dictating = state == .dictating
+        s.request = state == .listening || state == .off ? nil : requestID
         s.expiresAt = expiresAt
         s.level = level
         store.session = s

@@ -22,6 +22,7 @@ public struct SessionState: Codable, Equatable {
     public var listening = false          // listening session alive
     public var dictating = false          // mic is capturing a dictation now
     public var expiresAt: Date?           // when "keep listening" ends
+    public var request: UUID?             // keyboard request being recorded or processed
     public var level: Float = 0           // 0...1 for the keyboard waveform
     public var style: Style = .polish
     public init() {}

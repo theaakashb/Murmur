@@ -49,7 +49,7 @@ final class KeyboardModel: ObservableObject {
         if phase == .setup, hasFullAccess { phase = .keys }
         if awaiting, let r = request {
             if r.field == c.textDocumentProxy.documentIdentifier { resultReady() }   // same field: insert if the answer is already there
-            else { forget() }                                                          // other field: it stays in History only
+            else { if phase == .talking { Darwin.post(Murmur.Note.finishDictation) }; forget() }                                                          // other field: it stays in History only
         }
         if !awaiting, var s = store, s.pending != nil { s.pending = nil }              // never leave dictation text lying around
     }
@@ -69,8 +69,9 @@ final class KeyboardModel: ObservableObject {
         timeout?.cancel()
         let w = DispatchWorkItem { [weak self] in
             guard let self, self.awaiting, case .processing = self.phase else { return }
+            if self.store?.pending?.request == self.request?.id { self.resultReady(); return }
             self.awaiting = false; self.request = nil
-            self.phase = .failed("Murmur did not answer. Your text is saved in History.")
+            self.phase = .failed("Murmur did not answer. Check History.")
         }
         timeout = w
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.processingTimeout, execute: w)
@@ -123,6 +124,7 @@ final class KeyboardModel: ObservableObject {
         guard let s = store?.session else { return }
         switch phase {
         case .talking:
+            if s.dictating, s.request != request?.id { forget(); phase = .failed("Murmur is already recording."); return }
             if s.dictating { sawDictating = true }
             if sawDictating, !s.listening { forget(); return }
             if sawDictating, !s.dictating { phase = .processing; armTimeout(); return }
