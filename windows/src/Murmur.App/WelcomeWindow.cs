@@ -89,10 +89,10 @@ internal sealed class WelcomeWindow : Window
         {
             poll.Stop(); typing.Stop(); closed.Cancel();
             dictation = real = null; latest = null; previews.Clear(); // nothing said outlives the window
+            controller.CancelRecording(); // first, while the guide's capture flags still hold: a cancelled dictation is delivered nowhere
             controller.SetupDictated -= OnDictated; s.DataReopened -= OnWiped;
             controller.SetupShowing = false; controller.SetupCapture = false;
-            speechRow.Detach(); cleanupRow.Detach();
-            controller.CancelRecording(); installed = null; // nothing is inserted into another app, and the scanned names are dropped
+            speechRow.Detach(); cleanupRow.Detach(); installed = null; // nothing is inserted into another app, and the scanned names are dropped
         };
         root.ActualThemeChanged += (_, _) => Render();
         if (Environment.GetEnvironmentVariable("MURMUR_DATA_DIR") is { Length: > 0 } && int.TryParse(Environment.GetEnvironmentVariable("MURMUR_WELCOME_PLAY"), out var playAfter))
@@ -149,6 +149,7 @@ internal sealed class WelcomeWindow : Window
                 presetCleanup = ModelState.Ready; page = GuidePage.Everywhere; Heard(code == "4h" ? 26 : 8, code == "4h" ? 2 : 1); style = CleanupStyle.Natural; guide.Details = code == "4g";
                 presetInstalled = ["Slack", "Microsoft Teams", "Notion", "Obsidian", "Notepad"];
                 if (code != "4a") app = "Notion";
+                if (code is "4m" or "4n") { sayStage = true; app = code == "4n" ? GuideText.AnyApp : "Notion"; }
                 if (code is "4e" or "4f" or "4g" or "4h") sayStage = true;
                 if (code == "4e") waitingReal = true;
                 if (code is "4f" or "4g" or "4h") { realDone = true; real = new SetupDictation(u.Sample[2], u.Sample[2], 8); }

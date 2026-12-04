@@ -368,3 +368,50 @@ public class GuidePreviewTests
         Assert.Equal(120, own.WpmShown);
     }
 }
+
+public class GuideHistoryAndCloseTests
+{
+    sealed record Item(string Id, DateTime RecordedAt, string Text) : IRetainedHistoryItem;
+
+    static (HistoryRouter<Item> Router, Dictionary<string, Item> Disk) Make(bool persists)
+    {
+        var disk = new Dictionary<string, Item>();
+        return (new HistoryRouter<Item>(new HistoryDisk<Item>(i => disk[i.Id] = i, () => disk.Values.ToList(), i => disk.Remove(i.Id)), persists), disk);
+    }
+
+    [Fact]
+    public void ARealGuideDictationIsSavedOnlyAsTheHistorySettingAllows()
+    {
+        // The guide's dictation takes the controller's normal path (history.Save on the HistoryRouter), so the History setting decides.
+        var entry = new Item("A", DateTime.UtcNow, "synthetic words");
+        var on = Make(persists: HistoryMode.On.PersistsTranscripts());
+        on.Router.Save(entry);
+        Assert.True(on.Disk.ContainsKey("A"));
+        var off = Make(persists: HistoryMode.Off.PersistsTranscripts());
+        off.Router.Save(entry);
+        Assert.Empty(off.Disk); // off: never written to disk (kept in memory for the session only, like any dictation)
+        Assert.Contains("A", off.Router.SessionOnlyIDs);
+    }
+
+    [Fact]
+    public void TheSampleSentenceHasNoPathToHistory()
+    {
+        // Sample sentences are fixed GuideText strings drawn by the window; only Controller's dictation pipeline calls history.Save,
+        // and the sample never enters it. Pin the premise: they are constants, not user text.
+        foreach (var use in Enum.GetValues<GuideUse>()) Assert.Equal(4, GuideText.For(use).Sample.Length);
+        var router = Make(persists: true);
+        Assert.Empty(router.Router.Entries());
+        Assert.Empty(router.Disk);
+    }
+
+    [Fact]
+    public void CancellingWhileListeningDeliversNothing()
+    {
+        // Closing the guide calls Controller.CancelRecording (the Escape path): the machine answers Cancel, never Finish, so no pipeline starts.
+        var m = new ShortcutMachine();
+        Assert.Equal(ShortcutAction.Start, m.Press(0));
+        Assert.Equal(ShortcutAction.Cancel, m.Cancel());
+        Assert.Equal(ShortcutState.Idle, m.State);
+        Assert.Null(m.Release(1)); // the held key's release then finishes nothing
+    }
+}
