@@ -92,10 +92,10 @@ final class KeyboardModel: ObservableObject {
         Haptics.medium()
         Darwin.post(Murmur.Note.startDictation)
         // The app may have been killed while the file still says "listening".
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             guard let self, self.awaiting, self.phase == .talking, !self.sawDictating else { return }
             Darwin.post(Murmur.Note.cancelDictation)
-            self.forget(); self.phase = .off
+            self.forget(); self.openApp()   // same as a tap with listening off: open Murmur, not a dead-end panel
         }
     }
 
