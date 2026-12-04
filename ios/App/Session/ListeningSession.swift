@@ -88,6 +88,8 @@ final class ListeningSession: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in Task { @MainActor in self?.tick() } }
         persist()
         live.begin(liveState)
+        // The first speech-model load after an install took 23 s on an iPhone 16 Pro: do it now, not at the first tap.
+        if let p = pipeline() { let style = store.session.style; Task { await p.warm(style: style) } }
     }
 
     /// Ends the session and discards any dictation in progress.

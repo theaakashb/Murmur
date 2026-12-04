@@ -15,15 +15,18 @@ import AVFoundation
         // MicCapture writes through a file handle; the guide discards the audio.
         mic.beginCapture(file: FileHandle(forWritingAtPath: "/dev/null")!)
         startedAt = Date()
-        // Load the speech model while the user talks, not after they finish.
-        if loading == nil { loading = Task { try await transcriber.load() } }
+        warm()
     }
+
+    /// Loads the speech model ahead of the first sentence; the first load after an install is slow.
+    func warm() { if loading == nil { loading = Task { try await transcriber.load() } } }
 
     func stop() async throws -> (text: String, seconds: Double) {
         let seconds = Date().timeIntervalSince(startedAt)
         let samples = mic.endCapture().samples
         mic.stop()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        warm()
         do { try await loading?.value } catch { loading = nil; throw error }
         return (try await transcriber.transcribe(samples), seconds)
     }

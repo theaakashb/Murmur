@@ -90,6 +90,23 @@ final class BenchRunner: ObservableObject {
         if let d = try? report.json() { try? d.write(to: Self.fileURL(phase), options: .atomic) }
     }
 
+    /// Load times only, for `-loadbench` launches from the Mac: a fresh process gives the true cold numbers.
+    func runLoads() async {
+        report = Self.blank("loads")
+        let asr = ParakeetTranscriber()
+        await step("parakeet cold load") { let t = Date(); try await asr.load(); return ["loadSec": -t.timeIntervalSinceNow] }
+        await step("parakeet first transcribe") { let s = try Self.samples("clip04s"); let t = Date(); _ = try await asr.transcribe(s); return ["transcribeSec": -t.timeIntervalSinceNow] }
+        await step("parakeet second transcribe") { let s = try Self.samples("clip04s"); let t = Date(); _ = try await asr.transcribe(s); return ["transcribeSec": -t.timeIntervalSinceNow] }
+        await step("parakeet warm load") { let t = Date(); try await ParakeetTranscriber().load(); return ["loadSec": -t.timeIntervalSinceNow] }
+        await step("cleanup q8 cpu load") {
+            guard let url = ModelStore.shared.localURL(.murmurCleanupQ8) else { throw CocoaError(.fileNoSuchFile) }
+            let c = LlamaCleaner(); defer { c.unload() }
+            let t = Date(); try await c.load(model: url, gpuLayers: 0); return ["loadSec": -t.timeIntervalSinceNow]
+        }
+        report.date = Date()
+        if let d = try? report.json() { try? d.write(to: Self.fileURL("loads"), options: .atomic) }
+    }
+
     private func cleanup(_ name: String, _ id: ModelID, gpu: Int) async {
         await step(name) {
             let url = try await Self.model(id)

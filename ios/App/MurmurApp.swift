@@ -18,6 +18,7 @@ enum AppEnv {
             }
             .background(Palette.ground.ignoresSafeArea())
             .tint(Palette.blue)
+            .task { if ProcessInfo.processInfo.arguments.contains("-loadbench") { await BenchRunner().runLoads() } }
             .onOpenURL { url in if onboarded && !AppEnv.uitest { Task { await ListeningSession.shared.handle(url: url) } } }
         }
     }

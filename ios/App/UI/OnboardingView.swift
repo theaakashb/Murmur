@@ -134,6 +134,7 @@ struct OnboardingView: View {
         downloadTask = Task { @MainActor in
             do {
                 if !ModelStore.shared.parakeetReady { try await ModelStore.shared.downloadParakeet() }
+                recorder.warm()
                 try Task.checkCancellation()
                 if ModelStore.shared.localURL(.murmurCleanupQ8) == nil { try await ModelStore.shared.download(.murmurCleanupQ8) }
             } catch is CancellationError { setupError = "Download cancelled." }
