@@ -29,6 +29,8 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Murmur uses the microphone while listening is on, so your keyboard can dictate. Audio is kept only while you dictate, and stays on this phone.</string>
 	<key>NSSupportsLiveActivities</key>

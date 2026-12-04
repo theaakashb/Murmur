@@ -17,9 +17,10 @@ targets:
         NSMicrophoneUsageDescription: Murmur uses the microphone while listening is on, so your keyboard can dictate. Audio is kept only while you dictate, and stays on this phone.
         UIBackgroundModes: [audio]
         NSSupportsLiveActivities: true
+        ITSAppUsesNonExemptEncryption: false
         CFBundleURLTypes: [{ CFBundleURLName: cc.clouddev.murmur.ios, CFBundleURLSchemes: [murmur] }]
     entitlements: { path: Plists/Murmur.entitlements, properties: { com.apple.security.application-groups: [group.cc.clouddev.murmur] } }
-    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: cc.clouddev.murmur.ios, INFOPLIST_KEY_UILaunchScreen_Generation: YES } }
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: cc.clouddev.murmur.ios, INFOPLIST_KEY_UILaunchScreen_Generation: YES, ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon } }
   MurmurKeyboard:
     type: app-extension
     platform: iOS
