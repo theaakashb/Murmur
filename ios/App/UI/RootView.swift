@@ -137,8 +137,8 @@ struct DictionaryView: View {
         NavigationStack {
             List {
                 Section {
-                    TextField("Preferred spelling", text: $preferred).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    TextField("Heard as (optional, comma-separated)", text: $variants).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("", text: $preferred, prompt: Text("Preferred spelling").foregroundColor(Palette.muted)).accessibilityLabel("Preferred spelling").textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("", text: $variants, prompt: Text("Heard as (optional, comma-separated)").foregroundColor(Palette.muted)).accessibilityLabel("Heard as, optional").textInputAutocapitalization(.never).autocorrectionDisabled()
                     Button("Add") { dictionary.add(preferred, variants: variants); if dictionary.error == nil { preferred = ""; variants = "" } }
                         .disabled(preferred.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 } footer: { Text("Add names and terms you want Murmur to spell correctly.") }
