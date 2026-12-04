@@ -46,6 +46,8 @@ final class BenchRunner: ObservableObject {
         e.values["peakMB"] = stopPeak()
         e.values["thermalBefore"] = Double(t0); e.values["thermalAfter"] = Double(ProcessInfo.processInfo.thermalState.rawValue)
         report.entries.append(e)
+        // Saved after every step: a run cut short (the phone locking, a kill) still leaves its numbers.
+        if let d = try? report.json() { try? d.write(to: Self.fileURL(report.phase), options: .atomic) }
     }
 
     static func samples(_ clip: String) throws -> [Float] {
@@ -58,6 +60,8 @@ final class BenchRunner: ObservableObject {
 
     func runAll(phase: String, host: BackgroundHost? = nil) async {
         running = true; defer { running = false }
+        // The foreground run must not be suspended by auto-lock; the background run is meant to continue with the screen off.
+        UIApplication.shared.isIdleTimerDisabled = host == nil; defer { UIApplication.shared.isIdleTimerDisabled = false }
         report = Self.blank(phase)
         let alive0 = Date()
         // Poll the session while the suite runs; the first dead reading ends the survival time.
