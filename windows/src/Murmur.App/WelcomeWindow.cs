@@ -38,6 +38,8 @@ internal sealed class WelcomeWindow : Window
     CleanupStyle? style;
     string snapshot = "";
     TextBlock? boxText;
+    // Visual checks only (a throwaway MURMUR_DATA_DIR plus MURMUR_WELCOME_STATE, like MURMUR_THEME): a state of the mock's gallery, shown without driving it.
+    ModelState? presetModel; bool? presetMic, presetListening;
 
     internal WelcomeWindow(AppServices services, Controller controller)
     {
@@ -74,8 +76,47 @@ internal sealed class WelcomeWindow : Window
             if (controller.Listening) controller.StopRecording();
         };
         root.ActualThemeChanged += (_, _) => Render();
+        Preset(Environment.GetEnvironmentVariable("MURMUR_DATA_DIR") is { Length: > 0 } ? Environment.GetEnvironmentVariable("MURMUR_WELCOME_STATE") : null);
         Enter();
         Render();
+    }
+
+    void Preset(string? code)
+    {
+        if (string.IsNullOrEmpty(code) || code.Length < 2) return;
+        modelsStarted = true; presetModel = ModelState.Ready;
+        guide.Pick([GuideUse.Messages, GuideUse.Notes]); guide.First = GuideUse.Messages;
+        var u = UseText;
+        void Heard(int seconds, int tryCount)
+        {
+            dictation = new SetupDictation(u.Sample[0], u.Sample[0], seconds); latest = OnboardingPace.Measure(u.Sample[0], seconds, guide.OwnWpm); first = latest;
+            heard = cheer = true; tries = tryCount;
+        }
+        switch (code[0])
+        {
+            case '1': page = GuidePage.Writing; if (code == "1a") guide.Pick([]); guide.Details = code == "1c"; break;
+            case '2':
+                page = GuidePage.FirstWords; guide.Details = code == "2f";
+                switch (code)
+                {
+                    case "2b": presetListening = true; break;
+                    case "2c" or "2d" or "2e" or "2f": Heard(8, 1); break;
+                    case "2g": Heard(26, 1); break;
+                    case "2h": Heard(26, 2); break;
+                    case "2i": presetModel = ModelState.Wait; break;
+                    case "2j": presetMic = true; break;
+                    case "2k": presetModel = ModelState.Failed; break;
+                }
+                break;
+            case '3': page = GuidePage.Voice; Heard(8, 1); if (code == "3b") style = CleanupStyle.Natural; break;
+            default:
+                page = GuidePage.Everywhere; Heard(code == "4h" ? 26 : 8, code == "4h" ? 2 : 1); style = CleanupStyle.Natural; guide.Details = code == "4g";
+                if (code != "4a") app = "Notion";
+                if (code is "4e" or "4f" or "4g" or "4h") sayStage = true;
+                if (code == "4e") waitingReal = true;
+                if (code is "4f" or "4g" or "4h") { realDone = true; real = new SetupDictation(u.Sample[2], u.Sample[2], 8); }
+                break;
+        }
     }
 
     XamlRoot? Root() => Content.XamlRoot;
@@ -88,15 +129,16 @@ internal sealed class WelcomeWindow : Window
     IReadOnlyList<GuideUse> Uses => guide.Uses;
     GuideUseText UseText => GuideText.For(First);
     ModelSlot Speech => controller.RequiredSpeechSlot;
-    bool MicBlocked => MicrophonePrivacy.Read() == MicrophonePrivacy.State.Blocked;
+    bool MicBlocked => presetMic ?? MicrophonePrivacy.Read() == MicrophonePrivacy.State.Blocked;
     IReadOnlyList<CleanupStyle> Styles => WelcomeGuide.UsableStyles(RouteSettings.Load(s.Settings).Cleanup, s.CleanupSlot.Row.IsReady && EnglishModel);
 
     // ---- model state: what page two and the left pane say ----
     enum ModelState { Ready, Wait, Failed }
-    ModelState Model => CloudOnly || Speech.Row.IsReady ? ModelState.Ready : Speech.Row.IsWorking ? ModelState.Wait : ModelState.Failed;
-    int Percent => (int)Math.Round((Speech.Row.Progress ?? 0) * 100);
+    ModelState Model => presetModel ?? (CloudOnly || Speech.Row.IsReady ? ModelState.Ready : Speech.Row.IsWorking ? ModelState.Wait : ModelState.Failed);
+    int Percent => presetModel is { } m ? 64 : (int)Math.Round((Speech.Row.Progress ?? 0) * 100);
+    bool Listening => presetListening ?? controller.Listening;
 
-    string Snapshot() => $"{controller.Listening}|{controller.IsBusy}|{Model}|{Percent}|{MicBlocked}|{Styles.Count}|{Speech.Status.Kind}";
+    string Snapshot() => $"{Listening}|{controller.IsBusy}|{Model}|{Percent}|{MicBlocked}|{Styles.Count}|{Speech.Status.Kind}";
 
     void Poll()
     {
@@ -114,12 +156,12 @@ internal sealed class WelcomeWindow : Window
         if (page != GuidePage.Writing && !modelsStarted) { modelsStarted = true; _ = StartModels(); }
     }
 
-    async Task StartModels()
+    async Task StartModels(bool speechOnly = false)
     {
         try
         {
             if (!CloudOnly && !Speech.Row.IsReady && !Speech.InFlight && Speech.Row.Actions.Contains(ModelRowAction.Download)) await speechRow.StartDownload();
-            if (EnglishModel && !s.CleanupSlot.Row.IsReady && !s.CleanupSlot.InFlight && s.CleanupSlot.Row.Actions.Contains(ModelRowAction.Download)) await cleanupRow.StartDownload();
+            if (!speechOnly && EnglishModel && !s.CleanupSlot.Row.IsReady && !s.CleanupSlot.InFlight && s.CleanupSlot.Row.Actions.Contains(ModelRowAction.Download)) await cleanupRow.StartDownload();
         }
         catch (Exception) { /* a refused dialog or download leaves the row's own error; the page shows Retry Download */ }
     }
@@ -174,6 +216,17 @@ internal sealed class WelcomeWindow : Window
         t.FontSize = size; t.Margin = new Thickness(0, top, 0, 0);
         if (medium) t.FontWeight = Microsoft.UI.Text.FontWeights.Medium;
         return t;
+    }
+
+    /// <summary>The selection mark in Murmur's blue, not the Windows accent colour.</summary>
+    static T Blue<T>(T control) where T : Control
+    {
+        var accent = new SolidColorBrush(Color.FromArgb(255, 77, 111, 240));
+        foreach (var key in new[] { "CheckBoxCheckBackgroundFillChecked", "CheckBoxCheckBackgroundFillCheckedPointerOver", "CheckBoxCheckBackgroundFillCheckedPressed", "CheckBoxCheckBackgroundStrokeChecked", "CheckBoxCheckBackgroundStrokeCheckedPointerOver", "CheckBoxCheckBackgroundStrokeCheckedPressed",
+            "RadioButtonOuterEllipseCheckedStroke", "RadioButtonOuterEllipseCheckedStrokePointerOver", "RadioButtonOuterEllipseCheckedStrokePressed", "RadioButtonOuterEllipseCheckedFill", "RadioButtonOuterEllipseCheckedFillPointerOver", "RadioButtonOuterEllipseCheckedFillPressed",
+            "RadioButtonOuterEllipseStrokePointerOver" })
+            control.Resources[key] = accent;
+        return control;
     }
 
     static Button Filled(string text, Action click, bool enabled = true)
@@ -269,7 +322,7 @@ internal sealed class WelcomeWindow : Window
         left.Children.Add(top);
 
         // The paper waits faint, the voice ribbon appears when they speak, and the paper inks in when their words land.
-        bool inked = heard || page > GuidePage.FirstWords, voiced = controller.Listening || inked;
+        bool inked = heard || page > GuidePage.FirstWords, voiced = Listening || inked;
         BitmapIcon Layer(string file, string brush, double opacity) => new() { UriSource = new Uri($"ms-appx:///Assets/{file}"), ShowAsMonochrome = true, Foreground = MurmurStyle.ThemeBrush(brush, root), Opacity = opacity, Width = 250, Height = 250 };
         var art = new Grid { Width = 250, Height = 250, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Children = { Layer("hero-ink.png", "MurmurInk", inked ? 1 : 0.26), Layer("hero-ribbon.png", "MurmurAccent", voiced ? 1 : 0) } };
         AutomationProperties.SetName(art, inked ? "A blue voice ribbon becomes ink lines on a curling sheet of paper." : voiced ? "A blue voice ribbon reaches a faint sheet of paper." : "A faint sheet of paper, waiting.");
@@ -278,7 +331,7 @@ internal sealed class WelcomeWindow : Window
 
         var percent = Percent;
         var failed = Model == ModelState.Failed;
-        var meter = new StackPanel { Spacing = 6, Margin = new Thickness(0, 12, 0, 0), Children = { T(GuideText.Meter(Model == ModelState.Ready ? 100 : percent, failed), 12, false, "MurmurCaption"), new ProgressBar { Maximum = 100, Value = Model == ModelState.Ready ? 100 : percent, Height = 2 } } };
+        var meter = new StackPanel { Spacing = 6, Margin = new Thickness(0, 12, 0, 0), Children = { T(GuideText.Meter(Model == ModelState.Ready ? 100 : percent, failed), 12, false, "MurmurCaption"), new ProgressBar { Maximum = 100, Value = Model == ModelState.Ready ? 100 : percent, Height = 2, Foreground = MurmurStyle.ThemeBrush("MurmurAccent", root) } } };
         AutomationProperties.SetLiveSetting(meter, AutomationLiveSetting.Polite);
         Grid.SetRow(meter, 2);
         left.Children.Add(meter);
@@ -322,7 +375,7 @@ internal sealed class WelcomeWindow : Window
             var t = GuideText.For(use);
             var text = new StackPanel { Children = { T(t.Pain, 15, true) } };
             if (guide.Details) text.Children.Add(T(t.Sub, 12, false, "MurmurCaption"));
-            var box = MurmurStyle.Named(new CheckBox { Content = text, IsChecked = Uses.Contains(use), MinHeight = 44, Padding = new Thickness(8, 0, 0, 0) }, t.Pain);
+            var box = Blue(MurmurStyle.Named(new CheckBox { Content = text, IsChecked = Uses.Contains(use), MinHeight = 44, Padding = new Thickness(8, 0, 0, 0) }, t.Pain));
             var pick = use;
             box.Click += (_, _) => { var list = Uses.ToList(); if (!list.Remove(pick)) list.Add(pick); guide.Pick(list); first = null; ResetFirstWords(); Render(); };
             options.Children.Add(box);
@@ -352,12 +405,12 @@ internal sealed class WelcomeWindow : Window
         if (cheer && latest is { Win: true } && !coach) top.Children.Add(OwnSpeedRow());
 
         var task = new StackPanel { Spacing = 10, Margin = new Thickness(0, 20, 0, 0) };
-        if (Uses.Count > 1 && !heard && !controller.Listening)
+        if (Uses.Count > 1 && !heard && !Listening)
         {
             var chips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { T(GuideText.StartWith, 13, false, "MurmurCaption") } };
             foreach (var use in Uses)
             {
-                var radio = MurmurStyle.Named(new RadioButton { Content = GuideText.For(use).Name, GroupName = "start", IsChecked = use == First, MinWidth = 0 }, GuideText.For(use).Name);
+                var radio = Blue(MurmurStyle.Named(new RadioButton { Content = GuideText.For(use).Name, GroupName = "start", IsChecked = use == First, MinWidth = 0 }, GuideText.For(use).Name));
                 var pick = use;
                 radio.Click += (_, _) => { guide.First = pick; Render(); };
                 chips.Children.Add(radio);
@@ -366,7 +419,7 @@ internal sealed class WelcomeWindow : Window
             task.Children.Add(chips);
         }
         task.Children.Add(T(u.To, 13, true, "MurmurCaption"));
-        var shown = heard ? (typed is { } n ? string.Join(' ', (dictation?.Final ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(n)) : sample ? u.Sample[0] : dictation?.Final ?? "") : controller.Listening ? GuideText.Listening : GuideText.Waiting;
+        var shown = heard ? (typed is { } n ? string.Join(' ', (dictation?.Final ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(n)) : sample ? u.Sample[0] : dictation?.Final ?? "") : Listening ? GuideText.Listening : GuideText.Waiting;
         var boxed = Box(shown, !heard);
         AutomationProperties.SetLiveSetting(boxed, AutomationLiveSetting.Polite);
         task.Children.Add(boxed);
@@ -408,14 +461,14 @@ internal sealed class WelcomeWindow : Window
         else if (Model == ModelState.Failed)
         {
             Alert(GuideText.ModelFailed);
-            panel.Children.Add(Buttons(Filled(GuideText.RetryDownload, () => { modelsStarted = false; Enter(); }), sampleButton));
+            panel.Children.Add(Buttons(Filled(GuideText.RetryDownload, () => _ = StartModels(speechOnly: true)), sampleButton));
         }
         else if (Model == ModelState.Wait)
         {
             Alert(GuideText.ModelWait(Percent));
             panel.Children.Add(Buttons(Filled(GuideText.StartDictating, () => { }, enabled: false), sampleButton));
         }
-        else if (controller.Listening)
+        else if (Listening)
         {
             panel.Children.Add(Buttons(Filled(GuideText.Stop, controller.StopRecording), T("▁▃▅▃▁", 18, false, "MurmurCaption")));
         }
@@ -444,7 +497,7 @@ internal sealed class WelcomeWindow : Window
             if (guide.Details) who.Children.Add(T(GuideText.Tone(st), 12, false, "MurmurCaption"));
             var row = new Grid { ColumnSpacing = 12, ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition() }, Children = { who } };
             var body = T(text ?? "…", 14, false, "MurmurDescription"); Grid.SetColumn(body, 1); row.Children.Add(body);
-            var radio = MurmurStyle.Named(new RadioButton { Content = row, GroupName = "style", IsChecked = style == st, MinHeight = 56, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch }, GuideText.StyleName(st));
+            var radio = Blue(MurmurStyle.Named(new RadioButton { Content = row, GroupName = "style", IsChecked = style == st, MinHeight = 56, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch }, GuideText.StyleName(st)));
             var pick = st;
             radio.Click += (_, _) => { style = pick; guide.Style = pick; Render(); };
             list.Children.Add(radio);
@@ -497,7 +550,7 @@ internal sealed class WelcomeWindow : Window
         var chips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         foreach (var name in apps.Take(5))
         {
-            var radio = MurmurStyle.Named(new RadioButton { Content = name, GroupName = "app", IsChecked = app == name, MinWidth = 0 }, name);
+            var radio = Blue(MurmurStyle.Named(new RadioButton { Content = name, GroupName = "app", IsChecked = app == name, MinWidth = 0 }, name));
             var pick = name;
             radio.Click += (_, _) => { app = pick; Render(); };
             chips.Children.Add(radio);

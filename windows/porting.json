@@ -358,7 +358,9 @@
     },
     "app/WelcomeGuide.swift": {
       "csharp": [
-        "windows/src/Murmur.Core/WelcomeGuide.cs"
+        "windows/src/Murmur.Core/WelcomeGuide.cs",
+        "windows/src/Murmur.Core/OnboardingPace.cs",
+        "windows/src/Murmur.Core/GuideText.cs"
       ],
       "sha256": "d0397a07e30417e0f7ef44573e976b1513b4591be91846cb0ac3060296f25e0a"
     },

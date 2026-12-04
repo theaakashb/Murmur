@@ -20,6 +20,15 @@ internal sealed partial class Controller
     /// <summary>The guide's third page: the user's own sentence through one cleanup style, with the same processor and route rules a dictation uses. Nothing is saved or inserted.</summary>
     public async Task<string> PreviewStyleAsync(string raw, CleanupStyle style, CancellationToken ct)
     {
+        // The processor takes its options from one shared coordinator, so two previews at once would answer with each other's style.
+        await previewGate.WaitAsync(ct);
+        try { return await PreviewCore(raw, style, ct); } finally { previewGate.Release(); }
+    }
+
+    static readonly SemaphoreSlim previewGate = new(1);
+
+    async Task<string> PreviewCore(string raw, CleanupStyle style, CancellationToken ct)
+    {
         var (route, options) = CleanupStyles.Select(style, RouteSettings.Load(s.Settings).Cleanup, ProcessingSettings.Load(s.Settings).Options);
         var routes = RouteSettings.Load(s.Settings) with { Cleanup = route };
         var effective = route.EffectiveOptions(options with { TrustModel = false });
