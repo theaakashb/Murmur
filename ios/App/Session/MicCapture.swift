@@ -29,7 +29,7 @@ final class MicCapture {
         let input = engine.inputNode
         let inFmt = input.outputFormat(forBus: 0)
         guard inFmt.sampleRate > 0,
-              let outFmt = AVAudioFormat(commonFormat: .pcmFloat32, sampleRate: Self.sampleRate, channels: 1, interleaved: false),
+              let outFmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Self.sampleRate, channels: 1, interleaved: false),
               let conv = AVAudioConverter(from: inFmt, to: outFmt) else { throw SessionError.noInput }
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 4096, format: inFmt) { [weak self] buf, _ in self?.handle(buf, conv, outFmt) }

@@ -9,7 +9,7 @@ enum ModelStoreError: Error { case badStatus(Int), checksumMismatch }
 /// Downloads the cleanup GGUFs into Application Support, verified against the pinned SHA-256, and tracks Parakeet readiness.
 @MainActor final class ModelStore: ObservableObject {
     // Read from any context; it is only handed out, and every mutation runs on the main actor.
-    nonisolated(unsafe) static let shared = ModelStore()
+    static let shared = ModelStore()
 
     struct Pin { let repo: String, revision: String, file: String, sha256: String
         var url: URL { URL(string: "https://huggingface.co/\(repo)/resolve/\(revision)/\(file)")! } }

@@ -16,7 +16,7 @@ private struct Countdown: View {
         if state.dictating {
             Text("Recording")
         } else if let e = state.expiresAt, e > .now {
-            Text(timerInterval: Date.now...e, countdown: true).monospacedDigit()
+            Text(timerInterval: Date.now...e, countsDown: true).monospacedDigit()
         } else {
             Text("Listening")
         }

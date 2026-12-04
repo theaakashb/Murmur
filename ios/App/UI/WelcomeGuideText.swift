@@ -82,7 +82,7 @@ enum GuideText {
     static let modelFailed = "The speech model stopped downloading. Check your connection."
     static func modelWaiting(_ percent: Int?) -> String { "The speech model is still downloading" + (percent.map { " (\($0)%)." } ?? ".") }
     static func winTitle(_ times: String, own: Bool) -> String { "That was \(times) faster than \(own ? "you type" : "the average person types")." }
-    static func winMore(wpm: Int, own: Bool) -> String { own ? "" : "An estimate. The average person types \(wpm) words a minute. " }
+    static func winMore(wpm: Int, own: Bool) -> String { own ? "" : "An estimate. The study average for phone typing is \(wpm) words a minute (Palin et al., MobileHCI 2019). " }
     static func slowTitle(_ words: Int) -> String { "You said \(words) words. Murmur typed them." }
     static func voiceShort(sample: Bool, styles: Int) -> String {
         "Here’s \(sample ? "a sample sentence" : "your sentence") \(["one", "two", "three", "four"][min(max(styles, 1), 4) - 1]) way\(styles == 1 ? "" : "s")."
@@ -98,7 +98,7 @@ enum GuideText {
     }
     static func backTitle(_ minutes: Int) -> String { "That’s \(minutes) minutes back, every day." }
     static let backShort = "For the average person’s day of writing."
-    static func backMore(wpm: Int, daily: Double) -> String { "An estimate, if you dictate everything you’d type: \(wpm) words a minute is the average typist, and \(Int(daily).formatted()) words a day is Murmur’s estimate. Insights tracks your real total." }
+    static func backMore(wpm: Int, daily: Double) -> String { "An estimate, if you dictate everything you’d type: \(wpm) words a minute is the phone typing study average (Palin et al., MobileHCI 2019), and \(Int(daily).formatted()) words a day is Murmur’s estimate. Insights tracks your real total." }
     static let youTitle = "That was you."
     static func youShort(app: String, style: String) -> String { "Typed into \(app), in \(style)." }
     static func nowTitle(_ app: String?) -> String { app == nil ? "Where will you use it first?" : app == anyApp ? "Now use it anywhere." : "Now put it in \(app!)." }

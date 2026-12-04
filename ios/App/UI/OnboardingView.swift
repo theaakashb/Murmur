@@ -9,6 +9,7 @@ struct OnboardingView: View {
     @AppStorage("style") private var styleRaw = Style.polish.rawValue
     @AppStorage("keyboardAdded") private var keyboardAdded = false
     @State private var kb = KeyboardFlags()
+    @State private var setupError: String?
     @State private var mic: MicState = AppEnv.uitest ? .granted : .unknown
         private enum MicState { case unknown, granted, denied }
     private let pages = 6
@@ -66,13 +67,17 @@ struct OnboardingView: View {
             Spacer()
             if mic == .denied { Text(GuideText.micDenied.replacingOccurrences(of: "System Settings", with: "Settings")).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
             ModelLine().frame(maxWidth: .infinity)
+            if let setupError { Text(setupError).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
             Button("Continue") { next() }.buttonStyle(PillButton()).disabled(mic == .unknown)
         }
         .task {
             if AppEnv.uitest { return }
             let ok = await AVAudioApplication.requestRecordPermission()
             mic = ok ? .granted : .denied
-            ModelStore.shared.download()
+            do {
+                try await ModelStore.shared.downloadParakeet()
+                try await ModelStore.shared.download(.murmurCleanupQ8)
+            } catch { setupError = error.localizedDescription }
         }
     }
 
@@ -128,7 +133,7 @@ struct OnboardingView: View {
             Text("This page stays open while you do it.").font(Fonts.body(12)).foregroundStyle(Palette.muted).frame(maxWidth: .infinity)
             Button("Next") { next() }.buttonStyle(PillButton()).accessibilityIdentifier("next")
         }
-        .onAppear { if !AppEnv.uitest { ListeningSession.shared.start() } }
+        .task { if !AppEnv.uitest { do { try await ListeningSession.shared.start() } catch { setupError = error.localizedDescription } } }
     }
 
     // 6. The win
@@ -162,8 +167,8 @@ struct OnboardingView: View {
 private struct ModelLine: View {
     @ObservedObject private var store = ModelStore.shared
     var body: some View {
-        let pct = AppEnv.uitest ? 62 : Int((store.progress * 100).rounded())
-        Text(GuideText.modelLine(percent: pct, ready: !AppEnv.uitest && store.isReady, failed: false) + " · 0.5 GB")
+        let pct = AppEnv.uitest ? 62 : Int(((store.parakeetProgress ?? 0) * 100).rounded())
+        Text(GuideText.modelLine(percent: pct, ready: !AppEnv.uitest && store.parakeetReady, failed: false) + " · 0.5 GB")
             .font(Fonts.body(12)).foregroundStyle(Palette.muted).accessibilityIdentifier("modelLine")
     }
 }

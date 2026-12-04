@@ -33,7 +33,7 @@ struct DictationView: View {
             Spacer()
         }
         .padding(20).background(Palette.ground.ignoresSafeArea())
-        .onAppear { started = Date(); session.start(); session.beginDictation() }
+        .onAppear { started = Date(); Task { await session.beginDictation() } }
         .accessibilityElement(children: .contain)
     }
 }

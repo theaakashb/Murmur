@@ -79,7 +79,7 @@ struct GuidePace: Equatable {
     /// `seconds` is the measured recording length.
     init(text: String, seconds: Double, ownWPM: Double? = nil) {
         words = Insights.standardWords(text); said = seconds
-        wpm = ownWPM.flatMap { $0 > 0 ? $0 : nil } ?? Insights.typingWPM
+        wpm = ownWPM.flatMap { $0 > 0 ? $0 : nil } ?? 36.2
         typed = words / wpm * 60
         ratio = seconds > 0 ? typed / seconds : 0
     }
