@@ -200,7 +200,7 @@
 		F3CE4361BD08A9B56ACC1B4C /* Dictionary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Dictionary.swift; sourceTree = "<group>"; };
 		F4573BBE2D6D420355B0E311 /* DictationPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationPipeline.swift; sourceTree = "<group>"; };
 		FE00D2933EEE629FA98C3B63 /* SharedStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedStoreTests.swift; sourceTree = "<group>"; };
-		"TEMP_D51161C1-4E43-4429-B64F-02F0FEEE7DFB" /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
+		"TEMP_277EBD22-7322-4E4D-9B64-8F9FE6012FD9" /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -478,10 +478,10 @@
 			path = UITests;
 			sourceTree = "<group>";
 		};
-		"TEMP_674EF20F-8B7A-4F2C-975A-2C1EC7840DC1" /* ios */ = {
+		"TEMP_DA037121-B479-41A3-BD36-0699711B0BED" /* ios */ = {
 			isa = PBXGroup;
 			children = (
-				"TEMP_D51161C1-4E43-4429-B64F-02F0FEEE7DFB" /* Base.xcconfig */,
+				"TEMP_277EBD22-7322-4E4D-9B64-8F9FE6012FD9" /* Base.xcconfig */,
 			);
 			path = ios;
 			sourceTree = "<group>";
@@ -855,6 +855,7 @@
 		4A7C7F1A68FBD02658C4F047 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Plists/Keyboard.entitlements;
 				INFOPLIST_FILE = Plists/Keyboard.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -906,7 +907,7 @@
 		};
 		9191DF2C32DAEF5A429C8A63 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_D51161C1-4E43-4429-B64F-02F0FEEE7DFB" /* Base.xcconfig */;
+			baseConfigurationReference = "TEMP_277EBD22-7322-4E4D-9B64-8F9FE6012FD9" /* Base.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -984,6 +985,7 @@
 		BC520A8EF000A0C597C40F67 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Plists/Keyboard.entitlements;
 				INFOPLIST_FILE = Plists/Keyboard.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -999,7 +1001,7 @@
 		};
 		CD9AB829B5233A7B770568EE /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_D51161C1-4E43-4429-B64F-02F0FEEE7DFB" /* Base.xcconfig */;
+			baseConfigurationReference = "TEMP_277EBD22-7322-4E4D-9B64-8F9FE6012FD9" /* Base.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;

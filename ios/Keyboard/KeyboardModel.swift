@@ -103,8 +103,8 @@ final class KeyboardModel: ObservableObject {
     /// The no-hop alternative is the "Listening is off. Open Murmur to start." panel alone (set phase = .off here instead of opening).
     private func openApp() {
         var r: UIResponder? = controller
-        while let n = r?.next, !(n is UIApplication) { r = n }
-        guard let app = r?.next as? UIApplication, let url = URL(string: "\(Murmur.urlScheme)://listen") else { phase = .off; Haptics.warn(); return }
+        while let n = r, !(n is UIApplication) { r = n.next }
+        guard let app = r as? UIApplication, let url = URL(string: "\(Murmur.urlScheme)://listen") else { phase = .off; Haptics.warn(); return }
         app.open(url, options: [:]) { [weak self] ok in
             DispatchQueue.main.async { if !ok { self?.phase = .off; Haptics.warn() } }
         }

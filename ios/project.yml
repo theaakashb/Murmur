@@ -33,7 +33,7 @@ targets:
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
           NSExtensionAttributes: { IsASCIICapable: false, PrefersRightToLeft: false, PrimaryLanguage: en-US, RequestsOpenAccess: true }
     entitlements: { path: Plists/Keyboard.entitlements, properties: { com.apple.security.application-groups: [group.cc.clouddev.murmur] } }
-    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: cc.clouddev.murmur.ios.keyboard } }
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: cc.clouddev.murmur.ios.keyboard, APPLICATION_EXTENSION_API_ONLY: YES } }
   MurmurWidgets:
     type: app-extension
     platform: iOS

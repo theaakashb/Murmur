@@ -31,3 +31,6 @@ Review date: 2026-12-04. This is a source review of the iOS prototype, not an Ap
 Murmur is an on-device dictation app. Complete onboarding, grant microphone access, and download the speech and cleanup models. Start a dictation from Home, speak, and finish; the result is copied to the clipboard and appears in History when History is on. The keyboard can type without Full Access. With Full Access and a listening session active, its microphone control requests dictation from the containing app. The Live Activity displays the listening session and has a stop control. Settings includes History retention and diagnostics.
 
 The keyboard-to-app hop described above is under review and must be resolved before these notes are used for submission. Models and recording behavior require testing on a physical device. No reviewer credentials are required by the prototype.
+
+## Keyboard hop and extension API check (2026-12-04)
+`APPLICATION_EXTENSION_API_ONLY = YES` is set for the keyboard and widget targets. The hop reaches `UIApplication.open` by walking the responder chain from the keyboard view controller (no `UIApplication.shared`, no selectors, no private API). It compiles with the flag on (Xcode 27.2, simulator build). Whether Apple accepts it (4.4.1) is untested; the fallback is the "Listening is off. Open Murmur to start." panel alone.
