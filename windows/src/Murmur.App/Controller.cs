@@ -161,8 +161,12 @@ internal sealed partial class Controller : IDisposable
 
     // ---- trigger (UI thread) ----
 
+    /// <summary>The hold-to-talk key went down (the guide shows its shortcut as confirmed once it has).</summary>
+    public event Action? ShortcutPressed;
+
     void Pressed(double t, bool repeat)
     {
+        if (!repeat) ShortcutPressed?.Invoke();
         machine.PressToToggle = s.Settings.Get(Prefs.PressToToggle);
         if (!repeat) pressedAt = t;
         Apply(machine.Press(t, repeat), t);

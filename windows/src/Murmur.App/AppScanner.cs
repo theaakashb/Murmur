@@ -5,13 +5,19 @@ namespace Murmur.App;
 /// <summary>Reads, never writes, the names of the apps installed on this PC: Start menu shortcuts, the uninstall list, App Paths and the packaged apps. Local only: nothing is sent, logged or kept; page four uses the names once to pick its chips.</summary>
 internal static class AppScanner
 {
+    /// <summary>The Start menu shortcut of each app found there, by shortcut name: what "Open &lt;app&gt;" starts (the same as clicking it in the Start menu). Held in memory only.</summary>
+    public static IReadOnlyDictionary<string, string> Links { get; private set; } = new Dictionary<string, string>();
+
+    public static void Forget() => Links = new Dictionary<string, string>();
+
     public static IReadOnlyList<string> Names()
     {
+        var links = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
         foreach (var folder in new[] { Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu), Environment.GetFolderPath(Environment.SpecialFolder.StartMenu) })
         {
-            try { foreach (var file in Directory.EnumerateFiles(Path.Combine(folder, "Programs"), "*.lnk", options)) names.Add(Path.GetFileNameWithoutExtension(file)); }
+            try { foreach (var file in Directory.EnumerateFiles(Path.Combine(folder, "Programs"), "*.lnk", options)) { var n = Path.GetFileNameWithoutExtension(file); names.Add(n); links.TryAdd(n, file); } }
             catch (Exception) { }
         }
         foreach (var (hive, view) in new[] { (RegistryHive.LocalMachine, RegistryView.Registry64), (RegistryHive.LocalMachine, RegistryView.Registry32), (RegistryHive.CurrentUser, RegistryView.Default) })
@@ -33,7 +39,8 @@ internal static class AppScanner
             foreach (var sub in packages?.GetSubKeyNames() ?? []) names.Add(sub.Split('_')[0]);
         }
         catch (Exception) { }
-        if (File.Exists(Path.Combine(Environment.SystemDirectory, "notepad.exe"))) names.Add("Notepad");
+        if (File.Exists(Path.Combine(Environment.SystemDirectory, "notepad.exe"))) { names.Add("Notepad"); links.TryAdd("Notepad", Path.Combine(Environment.SystemDirectory, "notepad.exe")); }
+        Links = links;
         return [.. names];
     }
 }

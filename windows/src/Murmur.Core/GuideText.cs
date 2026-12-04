@@ -84,7 +84,7 @@ public static class GuideText
     public const string Ready = "Ready", ChangeKey = "Change Key", PressKey = "Press a key (Esc cancels)…";
     public static string NowSay(string app) => $"Now say it in {app}.";
     public static string HoldBefore(string app) => $"Click where you type in {app}, hold ";
-    public const string HoldAfter = ", talk.", PickKey = "Pick a key", OpenApp = "Open ";
+    public const string HoldAfter = ", talk.", PickKey = "Pick a key", PressKey2 = "Press it to check", OpenApp = "Open ";
     public static string HoldAndTalk(string app, string key) => HoldBefore(app) + key + HoldAfter;
     public const string WindowStaysOpen = "This window stays open while you do it.";
     public static string WaitingFor(string app) => $"Waiting for you in {app}…";

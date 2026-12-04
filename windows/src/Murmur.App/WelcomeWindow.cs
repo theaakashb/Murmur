@@ -81,6 +81,7 @@ internal sealed class WelcomeWindow : Window
         speechRow = new ModelRow(s, controller.RequiredSpeechSlot, controller, Root, go => { s.Local.Release(); go(); }, () => { }, required: true);
         cleanupRow = new ModelRow(s, s.CleanupSlot, controller, Root, go => { LocalCleanupRunner.Shared.Shutdown(); go(); }, () => { });
         controller.SetupDictated += OnDictated;
+        controller.ShortcutPressed += OnKeyPressed;
         s.DataReopened += OnWiped;
         poll.Tick += (_, _) => Poll();
         typing.Tick += (_, _) => TypeNext();
@@ -90,9 +91,9 @@ internal sealed class WelcomeWindow : Window
             poll.Stop(); typing.Stop(); closed.Cancel();
             dictation = real = null; latest = null; previews.Clear(); // nothing said outlives the window
             controller.CancelRecording(); // first, while the guide's capture flags still hold: a cancelled dictation is delivered nowhere
-            controller.SetupDictated -= OnDictated; s.DataReopened -= OnWiped;
+            controller.SetupDictated -= OnDictated; controller.ShortcutPressed -= OnKeyPressed; s.DataReopened -= OnWiped;
             controller.SetupShowing = false; controller.SetupCapture = false;
-            speechRow.Detach(); cleanupRow.Detach(); installed = null; // nothing is inserted into another app, and the scanned names are dropped
+            speechRow.Detach(); cleanupRow.Detach(); installed = null; AppScanner.Forget(); // nothing is inserted into another app, and the scanned names are dropped
         };
         root.ActualThemeChanged += (_, _) => Render();
         if (Environment.GetEnvironmentVariable("MURMUR_DATA_DIR") is { Length: > 0 } && int.TryParse(Environment.GetEnvironmentVariable("MURMUR_WELCOME_PLAY"), out var playAfter))
@@ -109,7 +110,7 @@ internal sealed class WelcomeWindow : Window
     void Preset(string? code)
     {
         if (string.IsNullOrEmpty(code) || code.Length < 2) return;
-        modelsStarted = true; presetModel = ModelState.Ready; guide.AcceptTerms(DateTimeOffset.UtcNow);
+        keySeen = true; modelsStarted = true; presetModel = ModelState.Ready; guide.AcceptTerms(DateTimeOffset.UtcNow);
         guide.Pick([GuideUse.Messages, GuideUse.Notes]); guide.First = GuideUse.Messages;
         var u = UseText;
         void Heard(int seconds, int tryCount)
@@ -149,6 +150,7 @@ internal sealed class WelcomeWindow : Window
                 presetCleanup = ModelState.Ready; page = GuidePage.Everywhere; Heard(code == "4h" ? 26 : 8, code == "4h" ? 2 : 1); style = CleanupStyle.Natural; guide.Details = code == "4g";
                 presetInstalled = ["Slack", "Microsoft Teams", "Notion", "Obsidian", "Notepad"];
                 if (code != "4a") app = "Notion";
+                presetLink = code != "4n";
                 if (code is "4m" or "4n") { sayStage = true; app = code == "4n" ? GuideText.AnyApp : "Notion"; }
                 if (code is "4e" or "4f" or "4g" or "4h") sayStage = true;
                 if (code == "4e") waitingReal = true;
@@ -252,7 +254,9 @@ internal sealed class WelcomeWindow : Window
         Render();
     }
 
-    bool noResult, previewFailed;
+    bool noResult, previewFailed, keySeen, presetLink;
+
+    void OnKeyPressed() => s.UI.TryEnqueue(() => { if (keySeen) return; keySeen = true; if (page == GuidePage.Everywhere) Render(); });
     FirstTry? landed;   // how the try was received when it landed: a later change of own speed never flips it into coaching
     int dictationId;    // late previews of an earlier dictation are dropped
 
@@ -793,9 +797,10 @@ internal sealed class WelcomeWindow : Window
                 ((TextBlock)parts[0]).Text = ((TextBlock)parts[0]).Text.TrimEnd(); ((TextBlock)parts[2]).Text = GuideText.HoldAfter.TrimStart(' ');
                 return parts;
             }));
+            var launch = named ? LaunchTarget(app!) : null;
             var task = waitingReal
                 ? (UIElement)new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { LevelBars(), T(GuideText.WaitingFor(target), 14, true) } }
-                : Filled(named ? GuideText.OpenApp + app : GuideText.GoToMyApp, () => { waitingReal = true; Minimize(); Render(); });
+                : Filled(launch is not null ? GuideText.OpenApp + app : GuideText.GoToMyApp, () => { waitingReal = true; if (launch is not null) Launch(launch); Minimize(); Render(); });
             panel.Children.Add(task);
             return Pg(panel, GuideText.Finish, false, () => { });
         }
@@ -854,17 +859,37 @@ internal sealed class WelcomeWindow : Window
         row.Children.Add(title);
         var key = KeyChip(13);
         Grid.SetColumn(key, 1); row.Children.Add(key);
-        var ready = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { new FontIcon { Glyph = "", FontSize = 12, Style = MurmurStyle.Style("MurmurAccentIcon") }, T(KeyUsable ? GuideText.Ready : GuideText.PickKey, 14, true) } };
+        var ready = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        if (keySeen && KeyUsable) ready.Children.Add(new FontIcon { Glyph = "\uE73E", FontSize = 12, Style = MurmurStyle.Style("MurmurAccentIcon") });
+        ready.Children.Add(T(!KeyUsable ? GuideText.PickKey : keySeen ? GuideText.Ready : GuideText.PressKey2, 14, true));
         ready.VerticalAlignment = VerticalAlignment.Center;
         var change = Outline(GuideText.ChangeKey, async () =>
         {
             var vk = await controller.RecordNextKey();
-            if (vk != 0) { s.Settings.Set(Prefs.Shortcut, ShortcutSpec.Custom(vk)); controller.ReloadShortcuts(); }
+            if (vk != 0) { s.Settings.Set(Prefs.Shortcut, ShortcutSpec.Custom(vk)); controller.ReloadShortcuts(); keySeen = false; }
             Render();
         }, plain: true);
         var right2 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { ready, change } };
         Grid.SetColumn(right2, 2); row.Children.Add(right2);
         return row;
+    }
+
+    /// <summary>The Start menu shortcut of the chosen app, if the scan found one (the chips are short names, the shortcuts are the installed names).</summary>
+    string? LaunchTarget(string chip)
+    {
+        if (presetLink) return "preset";
+        var candidate = picksCandidates().FirstOrDefault(c => c.Name == chip);
+        foreach (var (name, path) in AppScanner.Links)
+            if (candidate is not null ? AppCandidates.Installed(candidate, [name]) : name.Equals(chip, StringComparison.OrdinalIgnoreCase)) return path;
+        return null;
+
+        IEnumerable<AppCandidate> picksCandidates() => (Uses.Count > 0 ? Uses : [GuideUse.Messages]).SelectMany(AppCandidates.For);
+    }
+
+    /// <summary>Starts it as the Start menu would; nothing else is touched, and a failure just leaves the guide waiting for the user to open it themselves.</summary>
+    static void Launch(string path)
+    {
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true }); } catch (Exception) { }
     }
 
     void Minimize()

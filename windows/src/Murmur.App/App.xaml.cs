@@ -148,7 +148,12 @@ public partial class App : Application
         return main;
     }
 
-    public void ShowWelcome() => OpenWelcome();
+    /// <summary>From Home ("Open" or "Replay Welcome Guide"): a finished guide starts over from page one; one still in progress keeps its place.</summary>
+    public void ShowWelcome()
+    {
+        if (welcome is null && services is not null) { var guide = new Murmur.Core.WelcomeGuide(services.Settings); if (guide.CompletedVersion(alreadySetUp: false) >= Murmur.Core.WelcomeGuide.Version) guide.Replay(); }
+        OpenWelcome();
+    }
 
     void OpenWelcome()
     {
