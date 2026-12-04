@@ -55,6 +55,7 @@ struct HomeView: View {
                 }
             }.padding(20)
         }
+        .background(Palette.ground.ignoresSafeArea())
         .onAppear { history = loadHistory() }
         .fullScreenCover(isPresented: $dictating, onDismiss: { history = loadHistory() }) { DictationView() }
     }

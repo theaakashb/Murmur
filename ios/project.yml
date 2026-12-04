@@ -1,7 +1,7 @@
 name: Murmur
 options: { bundleIdPrefix: cc.clouddev.murmur, deploymentTarget: { iOS: "26.0" }, createIntermediateGroups: true }
 configFiles: { Debug: Base.xcconfig, Release: Base.xcconfig }
-settings: { base: { SWIFT_VERSION: "5.0", TARGETED_DEVICE_FAMILY: "1", GENERATE_INFOPLIST_FILE: YES } }
+settings: { base: { SWIFT_VERSION: "5.0", CURRENT_PROJECT_VERSION: "1", MARKETING_VERSION: "1.0", TARGETED_DEVICE_FAMILY: "1", GENERATE_INFOPLIST_FILE: YES } }
 packages:
   FluidAudio: { url: "https://github.com/FluidInference/FluidAudio.git", revision: "0b1f46289fe27d95b5e66ad8be46e64f5ee02ae7" }
   LlamaBinary: { path: Packages/LlamaBinary }

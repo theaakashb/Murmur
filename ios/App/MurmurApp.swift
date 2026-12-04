@@ -9,7 +9,7 @@ enum AppEnv {
     @AppStorage("onboarded") private var onboarded = false
     init() {
         Fonts.register()
-        if AppEnv.uitest, ProcessInfo.processInfo.arguments.contains("-onboarded") { UserDefaults.standard.set(true, forKey: "onboarded") }
+        if AppEnv.uitest { UserDefaults.standard.set(ProcessInfo.processInfo.arguments.contains("-onboarded"), forKey: "onboarded") }
     }
     var body: some Scene {
         WindowGroup {
