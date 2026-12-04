@@ -90,6 +90,9 @@ internal sealed class AppServices
     }
 
     /// <summary>(Re)creates the History and dictionary stores over their folders, after the folders were deleted or replaced.</summary>
+    /// <summary>Raised after Delete All or Restore replaced the data, so an open guide drops what it holds in memory.</summary>
+    public event Action? DataReopened;
+
     public void ReopenData()
     {
         PrivateFiles.PrepareDirectory(Locations.RetryAudio);
@@ -98,6 +101,7 @@ internal sealed class AppServices
         History = new HistoryRouter<HistoryEntry>(new HistoryDisk<HistoryEntry>(store.Save, () => store.Entries(), store.Delete), Settings.Get(Prefs.HistoryMode).PersistsTranscripts());
         try { Processing = new ProcessingCoordinator(Locations.Dictionary, Settings, Lexicon.English.IsCommonWord); DataProblem = null; }
         catch (Exception) { Processing = null; DataProblem = "The dictionary could not be read. Dictations are held in History until it is repaired."; }
+        DataReopened?.Invoke();
     }
 
     /// <summary>Retention purge, retry audio older than 24 hours, and the transient chunks folder (spec/settings.md).</summary>

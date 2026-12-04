@@ -84,6 +84,15 @@ public sealed class WelcomeGuide(ISettingsStore settings)
     public static FirstTry Receive(Pace pace, int tries, bool sample = false) =>
         pace.Win ? FirstTry.Win : !sample && tries < 2 ? FirstTry.Coach : FirstTry.Award;
 
+    /// <summary>The guide fetches the local cleanup model only when the user's cleanup route runs on it (built-in rules, which Polish and Professional upgrade, or the managed local model); never on a Custom Provider.</summary>
+    public static bool DownloadsCleanupModel(CleanupChoice route, bool english) => english && route is CleanupChoice.LocalRules or CleanupChoice.LocalModel;
+
+    /// <summary>Page three previews through the user's own provider only on a Custom Provider route (already set up and chosen); the local routes preview on this computer.</summary>
+    public static bool PreviewsThroughOwnProvider(CleanupChoice route) => route == CleanupChoice.CustomAPI;
+
+    /// <summary>A saved style is only kept while the page can still show it.</summary>
+    public static CleanupStyle? Visible(CleanupStyle? saved, IReadOnlyList<CleanupStyle> styles) => saved is { } s && styles.Contains(s) ? s : null;
+
     /// <summary>Only styles the current route can run now: Polish and Professional need a model (the Local cleanup model once it is ready, or a Custom Provider).</summary>
     public static IReadOnlyList<CleanupStyle> UsableStyles(CleanupChoice route, bool localModelReady) =>
         Enum.GetValues<CleanupStyle>().Where(s => !s.NeedsModel() || route == CleanupChoice.CustomAPI || (localModelReady && LocalCleanupModels.Current.RunsModelLevels)).ToList();

@@ -18,7 +18,7 @@ internal sealed partial class Controller
     public event Action<SetupDictation>? SetupDictated;
 
     /// <summary>The guide's third page: the user's own sentence through one cleanup style, with the same processor and route rules a dictation uses. Nothing is saved or inserted.</summary>
-    public async Task<string> PreviewStyleAsync(string raw, CleanupStyle style, CancellationToken ct)
+    public async Task<string?> PreviewStyleAsync(string raw, CleanupStyle style, CancellationToken ct)
     {
         // The processor takes its options from one shared coordinator, so two previews at once would answer with each other's style.
         await previewGate.WaitAsync(ct);
@@ -27,13 +27,15 @@ internal sealed partial class Controller
 
     static readonly SemaphoreSlim previewGate = new(1);
 
-    async Task<string> PreviewCore(string raw, CleanupStyle style, CancellationToken ct)
+    async Task<string?> PreviewCore(string raw, CleanupStyle style, CancellationToken ct)
     {
         var (route, options) = CleanupStyles.Select(style, RouteSettings.Load(s.Settings).Cleanup, ProcessingSettings.Load(s.Settings).Options);
         var routes = RouteSettings.Load(s.Settings) with { Cleanup = route };
         var effective = route.EffectiveOptions(options with { TrustModel = false });
         var plan = RoutePlan.Make(routes, effective.AnyEnabled, s.Key);
         var result = await s.Processor.ProcessAsync(new DictationRequest(raw, effective, route, plan.Cleaner, null, null, null, ManualDictionaryOnly: !(DictationLanguages.Create(s.Settings.Get(Prefs.DictationLanguages)) ?? DictationLanguages.English).Equals(DictationLanguages.English)), ct);
+        // On the user's own provider a preview that did not come from it (no key, offline, an error) is a failure, not the transcript passed off as a preview.
+        if (route == CleanupChoice.CustomAPI && (plan.Cleaner is null || result.Held || result.Fallback is not null)) return null;
         return result.FinalText;
     }
 

@@ -152,7 +152,7 @@ public partial class App : Application
 
     void OpenWelcome()
     {
-        if (welcome is null) { welcome = new WelcomeWindow(services!, controller!); welcome.Closed += (_, _) => welcome = null; }
+        if (welcome is null) { welcome = new WelcomeWindow(services!, controller!, (pane, tab) => Main().ShowSettingsPane(pane, tab)); welcome.Closed += (_, _) => welcome = null; }
         welcome.Activate();
     }
 

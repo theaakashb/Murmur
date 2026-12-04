@@ -292,4 +292,40 @@ public class WelcomeGuideTests
         Assert.Contains(daily + " words a day is Murmur", GuideText.SourcesBody);
         Assert.Contains("estimate", GuideText.SourcesBody);
     }
+
+    [Fact]
+    public void TheCleanupModelDownloadAndPreviewFollowTheUsersRoute()
+    {
+        // Windows has three cleanup routes (no Cloud or Apple route): built-in rules and the managed local model run on this computer; a Custom Provider never triggers a model download.
+        Assert.True(WelcomeGuide.DownloadsCleanupModel(CleanupChoice.LocalRules, english: true));
+        Assert.True(WelcomeGuide.DownloadsCleanupModel(CleanupChoice.LocalModel, english: true));
+        Assert.False(WelcomeGuide.DownloadsCleanupModel(CleanupChoice.CustomAPI, english: true));
+        Assert.False(WelcomeGuide.DownloadsCleanupModel(CleanupChoice.LocalRules, english: false));
+        Assert.False(WelcomeGuide.PreviewsThroughOwnProvider(CleanupChoice.LocalRules));
+        Assert.False(WelcomeGuide.PreviewsThroughOwnProvider(CleanupChoice.LocalModel));
+        Assert.True(WelcomeGuide.PreviewsThroughOwnProvider(CleanupChoice.CustomAPI));
+        // Only the styles the route offers: a Custom Provider offers all four at once; the local routes only after the model is ready.
+        Assert.Equal(4, WelcomeGuide.UsableStyles(CleanupChoice.CustomAPI, localModelReady: false).Count);
+        Assert.Equal(2, WelcomeGuide.UsableStyles(CleanupChoice.LocalRules, localModelReady: false).Count);
+        Assert.Equal(2, WelcomeGuide.UsableStyles(CleanupChoice.LocalModel, localModelReady: false).Count);
+    }
+
+    [Fact]
+    public void ASavedStyleThePageCannotShowIsDropped()
+    {
+        var two = WelcomeGuide.UsableStyles(CleanupChoice.LocalRules, localModelReady: false);
+        Assert.Null(WelcomeGuide.Visible(CleanupStyle.Professional, two));
+        Assert.Equal(CleanupStyle.Natural, WelcomeGuide.Visible(CleanupStyle.Natural, two));
+        Assert.Null(WelcomeGuide.Visible(null, two));
+    }
+
+    [Fact]
+    public void PageFourAndTheMetersStayShortAndNeutral()
+    {
+        Assert.True(GuideText.HoldAndTalk("Notion", "Right Ctrl").Length <= 60);
+        Assert.Equal("Cleanup model stopped at 42%", GuideText.CleanupMeter(42, failed: true));
+        Assert.Equal("Cleanup model, waiting", GuideText.CleanupMeter(0, failed: false, idle: true));
+        Assert.DoesNotContain("%", GuideText.CleanupWait + GuideText.ModelWait);
+        Assert.DoesNotContain("stopped", GuideText.CleanupIdle + GuideText.ModelIdle);
+    }
 }
