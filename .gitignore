@@ -30,3 +30,4 @@ module-one/cleanup/Runner/Packages/
 ios/Local.xcconfig
 ios/build/
 ios/DerivedData/
+ios/Packages/LlamaBinary/llama.xcframework/

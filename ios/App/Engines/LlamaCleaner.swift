@@ -5,7 +5,7 @@ enum LlamaCleanerError: Error { case notLoaded, loadFailed, contextFailed, tooLo
 
 /// Murmur Cleanup 1.2B on llama.cpp, with the Windows helper's prompt: system line, header lines (PromptHeader), ChatML, greedy sampling,
 /// a 512-token input cap (counted on the plain string) and 512 output tokens. One request at a time on a private serial queue.
-final class LlamaCleaner: Cleaner, @unchecked Sendable {
+final class LlamaCleaner: CleanupEngine, @unchecked Sendable {
     static let maximumInputTokens = 512, maximumOutputTokens = 512
     static let system = "Clean up this dictation."
 
@@ -74,7 +74,7 @@ final class LlamaCleaner: Cleaner, @unchecked Sendable {
 
     private func generate(_ text: String, style: Style) throws -> (String, CleanupStats) {
         guard let context, vocab != nil else { throw LlamaCleanerError.notLoaded }
-        let header = PromptHeader.make(tone: style == .pro ? "formal" : "casual", mode: "", terms: terms, selected: "", clipboard: "", window: "")
+        let header = PromptHeader.make(tone: style == .professional ? "formal" : "casual", mode: "", terms: terms, selected: "", clipboard: "", window: "")
         let prompt = header + text
         guard tokenize(Self.system + "\n" + prompt, special: false).count <= Self.maximumInputTokens else { throw LlamaCleanerError.tooLong }
         // LFM2.5's chat template without its leading BOS: the GGUF sets add_bos_token, so tokenizing adds it.

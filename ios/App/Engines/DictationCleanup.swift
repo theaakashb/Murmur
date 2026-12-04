@@ -9,26 +9,27 @@ actor DictationCleanup {
     static let shared = DictationCleanup(cleaner: LlamaCleaner(), modelURL: { ModelStore.shared.localURL(.murmurCleanupQ8) })
 
     private static let punctuationOnly = CleanupOptions(fillers: false, corrections: false, lists: false, punctuation: true)
-    private let cleaner: Cleaner
+    private let cleaner: CleanupEngine
     private let modelURL: () -> URL?
     private var loaded = false
     /// Dictionary terms the guard may respell to, and the model's `[vocab:]` line.
     var terms: [String] = []
 
-    init(cleaner: Cleaner, modelURL: @escaping () -> URL?) { self.cleaner = cleaner; self.modelURL = modelURL }
+    init(cleaner: CleanupEngine, modelURL: @escaping () -> URL?) { self.cleaner = cleaner; self.modelURL = modelURL }
 
-    /// Natural is one Polish model pass held to the full guard; Polish and Professional are trusted (malfunction checks only), as on the Mac.
+    /// Faithful leaves the words alone. Natural (`.strict`) is one Polish model pass held to the full guard; Polish and Professional are trusted (malfunction checks only), as on the Mac.
     static func settings(_ style: Style) -> (options: CleanupOptions, trusted: Bool) {
         switch style {
-        case .natural: (CleanupOptions(punctuation: true, polish: true, spoken: true), false)
+        case .faithful: (.faithful, false)
+        case .strict: (CleanupOptions(punctuation: true, polish: true, spoken: true), false)
         case .polish: (CleanupOptions(punctuation: true, polish: true, spoken: true), true)
-        case .pro: (CleanupOptions(punctuation: true, professional: true, spoken: true), true)
+        case .professional: (CleanupOptions(punctuation: true, professional: true, spoken: true), true)
         }
     }
 
     func cleanup(raw: String, style: Style) async throws -> String {
         let (options, trusted) = Self.settings(style)
-        if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return raw }
+        if !options.anyEnabled || raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return raw }
         guard let url = modelURL() else { throw DictationCleanupError.modelMissing }
         if !loaded { try await cleaner.load(model: url, gpuLayers: 0); loaded = true }
         var parts: [String] = []

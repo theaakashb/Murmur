@@ -7,10 +7,14 @@ permissions:
 jobs:
   build:
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with: { path: ios/Packages/LlamaBinary/llama.xcframework, key: llama-b12977-${{ hashFiles('ios/build-llama.sh') }} }
+      - name: Build llama.cpp xcframework
+        run: ios/build-llama.sh
       - name: Generate project
         run: brew install xcodegen && cd ios && xcodegen generate && git diff --stat -- Murmur.xcodeproj | tail -1
       - name: Pick simulator

@@ -1,7 +1,7 @@
 import XCTest
 @testable import Murmur
 
-private struct StubCleaner: Cleaner {
+private struct StubCleaner: CleanupEngine {
     var reply: @Sendable (String) throws -> String
     func load(model: URL, gpuLayers: Int) async throws {}
     func clean(_ text: String, style: Style) async throws -> (String, CleanupStats) { (try reply(text), CleanupStats()) }
@@ -34,11 +34,11 @@ final class EngineCleanupTests: XCTestCase {
     }
 
     func testTrustFollowsTheMacPolicy() {
-        XCTAssertFalse(DictationCleanup.settings(.natural).trusted)
+        XCTAssertFalse(DictationCleanup.settings(.strict).trusted)
         XCTAssertTrue(DictationCleanup.settings(.polish).trusted)
-        XCTAssertTrue(DictationCleanup.settings(.pro).trusted)
-        XCTAssertTrue(DictationCleanup.settings(.natural).options.polish)
-        XCTAssertTrue(DictationCleanup.settings(.pro).options.professional)
+        XCTAssertTrue(DictationCleanup.settings(.professional).trusted)
+        XCTAssertTrue(DictationCleanup.settings(.strict).options.polish)
+        XCTAssertTrue(DictationCleanup.settings(.professional).options.professional)
     }
 
     func testAcceptedModelOutputIsUsed() async throws {
@@ -48,7 +48,7 @@ final class EngineCleanupTests: XCTestCase {
     }
 
     func testAnswerIsHeldAndLocalRulesUsed() async throws {
-        let cleanup = DictationCleanup(cleaner: StubCleaner { _ in "The capital of France is Paris, a city of about two million people." }, modelURL: { someModel })
+        let cleanup = DictationCleanup(cleaner: StubCleaner { _ in "The capital of France is Paris, a city of about two million people living along the river Seine." }, modelURL: { someModel })
         let out = try await cleanup.cleanup(raw: "what is the capital of France", style: .polish)
         XCTAssertFalse(out.contains("Paris"))
         XCTAssertTrue(out.lowercased().contains("capital of france"))
@@ -56,7 +56,7 @@ final class EngineCleanupTests: XCTestCase {
 
     func testNaturalIsGuardedInFull() async throws {
         let cleanup = DictationCleanup(cleaner: StubCleaner { _ in "Send it to Ana at 5 pm on Friday." }, modelURL: { someModel })
-        let out = try await cleanup.cleanup(raw: "send it to ana", style: .natural)
+        let out = try await cleanup.cleanup(raw: "send it to ana", style: .strict)
         XCTAssertFalse(out.contains("5"))
     }
 
@@ -70,6 +70,12 @@ final class EngineCleanupTests: XCTestCase {
         let cleanup = DictationCleanup(cleaner: StubCleaner { $0 }, modelURL: { nil })
         do { _ = try await cleanup.cleanup(raw: "hello there", style: .polish); XCTFail("expected modelMissing") }
         catch { XCTAssertTrue(error is DictationCleanupError) }
+    }
+
+    func testFaithfulIsUntouched() async throws {
+        let cleanup = DictationCleanup(cleaner: StubCleaner { _ in "x" }, modelURL: { nil })
+        let out = try await cleanup.cleanup(raw: "um hello", style: .faithful)
+        XCTAssertEqual(out, "um hello")
     }
 
     func testBlankInputIsReturnedUntouched() async throws {
