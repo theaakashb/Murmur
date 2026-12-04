@@ -216,7 +216,10 @@ public class WelcomeGuideTests
         var all = string.Join(' ', GuideText.TermsBody.Select(t => t.Heading + t.Body));
         Assert.DoesNotContain("Law.", all);
         Assert.Contains("questions@clouddev.cc", all);
-        Assert.Contains("US$10 million", all);
+        Assert.Contains("commercial use by an organisation with US$10 million or more in annual revenue is not licensed.", all);
+        Assert.Contains("murmurdictation.com/terms", all);
+        Assert.DoesNotContain("Settings > About", all + GuideText.LfmNote);
+        Assert.Equal("Free to use. Companies with $10M+ revenue need a Liquid AI licence for commercial use.", GuideText.LfmNote);
         Assert.Equal("By continuing, you accept the Terms and model licences.", GuideText.TermsAcceptBefore + GuideText.TermsLink + GuideText.TermsAcceptMiddle + GuideText.LicencesLink + GuideText.TermsAcceptAfter);
     }
 

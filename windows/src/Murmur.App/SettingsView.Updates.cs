@@ -41,7 +41,7 @@ internal sealed partial class SettingsView
 
         var login = MurmurStyle.Named(new ToggleSwitch { IsOn = LoginItem.IsOn, OnContent = null, OffContent = null, MinWidth = 0, IsEnabled = updater?.IsInstalled == true }, "Open at login");
         login.Toggled += (_, _) => { if (!LoginItem.Set(login.IsOn)) login.IsOn = LoginItem.IsOn; };
-        Row("Terms of Use", "The terms you accept by using Murmur.", Btn("Open Terms", () => _ = TermsDialogs.ShowTerms(root())), visible: true);
+        Row("Terms of Use", "The terms you accept by using Murmur.", Btn("Open Terms", () => _ = TermsDialogs.ShowTerms(root(), s)), visible: true);
         Row("Model licences", GuideText.LfmNote, Btn("Open Licences", () => _ = TermsDialogs.ShowLicences(root(), s)), visible: true);
         Row("Open at login", updater?.IsInstalled == true ? "Start Murmur in the tray when you sign in to Windows." : "Only the installed build can start at login. This build is not installed.", login, visible: true);
     }

@@ -9,7 +9,7 @@ namespace Murmur.App;
 /// <summary>The Terms, the model licences and the acceptance line (words: GuideText; the owner's final text replaces the placeholders there).</summary>
 internal static class TermsDialogs
 {
-    public static StackPanel TermsContent()
+    public static StackPanel TermsContent(Action? openLicences = null)
     {
         var panel = new StackPanel { Spacing = 10 };
         panel.Children.Add(MurmurStyle.Text(GuideText.TermsIntro, "MurmurDescription"));
@@ -17,7 +17,17 @@ internal static class TermsDialogs
         {
             var t = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Style = MurmurStyle.Style("MurmurDescription") };
             t.Inlines.Add(new Run { Text = heading + " ", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-            t.Inlines.Add(new Run { Text = body });
+            var at = body.IndexOf(GuideText.LicencesToken, StringComparison.Ordinal);
+            if (at < 0 || openLicences is null) t.Inlines.Add(new Run { Text = body });
+            else
+            {
+                t.Inlines.Add(new Run { Text = body[..at] });
+                var link = new Hyperlink { Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 77, 111, 240)) };
+                link.Inlines.Add(new Run { Text = GuideText.LicencesToken });
+                link.Click += (_, _) => openLicences();
+                t.Inlines.Add(link);
+                t.Inlines.Add(new Run { Text = body[(at + GuideText.LicencesToken.Length)..] });
+            }
             panel.Children.Add(t);
         }
         return panel;
@@ -48,7 +58,16 @@ internal static class TermsDialogs
         await MurmurStyle.Named(dialog, title).ShowAsync();
     }
 
-    public static Task ShowTerms(XamlRoot? root) => Show(root, GuideText.TermsTitle, TermsContent());
+    /// <summary>One dialog at a time in WinUI: the licence link closes the Terms and opens the list.</summary>
+    public static async Task ShowTerms(XamlRoot? root, AppServices s)
+    {
+        if (root is null) return;
+        bool licences = false;
+        ContentDialog? dialog = null;
+        dialog = new ContentDialog { XamlRoot = root, Title = GuideText.TermsTitle, Content = new ScrollViewer { Content = TermsContent(() => { licences = true; dialog!.Hide(); }), MaxHeight = 420, Padding = new Thickness(0, 0, 12, 0) }, CloseButtonText = "Close", DefaultButton = ContentDialogButton.Close };
+        await MurmurStyle.Named(dialog, GuideText.TermsTitle).ShowAsync();
+        if (licences) await ShowLicences(root, s);
+    }
     public static Task ShowLicences(XamlRoot? root, AppServices s) => Show(root, GuideText.LicencesTitle, LicencesContent(s));
     public static Task ShowSources(XamlRoot? root) => Show(root, GuideText.SourcesTitle, MurmurStyle.Text(GuideText.SourcesBody, "MurmurDescription"), GuideText.SourcesClose);
 
@@ -59,7 +78,7 @@ internal static class TermsDialogs
         t.FontSize = size;
         Hyperlink Link(string text, Func<Task> open) { var h = new Hyperlink { Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 77, 111, 240)) }; h.Inlines.Add(new Run { Text = text }); h.Click += async (_, _) => await open(); return h; }
         t.Inlines.Add(new Run { Text = GuideText.TermsAcceptBefore });
-        t.Inlines.Add(Link(GuideText.TermsLink, () => ShowTerms(root())));
+        t.Inlines.Add(Link(GuideText.TermsLink, () => ShowTerms(root(), s)));
         t.Inlines.Add(new Run { Text = GuideText.TermsAcceptMiddle });
         t.Inlines.Add(Link(GuideText.LicencesLink, () => ShowLicences(root(), s)));
         t.Inlines.Add(new Run { Text = GuideText.TermsAcceptAfter });

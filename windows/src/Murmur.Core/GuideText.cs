@@ -99,14 +99,16 @@ public static class GuideText
     public const string TermsAcceptPlain = "By continuing, you accept the Terms and model licences.";
     public const string TermsTitle = "Terms of Use", LicencesTitle = "Model licences", Accept = "Accept", NotNow = "Not Now";
     public const string TermsIntro = "Murmur is free, open-source software under the MIT licence.";
+    /// <summary>Where the Terms text names the licence list; the view makes it a link.</summary>
+    public const string LicencesToken = "list of model licences";
     public static readonly (string Heading, string Body)[] TermsBody =
     [
         ("As is.", "Murmur and the models are provided “as is”, without warranty of any kind. To the extent the law allows, the authors of Murmur are not liable for any loss or damage from using Murmur or the models, including models we fine-tuned and host. Nothing here limits rights you have by law that cannot be excluded."),
         ("Check your text.", "Transcripts and cleaned text can be wrong, incomplete or change your meaning. Check anything that matters before you send or rely on it. Do not rely on Murmur for medical, legal, safety or emergency use."),
         ("Other people.", "If you record meetings or calls, you are responsible for getting the consent the law requires from everyone recorded."),
-        ("Models.", "Murmur downloads speech and cleanup models. Each is licensed by its maker, and by downloading or using it you accept its licence (list in Settings > About). Murmur Cleanup 1.2B is under the LFM Open License: free to use, including commercially, unless your organisation has US$10 million or more in annual revenue."),
+        ("Models.", "Murmur downloads speech and cleanup models. Each is licensed by its maker, and by downloading or using it you accept its licence (" + LicencesToken + "). Murmur Cleanup 1.2B is under the LFM Open License: free to use, but commercial use by an organisation with US$10 million or more in annual revenue is not licensed."),
         ("Cloud providers.", "If you connect your own cloud provider, your text goes to that provider under its terms."),
-        ("Changes.", "We may update these terms. The current version is in Settings > About."),
+        ("Changes.", "We may update these terms. The current version is at murmurdictation.com/terms."),
         ("Contact.", "questions@clouddev.cc"),
     ];
     public static readonly string[] LicenceList =
@@ -118,7 +120,7 @@ public static class GuideText
         "Silero: MIT",
         "Murmur Cleanup 1.2B: LFM Open License v1.0",
     ];
-    public const string LfmNote = "Free to use. Companies with $10M+ revenue need a Liquid AI licence.";
+    public const string LfmNote = "Free to use. Companies with $10M+ revenue need a Liquid AI licence for commercial use.";
     public const string LicencesAttribution = "Each download confirmation in Settings shows the full licence and attribution of its model.";
 
     // Page three, cleanup model
