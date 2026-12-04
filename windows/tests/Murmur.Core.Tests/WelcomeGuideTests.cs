@@ -65,7 +65,10 @@ public class WelcomeGuideTests
         Assert.Equal((int)Math.Round(OnboardingPace.DailyWords / Insights.TypingWPM, MidpointRounding.AwayFromZero), pace.DayTypedMinutes);
         Assert.Equal((int)Math.Round(OnboardingPace.DailyWords / (60 / 8.0 * 60), MidpointRounding.AwayFromZero), pace.DaySaidMinutes);
         Assert.Equal(pace.DayTypedMinutes - pace.DaySaidMinutes, pace.MinutesBack);
-        Assert.Equal(1900, OnboardingPace.DailyWords);
+        Assert.Equal(3000, OnboardingPace.DailyWords);
+        // 2.9x: 52 words said in 8 s at the average pace
+        var sample = OnboardingPace.Measure(new string('x', 5 * 52), 8);
+        Assert.Equal(58, sample.DayTypedMinutes);
     }
 
     [Fact]
@@ -171,5 +174,89 @@ public class WelcomeGuideTests
         }
         Assert.DoesNotContain("Mac", GuideText.SayMore);
         Assert.DoesNotContain("macOS", GuideText.MicDenied);
+    }
+
+    [Fact]
+    public void TheSourcesNameTheTypingStudyAndCallTheDailyFigureAnEstimate()
+    {
+        Assert.Contains("Dhakal et al., CHI 2018", GuideText.SourcesBody);
+        Assert.Contains("3,000 words a day is Murmur’s estimate", GuideText.SourcesBody);
+        Assert.DoesNotContain("WhatPulse", GuideText.SourcesBody);
+        Assert.Contains("estimate", GuideText.DayMore(52));
+        Assert.Contains("3,000", GuideText.DayMore(52));
+    }
+
+    [Fact]
+    public void FinalPageFiguresForAFastFirstDictation()
+    {
+        // The contract's example: 2.9x faster reads 38 minutes back (58 typed, 20 said).
+        var pace = OnboardingPace.Measure(new string('x', 260), 52 / Insights.TypingWPM * 60 / 2.9);
+        Assert.Equal(2.9, pace.Ratio, 6);
+        Assert.Equal((58, 20, 38), (pace.DayTypedMinutes, pace.DaySaidMinutes, pace.MinutesBack));
+    }
+
+    [Fact]
+    public void TermsAreAcceptedOnceWithTheirVersionAndDate()
+    {
+        var (guide, store) = Make();
+        Assert.False(guide.TermsAccepted);
+        guide.AcceptTerms(new DateTimeOffset(2026, 12, 3, 9, 0, 0, TimeSpan.Zero));
+        Assert.True(new WelcomeGuide(store).TermsAccepted);
+        Assert.Equal(WelcomeGuide.TermsVersion, Convert.ToInt32(store.Get(WelcomeGuide.TermsVersionKey)));
+        Assert.StartsWith("2026-12-03T09:00:00", (string)store.Get(WelcomeGuide.TermsDateKey)!);
+        guide.AcceptTerms(DateTimeOffset.UtcNow); // already accepted: the first date stays
+        Assert.StartsWith("2026-12-03", (string)store.Get(WelcomeGuide.TermsDateKey)!);
+        guide.Complete(); guide.Replay(); // finishing or replaying the guide does not forget it
+        Assert.True(guide.TermsAccepted);
+    }
+
+    [Fact]
+    public void TermsTextHasNoLawLineAndTheOwnersContact()
+    {
+        var all = string.Join(' ', GuideText.TermsBody.Select(t => t.Heading + t.Body));
+        Assert.DoesNotContain("Law.", all);
+        Assert.Contains("questions@clouddev.cc", all);
+        Assert.Contains("US$10 million", all);
+        Assert.Equal("By continuing, you accept the Terms and model licences.", GuideText.TermsAcceptBefore + GuideText.TermsLink + GuideText.TermsAcceptMiddle + GuideText.LicencesLink + GuideText.TermsAcceptAfter);
+    }
+
+    [Fact]
+    public void OnlyTheChosenAppIsPersisted()
+    {
+        var (guide, store) = Make();
+        guide.App = "Slack";
+        Assert.Equal("Slack", new WelcomeGuide(store).App);
+        Assert.Equal(1, store.Snapshot().Count(kv => kv.Key == WelcomeGuide.AppKey));
+        guide.Complete();
+        Assert.Null(guide.App);
+    }
+
+    static readonly string[] Seen = ["Slack", "Microsoft Teams classic", "Obsidian", "Notepad", "Discord", "Visual Studio Code", "Claude"];
+    bool Has(AppCandidate c) => AppCandidates.Installed(c, Seen);
+
+    [Fact]
+    public void ChipsAreTheInstalledCandidatesOfThePicksWithAnotherAppLast()
+    {
+        Assert.Equal(["Slack", "Teams", "Discord", "Another app"], AppCandidates.Chips([GuideUse.Messages], Has, "Another app"));
+        Assert.Equal(["Slack", "Obsidian", "Teams", "Notepad", "Discord", "Another app"], AppCandidates.Chips([GuideUse.Messages, GuideUse.Notes], Has, "Another app"));
+        Assert.Equal(["Claude", "Slack", "Obsidian", "VS Code", "Teams"], AppCandidates.Chips([GuideUse.Prompts, GuideUse.Messages, GuideUse.Notes], Has, "Another app").Take(5));
+        Assert.Equal(5, AppCandidates.Chips([GuideUse.Messages, GuideUse.Notes, GuideUse.Prompts], Has, "Another app").Count - 1);
+    }
+
+    [Fact]
+    public void FewerThanTwoDetectedFillsFromTheFixedNamesAndNeverShowsGmailOtherwise()
+    {
+        var chips = AppCandidates.Chips([GuideUse.Email], _ => false, "Another app");
+        Assert.Equal(["Outlook", "Gmail", "Mail", "Another app"], chips);
+        Assert.Equal(["Outlook", "Mail", "Another app"], AppCandidates.Chips([GuideUse.Email], c => c.Name is "Outlook" or "Mail", "Another app"));
+        Assert.DoesNotContain("Gmail", AppCandidates.Chips([GuideUse.Email], c => c.Name is "Outlook" or "Mail" or "Gmail", "Another app"));
+    }
+
+    [Fact]
+    public void MatchingIsByWholeWord()
+    {
+        Assert.False(AppCandidates.Installed(AppCandidates.For(GuideUse.Prompts)[2], ["Cursors and pointers"]));
+        Assert.True(AppCandidates.Installed(AppCandidates.For(GuideUse.Prompts)[2], ["Cursor"]));
+        Assert.False(AppCandidates.Installed(AppCandidates.For(GuideUse.Email)[3], ["Gmail"]));
     }
 }

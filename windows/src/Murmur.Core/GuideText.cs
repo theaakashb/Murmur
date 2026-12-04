@@ -86,10 +86,45 @@ public static class GuideText
     public const string GoToMyApp = "Go to My App", YourApp = "your app", FirstDictation = "Your first dictation";
     public static string MinutesBack(int minutes) => $"That’s {minutes} minutes back, every day.";
     public const string DayShort = "For the average person’s day of writing.";
-    public static string DayMore(int wpm) => $"An estimate, if you dictate everything you’d type. Averages: {wpm} words a minute, {OnboardingPace.DailyWords.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} words a day. Insights tracks your real total.";
+    public static string DayMore(int wpm) => $"An estimate, if you dictate everything you’d type. Averages: {wpm} words a minute, {OnboardingPace.DailyWords.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} words a day, which is our estimate. Insights tracks your real total.";
     public const string ThatWasYou = "That was you.";
     public static string TypedInto(string app, string style) => $"Typed into {app}, in {style}.";
     public const string Minutes = "min", Seconds = "s";
+    // Sources (behind details, next to the disclaimers)
+    public const string SourcesLink = "Sources", SourcesTitle = "Sources", SourcesClose = "Close";
+    public static string SourcesBody => $"Typing speed: {Insights.TypingWPM.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)} words a minute, the average of 168,000 people (Dhakal et al., CHI 2018).\n\n{OnboardingPace.DailyWords.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} words a day is Murmur’s estimate, not a measured figure.";
+
+    // Terms and model licences (the wording of private-handoff/terms-draft.md; the owner's final text replaces it)
+    public const string TermsAcceptBefore = "By continuing, you accept the ", TermsAcceptMiddle = " and ", TermsAcceptAfter = ".", TermsLink = "Terms", LicencesLink = "model licences";
+    public const string TermsAcceptPlain = "By continuing, you accept the Terms and model licences.";
+    public const string TermsTitle = "Terms of Use", LicencesTitle = "Model licences", Accept = "Accept", NotNow = "Not Now";
+    public const string TermsIntro = "Murmur is free, open-source software under the MIT licence.";
+    public static readonly (string Heading, string Body)[] TermsBody =
+    [
+        ("As is.", "Murmur and the models are provided “as is”, without warranty of any kind. To the extent the law allows, the authors of Murmur are not liable for any loss or damage from using Murmur or the models, including models we fine-tuned and host. Nothing here limits rights you have by law that cannot be excluded."),
+        ("Check your text.", "Transcripts and cleaned text can be wrong, incomplete or change your meaning. Check anything that matters before you send or rely on it. Do not rely on Murmur for medical, legal, safety or emergency use."),
+        ("Other people.", "If you record meetings or calls, you are responsible for getting the consent the law requires from everyone recorded."),
+        ("Models.", "Murmur downloads speech and cleanup models. Each is licensed by its maker, and by downloading or using it you accept its licence (list in Settings > About). Murmur Cleanup 1.2B is under the LFM Open License: free to use, including commercially, unless your organisation has US$10 million or more in annual revenue."),
+        ("Cloud providers.", "If you connect your own cloud provider, your text goes to that provider under its terms."),
+        ("Changes.", "We may update these terms. The current version is in Settings > About."),
+        ("Contact.", "questions@clouddev.cc"),
+    ];
+    public static readonly string[] LicenceList =
+    [
+        "Parakeet: NVIDIA Open Model Licence / CC BY 4.0",
+        "Whisper large-v3-turbo: MIT",
+        "pyannote segmentation: MIT",
+        "WeSpeaker: Apache-2.0",
+        "Silero: MIT",
+        "Murmur Cleanup 1.2B: LFM Open License v1.0",
+    ];
+    public const string LfmNote = "Free to use. Companies with $10M+ revenue need a Liquid AI licence.";
+    public const string LicencesAttribution = "Each download confirmation in Settings shows the full licence and attribution of its model.";
+
+    // Page three, cleanup model
+    public static string CleanupWait(int percent) => $"The cleanup model is still downloading ({percent}%).";
+    public const string CleanupFailed = "The cleanup model stopped downloading. Check your connection.";
+
     // Footer
     public const string Back = "← Back", FinishLater = "Finish Later", Continue = "Continue →", Finish = "Finish", ShowDetails = "Show details", HideDetails = "Hide details";
 }

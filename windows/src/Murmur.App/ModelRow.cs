@@ -74,7 +74,7 @@ internal sealed class ModelRow
         Panel.Children.Add(status);
         Panel.Children.Add(bar);
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        foreach (var (action, label, click) in new (ModelRowAction, string, Func<Task>)[] { (ModelRowAction.Download, "Download", Download), (ModelRowAction.Retry, "Retry", Download), (ModelRowAction.Reinstall, "Reinstall", Download), (ModelRowAction.Cancel, "Cancel", () => { if (controller is not null) controller.CancelSpeechModel(speechModel!()); else flow!.Cancel(); return Task.CompletedTask; }), (ModelRowAction.Remove, "Remove", Remove) })
+        foreach (var (action, label, click) in new (ModelRowAction, string, Func<Task>)[] { (ModelRowAction.Download, "Download", () => Download()), (ModelRowAction.Retry, "Retry", () => Download()), (ModelRowAction.Reinstall, "Reinstall", () => Download()), (ModelRowAction.Cancel, "Cancel", () => { if (controller is not null) controller.CancelSpeechModel(speechModel!()); else flow!.Cancel(); return Task.CompletedTask; }), (ModelRowAction.Remove, "Remove", Remove) })
         {
             var button = MurmurStyle.Named(new Button { Content = label }, $"{label} {facts.Title}");
             button.Click += async (_, _) => await click();
@@ -115,14 +115,16 @@ internal sealed class ModelRow
         message.IsOpen = slot.Message.Length != 0;
     }
 
-    /// <summary>The guide starts its background downloads through the same confirmation and flow as the Download button.</summary>
-    public Task StartDownload() => Download();
+    /// <summary>The guide's background download: the user accepted the Terms and the model licences by continuing on page one, so there is no second confirmation. Same flow and gates as the Download button.</summary>
+    public Task StartDownload() => Download(confirm: false);
 
-    async Task Download()
+    async Task Download(bool confirm = true)
     {
         if (slot.Downloader is not { } downloader || slot.InFlight) return;
+        // A download that starts outside the guide first shows the acceptance (once), then the usual licence-and-size confirmation.
+        if (confirm && !await TermsDialogs.Ensure(root(), s)) return;
         var text = slot.Facts.Confirmation(downloader.DownloadSize, downloader.License, downloader.Target);
-        answer.Yes = await Ask(text.Title, text.Body, "Download");
+        answer.Yes = confirm ? await Ask(text.Title, text.Body, "Download") : new WelcomeGuide(s.Settings).TermsAccepted;
         if (controller is not null) { controller.SpeechModelDialogs = answer; controller.DownloadSpeechModel(speechModel!()); } else flow!.Download();
         answer.Yes = false;
     }

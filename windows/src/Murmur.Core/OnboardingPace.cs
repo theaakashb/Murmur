@@ -22,8 +22,8 @@ public static class OnboardingPace
 {
     /// <summary>Dictation counts as faster only from this ratio.</summary>
     public const double WinRatio = 1.2;
-    /// <summary>Mean words typed per active day among WhatPulse users, June 2025 to June 2026. NOT owner-approved yet: do not ship without sign-off.</summary>
-    public const double DailyWords = 1900;
+    /// <summary>Murmur's own estimate of a day of writing (owner, 2026-12-03). Not measured and never attributed to a study: the Sources text says so.</summary>
+    public const double DailyWords = 3000;
     public const double MinOwnWpm = 10, MaxOwnWpm = 200;
 
     /// <summary>The user's own typing speed when it is a usable number; anything else is ignored.</summary>

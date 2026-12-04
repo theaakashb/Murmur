@@ -13,6 +13,8 @@ public sealed class WelcomeGuide(ISettingsStore settings)
 {
     public const int Version = 1;
     public const string CompletedKey = "welcomeGuideCompletedVersion";
+    public const int TermsVersion = 1;
+    public const string TermsVersionKey = "termsAcceptedVersion", TermsDateKey = "termsAcceptedAt", AppKey = "welcomeGuideApp";
     public const string PageKey = "welcomeGuidePage", UsesKey = "welcomeGuideUses", FirstKey = "welcomeGuideFirst", StyleKey = "welcomeGuideStyle", WpmKey = "welcomeGuideWpm", DetailsKey = "welcomeGuideDetails";
     // The previous guide's keys: removed when the new one finishes or is replayed.
     public const string OldStepKey = "welcomeGuideStep", OldReviewedKey = "welcomeGuideReviewedChoices";
@@ -49,6 +51,23 @@ public sealed class WelcomeGuide(ISettingsStore settings)
     {
         get => settings.Get(WpmKey) is { } raw ? OnboardingPace.OwnWpm(new Setting<double>(WpmKey, 0).Read(raw)) : null;
         set { if (OnboardingPace.OwnWpm(value) is { } v) settings.Set(WpmKey, v); else settings.Remove(WpmKey); }
+    }
+
+    /// <summary>The app the user chose on page four: the only thing the app detection leaves behind.</summary>
+    public string? App
+    {
+        get => settings.Get(AppKey) is string a && a.Length is > 0 and <= 60 ? a : null;
+        set { if (value is { Length: > 0 and <= 60 }) settings.Set(AppKey, value); else settings.Remove(AppKey); }
+    }
+
+    /// <summary>Terms accepted by continuing on page one (or before a download outside the guide). Stored with the terms version and the date, so a replay never asks differently.</summary>
+    public bool TermsAccepted => settings.Get(TermsVersionKey) is { } raw && new Setting<int>(TermsVersionKey, 0).Read(raw) >= TermsVersion;
+
+    public void AcceptTerms(DateTimeOffset now)
+    {
+        if (TermsAccepted) return;
+        settings.Set(TermsVersionKey, (long)TermsVersion);
+        settings.Set(TermsDateKey, now.ToString("o", System.Globalization.CultureInfo.InvariantCulture));
     }
 
     /// <summary>"Show details" carries across pages.</summary>
@@ -91,5 +110,5 @@ public sealed class WelcomeGuide(ISettingsStore settings)
         Page = GuidePage.Writing;
     }
 
-    void Clear() { foreach (var key in new[] { PageKey, UsesKey, FirstKey, StyleKey, WpmKey, OldStepKey, OldReviewedKey }) settings.Remove(key); }
+    void Clear() { foreach (var key in new[] { PageKey, UsesKey, FirstKey, StyleKey, WpmKey, AppKey, OldStepKey, OldReviewedKey }) settings.Remove(key); }
 }
