@@ -262,7 +262,7 @@ final class ListeningSession: ObservableObject {
 
     private func rearm() {
         let e = ListeningPace.expiry(keep: KeepListening.stored(), lastActivity: Date())
-        expiresAt = e; remaining = ListeningPace.remaining(expiresAt: e, now: Date())
+        expiresAt = e; remaining = e.map { ListeningPace.remaining(expiresAt: $0, now: Date()) }
     }
 
     /// Result text nobody picked up must not sit in the shared container.

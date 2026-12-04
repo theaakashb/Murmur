@@ -7,12 +7,13 @@ final class SessionPaceTests: XCTestCase {
     func testIdleWindows() {
         XCTAssertEqual(ListeningPace.idleWindow(.five), 300)
         XCTAssertEqual(ListeningPace.idleWindow(.fifteen), 900)
-        XCTAssertEqual(ListeningPace.idleWindow(.sixty), 3600)
+        XCTAssertNil(ListeningPace.idleWindow(.always))
+        XCTAssertNil(ListeningPace.expiry(keep: .always, lastActivity: t0))
         XCTAssertEqual(ListeningPace.idleWindow(.off), 60)
     }
 
     func testExpiryAndRemaining() {
-        let e = ListeningPace.expiry(keep: .five, lastActivity: t0)
+        let e = ListeningPace.expiry(keep: .five, lastActivity: t0)!
         XCTAssertEqual(e, t0.addingTimeInterval(300))
         XCTAssertEqual(ListeningPace.remaining(expiresAt: e, now: t0.addingTimeInterval(28)), 272)
         XCTAssertEqual(ListeningPace.remaining(expiresAt: e, now: t0.addingTimeInterval(999)), 0)
@@ -32,12 +33,14 @@ final class SessionPaceTests: XCTestCase {
         XCTAssertEqual(ListeningPace.label(3600), "60:00")
     }
 
-    func testStoredDefaultsToFiveAndRoundTrips() {
+    func testStoredDefaultsToFifteenAndRoundTrips() {
         let d = UserDefaults(suiteName: UUID().uuidString)!
-        XCTAssertEqual(KeepListening.stored(d), .five)
+        XCTAssertEqual(KeepListening.stored(d), .fifteen)
+        d.set(60, forKey: KeepListening.defaultsKey)   // the removed 60-minute choice falls back to the default
+        XCTAssertEqual(KeepListening.stored(d), .fifteen)
         KeepListening.off.store(d)
         XCTAssertEqual(KeepListening.stored(d), .off)
-        KeepListening.sixty.store(d)
-        XCTAssertEqual(KeepListening.stored(d), .sixty)
+        KeepListening.always.store(d)
+        XCTAssertEqual(KeepListening.stored(d), .always)
     }
 }

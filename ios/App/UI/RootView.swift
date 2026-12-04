@@ -202,7 +202,7 @@ struct DictionaryView: View {
 
 struct SettingsView: View {
     @AppStorage("style") private var styleRaw = Style.polish.rawValue
-    @AppStorage("keepListeningMinutes") private var keep = 5
+    @AppStorage("keepListeningMinutes") private var keep = 15
     @State private var confirmClear = false
     @AppStorage("historyEnabled") private var historyEnabled = true
     @AppStorage("historyRetention") private var historyRetention = PhoneHistoryRetention.thirtyDays.rawValue
@@ -211,7 +211,7 @@ struct SettingsView: View {
     @State private var modelRev = 0
     @State private var modelError: String?
     private var voiceLabel: String { Style(rawValue: styleRaw).flatMap { s in Style.allCases.firstIndex(of: s).map { GuideText.tone[$0] } } ?? "" }
-    private var keepLabel: String { keep == 0 ? "Off" : "\(keep) minutes" }
+    private var keepLabel: String { keep == 0 ? "Off" : keep < 0 ? "Until I turn it off" : "\(keep) minutes" }
     private var retentionLabel: String { PhoneHistoryRetention(rawValue: historyRetention)?.label ?? "" }
     private var keyboardValue: String { !kb.seen ? "Not added" : kb.fullAccess ? "On" : "Full Access off" }
     private var cleanupReady: Bool { _ = modelRev; return AppEnv.uitest || models.localURL(.murmurCleanupQ8) != nil }
@@ -226,7 +226,7 @@ struct SettingsView: View {
                         if !AppEnv.uitest { var s = SharedStore().session; s.style = Style(rawValue: v) ?? .polish; SharedStore().session = s }
                     }
                 Menu {
-                    Picker("Keep listening for", selection: $keep) { Text("Off").tag(0); Text("5 minutes").tag(5); Text("15 minutes").tag(15); Text("60 minutes").tag(60) }
+                    Picker("Keep listening for", selection: $keep) { Text("Off").tag(0); Text("5 minutes").tag(5); Text("15 minutes").tag(15); Text("Until I turn it off").tag(-1) }
                 } label: { SettingRow(label: "Keep listening for", value: keepLabel, chevron: "chevron.up.chevron.down") }.ruledRow()
                 Button { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } } label: {
                     SettingRow(label: "Keyboard", value: keyboardValue)
