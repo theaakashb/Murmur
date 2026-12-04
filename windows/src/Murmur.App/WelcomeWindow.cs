@@ -580,13 +580,15 @@ internal sealed class WelcomeWindow : Window
         if (installed is null && presetInstalled is null && !scanning) ScanApps();
         var apps = AppCandidates.Chips(Uses, c => (presetInstalled ?? installed) is { } seen && AppCandidates.Installed(c, seen), GuideText.AnyApp).ToList();
         if (app is { } picked && !apps.Contains(picked)) apps.Insert(apps.Count - 1, picked);
-        var chips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var chips = new StackPanel { Spacing = 4 };
+        StackPanel? line = null;
         foreach (var name in apps)
         {
+            if (line is null || line.Children.Count == 3) chips.Children.Add(line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 });
             var radio = Blue(MurmurStyle.Named(new RadioButton { Content = name, GroupName = "app", IsChecked = app == name, MinWidth = 0 }, name));
             var pick = name;
             radio.Click += (_, _) => { app = pick; guide.App = pick; Render(); };
-            chips.Children.Add(radio);
+            line.Children.Add(radio);
         }
         AutomationProperties.SetName(chips, "First app");
         panel.Children.Add(chips);

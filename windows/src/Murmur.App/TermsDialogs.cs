@@ -57,7 +57,7 @@ internal static class TermsDialogs
     {
         var t = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = size, Style = MurmurStyle.Style("MurmurCaption") };
         t.FontSize = size;
-        Hyperlink Link(string text, Func<Task> open) { var h = new Hyperlink(); h.Inlines.Add(new Run { Text = text }); h.Click += async (_, _) => await open(); return h; }
+        Hyperlink Link(string text, Func<Task> open) { var h = new Hyperlink { Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 77, 111, 240)) }; h.Inlines.Add(new Run { Text = text }); h.Click += async (_, _) => await open(); return h; }
         t.Inlines.Add(new Run { Text = GuideText.TermsAcceptBefore });
         t.Inlines.Add(Link(GuideText.TermsLink, () => ShowTerms(root())));
         t.Inlines.Add(new Run { Text = GuideText.TermsAcceptMiddle });
