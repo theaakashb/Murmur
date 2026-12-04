@@ -51,6 +51,7 @@ final class KeyboardModel: ObservableObject {
             if r.field == c.textDocumentProxy.documentIdentifier { resultReady() }   // same field: insert if the answer is already there
             else { if phase == .talking { Darwin.post(Murmur.Note.finishDictation) }; forget() }                                                          // other field: it stays in History only
         }
+        adopt()
         if !awaiting, var s = store, s.pending != nil { s.pending = nil }              // never leave dictation text lying around
     }
 
@@ -129,9 +130,22 @@ final class KeyboardModel: ObservableObject {
             if sawDictating, !s.listening { forget(); return }
             if sawDictating, !s.dictating { phase = .processing; armTimeout(); return }
             levels.removeFirst(); levels.append(s.level)
-        case .keys: style = s.style
+        case .keys: style = s.style; adopt()
+        case .off: adopt()
         default: break
         }
+    }
+
+    /// A recording the user started in the app after the hop: show it here and put its text in this field.
+    private func adopt() {
+        guard !awaiting, let store, let c = controller, phase == .keys || phase == .off else { return }
+        let s = store.session
+        guard s.dictating, var r = store.request, r.field == nil, s.request == r.id else { return }
+        r.field = c.textDocumentProxy.documentIdentifier
+        request = r; store.request = r
+        awaiting = true; sawDictating = true; startedAt = r.at
+        levels = [Float](repeating: 0, count: 7)
+        phase = .talking; undo = nil
     }
 
     private func resultReady() {

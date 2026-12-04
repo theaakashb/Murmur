@@ -287,15 +287,22 @@ private struct GoBackView: View {
     @State private var slide = false
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Listening is on.").font(Fonts.title(34)).foregroundStyle(Palette.ink).accessibilityAddTraits(.isHeader)
-            Text("Swipe right along the bottom edge to go back, then tap the mic.").font(Fonts.body(17)).foregroundStyle(Palette.muted)
+            let recording = session.state == .dictating
+            Text(recording ? "Recording." : "Listening is on.").font(Fonts.title(34)).foregroundStyle(Palette.ink).accessibilityAddTraits(.isHeader)
+            Text(recording ? "Keep talking. Swipe right along the bottom edge to go back and finish." : "Swipe right along the bottom edge to go back, then tap the mic.").font(Fonts.body(17)).foregroundStyle(Palette.muted)
+            if let error = session.lastError { Text(error).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
             Spacer()
-            Button("Stay in Murmur") { session.cameFromKeyboard = false }.font(Fonts.body(15)).foregroundStyle(Palette.blue).frame(maxWidth: .infinity, minHeight: 44)
+            if recording { Button("Cancel recording") { session.cancelDictation() }.font(Fonts.body(15)).foregroundStyle(Palette.blue).frame(maxWidth: .infinity, minHeight: 44) }
+            else {
+                Button("Start recording now") { Task { await session.beginForKeyboard() } }.buttonStyle(PillButton(kind: .blue))
+                Button("Stay in Murmur") { session.cameFromKeyboard = false }.font(Fonts.body(15)).foregroundStyle(Palette.blue).frame(maxWidth: .infinity, minHeight: 44)
+            }
             Image(systemName: "arrow.right").font(.system(size: 34, weight: .semibold)).foregroundStyle(Palette.blue)
                 .offset(x: reduceMotion ? 0 : (slide ? 90 : -90)).frame(maxWidth: .infinity).accessibilityHidden(true)
         }
         .padding(20).background(Palette.ground.ignoresSafeArea())
         .onAppear { withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: false)) { slide = true } }
-        .onChange(of: scenePhase) { _, phase in if phase == .background { session.cameFromKeyboard = false } }
+        .onChange(of: scenePhase) { _, phase in if phase == .background, session.state != .dictating { session.cameFromKeyboard = false } }
+        .onChange(of: session.state) { _, state in if state == .processing || state == .off { session.cameFromKeyboard = false } }
     }
 }

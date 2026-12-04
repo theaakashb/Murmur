@@ -82,9 +82,10 @@ final class ListeningSession: ObservableObject {
         lastError = nil
         guard await AVAudioApplication.requestRecordPermission() else { throw SessionError.micDenied }
         let a = AVAudioSession.sharedInstance()
-        try a.setCategory(.record, mode: .default, options: [])
+        try Self.mixable(a)
         try a.setActive(true)
         do { try mic.start() } catch { try? a.setActive(false, options: .notifyOthersOnDeactivation); throw error }
+        AudioLog.add("start: listening, mixing with other audio")
         state = .listening
         rearm()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in Task { @MainActor in self?.tick() } }
@@ -115,6 +116,7 @@ final class ListeningSession: ObservableObject {
         }
         mic.stop()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        pausedOthers = false; AudioLog.add("stop: session off")
         state = .off; expiresAt = nil; remaining = nil; level = 0
         persist()
         live.end()
@@ -130,6 +132,8 @@ final class ListeningSession: ObservableObject {
         style = store.session.style
         self.source = source
         lastError = nil
+        pauseOthers()
+        if micLost { micLost = false; lastError = "The microphone could not restart."; stop(); return }
         do {
             let (id, file) = try archive.create()
             recordingID = id
@@ -157,6 +161,7 @@ final class ListeningSession: ObservableObject {
             else { do { try archive.markComplete(id) } catch { lastError = error.localizedDescription } }
         }
         let samples = captured.samples
+        resumeOthers()
         state = .processing; level = 0
         persist(); live.update(liveState)
         let src = source, req = requestID
@@ -169,7 +174,9 @@ final class ListeningSession: ObservableObject {
         guard state == .dictating else { return }
         _ = mic.endCapture()
         if let id = recordingID { try? archive.discard(id); recordingID = nil; refreshRecovery() }
+        resumeOthers()
         state = .listening; level = 0
+        if micLost { micLost = false; stop(); return }
         rearm(); persist(); live.end()
     }
 
@@ -255,6 +262,7 @@ final class ListeningSession: ObservableObject {
         if recoveryWasOff { recoveryWasOff = false; state = .off; persist(); return }
         if ListeningPace.endsAfterDictation(KeepListening.stored()) { stop(); return }
         state = .listening
+        if micLost { micLost = false; stop(); return }   // music got its turn back and iOS refused the microphone: the next mic tap opens Murmur
         // The recording is done: the Live Activity goes, listening stays on quietly for the next mic tap.
         rearm(); persist(); live.end()
     }
@@ -277,6 +285,44 @@ final class ListeningSession: ObservableObject {
         expirePending()
         guard state == .listening, let e = expiresAt else { return }
         if ListeningPace.isExpired(expiresAt: e, now: Date()) { stop() } else { remaining = ListeningPace.remaining(expiresAt: e, now: Date()) }
+    }
+
+    // MARK: Other apps' audio
+
+    private var pausedOthers = false, micLost = false
+
+    /// Idle listening mixes with other audio, so turning listening on never stops the user's music. Speaker and A2DP keep that music where it was playing.
+    private static func mixable(_ a: AVAudioSession) throws {
+        try a.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP])
+    }
+
+    /// Music stops for the dictation, and only when something was playing.
+    private func pauseOthers() {
+        let a = AVAudioSession.sharedInstance()
+        guard a.isOtherAudioPlaying else { return }
+        mic.stop()
+        do { try a.setCategory(.record, mode: .default, options: []); try a.setActive(true); pausedOthers = true; AudioLog.add("dictation: paused other audio") }
+        catch { AudioLog.add("dictation: could not pause other audio: \(error)"); try? Self.mixable(a) }
+        do { try mic.start() } catch { AudioLog.add("dictation: mic restart failed: \(error)"); micLost = true }
+    }
+
+    /// Hands audio back to whatever this dictation paused. iOS resumes only apps it interrupted, so nothing starts that was not playing.
+    private func resumeOthers() {
+        guard pausedOthers else { return }
+        pausedOthers = false
+        mic.stop()
+        let a = AVAudioSession.sharedInstance()
+        do {
+            try a.setActive(false, options: .notifyOthersOnDeactivation)
+            try Self.mixable(a); try a.setActive(true); try mic.start()
+            AudioLog.add("dictation done: resumed other audio, still listening")
+        } catch { AudioLog.add("dictation done: resumed other audio, listening lost: \(error)"); micLost = true }
+    }
+
+    /// The keyboard opened the app and the user chose to talk here: record for the keyboard, which adopts the request when the user is back in their field.
+    func beginForKeyboard() async {
+        store.request = KeyboardRequest(id: UUID(), field: nil)
+        await beginDictation(source: .keyboard)
     }
 
     private var keyboardOwnsDictation: Bool { source == .keyboard && requestID != nil && requestID == store.request?.id }
@@ -317,6 +363,7 @@ final class ListeningSession: ObservableObject {
 
     private func interrupted() {
         guard state != .off else { return }
+        AudioLog.add("interrupted by another app")
         lastError = "Listening stopped: another app took the microphone."
         stop()
     }
@@ -330,5 +377,14 @@ final class ListeningSession: ObservableObject {
         s.level = level
         store.session = s
         Darwin.post(Murmur.Note.stateChanged)
+    }
+}
+
+/// Audio-session trace for tuning on a real phone, read from the Mac. Session events only: no speech, no text.
+enum AudioLog {
+    static func add(_ s: String) {
+        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("audio-log.txt")
+        let line = Data("\(Date().formatted(.iso8601)) \(s)\n".utf8)
+        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(line); try? h.close() } else { try? line.write(to: url) }
     }
 }
