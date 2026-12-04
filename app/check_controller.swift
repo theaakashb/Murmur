@@ -251,12 +251,27 @@ import AVFoundation
         let afterSample = try insights()
         precondition(afterSample.entries == beforeSample.entries && afterSample.words == beforeSample.words && controller.setupResult == nil && controller.lastDictationText == nil, "the sample sentence is never saved or counted")
         precondition(GuidePace(text: sampleState.text, seconds: sampleState.seconds, ownWPM: nil).isWin(sample: sampleState.sample) == false, "a sample is never a win")
-        // Closing the guide while recording, with a ShortcutListener present: the recording is canceled; nothing is inserted or kept.
+        // Closing the guide. Every dictation below starts through controller.handle(.start), so who owns it is decided by the real start code:
+        // a guide dictation starts while the guide is open and Murmur is frontmost; a shortcut dictation into another app does not.
         let listener = ShortcutListener(binding: ShortcutBinding(stored: controller.shortcut), onAction: { action, done in controller.handle(action, done: done) })
         controller.listener = listener
+        controller.skipStartGates = true
         controller.captureFake = (start: { try Data([1]).write(to: $0) }, stop: { true })
-        var attemptsBefore = controller.insertionAttempts
-        var historyBefore = try guideStore.entries().count
+        controller.session.releaseTail = 0
+        var heldDone: (() -> Void)?
+        controller.processFake = { _, done in heldDone = done }
+        var attemptsBefore = 0, historyBefore = 0
+        func baseline() throws { attemptsBefore = controller.insertionAttempts; historyBefore = try guideStore.entries().count }
+        func startDictation(guideOpen: Bool, murmurFront: Bool) {
+            controller.setupShowing = guideOpen; controller.murmurIsFrontmost = { murmurFront }
+            _ = listener.machine.startToggled(); controller.handle(.start, done: {})
+            precondition(controller.session.state == .listening && controller.phase == .listening, "a dictation is recording")
+        }
+        func finishDictation() {
+            _ = listener.machine.finish(); controller.handle(.finish, done: {})
+            precondition(controller.session.state == .processing && controller.phase == .processing && heldDone != nil, "the dictation is processing")
+        }
+        func release() { heldDone?(); heldDone = nil; precondition(controller.session.state == .idle, "the session is idle again") }
         func closedClean(_ why: String) throws {
             precondition(controller.session.state == .idle && !controller.isBusy, "\(why): recording stopped, not busy (\(controller.phase))")
             precondition(controller.lastDictationText == nil && controller.setupResult == nil && controller.insertionAttempts == attemptsBefore, "\(why): nothing delivered or inserted")
@@ -264,55 +279,84 @@ import AVFoundation
             precondition(now == historyBefore, "\(why): History is unchanged")
         }
         controller.setupResult = nil; controller.lastDictationText = nil
-        controller.dictation.fromGuide = true
-        _ = listener.machine.startToggled(); controller.session.receive(.start, completed: {})
-        precondition(controller.session.state == .listening && controller.isBusy, "a guide recording is running")
+        // 1. A guide dictation, recording, closed: canceled; nothing inserted or kept.
+        try baseline()
+        startDictation(guideOpen: true, murmurFront: true)
+        precondition(controller.dictation.fromGuide, "a dictation started in the guide is the guide's")
         controller.abandonSetupDictation()
-        try closedClean("closing while recording")
-        // A dictation the user started into another app is not the guide's: closing the guide leaves it alone.
-        controller.dictation.fromGuide = false
-        _ = listener.machine.startToggled(); controller.session.receive(.start, completed: {})
+        try closedClean("closing a guide dictation while recording")
+        // 2. A shortcut dictation into another app while the guide is open (the page 4 wait): closing leaves it recording, then it completes,
+        //    inserts and is saved as normal.
+        startDictation(guideOpen: true, murmurFront: false)
+        precondition(!controller.dictation.fromGuide, "a shortcut dictation into another app is not the guide's")
+        // A start that finds the session busy (even with Murmur frontmost) must not hand the running dictation to the guide.
+        controller.murmurIsFrontmost = { true }; controller.handle(.start, done: {}); controller.murmurIsFrontmost = { false }
+        precondition(!controller.dictation.fromGuide && controller.session.state == .listening, "a start while recording keeps the dictation's owner")
         controller.abandonSetupDictation()
-        precondition(controller.session.state == .listening && controller.isBusy, "a real dictation into another app keeps recording when the guide closes")
-        controller.session.receive(.cancel, completed: {}); _ = listener.machine.cancel(); controller.setPhase(.ready, "")
-        // The dictation the guide waits for on page 4 is the user's own, started by the shortcut: closing the guide mid-processing
-        // leaves it alone, and complete() inserts and saves it as normal.
+        precondition(controller.session.state == .listening, "closing the guide leaves a shortcut dictation recording")
+        finishDictation()
+        controller.abandonSetupDictation()
+        precondition(controller.setupDiscard == nil, "closing the guide does not mark a shortcut dictation for discard")
         let realEntry = guideEntry("synthetic real words here")
         try guideStore.save(realEntry)
-        controller.dictation.fromGuide = false; controller.dictation.insert = true
-        controller.setupShowing = false; controller.murmurIsFrontmost = { false }
+        controller.setupShowing = false
         controller.insertionOverride = { _ in InsertionResult(status: .verified, detail: "synthetic", snapshot: nil) }
-        controller.setPhase(.processing, "synthetic")
-        controller.abandonSetupDictation()
-        precondition(!controller.setupDiscard, "closing the guide does not mark the user's own dictation for discard")
         controller.complete(ProcessingResult(outcome: .insert("Synthetic real words here."), cleanupPath: .off), entry: realEntry, store: guideStore, done: {})
         let realSaved = try guideStore.entries().first { $0.id == realEntry.id }
-        precondition(controller.insertionAttempts == 1 && controller.lastDictationText == "Synthetic real words here." && realSaved?.finalText == "Synthetic real words here.", "a shortcut-started dictation completes, inserts and is saved after the guide closes")
-        attemptsBefore = controller.insertionAttempts; historyBefore = try guideStore.entries().count
-        controller.insertionOverride = nil; controller.setPhase(.ready, ""); controller.dictation.fromGuide = true; controller.murmurIsFrontmost = { false }
+        precondition(controller.insertionAttempts == 1 && controller.lastDictationText == "Synthetic real words here." && realSaved?.finalText == "Synthetic real words here.", "a shortcut dictation completes, inserts and is saved after the guide closes")
+        controller.insertionOverride = nil; release(); controller.setPhase(.ready, "")
         controller.setupResult = nil; controller.lastDictationText = nil
-        // Closing while transcribing: the saved transcript is deleted, and complete() and deliver() stop before any insert.
-        controller.dictation.fromGuide = true; controller.murmurIsFrontmost = { false }
+        // 3. A guide dictation, processing, closed: complete() and deliver() both stop before any insert, and its entry is deleted.
         for stage in ["deliver", "complete"] {
+            startDictation(guideOpen: true, murmurFront: true); finishDictation()
             let closed = guideEntry("synthetic closed mid dictation")
             try guideStore.save(closed)
-            controller.setPhase(.processing, "synthetic")
+            try baseline(); historyBefore -= 1
             controller.abandonSetupDictation()
-            precondition(controller.setupDiscard, "closing a processing dictation marks it for discard")
+            precondition(controller.setupDiscard == controller.generation, "closing marks that dictation for discard")
             if stage == "deliver" { controller.deliver(closed, store: guideStore, token: controller.generation, done: {}) }
             else { controller.complete(ProcessingResult(outcome: .insert(closed.finalText), cleanupPath: .off), entry: closed, store: guideStore, done: {}) }
-            try closedClean("closing while transcribing (\(stage))")
+            release(); try closedClean("closing a guide dictation while transcribing (\(stage))")
         }
-        // The provider-active branch: a cloud cleanup in flight when the guide closes is canceled and its saved transcript deleted.
+        // 4. The race: a guide dictation closed mid-processing, then a shortcut dictation starts; the discard mark belongs to the first
+        //    dictation's generation and must not delete or block the second.
+        startDictation(guideOpen: true, murmurFront: true); finishDictation()
+        controller.abandonSetupDictation()
+        let firstGeneration = controller.setupDiscard
+        precondition(firstGeneration != nil, "the guide dictation is marked")
+        release()
+        startDictation(guideOpen: false, murmurFront: false)
+        precondition(!controller.dictation.fromGuide && controller.setupDiscard == nil && controller.generation != firstGeneration, "a new dictation clears the old mark and is not the guide's")
+        finishDictation()
+        let second = guideEntry("synthetic second dictation words")
+        try guideStore.save(second)
+        controller.insertionOverride = { _ in InsertionResult(status: .verified, detail: "synthetic", snapshot: nil) }
+        let attemptsRace = controller.insertionAttempts
+        controller.complete(ProcessingResult(outcome: .insert("Synthetic second dictation words."), cleanupPath: .off), entry: second, store: guideStore, done: {})
+        let secondSaved = try guideStore.entries().first { $0.id == second.id }
+        precondition(controller.insertionAttempts == attemptsRace + 1 && secondSaved != nil, "the shortcut dictation after a closed guide dictation is inserted and saved")
+        controller.insertionOverride = nil; release(); controller.setPhase(.ready, "")
+        // 4b. A stale mark (the generation moved on) never discards another dictation's entry.
+        startDictation(guideOpen: true, murmurFront: true); finishDictation()
+        controller.abandonSetupDictation()
+        controller.generation = UUID()
+        let survivor = guideEntry("synthetic survivor words")
+        try guideStore.save(survivor)
+        precondition(!controller.discardIfAbandoned(survivor, store: guideStore), "a mark for an older generation discards nothing")
+        let survived = try guideStore.entries().contains { $0.id == survivor.id }
+        precondition(survived, "the other dictation's entry is kept")
+        release(); controller.setPhase(.ready, ""); controller.setupResult = nil; controller.lastDictationText = nil
+        // 5. The provider-active branch: a cloud cleanup in flight when the guide closes is canceled and its saved transcript deleted.
+        startDictation(guideOpen: true, murmurFront: true); finishDictation()
         let inFlight = guideEntry("synthetic cloud words")
         try guideStore.save(inFlight)
+        try baseline(); historyBefore -= 1
         controller.recoveryEntryID = inFlight.id; controller.requestStage = .cleanup; controller.requestDone = {}
         controller.providerRequest.start({ try? await Task.sleep(nanoseconds: 5_000_000_000); return 0 }, deliver: { _ in })
-        controller.setPhase(.processing, "synthetic")
         controller.abandonSetupDictation()
-        precondition(!controller.providerRequest.isActive && !controller.setupDiscard, "closing cancels the provider request")
-        try closedClean("closing during a cloud request")
-        controller.captureFake = nil; controller.listener = nil
+        precondition(!controller.providerRequest.isActive && controller.setupDiscard == nil, "closing cancels the provider request")
+        release(); try closedClean("closing during a cloud request")
+        controller.captureFake = nil; controller.processFake = nil; controller.skipStartGates = false; controller.listener = nil
         controller.setPhase(.ready, ""); controller.setupShowing = false; controller.murmurIsFrontmost = { true }
         // The user's own cleanup route: local rules offer two styles until the model is ready; a Custom Provider never previews
         // without a configured provider, so the sentence goes nowhere.

@@ -234,6 +234,9 @@ enum ScreenRequest: Equatable {
     let readyNotifier = ModelReadyNotifier()
     /// The checks replace the microphone with this; nil in the app.
     var captureFake: (start: (URL) throws -> Void, stop: () -> Bool)?
+    /// Checks only: a dictation starts without microphone permission or a downloaded model, and processing waits for the check to finish it.
+    var skipStartGates = false
+    var processFake: ((URL, @escaping () -> Void) -> Void)?
     lazy var session: CaptureSession = {
         let session = CaptureSession(store: retry!, start: { [weak self] url in
             guard let self else { throw CaptureError("Application stopped") }
@@ -251,6 +254,7 @@ enum ScreenRequest: Equatable {
             return hasAudio
         }, process: { [weak self] url, done in
             guard let self else { done(); return }
+            if let hold = self.processFake { hold(url, done); return }
             if self.dictation.recordingFailed {
                 self.chunkJobs.removeValue(forKey: url)?.discard()
                 self.setPhase(.error, "Recording was interrupted. Partial audio is saved for retry.")
@@ -617,7 +621,7 @@ enum ScreenRequest: Equatable {
         if action == .start {
             undo.discard()
             guard !IsSecureEventInputEnabled() else { refuse("Dictation is unavailable while Secure Input is active.", done: done); return }
-            guard permission() == .authorized else { refuse("Allow Microphone access in Settings before dictating.", done: done); return }
+            guard skipStartGates || permission() == .authorized else { refuse("Allow Microphone access in Settings before dictating.", done: done); return }
             // An unconfigured Custom Provider route refuses; it never falls back to local.
             // A mode may turn cleanup on even when the Cleanup settings have it all off.
             // With the dictation key and a readable selection this recording is a voice edit; with none, it dictates as before.
@@ -635,7 +639,7 @@ enum ScreenRequest: Equatable {
             let plan = routePlan(appliedRoutes, cleanupSendsText: sendsText)
             if let refusal = plan.refusal { refuse(refusal, done: done); return }
             let modelPath = speechModelPath(for: languages.localModel)
-            if plan.usesLocalModel, let refusal = ModelGate.startRefusal(modelAvailable: speechModelReady(languages.localModel), runtimeAvailable: BundledModels.helper != nil, downloadingActiveModel: speechModelInFlight(languages.localModel)) {
+            if !skipStartGates, plan.usesLocalModel, let refusal = ModelGate.startRefusal(modelAvailable: speechModelReady(languages.localModel), runtimeAvailable: BundledModels.helper != nil, downloadingActiveModel: speechModelInFlight(languages.localModel)) {
                 refuse(refusal, done: done); return
             }
             var next = DictationSession(languages: languages, transcriber: plan.transcriber)
@@ -645,8 +649,9 @@ enum ScreenRequest: Equatable {
             if next.destination?.secure == true { refuse("Password fields cannot receive dictation.", done: done); return }
             if next.destination?.pid == getpid() { next.destination = nil }
             next.insert = automaticInsertion; next.leadingSpace = intelligentLeadingSpace; next.modelDirectory = modelPath ?? modelDirectory
-            generation = UUID(); recoveryEntryID = nil; setupDiscard = false
-            next.fromGuide = setupShowing && murmurIsFrontmost()
+            generation = UUID(); recoveryEntryID = nil; setupDiscard = nil
+            // A start that finds the session busy keeps the running dictation's owner; only an idle session starts a new one.
+            next.fromGuide = session.state == .idle ? setupShowing && murmurIsFrontmost() : dictation.fromGuide
             voiceEdit = pendingVoiceEdit.map { var edit = $0; edit.generation = generation; return edit }; pendingVoiceEdit = nil
             next.screen = screenForDestination(next.destination)
             dictation = next
@@ -775,7 +780,8 @@ enum ScreenRequest: Equatable {
     }
     func stopRecording() { guard let listener else { return }; listener.emit(listener.machine.finish()) }
     /// Set when the guide closes during a dictation: whatever it yields is deleted and delivered nowhere.
-    private(set) var setupDiscard = false
+    /// The generation of the guide dictation closed mid-processing; only that dictation's result is discarded.
+    private(set) var setupDiscard: UUID?
     /// Counts pastes and field inserts attempted; the checks assert it stays 0 when a dictation is discarded.
     private(set) var insertionAttempts = 0
     /// The checks replace the real paste with this so a delivery can be observed without touching another app.
@@ -785,18 +791,18 @@ enum ScreenRequest: Equatable {
         // Only a dictation the guide started: one into another app (page 4) belongs to the user and is left alone.
         guard isBusy, dictation.fromGuide else { return }
         if session.state == .listening { if let listener { listener.cancelByUser() } else { handle(.cancel) {} }; return }
-        setupDiscard = true
+        setupDiscard = generation
         if providerRequest.isActive {
             let id = requestStage == .cleanup ? recoveryEntryID : nil
             cancelProviderRequest()
             if let id, let store = records, let entry = try? store.entries().first(where: { $0.id == id }) { try? store.delete(entry); recoveryEntryID = nil; refreshHistory() }
-            setupDiscard = false
+            setupDiscard = nil
         }
     }
     /// True when the guide was closed mid-dictation: the saved entry is deleted and the caller delivers nothing.
     func discardIfAbandoned(_ entry: HistoryEntry, store: HistoryRouter<HistoryEntry>) -> Bool {
-        guard setupDiscard else { return false }
-        setupDiscard = false
+        guard let token = setupDiscard, token == generation else { return false }
+        setupDiscard = nil
         try? store.delete(entry); if recoveryEntryID == entry.id { recoveryEntryID = nil }
         lastDictationText = nil; setupResult = nil; refreshHistory()
         setPhase(.ready, "Canceled."); bubble.hide()
