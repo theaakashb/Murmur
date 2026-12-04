@@ -38,10 +38,16 @@ public struct DictationResult: Codable, Equatable, Identifiable {
 /// File-backed store in the App Group container (JSON). Darwin notes wake the other side.
 public struct SharedStore {
     public let dir: URL
-    public init(dir: URL? = nil) {
-        self.dir = dir ?? FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Murmur.appGroup)
-            ?? FileManager.default.temporaryDirectory.appendingPathComponent("murmur-shared")
-        try? FileManager.default.createDirectory(at: self.dir, withIntermediateDirectories: true)
+    /// The App Group container. A missing container is a configuration error (entitlement), not a state to work around.
+    public init() {
+        guard let u = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Murmur.appGroup) else {
+            fatalError("App Group \(Murmur.appGroup) is not available: check the entitlement")
+        }
+        self.init(dir: u)
+    }
+    public init(dir: URL) {
+        self.dir = dir
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     }
     func read<T: Decodable>(_ t: T.Type, _ name: String) -> T? {
         guard let d = try? Data(contentsOf: dir.appendingPathComponent(name)) else { return nil }
