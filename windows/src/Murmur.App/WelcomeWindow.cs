@@ -250,9 +250,9 @@ internal sealed class WelcomeWindow : Window
     // ---- the first dictation ----
     void StartListening()
     {
+        if (controller.IsBusy) return; // somebody else's dictation is running: never touch it or divert it into the guide
         heard = false; sample = false; cheer = false; dictation = null; latest = null; noResult = false; landed = null; NewDictation();
-        controller.SetupCapture = true;
-        controller.StartGuideDictation();
+        if (controller.StartGuideDictation()) controller.SetupCapture = true;
         Render();
     }
 
@@ -336,6 +336,8 @@ internal sealed class WelcomeWindow : Window
         var accent = new SolidColorBrush(Color.FromArgb(255, 77, 111, 240));
         var b = MurmurStyle.Named(new Button { Content = text, BorderThickness = new Thickness(0), Style = MurmurStyle.Style("AccentButtonStyle"), MinHeight = 36, Padding = new Thickness(18, 0, 18, 0), CornerRadius = new CornerRadius(18), IsEnabled = enabled }, text);
         foreach (var key in new[] { "AccentButtonBackground", "AccentButtonBackgroundPointerOver", "AccentButtonBackgroundPressed" }) b.Resources[key] = accent;
+        var white = new SolidColorBrush(Microsoft.UI.Colors.White); // white on the accent in both themes, as the mock
+        foreach (var key in new[] { "AccentButtonForeground", "AccentButtonForegroundPointerOver", "AccentButtonForegroundPressed" }) b.Resources[key] = white;
         // Disabled: the app's own muted text on its rule colour, readable in both themes.
         if (disabledText is not null) { b.Resources["AccentButtonForegroundDisabled"] = disabledText; b.Resources["AccentButtonBackgroundDisabled"] = disabledFill; }
         b.Click += (_, _) => click();
@@ -358,7 +360,7 @@ internal sealed class WelcomeWindow : Window
         titleBlock = h;
         if (play && fresh) { h.Opacity = 0; h.RenderTransform = new CompositeTransform { TranslateY = 10 }; }
         var panel = new StackPanel { Spacing = 8, Children = { h } };
-        Panel line = lineParts is null ? new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 } : new Grid { ColumnSpacing = 8, ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } } };
+        Panel line = new Grid { ColumnSpacing = 8, ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } } };
         if (lineParts is not null)
         {
             // Text, key chip and the rest wrap together inside the pane (a plain row would clip at the smallest window).
@@ -371,7 +373,7 @@ internal sealed class WelcomeWindow : Window
             rich.Blocks.Add(para);
             line.Children.Add(rich);
         }
-        else if (shortLine.Length > 0) line.Children.Add(T(shortLine, 14, false, "MurmurDescription"));
+        else if (shortLine.Length > 0) { var t = T(shortLine, 14, false, "MurmurDescription"); t.TextWrapping = TextWrapping.Wrap; t.VerticalAlignment = VerticalAlignment.Center; line.Children.Add(t); }
         if (!string.IsNullOrEmpty(more))
         {
             var toggle = new HyperlinkButton { Content = guide.Details ? GuideText.HideDetails : GuideText.ShowDetails, Padding = new Thickness(0) };
@@ -509,8 +511,9 @@ internal sealed class WelcomeWindow : Window
         snapshot = Snapshot();
         play = Motion && (fresh || wave || burstN > 0);
         raceFills.Clear(); titleBlock = null;
-        disabledText = MurmurStyle.ThemeBrush("MurmurMuted", root);
-        disabledFill = MurmurStyle.ThemeBrush("MurmurRule", root);
+        bool dark = root.ActualTheme == ElementTheme.Dark; // disabled label at least 3:1 on its fill: #B0B0B0 on #3A3A3A (5.3) dark, muted on rule light
+        disabledText = dark ? new SolidColorBrush(Color.FromArgb(255, 0xB0, 0xB0, 0xB0)) : MurmurStyle.ThemeBrush("MurmurMuted", root);
+        disabledFill = dark ? new SolidColorBrush(Color.FromArgb(255, 0x3A, 0x3A, 0x3A)) : MurmurStyle.ThemeBrush("MurmurRule", root);
         BuildLeft();
         right.Children.Clear(); right.RowDefinitions.Clear();
         right.RowDefinitions.Add(new RowDefinition());
@@ -719,7 +722,7 @@ internal sealed class WelcomeWindow : Window
         else
         {
             var label = heard && !sample ? GuideText.TryAgain : GuideText.StartDictating;
-            panel.Children.Add(Buttons(heard && !coach ? Outline(label, StartListening) : Filled(label, StartListening, enabled: !controller.IsBusy)));
+            panel.Children.Add(Buttons(heard && !coach ? Outline(label, StartListening, enabled: !controller.IsBusy) : Filled(label, StartListening, enabled: !controller.IsBusy)));
         }
         return panel;
     }
@@ -856,7 +859,7 @@ internal sealed class WelcomeWindow : Window
     Border KeyChip(double size)
     {
         var text = T(Key, size - 1, true); text.VerticalAlignment = VerticalAlignment.Center;
-        var chip = new Border { Child = text, Padding = new Thickness(8, 2, 8, 2), CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1, 1, 1, 2), BorderBrush = MurmurStyle.ThemeBrush("MurmurMuted", root), VerticalAlignment = VerticalAlignment.Center };
+        var chip = new Border { Child = text, Padding = new Thickness(8, 1, 8, 1), Margin = new Thickness(0, 5, 0, -5), CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1, 1, 1, 2), BorderBrush = MurmurStyle.ThemeBrush("MurmurMuted", root), VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(chip, "Shortcut key " + Key);
         return chip;
     }
@@ -900,9 +903,7 @@ internal sealed class WelcomeWindow : Window
     {
         if (presetLink) return "preset";
         var candidate = picksCandidates().FirstOrDefault(c => c.Name == chip);
-        foreach (var (name, path) in AppScanner.Links)
-            if (candidate is not null ? AppCandidates.Installed(candidate, [name]) : name.Equals(chip, StringComparison.OrdinalIgnoreCase)) return path;
-        return null;
+        return AppCandidates.LaunchPath(candidate, chip, AppScanner.Links.Select(kv => (kv.Key, kv.Value)));
 
         IEnumerable<AppCandidate> picksCandidates() => (Uses.Count > 0 ? Uses : [GuideUse.Messages]).SelectMany(AppCandidates.For);
     }

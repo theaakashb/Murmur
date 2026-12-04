@@ -18,6 +18,19 @@ public static class AppCandidates
     };
 
     /// <summary>True when the scanned name is the fragment or contains it as a whole word.</summary>
+    static readonly string[] NotTheApp = ["uninstall", "setup", "install", "help", "readme", "license", "licence"];
+
+    /// <summary>A Start menu shortcut that starts the app itself, not its uninstaller, installer, help or licence page.</summary>
+    public static bool Launchable(string shortcutName) => !NotTheApp.Any(w => shortcutName.Contains(w, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The shortcut path to open for the chosen chip, or null when none of the scanned shortcuts is the app.</summary>
+    public static string? LaunchPath(AppCandidate? candidate, string chip, IEnumerable<(string Name, string Path)> links)
+    {
+        foreach (var (name, path) in links)
+            if (Launchable(name) && (candidate is not null ? Installed(candidate, [name]) : name.Equals(chip, StringComparison.OrdinalIgnoreCase))) return path;
+        return null;
+    }
+
     public static bool Installed(AppCandidate app, IEnumerable<string> scanned) =>
         app.Match.Length > 0 && scanned.Any(n => { var name = n.ToLowerInvariant(); return app.Match.Any(m => name == m || System.Text.RegularExpressions.Regex.IsMatch(name, @"(?<![a-z0-9])" + System.Text.RegularExpressions.Regex.Escape(m) + @"(?![a-z0-9])")); });
 

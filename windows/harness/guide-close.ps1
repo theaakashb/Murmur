@@ -7,7 +7,7 @@ param([string]$Exe = 'C:\src\w-onb\windows\src\Murmur.App\bin\Release\net10.0-wi
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type @'
 using System.Runtime.InteropServices;
-public static class K { [DllImport("user32")] public static extern void keybd_event(byte vk, byte scan, uint flags, System.UIntPtr extra); }
+public static class K { [DllImport("user32")] public static extern void keybd_event(byte vk, byte scan, uint flags, System.UIntPtr extra); [DllImport("user32")] public static extern bool SetForegroundWindow(System.IntPtr h); [DllImport("user32")] public static extern System.IntPtr GetForegroundWindow(); [DllImport("user32")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint pid); public static string Fore() { uint p; GetWindowThreadProcessId(GetForegroundWindow(), out p); try { return System.Diagnostics.Process.GetProcessById((int)p).ProcessName; } catch { return "?"; } } }
 '@
 Remove-Item $Out -Recurse -Force -EA SilentlyContinue; New-Item -ItemType Directory $Out | Out-Null
 $log = "$Out\result.txt"; '' | Set-Content $log
@@ -26,54 +26,76 @@ $provider = Start-Job -ArgumentList $port, $reqLog, "$Out\delay.txt" -ScriptBloc
     }
 }
 
+# $expect: nothing-recording / nothing-transcribing (guide-started; the recording must have begun, and after the close the controller must be Idle with no session), nothing (sample), delivered (shortcut-started).
 function Run-Case($name, [scriptblock]$closeAt, [bool]$hold = $true, [string]$state = '2a', [string]$expect = 'nothing') {
+    $script:btnMissing = $false
     $data = "$Out\data-$name"; New-Item -ItemType Directory $data | Out-Null; $synth = "$data\synthetic"; New-Item -ItemType Directory $synth | Out-Null
     Copy-Item $Wav "$synth\clip.wav"; "$synth\clip.wav" | Set-Content "$synth\next.txt" -NoNewline
     $settings = [ordered]@{ transcriptionRoute = 'cloud'; cleanupChoice = 'custom-api'; cleanupPolish = $true; customAPIBaseURL = "http://127.0.0.1:$port/v1"; customTranscriptionAPIBaseURL = "http://127.0.0.1:$port/v1"; customAPIModel = 'x'; customTranscriptionModel = 'x'; automaticInsertion = $true; historyMode = 'on'; shortcut = 'right-ctrl' }
     [IO.File]::WriteAllText("$data\settings.json", ($settings | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
     @('@echo off', "set MURMUR_DATA_DIR=$data", "set MURMUR_SYNTHETIC_AUDIO=$synth", 'set MURMUR_TEST_EVENTS=1', "set MURMUR_WELCOME_STATE=$state", "`"$Exe`" --welcome") | Set-Content "$Out\launch-$name.cmd" -Encoding ASCII
-    $notepad = Start-Process notepad.exe -PassThru; Start-Sleep 2
+    Get-Process notepad -EA SilentlyContinue | Stop-Process -Force; Start-Sleep 1; Start-Process notepad.exe | Out-Null; Start-Sleep 3 # the store Notepad's launcher exits at once: the real process is found by name
     Get-Process Murmur -EA SilentlyContinue | Stop-Process -Force; Start-Sleep 1; $seen = @()
     $l = Start-Process cmd.exe "/c $Out\launch-$name.cmd" -PassThru -WindowStyle Hidden
     $win = $null; for ($i = 0; $i -lt 40 -and !$win; $i++) { Start-Sleep -Milliseconds 500; $win = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, 'Welcome to Murmur'))) }
     if (!$win) { Say "$name FAIL no guide window"; return }
     Start-Sleep 3
     # Focus Notepad: a leaked insertion would land here.
-    $np = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ProcessIdProperty, $notepad.Id)))
-    try { $np.SetFocus() } catch {}
+    $notepad = Get-Process notepad -EA SilentlyContinue | Select-Object -First 1
+    $np = if ($notepad) { [Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', (New-Object Windows.Automation.AndCondition((New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ProcessIdProperty, $notepad.Id)), (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ClassNameProperty, 'Notepad'))))) }
+    $docCond = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Document)
+    $doc = $null; for ($i = 0; $i -lt 10 -and !$doc; $i++) { if ($np) { $doc = $np.FindFirst('Descendants', $docCond) }; if (!$doc) { Start-Sleep 1 } }
+    try { $doc.SetFocus() } catch {}   # the text box itself, so the app's insertion check sees an editable focus
     Start-Sleep 1
-    function ReadNp { try { $d = $np.FindFirst('Descendants', (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Document))); $d.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value } catch { "(unreadable: $($_.Exception.Message))" } }
+    function ReadNp { try { $doc.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value } catch { "(unreadable: $($_.Exception.Message))" } }
     $before = ReadNp
+    function Fg { try { [K]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero); [K]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero); [K]::SetForegroundWindow([IntPtr]$np.Current.NativeWindowHandle) | Out-Null; $doc.SetFocus() } catch {} }
+    # A toast (ShellExperienceHost) may have taken the foreground: an Alt tap lets this process claim it for Notepad, then the text box gets the focus.
+    Get-Process ShellExperienceHost -EA SilentlyContinue | Stop-Process -Force; Start-Sleep 2   # drops the model-ready toast, which holds the foreground in the VM
+    Fg; Start-Sleep 1; Say "$name foreground before hold: $([K]::Fore())"
     if ($hold) { [K]::keybd_event(0xA3, 0, 0, [UIntPtr]::Zero) }   # hold Right Ctrl
     & $closeAt $win
     Start-Sleep $(if ($hold -or $name -eq "guide-transcribing") { 28 } else { 4 })
     $events = Get-Content "$data\diagnostics\events.jsonl" -EA SilentlyContinue
     $hist = @(Get-ChildItem "$data\history" -Recurse -File -EA SilentlyContinue | ? { $_.Name -ne '.history.lock' })
     $text = ReadNp
-    $names = ($events | % { ($_ | ConvertFrom-Json).event }) -join ','
+    $rows = @($events | % { $_ | ConvertFrom-Json })
+    $names = ($rows | % { $_.event }) -join ','
     Say "$name events: $names"
     Say "$name history files: $($hist.Count); notepad text unchanged: $($text -ceq $before)"
     Say "$name paste/cleaned events: $((($events | ? { $_ -match '"event":"(paste|cleaned)"' }) | Measure-Object).Count)"
+    $why = @()
+    if (!$events) { $why += 'no events file' }
+    if ($script:btnMissing) { $why += 'button not found' }
+    if ($before -like '(unreadable*' -or $text -like '(unreadable*') { $why += 'notepad unreadable' }
+    $closed = @($rows | ? { $_.event -eq 'guide-closed' })[-1]
     $clean = ($events -notmatch '"event":"(paste|cleaned)"') -and $hist.Count -eq 0 -and ($text -ceq $before)
-    # Delivered = the app's own paste event says the insertion was verified, and the History entry records the dictation into notepad (Notepad's UIA text lags, so it is not used here).
-    $entry = if ($hist.Count -ge 1) { Get-Content $hist[0].FullName -Raw } else { '' }
-    $done = ($events -match '"event":"paste","status":"verified"') -and $hist.Count -eq 1 -and ($entry -match '"app":"notepad"') -and ($entry -match 'synthetic words for the guide')
-    $ok = if ($expect -eq 'nothing') { $clean } else { $done }
-    Say "$name RESULT ($expect expected): $(if ($ok) { 'PASS' } else { 'FAIL' })"
-    Get-Process Murmur -EA SilentlyContinue | ? { $_.Id -notin $seen } | Stop-Process -Force; Stop-Process -Id $notepad.Id -Force -EA SilentlyContinue; Stop-Process -Id $l.Id -Force -EA SilentlyContinue
+    if ($expect -like 'nothing*') {
+        if (!$clean) { $why += 'something was delivered or saved' }
+        if (!$closed) { $why += 'no guide-closed event' } elseif ($closed.busy -ne $false -or $closed.session -ne $false -or $closed.state -ne 'Idle') { $why += "controller not idle after close (busy=$($closed.busy) session=$($closed.session) state=$($closed.state))" }
+        if ($expect -like 'nothing-*' -and !($rows | ? { $_.event -eq 'recording-started' })) { $why += 'recording never began' }
+        if ($expect -eq 'nothing-transcribing' -and !($rows | ? { $_.event -eq 'recording-stopped' })) { $why += 'recording never stopped' }
+    } else {
+        # Delivered = the app's own paste event says the insertion was verified, and the History entry records the dictation into notepad (Notepad's UIA text lags, so it is not used here).
+        $entry = if ($hist.Count -ge 1) { Get-Content $hist[0].FullName -Raw } else { '' }
+        if (!($events -match '"event":"paste","status":"verified"')) { $why += 'no verified paste' }
+        if ($hist.Count -ne 1 -or !($entry -match '"app":"notepad"') -or !($entry -match 'synthetic words for the guide')) { $why += 'History entry missing or wrong' }
+    }
+    Say "$name RESULT ($expect expected): $(if ($why.Count -eq 0) { 'PASS' } else { 'FAIL: ' + ($why -join '; ') })"
+    Get-Process Murmur -EA SilentlyContinue | ? { $_.Id -notin $seen } | Stop-Process -Force; Get-Process notepad -EA SilentlyContinue | Stop-Process -Force; Stop-Process -Id $l.Id -Force -EA SilentlyContinue
 }
 
 function Close-Win($win) { $win.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close() }
-function Invoke-Button($win, $name) { $b = $win.FindFirst('Descendants', (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $name))); if (!$b) { Say "button not found: $name"; return }; $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
+function Invoke-Button($win, $name) { $b = $win.FindFirst('Descendants', (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $name))); if (!$b) { Say "button not found: $name"; $script:btnMissing = $true; return }; $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
 try {
     '20' | Set-Content "$Out\delay.txt"
     # 1a. Guide-started dictation, closed while recording.
-    foreach ($n in 1..3) { Run-Case "guide-recording$n" { param($win) Invoke-Button $win 'Start Dictating'; Start-Sleep 2; Close-Win $win } $false }
+    foreach ($n in 1..3) { Run-Case "guide-recording$n" { param($win) Invoke-Button $win 'Start Dictating'; Start-Sleep 2; Close-Win $win } $false '2a' 'nothing-recording' }
     # 1b. Guide-started dictation, closed while transcribing (the provider holds the request for 20 s).
-    Run-Case 'guide-transcribing' { param($win) Invoke-Button $win 'Start Dictating'; Start-Sleep 4; Invoke-Button $win 'Stop and Transcribe'; for ($i = 0; $i -lt 30 -and !((Get-Content $reqLog -EA SilentlyContinue) -match 'transcriptions'); $i++) { Start-Sleep -Milliseconds 500 }; Say "guide-transcribing: provider got the request: $((Get-Content $reqLog) -match 'transcriptions' -ne $null)"; Close-Win $win } $false
+    Run-Case 'guide-transcribing' { param($win) Invoke-Button $win 'Start Dictating'; Start-Sleep 4; Invoke-Button $win 'Stop and Transcribe'; for ($i = 0; $i -lt 30 -and !((Get-Content $reqLog -EA SilentlyContinue) -match 'transcriptions'); $i++) { Start-Sleep -Milliseconds 500 }; Say "guide-transcribing: provider got the request: $(@((Get-Content $reqLog) -match 'transcriptions').Count -gt 0)"; Close-Win $win } $false '2a' 'nothing-transcribing'
     # 3. The sample sentence (page 2 with the model not started offers it).
-    Run-Case 'sample' { param($win) Invoke-Button $win 'Use a Sample Sentence'; Start-Sleep 2; Close-Win $win } $false '2l'
+    Run-Case 'sample' { param($win) Invoke-Button $win 'Use a Sample Sentence'; Start-Sleep 2; Close-Win $win } $false '2l' 'nothing'
     # 2. Shortcut-started dictation during the page-four wait; the guide closes mid-recording; it must be delivered and saved.
     '0' | Set-Content "$Out\delay.txt"
-    foreach ($n in 1..2) { Run-Case "shortcut-page4-$n" { param($win) Start-Sleep 1.5; Close-Win $win; Start-Sleep 2.5; [K]::keybd_event(0xA3, 0, 2, [UIntPtr]::Zero) } $true '4e' 'delivered' }
+    foreach ($n in 1..2) { Run-Case "shortcut-page4-$n" { param($win) Start-Sleep 1.5; Close-Win $win; Start-Sleep 0.5; Fg; Start-Sleep 2; [K]::keybd_event(0xA3, 0, 2, [UIntPtr]::Zero) } $true '4e' 'delivered' }
 } finally { [K]::keybd_event(0xA3, 0, 2, [UIntPtr]::Zero); Stop-Job $provider -EA SilentlyContinue; Remove-Job $provider -Force -EA SilentlyContinue; Say 'done' }

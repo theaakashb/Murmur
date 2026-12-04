@@ -69,7 +69,7 @@ public static class GuideText
     public const string PauseDownloads = "Pause downloads", ResumeDownloads = "Resume downloads", ModelPaused = "The speech model download is paused.", CleanupPaused = "The cleanup model download is paused.", ResumeDownload = "Resume Download";
     public const string NoResult = "No words came through. Try again, or use a sample sentence.";
     public const string Said = "Said", Typed = "Typed", TypedAverage = "Typed, on average";
-    public const string MicDenied = "Murmur can’t hear you. Allow microphone access in Windows settings.";
+    public const string MicDenied = "Microphone blocked. Allow it in Windows settings.";
     public const string ModelFailed = "The speech model stopped downloading. Check your connection.";
     public const string ModelWait = "The speech model is still downloading.";
     public const string OpenSettings = "Open Settings", RetryDownload = "Retry Download", RetryPreview = "Retry Preview";
@@ -93,7 +93,7 @@ public static class GuideText
     public const string GoToMyApp = "Switch to My App", YourApp = "your app", FirstDictation = "Your first dictation";
     public static string MinutesBack(int minutes) => $"That’s {minutes} minutes back, every day.";
     public const string DayShort = "For the average person’s day of writing.";
-    public static string DayMore(int wpm) => $"An estimate, if you dictate everything you’d type. Averages: {wpm} words a minute, {OnboardingPace.DailyWords.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} words a day, which is our estimate. Insights tracks your real total.";
+    public static string DayMore(int wpm) => $"If you dictate everything you’d type. Averages: {wpm} words a minute, {OnboardingPace.DailyWords.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} words a day, which is our estimate. Insights tracks your real total.";
     public const string ThatWasYou = "That was you.";
     public static string TypedInto(string app, string style) => $"Typed into {app}, in {style}.";
     public const string Minutes = "min", Seconds = "s";

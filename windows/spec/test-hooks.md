@@ -19,6 +19,7 @@ The Windows app has three test-only hooks, used by `windows/harness/`. Each one 
 - `cleaned` (adds `path`: the `CleanupPath` raw value)
 - `paste` (adds `status`: verified, unverified or failed; plus `reason` when it failed, and `historyId`)
 - `clipboard-restored`
+- `guide-closed` (busy, session, state: the controller right after the Welcome guide closes; Windows only)
 - `error` (adds `stage` and `reason`)
 - `learning-watch` (adds `route`: ax, keys or none; `miss` names why the readable route was not used), `learning-edit` (adds `outcome`), `learning-settled` and `learning-end` (add `learned`, a count, and `reason`)
 

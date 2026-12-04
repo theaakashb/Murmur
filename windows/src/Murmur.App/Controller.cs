@@ -74,7 +74,7 @@ internal sealed partial class Controller : IDisposable
     EarlyStart? early;
     int generation;
     volatile int phaseRaw;
-    Phase phase { get => (Phase)phaseRaw; set => phaseRaw = (int)value; } // read by the hook thread
+    Phase phase { get => (Phase)phaseRaw; set { phaseRaw = (int)value; if (value is not (Phase.Listening or Phase.Processing)) guide.Ended(); } } // read by the hook thread
     string? lastText;
 
     public Controller(AppServices services, Bubble bubble)
@@ -166,7 +166,7 @@ internal sealed partial class Controller : IDisposable
 
     void Pressed(double t, bool repeat)
     {
-        if (!repeat) { ShortcutPressed?.Invoke(); if (machine.State == ShortcutState.Idle) guideStarted = false; } // a new shortcut dictation is the user's, not the guide's
+        if (!repeat) ShortcutPressed?.Invoke();
         machine.PressToToggle = s.Settings.Get(Prefs.PressToToggle);
         if (!repeat) pressedAt = t;
         Apply(machine.Press(t, repeat), t);
@@ -218,26 +218,26 @@ internal sealed partial class Controller : IDisposable
     public bool Listening => phase == Phase.Listening;
 
     /// <summary>Home's Start Dictation (Controller.startDictationFromHome on the Mac): a toggled recording; Stop or the shortcut finishes it.</summary>
-    bool guideStarted;
+    readonly GuideDictationOwner guide = new();
 
-    /// <summary>The guide's own Start Dictating (page 2). Only a dictation started here is cancelled when the guide closes; a shortcut-started one never is.</summary>
-    public void StartGuideDictation()
+    /// <summary>The guide's own Start Dictating (page 2). True only if a session really began; only that one is discarded when the guide closes.</summary>
+    public bool StartGuideDictation()
     {
-        guideStarted = true;
+        bool wasIdle = machine.State == ShortcutState.Idle && !IsBusy;
         StartDictationFromHome();
-        if (machine.State == ShortcutState.Idle) guideStarted = false;
+        guide.Started(wasIdle, IsBusy);
+        return guide.ShouldDiscard(IsBusy);
     }
 
     public void StartDictationFromHome() { if (machine.State == ShortcutState.Idle && !IsBusy) Apply(machine.StartToggled()); }
 
     public void StopRecording() => Apply(machine.Finish());
 
-    /// <summary>The guide closing: drops the dictation the guide itself started (recording or transcribing), delivering and saving nothing. Anything the shortcut started, including the page-four dictation into the user's app, goes on as normal.</summary>
+    /// <summary>The guide closing: drops the dictation the guide itself started (recording or transcribing), delivering and saving nothing. Anything the shortcut or Home started, including the page-four dictation into the user's app, goes on as normal.</summary>
     public void CancelGuideDictation()
     {
-        if (!guideStarted) return;
-        guideStarted = false;
-        EscapePressed();
+        if (guide.ShouldDiscard(IsBusy)) EscapePressed();
+        TestEvents.Emit("guide-closed", ("busy", IsBusy), ("session", session is not null), ("state", machine.State.ToString()));
     }
 
     /// <summary>Right Ctrl+C and the like: a key pressed during the first moments of a hold means a shortcut, not dictation.</summary>

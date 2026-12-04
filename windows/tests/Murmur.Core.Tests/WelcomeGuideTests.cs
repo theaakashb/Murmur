@@ -369,50 +369,84 @@ public class GuidePreviewTests
     }
 }
 
-public class GuideHistoryAndCloseTests
+// Who may be discarded when the guide closes. The Controller's real session paths (history, insertion, cancel) are exercised by
+// harness/guide-close.ps1 against the running app; Murmur.App has no test project, so these pin the decision itself.
+public class GuideDictationOwnerTests
 {
-    sealed record Item(string Id, DateTime RecordedAt, string Text) : IRetainedHistoryItem;
-
-    static (HistoryRouter<Item> Router, Dictionary<string, Item> Disk) Make(bool persists)
+    [Fact]
+    public void ASessionTheGuideBeganFromIdleIsDiscardedOnClose()
     {
-        var disk = new Dictionary<string, Item>();
-        return (new HistoryRouter<Item>(new HistoryDisk<Item>(i => disk[i.Id] = i, () => disk.Values.ToList(), i => disk.Remove(i.Id)), persists), disk);
+        var o = new GuideDictationOwner();
+        o.Started(wasIdle: true, sessionBegan: true);
+        Assert.True(o.ShouldDiscard(active: true));
     }
 
     [Fact]
-    public void ARealGuideDictationIsSavedOnlyAsTheHistorySettingAllows()
+    public void NothingIsDiscardedWhenNothingIsRunning()
     {
-        // The guide's dictation takes the controller's normal path (history.Save on the HistoryRouter), so the History setting decides.
-        var entry = new Item("A", DateTime.UtcNow, "synthetic words");
-        var on = Make(persists: HistoryMode.On.PersistsTranscripts());
-        on.Router.Save(entry);
-        Assert.True(on.Disk.ContainsKey("A"));
-        var off = Make(persists: HistoryMode.Off.PersistsTranscripts());
-        off.Router.Save(entry);
-        Assert.Empty(off.Disk); // off: never written to disk (kept in memory for the session only, like any dictation)
-        Assert.Contains("A", off.Router.SessionOnlyIDs);
+        var o = new GuideDictationOwner();
+        o.Started(wasIdle: true, sessionBegan: true);
+        Assert.False(o.ShouldDiscard(active: false));
     }
 
     [Fact]
-    public void TheSampleSentenceHasNoPathToHistory()
+    public void ADictationNobodyStartedThroughTheGuideIsNeverDiscarded()
     {
-        // Sample sentences are fixed GuideText strings drawn by the window; only Controller's dictation pipeline calls history.Save,
-        // and the sample never enters it. Pin the premise: they are constants, not user text.
-        foreach (var use in Enum.GetValues<GuideUse>()) Assert.Equal(4, GuideText.For(use).Sample.Length);
-        var router = Make(persists: true);
-        Assert.Empty(router.Router.Entries());
-        Assert.Empty(router.Disk);
+        Assert.False(new GuideDictationOwner().ShouldDiscard(active: true)); // shortcut or Home start, page-4 dictation
     }
 
     [Fact]
-    public void CancellingWhileListeningDeliversNothing()
+    public void AStartRefusedWhileBusyDoesNotClaimTheRunningDictation()
     {
-        // Closing the guide calls Controller.CancelRecording (the Escape path): the machine answers Cancel, never Finish, so no pipeline starts.
-        var m = new ShortcutMachine();
-        Assert.Equal(ShortcutAction.Start, m.Press(0));
-        Assert.Equal(ShortcutAction.Cancel, m.Cancel());
-        Assert.Equal(ShortcutState.Idle, m.State);
-        Assert.Null(m.Release(1)); // the held key's release then finishes nothing
+        var o = new GuideDictationOwner();
+        o.Started(wasIdle: false, sessionBegan: false); // somebody else's session was running; the start did nothing
+        Assert.False(o.ShouldDiscard(active: true));
+        o.Started(wasIdle: false, sessionBegan: true);
+        Assert.False(o.ShouldDiscard(active: true));
+    }
+
+    [Fact]
+    public void AStartThatDidNotBeginASessionClaimsNothing()
+    {
+        var o = new GuideDictationOwner();
+        o.Started(wasIdle: true, sessionBegan: false);
+        Assert.False(o.ShouldDiscard(active: true));
+    }
+
+    [Fact]
+    public void OwnershipEndsWithTheSessionSoALaterHomeOrShortcutDictationIsSafe()
+    {
+        var o = new GuideDictationOwner();
+        o.Started(wasIdle: true, sessionBegan: true);
+        o.Ended(); // delivered, cancelled or failed
+        Assert.False(o.ShouldDiscard(active: true)); // the next, user-started session
+    }
+}
+
+public class GuideLaunchTargetTests
+{
+    static readonly AppCandidate Slack = new("Slack", ["slack"]);
+    static readonly AppCandidate Notepad = new("Notepad", ["notepad"]);
+
+    [Fact]
+    public void AnUninstallerOrHelpShortcutIsNeverTheLaunchTarget()
+    {
+        foreach (var name in new[] { "Uninstall Slack", "Slack Setup", "Install Slack", "Slack Help", "Slack Readme", "Slack License", "Slack Licence" })
+            Assert.Null(AppCandidates.LaunchPath(Slack, "Slack", [(name, "C:/x.lnk")]));
+    }
+
+    [Fact]
+    public void TheAppShortcutIsChosenEvenWhenAnUninstallerIsListedFirst()
+    {
+        Assert.Equal("C:/real.lnk", AppCandidates.LaunchPath(Slack, "Slack", [("Uninstall Slack", "C:/u.lnk"), ("Slack", "C:/real.lnk")]));
+    }
+
+    [Fact]
+    public void ANamedChipWithoutACandidateNeedsAnExactNameAndTheSameExclusions()
+    {
+        Assert.Equal("C:/a.lnk", AppCandidates.LaunchPath(null, "Zed", [("Zed", "C:/a.lnk")]));
+        Assert.Null(AppCandidates.LaunchPath(null, "Zed Help", [("Zed Help", "C:/h.lnk")]));
+        Assert.Equal("C:/n.lnk", AppCandidates.LaunchPath(Notepad, "Notepad", [("Notepad", "C:/n.lnk")]));
     }
 }
 
