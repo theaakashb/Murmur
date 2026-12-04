@@ -1,0 +1,27 @@
+name: iOS
+on:
+  push: { branches: [ios], paths: ['ios/**', '.github/workflows/ios.yml'] }
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - name: Generate project
+        run: brew install xcodegen && cd ios && xcodegen generate && git diff --stat -- Murmur.xcodeproj | tail -1
+      - name: Pick simulator
+        run: |
+          xcrun simctl list devices available | grep -E "iPhone" | head -5
+          echo "SIM=$(xcrun simctl list devices available | grep -m1 'iPhone 1[67]' | sed -E 's/ \(.*//;s/^ +//')" >> "$GITHUB_ENV"
+      - name: Build and test
+        run: |
+          cd ios
+          set -o pipefail
+          xcodebuild test -project Murmur.xcodeproj -scheme Murmur -destination "platform=iOS Simulator,name=$SIM" -resultBundlePath "$RUNNER_TEMP/r.xcresult" CODE_SIGNING_ALLOWED=NO | tail -40
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with: { name: results, path: "${{ runner.temp }}/r.xcresult" }

@@ -27,3 +27,6 @@ __pycache__/
 
 # Managed local cleanup helper: SwiftPM edit link and patched dependency checkout.
 module-one/cleanup/Runner/Packages/
+ios/Local.xcconfig
+ios/build/
+ios/DerivedData/

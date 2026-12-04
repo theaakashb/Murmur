@@ -1,0 +1,12 @@
+name: Murmur
+options: { bundleIdPrefix: cc.clouddev.murmur, deploymentTarget: { iOS: "26.0" }, createIntermediateGroups: true }
+configFiles: { Debug: Base.xcconfig, Release: Base.xcconfig }
+settings: { base: { SWIFT_VERSION: "5.0", TARGETED_DEVICE_FAMILY: "1", GENERATE_INFOPLIST_FILE: YES } }
+targets:
+  Murmur:
+    type: application
+    platform: iOS
+    sources: [App, Shared]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: cc.clouddev.murmur.ios, INFOPLIST_KEY_UILaunchScreen_Generation: YES } }
+schemes:
+  Murmur: { build: { targets: { Murmur: all } } }

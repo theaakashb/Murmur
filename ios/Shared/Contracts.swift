@@ -1,0 +1,78 @@
+import Foundation
+
+/// Shared contracts for app, keyboard and widget targets. Change only via the coordinator.
+public enum Murmur {
+    public static let appGroup = "group.cc.clouddev.murmur"
+    public static let urlScheme = "murmur"
+    /// Darwin notification names (no payload; data travels through SharedStore).
+    public enum Note {
+        public static let startDictation = "cc.clouddev.murmur.ios.start"   // keyboard -> app
+        public static let finishDictation = "cc.clouddev.murmur.ios.finish" // keyboard -> app
+        public static let cancelDictation = "cc.clouddev.murmur.ios.cancel" // keyboard -> app
+        public static let stateChanged = "cc.clouddev.murmur.ios.state"     // app -> keyboard
+        public static let resultReady = "cc.clouddev.murmur.ios.result"     // app -> keyboard
+    }
+}
+
+public enum Style: String, Codable, CaseIterable { case natural, polish, pro }
+
+public struct SessionState: Codable, Equatable {
+    public var listening = false          // listening session alive
+    public var dictating = false          // mic is capturing a dictation now
+    public var expiresAt: Date?           // when "keep listening" ends
+    public var level: Float = 0           // 0...1 for the keyboard waveform
+    public var style: Style = .polish
+    public init() {}
+}
+
+public struct DictationResult: Codable, Equatable, Identifiable {
+    public var id = UUID()
+    public var raw: String
+    public var cleaned: String
+    public var style: Style
+    public var at = Date()
+    public var delivered = false          // keyboard consumed it
+    public init(raw: String, cleaned: String, style: Style) { self.raw = raw; self.cleaned = cleaned; self.style = style }
+}
+
+/// File-backed store in the App Group container (JSON). Darwin notes wake the other side.
+public struct SharedStore {
+    public let dir: URL
+    public init(dir: URL? = nil) {
+        self.dir = dir ?? FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Murmur.appGroup)
+            ?? FileManager.default.temporaryDirectory.appendingPathComponent("murmur-shared")
+        try? FileManager.default.createDirectory(at: self.dir, withIntermediateDirectories: true)
+    }
+    func read<T: Decodable>(_ t: T.Type, _ name: String) -> T? {
+        guard let d = try? Data(contentsOf: dir.appendingPathComponent(name)) else { return nil }
+        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
+        return try? dec.decode(t, from: d)
+    }
+    func write<T: Encodable>(_ v: T, _ name: String) {
+        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
+        if let d = try? enc.encode(v) { try? d.write(to: dir.appendingPathComponent(name), options: .atomic) }
+    }
+    public var session: SessionState { get { read(SessionState.self, "session.json") ?? SessionState() } nonmutating set { write(newValue, "session.json") } }
+    public var pending: DictationResult? { get { read(DictationResult.self, "pending.json") } nonmutating set {
+        if let v = newValue { write(v, "pending.json") } else { try? FileManager.default.removeItem(at: dir.appendingPathComponent("pending.json")) } } }
+    public var history: [DictationResult] { get { read([DictationResult].self, "history.json") ?? [] } nonmutating set { write(Array(newValue.prefix(200)), "history.json") } }
+    public mutating func append(_ r: DictationResult) { var h = history; h.insert(r, at: 0); history = h }
+}
+
+public enum Darwin {
+    public static func post(_ name: String) {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(name as CFString), nil, nil, true)
+    }
+    private final class Box { let f: () -> Void; init(_ f: @escaping () -> Void) { self.f = f } }
+    private static var boxes: [Box] = []
+    public static func observe(_ name: String, _ f: @escaping () -> Void) {
+        let b = Box(f); boxes.append(b)
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), Unmanaged.passUnretained(b).toOpaque(), { _, o, _, _, _ in
+            Unmanaged<Box>.fromOpaque(o!).takeUnretainedValue().f() }, name as CFString, nil, .deliverImmediately)
+    }
+}
+
+/// Engines. App target implements; benchmark and dictation use these.
+public protocol Transcriber { func load() async throws; func transcribe(_ samples16k: [Float]) async throws -> String }
+public struct CleanupStats { public var promptTPS = 0.0, genTPS = 0.0, firstTokenSec = 0.0, totalSec = 0.0, loadSec = 0.0, threads = 0 }
+public protocol Cleaner { func load(model: URL, gpuLayers: Int) async throws; func clean(_ text: String, style: Style) async throws -> (String, CleanupStats); func unload() }
