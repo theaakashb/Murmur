@@ -437,7 +437,7 @@ internal sealed class WelcomeWindow : Window
         AutomationProperties.SetName(box, "Words a minute you type");
         box.ValueChanged += (_, e) =>
         {
-            if (double.IsNaN(e.NewValue) || !guide.Details) return;
+            if (double.IsNaN(e.NewValue) || double.IsNaN(e.OldValue) || !guide.Details) return; // NaN before: the box was just built
             guide.OwnWpm = e.NewValue;
             if (dictation is { } d) latest = OnboardingPace.Measure(d.Final, d.Seconds, guide.OwnWpm);
             Render();

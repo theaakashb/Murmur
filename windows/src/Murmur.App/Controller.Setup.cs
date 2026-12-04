@@ -33,7 +33,7 @@ internal sealed partial class Controller
         var routes = RouteSettings.Load(s.Settings) with { Cleanup = route };
         var effective = route.EffectiveOptions(options with { TrustModel = false });
         var plan = RoutePlan.Make(routes, effective.AnyEnabled, s.Key);
-        var result = await s.Processor.ProcessAsync(new DictationRequest(raw, effective, route, plan.Cleaner, null, null, null), ct);
+        var result = await s.Processor.ProcessAsync(new DictationRequest(raw, effective, route, plan.Cleaner, null, null, null, ManualDictionaryOnly: !(DictationLanguages.Create(s.Settings.Get(Prefs.DictationLanguages)) ?? DictationLanguages.English).Equals(DictationLanguages.English)), ct);
         return result.FinalText;
     }
 
