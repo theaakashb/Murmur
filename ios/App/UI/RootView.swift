@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct RootView: View {
+    @ObservedObject private var session = ListeningSession.shared
     var body: some View {
         if AppEnv.uitest, let state = UserDefaults.standard.string(forKey: "kbstate") { KeyboardShot(state: state) } else {
         TabView {
@@ -9,6 +10,7 @@ struct RootView: View {
             Tab("Dictionary", systemImage: "character.book.closed") { DictionaryView() }
             Tab("Settings", systemImage: "gearshape") { SettingsView() }
         }
+        .fullScreenCover(isPresented: $session.cameFromKeyboard) { GoBackView() }
         }
     }
 }
@@ -274,5 +276,26 @@ struct SettingsView: View {
             do { try await models.download(.murmurCleanupQ8) } catch { modelError = error.localizedDescription }
             modelRev += 1
         }
+    }
+}
+
+/// After the keyboard opens Murmur. iOS gives apps no way to send the user back, so this shows the gesture.
+private struct GoBackView: View {
+    @ObservedObject private var session = ListeningSession.shared
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var slide = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Listening is on.").font(Fonts.title(34)).foregroundStyle(Palette.ink).accessibilityAddTraits(.isHeader)
+            Text("Swipe right along the bottom edge to go back, then tap the mic.").font(Fonts.body(17)).foregroundStyle(Palette.muted)
+            Spacer()
+            Button("Stay in Murmur") { session.cameFromKeyboard = false }.font(Fonts.body(15)).foregroundStyle(Palette.blue).frame(maxWidth: .infinity, minHeight: 44)
+            Image(systemName: "arrow.right").font(.system(size: 34, weight: .semibold)).foregroundStyle(Palette.blue)
+                .offset(x: reduceMotion ? 0 : (slide ? 90 : -90)).frame(maxWidth: .infinity).accessibilityHidden(true)
+        }
+        .padding(20).background(Palette.ground.ignoresSafeArea())
+        .onAppear { withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: false)) { slide = true } }
+        .onChange(of: scenePhase) { _, phase in if phase == .background { session.cameFromKeyboard = false } }
     }
 }

@@ -16,6 +16,8 @@ final class ListeningSession: ObservableObject {
     @Published private(set) var level: Float = 0
     @Published private(set) var lastResult: DictationResult?
     @Published private(set) var lastError: String?
+    /// Set when the keyboard opened the app: the UI shows how to get back to the app the user was typing in.
+    @Published var cameFromKeyboard = false
     @Published var style: Style = .polish {
         didSet { var s = store.session; s.style = style; store.session = s }
     }
@@ -143,7 +145,7 @@ final class ListeningSession: ObservableObject {
     /// Handles murmur://listen from the keyboard hop: start the session; the UI shows "Listening is on. Swipe back."
     func handle(url: URL) async {
         guard url.scheme == Murmur.urlScheme, url.host == "listen" else { return }
-        do { try await start() } catch { lastError = error.localizedDescription }
+        do { try await start(); cameFromKeyboard = true } catch { lastError = error.localizedDescription }
     }
 
     /// Stops capturing and runs the pipeline in the background of the session.
@@ -168,7 +170,7 @@ final class ListeningSession: ObservableObject {
         _ = mic.endCapture()
         if let id = recordingID { try? archive.discard(id); recordingID = nil; refreshRecovery() }
         state = .listening; level = 0
-        rearm(); persist(); live.update(liveState)
+        rearm(); persist(); live.end()
     }
 
     // MARK: Pipeline and delivery
@@ -253,7 +255,8 @@ final class ListeningSession: ObservableObject {
         if recoveryWasOff { recoveryWasOff = false; state = .off; persist(); return }
         if ListeningPace.endsAfterDictation(KeepListening.stored()) { stop(); return }
         state = .listening
-        rearm(); persist(); live.update(liveState)
+        // The recording is done: the Live Activity goes, listening stays on quietly for the next mic tap.
+        rearm(); persist(); live.end()
     }
 
     // MARK: Internals
