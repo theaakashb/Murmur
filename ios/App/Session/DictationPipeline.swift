@@ -17,7 +17,8 @@ actor LocalDictationPipeline: DictationPipeline {
     func run(samples: [Float], style: Style) async throws -> DictationResult {
         if !loaded { try await transcriber.load(); loaded = true }
         let raw = try await transcriber.transcribe(samples)
-        let cleaned = try await DictationCleanup.shared.cleanup(raw: raw, style: style)
+        let prepared = try await MainActor.run { try PhoneDictionary.shared.apply(raw) }
+        let cleaned = try await DictationCleanup.shared.cleanup(raw: prepared, style: style)
         return DictationResult(raw: raw, cleaned: cleaned, style: style)
     }
 }

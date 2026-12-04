@@ -9,7 +9,7 @@ enum DictationSource { case app, keyboard }
 final class ListeningSession: ObservableObject {
     enum State: Equatable { case off, listening, dictating, processing }
 
-    static let shared = ListeningSession(store: SharedStore())
+    static let shared = ListeningSession(store: SharedStore(), history: HistoryManager.shared)
 
     @Published private(set) var state: State = .off
     @Published private(set) var remaining: TimeInterval?     // keep-listening countdown; nil unless idle-listening
@@ -25,6 +25,7 @@ final class ListeningSession: ObservableObject {
     private let pipeline: () -> DictationPipeline?
     private let mic = MicCapture()
     private let archive: RecordingArchive
+    private let history: HistoryManager
     private var recordingID: UUID?
     private(set) var volatileRecording: (id: UUID, samples: [Float])?
     private var recoveryWasOff = false
@@ -40,10 +41,12 @@ final class ListeningSession: ObservableObject {
 
     init(store: SharedStore,
          archive: RecordingArchive = RecordingArchive(),
+         history: HistoryManager? = nil,
          copy: @escaping (String) -> Void = { UIPasteboard.general.string = $0 },
          pipeline: @escaping () -> DictationPipeline? = { DictationPipelines.current }) {
         self.store = store
         self.archive = archive
+        self.history = history ?? HistoryManager(store: store)
         self.copy = copy
         self.pipeline = pipeline
         style = store.session.style
@@ -179,7 +182,7 @@ final class ListeningSession: ObservableObject {
     }
 
     func deliver(_ r: DictationResult, source: DictationSource) {
-        store.append(r)
+        history.append(r)
         lastResult = r
         switch source {
         case .app: copy(r.cleaned)

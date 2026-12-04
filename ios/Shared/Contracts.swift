@@ -63,7 +63,18 @@ public struct SharedStore {
     public var session: SessionState { get { read(SessionState.self, "session.json") ?? SessionState() } nonmutating set { write(newValue, "session.json") } }
     public var pending: DictationResult? { get { read(DictationResult.self, "pending.json") } nonmutating set {
         if let v = newValue { write(v, "pending.json") } else { try? FileManager.default.removeItem(at: dir.appendingPathComponent("pending.json")) } } }
-    public var history: [DictationResult] { get { read([DictationResult].self, "history.json") ?? [] } nonmutating set { write(Array(newValue.prefix(200)), "history.json") } }
+    public func readHistoryChecked() throws -> [DictationResult] {
+        let url = dir.appendingPathComponent("history.json")
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        let data = try Data(contentsOf: url)
+        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode([DictationResult].self, from: data)
+    }
+    public func writeHistoryChecked(_ entries: [DictationResult]) throws {
+        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(entries).write(to: dir.appendingPathComponent("history.json"), options: .atomic)
+    }
+    public var history: [DictationResult] { get { read([DictationResult].self, "history.json") ?? [] } nonmutating set { write(newValue, "history.json") } }
     public mutating func append(_ r: DictationResult) { var h = history; h.insert(r, at: 0); history = h }
 }
 

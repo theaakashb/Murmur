@@ -16,19 +16,25 @@ enum Fixtures {
     static let history: [DictationResult] = GuideText.uses.map { DictationResult(raw: $0.samples[0], cleaned: $0.samples[2], style: .polish) }
 }
 
-func loadHistory() -> [DictationResult] { AppEnv.uitest ? Fixtures.history : SharedStore().history }
+@MainActor func loadHistory() -> [DictationResult] { AppEnv.uitest ? Fixtures.history : HistoryManager.shared.load() }
 
 private func copy(_ text: String) { UIPasteboard.general.string = text }
 
 struct HomeView: View {
     @State private var history: [DictationResult] = []
     @State private var dictating = false
+    @AppStorage("historyEnabled") private var historyEnabled = true
     @ObservedObject private var session = ListeningSession.shared
+    @ObservedObject private var historyManager = HistoryManager.shared
     var body: some View {
-        let words = history.reduce(0) { $0 + Insights.words($1.cleaned).count }
-        let days = streak(history)
+        let items = history.map { InsightsItem(recordedAt: $0.at, rawText: $0.raw, finalText: $0.cleaned, seconds: nil, app: nil) }
+        let insight = Insights.compute(items, historyOn: historyEnabled, now: Date(), calendar: .current)
+        let stats: Insights.Stats? = { if case .stats(let value) = insight { return value }; return nil }()
+        let words = stats?.words ?? 0
+        let days = stats?.currentStreak ?? 0
         ScrollView {
             VStack(spacing: 18) {
+                if let error = historyManager.error { Text(error).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
                 if let error = session.lastError { Text(error).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
                 ForEach(session.recoverable, id: \.self) { id in
                     HStack {
@@ -50,7 +56,7 @@ struct HomeView: View {
                     stat("—", "typing saved"); stat(words.formatted(), "words"); stat("\(days) \(days == 1 ? "day" : "days")", "in a row")
                 }
                 VStack(spacing: 8) {
-                    if history.isEmpty { Text("Nothing yet. Your dictations appear here and in History.").font(Fonts.body(14)).foregroundStyle(Palette.muted).frame(maxWidth: .infinity, alignment: .leading) }
+                    if history.isEmpty && historyManager.error == nil { Text("Nothing yet. Your dictations appear here and in History.").font(Fonts.body(14)).foregroundStyle(Palette.muted).frame(maxWidth: .infinity, alignment: .leading) }
                     ForEach(history.prefix(3)) { r in entry(r) }
                 }
             }.padding(20)
@@ -66,14 +72,6 @@ struct HomeView: View {
         }.foregroundStyle(Palette.ink).padding(10).frame(maxWidth: .infinity, alignment: .leading)
             .background(Palette.pane, in: RoundedRectangle(cornerRadius: 12)).accessibilityElement(children: .combine)
     }
-    private func streak(_ h: [DictationResult]) -> Int {
-        let cal = Calendar.current
-        let days = Set(h.map { cal.startOfDay(for: $0.at) })
-        var d = cal.startOfDay(for: Date()), n = 0
-        if !days.contains(d) { d = cal.date(byAdding: .day, value: -1, to: d)! }
-        while days.contains(d) { n += 1; d = cal.date(byAdding: .day, value: -1, to: d)! }
-        return n
-    }
     private func entry(_ r: DictationResult) -> some View {
         Button { copy(r.cleaned) } label: {
             HStack(alignment: .top) {
@@ -88,53 +86,75 @@ struct HomeView: View {
 struct HistoryView: View {
     @State private var history: [DictationResult] = []
     @State private var copied: UUID?
+    @State private var editing: DictationResult?
+    @State private var editText = ""
+    @ObservedObject private var dictionary = PhoneDictionary.shared
+    @ObservedObject private var historyManager = HistoryManager.shared
     var body: some View {
         NavigationStack {
             List {
+                if let error = historyManager.error { Text(error).foregroundStyle(.red) }
                 ForEach(history) { r in
                     Button { copy(r.cleaned); copied = r.id } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(r.cleaned).font(Fonts.body(15)).foregroundStyle(Palette.ink)
                             Text(copied == r.id ? "Copied" : r.at.formatted(date: .abbreviated, time: .shortened)).font(Fonts.body(12)).foregroundStyle(copied == r.id ? Palette.blue : Palette.muted)
                         }
-                    }.listRowBackground(Palette.card)
+                    }.contextMenu { Button("Edit") { editing = r; editText = r.cleaned } }.listRowBackground(Palette.card)
                 }.onDelete { idx in
-                    var h = SharedStore().history; h.remove(atOffsets: idx); SharedStore().history = h; history = h
+                    let ids = Set(idx.map { history[$0].id }); HistoryManager.shared.delete(ids: ids); history = loadHistory()
                 }
             }
             .scrollContentBackground(.hidden).background(Palette.ground)
-            .overlay { if history.isEmpty { VStack(spacing: 8) { Text("Your dictation appears here").font(Fonts.body(20, .semibold)); Text("Completed transcripts are saved here before they are inserted.").font(Fonts.body(14)).foregroundStyle(Palette.muted) }.multilineTextAlignment(.center).padding() } }
+            .overlay { if history.isEmpty && historyManager.error == nil { VStack(spacing: 8) { Text("Your dictation appears here").font(Fonts.body(20, .semibold)); Text("Completed transcripts are saved here before they are inserted.").font(Fonts.body(14)).foregroundStyle(Palette.muted) }.multilineTextAlignment(.center).padding() } }
             .navigationTitle("History").toolbarTitleDisplayMode(.large)
         }.onAppear { history = loadHistory() }
+        .sheet(item: $editing) { item in
+            NavigationStack {
+                VStack {
+                    if let error = historyManager.error { Text(error).foregroundStyle(.red).padding() }
+                    TextEditor(text: $editText).padding()
+                }.navigationTitle("Edit transcript")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editing = nil } }
+                        ToolbarItem(placement: .confirmationAction) { Button("Save") {
+                            var updated = item; updated.cleaned = editText
+                            guard HistoryManager.shared.replace(updated) else { return }
+                            dictionary.learnEdit(original: item.cleaned, edited: editText)
+                            history = loadHistory(); editing = nil
+                        } }
+                    }
+            }
+        }
     }
 }
 
 struct DictionaryView: View {
-    @AppStorage("dictionary") private var raw = ""  // newline-separated terms
-    @State private var draft = ""
-    private var terms: [String] { raw.split(separator: "\n").map(String.init) }
+    @ObservedObject private var dictionary = PhoneDictionary.shared
+    @State private var preferred = ""
+    @State private var variants = ""
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    HStack {
-                        TextField("Add a word or name", text: $draft).font(Fonts.body(16)).textInputAutocapitalization(.never).autocorrectionDisabled().onSubmit(add)
-                        Button("Add", action: add).disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
-                }.listRowBackground(Palette.card)
+                    TextField("Preferred spelling", text: $preferred).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("Heard as (optional, comma-separated)", text: $variants).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button("Add") { dictionary.add(preferred, variants: variants); if dictionary.error == nil { preferred = ""; variants = "" } }
+                        .disabled(preferred.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                } footer: { Text("Add names and terms you want Murmur to spell correctly.") }
+                if let error = dictionary.error { Text(error).foregroundStyle(.red) }
                 Section {
-                    ForEach(terms, id: \.self) { Text($0).font(Fonts.body(16)) }
-                        .onDelete { idx in var t = terms; t.remove(atOffsets: idx); raw = t.joined(separator: "\n") }
-                }.listRowBackground(Palette.card)
-            }
-            .scrollContentBackground(.hidden).background(Palette.ground)
-            .navigationTitle("Dictionary").toolbarTitleDisplayMode(.large)
+                    if dictionary.entries.isEmpty { Text("No dictionary entries yet.").foregroundStyle(Palette.muted) }
+                    ForEach(dictionary.entries) { entry in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(entry.preferred)
+                            if !entry.variants.isEmpty { Text("Heard as: " + entry.variants.joined(separator: ", ")).font(Fonts.body(13)).foregroundStyle(Palette.muted) }
+                        }
+                    }.onDelete { offsets in dictionary.delete(Set(offsets.map { dictionary.entries[$0].id })) }
+                }
+            }.font(Fonts.body(16)).scrollContentBackground(.hidden).background(Palette.ground)
+                .navigationTitle("Dictionary").toolbarTitleDisplayMode(.large)
         }
-    }
-    private func add() {
-        let t = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty, !terms.contains(t) else { return }
-        raw = (terms + [t]).joined(separator: "\n"); draft = ""
     }
 }
 
@@ -142,6 +162,8 @@ struct SettingsView: View {
     @AppStorage("style") private var styleRaw = Style.polish.rawValue
     @AppStorage("keepListeningMinutes") private var keep = 5
     @State private var confirmClear = false
+    @AppStorage("historyEnabled") private var historyEnabled = true
+    @AppStorage("historyRetention") private var historyRetention = PhoneHistoryRetention.thirtyDays.rawValue
     var body: some View {
         NavigationStack {
             Form {
@@ -154,13 +176,22 @@ struct SettingsView: View {
                 Picker("Keep listening for", selection: $keep) {
                     Text("Off").tag(0); Text("5 minutes").tag(5); Text("15 minutes").tag(15); Text("60 minutes").tag(60)
                 }
+                Section("Transcript history") {
+                    Toggle("Save on this iPhone", isOn: $historyEnabled)
+                    Text(historyEnabled ? "Saved on this iPhone only." : "New history stays in memory until Murmur quits. Existing history stays saved. Pending keyboard text and recovery audio may be saved until delivered.").font(Fonts.body(13)).foregroundStyle(Palette.muted)
+                    if historyEnabled {
+                        Picker("Keep history for", selection: $historyRetention) {
+                            ForEach(PhoneHistoryRetention.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+                        }
+                    }
+                }
                 NavigationLink("Diagnostics") { BenchmarkView() }
                 Button("Clear History", role: .destructive) { confirmClear = true }
             }
             .font(Fonts.body(16)).scrollContentBackground(.hidden).background(Palette.ground)
             .navigationTitle("Settings").toolbarTitleDisplayMode(.large)
             .confirmationDialog("Clear all History?", isPresented: $confirmClear) {
-                Button("Clear History", role: .destructive) { SharedStore().history = [] }
+                Button("Clear History", role: .destructive) { HistoryManager.shared.clear() }
             }
         }
     }

@@ -15,15 +15,15 @@ final class SessionStoreTests: XCTestCase {
         XCTAssertEqual(reader.session, state)
     }
 
-    func testHistoryKeepsNewestTwoHundredEntries() throws {
+    func testHistoryKeepsAllEntries() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         var store = SharedStore(dir: dir)
         for index in 0..<205 {
             store.append(DictationResult(raw: "Sample \(index)", cleaned: "Sample \(index)", style: .strict))
         }
-        XCTAssertEqual(store.history.count, 200)
+        XCTAssertEqual(store.history.count, 205)
         XCTAssertEqual(store.history.first?.raw, "Sample 204")
-        XCTAssertEqual(store.history.last?.raw, "Sample 5")
+        XCTAssertEqual(store.history.last?.raw, "Sample 0")
     }
 }
