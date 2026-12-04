@@ -29,6 +29,8 @@ final class ListeningSession: ObservableObject {
     private var recordingID: UUID?
     private(set) var volatileRecording: (id: UUID, samples: [Float])?
     private var recoveryWasOff = false
+    private var epoch = 0                    // bumped by stop() so a cancelled task cannot touch the next dictation
+    private var requestID: UUID?
     @Published private(set) var recoverable: [UUID] = []
     private let live = LiveActivityController()
     private var expiresAt: Date?
@@ -89,6 +91,7 @@ final class ListeningSession: ObservableObject {
 
     /// Ends the session and discards any dictation in progress.
     func stop() {
+        epoch += 1   // any task still running belongs to the old dictation
         guard state != .off else { return }
         work?.cancel(); work = nil
         timer?.invalidate(); timer = nil
@@ -126,6 +129,7 @@ final class ListeningSession: ObservableObject {
             mic.beginCapture(file: file)
             refreshRecovery()
         } catch { lastError = "Could not save recording: \(error.localizedDescription)"; return }
+        requestID = source == .keyboard ? store.request?.id : nil
         state = .dictating; expiresAt = nil; remaining = nil
         persist(); live.update(liveState)
     }
@@ -147,10 +151,10 @@ final class ListeningSession: ObservableObject {
         let samples = captured.samples
         state = .processing; level = 0
         persist(); live.update(liveState)
-        let src = source
+        let src = source, req = requestID
         let id = recordingID
         recordingID = nil
-        work = Task { await process(samples: samples, source: src, recording: id) }
+        work = Task { await process(samples: samples, source: src, recording: id, request: req) }
     }
 
     func cancelDictation() {
@@ -164,21 +168,35 @@ final class ListeningSession: ObservableObject {
     // MARK: Pipeline and delivery
 
     /// Runs the engines and delivers the result. Internal so tests can drive it without audio.
-    func process(samples: [Float], source: DictationSource, recording: UUID? = nil) async {
-        defer { settle() }
-        guard samples.count >= 4_800 else { lastError = "Nothing heard. Try again."; return }
-        guard let p = pipeline() else { lastError = "The dictation engine is not ready."; return }
+    func process(samples: [Float], source: DictationSource, recording: UUID? = nil, request: UUID? = nil) async {
+        let mine = epoch
+        defer { if mine == epoch { settle() } }
+        func fail(_ message: String) {
+            lastError = message
+            if source == .keyboard, let request { tellKeyboard(request: request, message) }
+        }
+        guard samples.count >= 4_800 else { fail("Nothing heard. Try again."); return }
+        guard let p = pipeline() else { fail("The dictation engine is not ready."); return }
         do {
             var r = try await p.run(samples: samples, style: style)
+            guard mine == epoch else { return }   // stopped meanwhile: the audio stays in the archive
             if let recording { r.id = recording }
-            guard !r.cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { lastError = "Nothing heard. Try again."; return }
+            r.request = request
+            guard !r.cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { fail("Nothing heard. Try again."); return }
             deliver(r, source: source)
             if source == .app, let recording {
                 if volatileRecording?.id == recording { volatileRecording = nil }
                 try archive.discard(recording); refreshRecovery()
             }
         } catch is CancellationError {
-        } catch { lastError = error.localizedDescription }
+        } catch { if mine == epoch { fail(error.localizedDescription) } }
+    }
+
+    /// Tells the waiting keyboard that its request produced no text, so it can stop spinning.
+    private func tellKeyboard(request: UUID, _ message: String) {
+        var r = DictationResult(raw: "", cleaned: "", style: style)
+        r.request = request; r.failure = message
+        store.pending = r; Darwin.post(Murmur.Note.resultReady)
     }
 
     func deliver(_ r: DictationResult, source: DictationSource) {
@@ -191,6 +209,8 @@ final class ListeningSession: ObservableObject {
     }
 
     func refreshRecovery() {
+        // Failed recordings follow the History retention rule, so audio never lingers forever.
+        if let cutoff = history.retention.cutoff(now: Date()) { try? archive.purge(olderThan: cutoff) }
         do { recoverable = try archive.recordings() } catch { lastError = error.localizedDescription }
     }
 

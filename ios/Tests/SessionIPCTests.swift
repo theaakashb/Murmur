@@ -48,6 +48,28 @@ final class SessionIPCTests: XCTestCase {
         XCTAssertNotNil(session.lastError)
     }
 
+    func testKeyboardResultCarriesRequestIDAndFailureIsReported() async {
+        let s = store(); let req = UUID()
+        let session = ListeningSession(store: s, copy: { _ in }, pipeline: { FakePipeline() })
+        await session.process(samples: speech, source: .keyboard, request: req)
+        XCTAssertEqual(s.pending?.request, req)
+        let bad = ListeningSession(store: s, copy: { _ in }, pipeline: { nil })
+        await bad.process(samples: speech, source: .keyboard, request: req)
+        XCTAssertEqual(s.pending?.request, req)
+        XCTAssertNotNil(s.pending?.failure)
+    }
+
+    func testStopDuringProcessingDropsTheOldResult() async {
+        let s = store()
+        let session = ListeningSession(store: s, copy: { _ in }, pipeline: { SlowPipeline() })
+        let t = Task { await session.process(samples: speech, source: .keyboard, request: UUID()) }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        session.stop()
+        await t.value
+        XCTAssertNil(s.pending)
+        XCTAssertTrue(s.history.isEmpty)
+    }
+
     func testInitClearsStaleListeningFlag() {
         let s = store()
         var v = SessionState(); v.listening = true; v.dictating = true; s.session = v
@@ -101,6 +123,13 @@ final class RecordingRecoveryTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: archive.path(id).path))
     }
 
+}
+
+private struct SlowPipeline: DictationPipeline {
+    func run(samples: [Float], style: Style) async throws -> DictationResult {
+        try await Task.sleep(nanoseconds: 300_000_000)   // ignores cancellation on purpose via the catch below
+        return DictationResult(raw: "old", cleaned: "Old.", style: style)
+    }
 }
 
 private struct SampleCheckingPipeline: DictationPipeline {

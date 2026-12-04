@@ -18,6 +18,7 @@ struct KeyboardView: View {
             case .talking: TalkingPanel(model: model)
             case .processing: ProcessingPanel(model: model)
             case .off: MessagePanel(text: "Listening is off. Open Murmur to start.", button: "Cancel", model: model)
+            case .failed(let why): MessagePanel(text: why, button: "OK", model: model)
             case .setup: MessagePanel(text: "Allow Full Access in Settings › Keyboards › Murmur.", button: "Back", model: model)
             }
         }

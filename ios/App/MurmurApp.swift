@@ -18,6 +18,7 @@ enum AppEnv {
             }
             .background(Palette.ground.ignoresSafeArea())
             .tint(Palette.blue)
+            .onOpenURL { url in if onboarded && !AppEnv.uitest { Task { await ListeningSession.shared.handle(url: url) } } }
         }
     }
 }

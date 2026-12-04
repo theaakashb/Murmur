@@ -14,7 +14,7 @@ targets:
     info:
       path: Plists/Murmur.plist
       properties:
-        NSMicrophoneUsageDescription: Murmur listens only while you dictate, to turn your voice into text on this phone.
+        NSMicrophoneUsageDescription: Murmur uses the microphone while listening is on, so your keyboard can dictate. Audio is kept only while you dictate, and stays on this phone.
         UIBackgroundModes: [audio]
         NSSupportsLiveActivities: true
         CFBundleURLTypes: [{ CFBundleURLName: cc.clouddev.murmur.ios, CFBundleURLSchemes: [murmur] }]

@@ -34,8 +34,13 @@ public struct DictationResult: Codable, Equatable, Identifiable {
     public var style: Style
     public var at = Date()
     public var delivered = false          // keyboard consumed it
+    public var request: UUID?             // the keyboard request this answers; nil for in-app dictation
+    public var failure: String?           // set when a keyboard request produced no text
     public init(raw: String, cleaned: String, style: Style) { self.raw = raw; self.cleaned = cleaned; self.style = style }
 }
+
+/// Written by the keyboard before it asks the app to record; results are typed only into the request that asked for them.
+public struct KeyboardRequest: Codable, Equatable { public var id: UUID; public var field: UUID?; public init(id: UUID, field: UUID?) { self.id = id; self.field = field } }
 
 /// File-backed store in the App Group container (JSON). Darwin notes wake the other side.
 public struct SharedStore {
@@ -61,6 +66,8 @@ public struct SharedStore {
         if let d = try? enc.encode(v) { try? d.write(to: dir.appendingPathComponent(name), options: .atomic) }
     }
     public var session: SessionState { get { read(SessionState.self, "session.json") ?? SessionState() } nonmutating set { write(newValue, "session.json") } }
+    public var request: KeyboardRequest? { get { read(KeyboardRequest.self, "request.json") } nonmutating set {
+        if let v = newValue { write(v, "request.json") } else { try? FileManager.default.removeItem(at: dir.appendingPathComponent("request.json")) } } }
     public var pending: DictationResult? { get { read(DictationResult.self, "pending.json") } nonmutating set {
         if let v = newValue { write(v, "pending.json") } else { try? FileManager.default.removeItem(at: dir.appendingPathComponent("pending.json")) } } }
     public func readHistoryChecked() throws -> [DictationResult] {

@@ -52,4 +52,15 @@ final class RecordingArchiveTests: XCTestCase {
         XCTAssertEqual(retained, [0.4, 0.1, 0.2, 0.3])
     }
 
+
+    func testPurgeRemovesOnlyOldRecordings() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let a = RecordingArchive(directory: dir)
+        let (old, h1) = try a.create(); try h1.close()
+        let (fresh, h2) = try a.create(); try h2.close()
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -40 * 86_400)], ofItemAtPath: a.path(old).path)
+        try a.purge(olderThan: Date(timeIntervalSinceNow: -30 * 86_400))
+        XCTAssertEqual(try a.recordings(), [fresh])
+    }
 }

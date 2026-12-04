@@ -12,7 +12,7 @@ extension Style {
 final class KeyboardModel: ObservableObject {
     static let shared = KeyboardModel()
 
-    enum Phase { case keys, talking, processing, off, setup }
+    enum Phase: Equatable { case keys, talking, processing, off, setup, failed(String) }
     struct Undo { var typed: String; var rawTyped: String }
 
     @Published var phase = Phase.keys
@@ -26,6 +26,9 @@ final class KeyboardModel: ObservableObject {
     private weak var controller: UIInputViewController?
     private var store: SharedStore?
     private var awaiting = false
+    private var request: KeyboardRequest?   // survives detach: the text goes in only if the user comes back to the same field
+    private var timeout: DispatchWorkItem?
+    static let processingTimeout: TimeInterval = 90
     private var sawDictating = false
 
     private init() {
@@ -44,13 +47,33 @@ final class KeyboardModel: ObservableObject {
         }
         if let s = store?.session, phase == .keys { style = s.style }
         if phase == .setup, hasFullAccess { phase = .keys }
+        if awaiting, let r = request {
+            if r.field == c.textDocumentProxy.documentIdentifier { resultReady() }   // same field: insert if the answer is already there
+            else { forget() }                                                          // other field: it stays in History only
+        }
+        if !awaiting, var s = store, s.pending != nil { s.pending = nil }              // never leave dictation text lying around
     }
 
     func detach(_ c: UIInputViewController) {
         guard controller === c else { return }
-        controller = nil
-        awaiting = false
+        controller = nil   // a dictation in flight keeps going; attach() decides what to do with its text
+    }
+
+    private func forget() {
+        awaiting = false; request = nil; timeout?.cancel(); timeout = nil
         phase = .keys
+    }
+
+    /// The app answered nothing in time: say so instead of spinning.
+    private func armTimeout() {
+        timeout?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, self.awaiting, case .processing = self.phase else { return }
+            self.awaiting = false; self.request = nil
+            self.phase = .failed("Murmur did not answer. Your text is saved in History.")
+        }
+        timeout = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.processingTimeout, execute: w)
     }
 
     // MARK: Mic and panel
@@ -59,6 +82,8 @@ final class KeyboardModel: ObservableObject {
         guard let store, hasFullAccess else { phase = .setup; return }
         let s = store.session
         guard s.listening, s.expiresAt.map({ $0 > Date() }) ?? true else { openApp(); return }
+        let req = KeyboardRequest(id: UUID(), field: controller?.textDocumentProxy.documentIdentifier)
+        request = req; store.request = req
         awaiting = true; sawDictating = false; startedAt = Date()
         levels = [Float](repeating: 0, count: 7)
         phase = .talking; undo = nil
@@ -68,7 +93,7 @@ final class KeyboardModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             guard let self, self.awaiting, self.phase == .talking, !self.sawDictating else { return }
             Darwin.post(Murmur.Note.cancelDictation)
-            self.awaiting = false; self.phase = .off
+            self.forget(); self.phase = .off
         }
     }
 
@@ -84,9 +109,9 @@ final class KeyboardModel: ObservableObject {
         }
     }
 
-    func finishTapped() { Haptics.medium(); Darwin.post(Murmur.Note.finishDictation); phase = .processing }
-    func cancelTapped() { Haptics.light(); Darwin.post(Murmur.Note.cancelDictation); awaiting = false; phase = .keys }
-    func dismissPanel() { Haptics.light(); awaiting = false; phase = .keys }
+    func finishTapped() { Haptics.medium(); Darwin.post(Murmur.Note.finishDictation); phase = .processing; armTimeout() }
+    func cancelTapped() { Haptics.light(); Darwin.post(Murmur.Note.cancelDictation); forget() }
+    func dismissPanel() { Haptics.light(); forget() }
 
     func setStyle(_ s: Style) {
         style = s
@@ -99,8 +124,8 @@ final class KeyboardModel: ObservableObject {
         switch phase {
         case .talking:
             if s.dictating { sawDictating = true }
-            if sawDictating, !s.listening { awaiting = false; phase = .keys; return }
-            if sawDictating, !s.dictating { phase = .processing; return }
+            if sawDictating, !s.listening { forget(); return }
+            if sawDictating, !s.dictating { phase = .processing; armTimeout(); return }
             levels.removeFirst(); levels.append(s.level)
         case .keys: style = s.style
         default: break
@@ -108,15 +133,15 @@ final class KeyboardModel: ObservableObject {
     }
 
     private func resultReady() {
-        guard awaiting, var store, let r = store.pending, let proxy = controller?.textDocumentProxy else { return }
-        awaiting = false
+        guard awaiting, var store, let r = store.pending, r.request == request?.id, let proxy = controller?.textDocumentProxy else { return }
+        if let f = r.failure { forget(); phase = .failed(f); store.pending = nil; return }
+        forget()
         let lead = (proxy.documentContextBeforeInput?.last).map { $0.isWhitespace ? "" : " " } ?? ""
         proxy.insertText(lead + r.cleaned)
         undo = Undo(typed: lead + r.cleaned, rawTyped: lead + r.raw)
         store.write(r.id.uuidString, "delivered-\(r.id.uuidString).json")
         store.pending = nil
         Darwin.post(Murmur.Note.resultDelivered)
-        phase = .keys
         Haptics.success()
     }
 

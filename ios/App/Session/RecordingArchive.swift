@@ -40,6 +40,13 @@ final class RecordingArchive {
             stride(from: 0, to: usableBytes, by: MemoryLayout<Float>.size).map { bytes.loadUnaligned(fromByteOffset: $0, as: Float.self) }
         }
     }
+    /// Removes recordings last written before `cutoff`.
+    func purge(olderThan cutoff: Date) throws {
+        for id in try recordings() {
+            let modified = (try? FileManager.default.attributesOfItem(atPath: path(id).path)[.modificationDate] as? Date) ?? nil
+            if let modified, modified < cutoff { try discard(id) }
+        }
+    }
     func discard(_ id: UUID) throws {
         try FileManager.default.removeItem(at: path(id))
         try markComplete(id)
