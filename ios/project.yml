@@ -8,5 +8,11 @@ targets:
     platform: iOS
     sources: [App, Shared]
     settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: cc.clouddev.murmur.ios, INFOPLIST_KEY_UILaunchScreen_Generation: YES } }
+  MurmurTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies: [{ target: Murmur }]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: cc.clouddev.murmur.ios.tests } }
 schemes:
-  Murmur: { build: { targets: { Murmur: all } } }
+  Murmur: { build: { targets: { Murmur: all } }, test: { targets: [MurmurTests] } }
