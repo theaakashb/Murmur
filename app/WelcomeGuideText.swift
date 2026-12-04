@@ -31,9 +31,27 @@ enum GuideText {
     ]
     static func use(_ key: String?) -> Use { uses.first { $0.key == key } ?? uses[0] }
 
-    /// Best-effort launch targets for the first-app buttons; an app that is not installed is simply not opened.
-    static let bundleIDs = ["Slack": "com.tinyspeck.slackmacgap", "Messages": "com.apple.MobileSMS", "WhatsApp": "net.whatsapp.WhatsApp", "Mail": "com.apple.mail",
-                            "Outlook": "com.microsoft.Outlook", "Notes": "com.apple.Notes", "Notion": "notion.id", "Claude": "com.anthropic.claudefordesktop", "ChatGPT": "com.openai.chat"]
+    /// Apps worth offering for each pick, in priority order, with the Mac bundle ID used to see whether one is installed.
+    /// A nil ID is never detected (a website), so it is offered only as a fallback.
+    static let candidates: [String: [(name: String, id: String?)]] = [
+        "messages": [("Slack", "com.tinyspeck.slackmacgap"), ("Messages", "com.apple.MobileSMS"), ("WhatsApp", "net.whatsapp.WhatsApp"), ("Discord", "com.hnc.Discord"), ("Telegram", "ru.keepcoder.Telegram")],
+        "email": [("Mail", "com.apple.mail"), ("Gmail", nil), ("Outlook", "com.microsoft.Outlook"), ("Spark", "com.readdle.SparkDesktop")],
+        "notes": [("Notes", "com.apple.Notes"), ("Notion", "notion.id"), ("Obsidian", "md.obsidian"), ("Google Docs", nil)],
+        "prompts": [("Claude", "com.anthropic.claudefordesktop"), ("ChatGPT", "com.openai.chat"), ("Cursor", "com.todesktop.230313mzl4w4u92"), ("VS Code", "com.microsoft.VSCode")],
+    ]
+    static let maxAppChips = 5
+    /// The chips for the picked uses: installed candidates in order (`installed` says which are), deduped, at most five; fewer than two
+    /// fills from each use's fixed list. "Another app" is added by the page, always last.
+    static func appChips(uses: [String], installed: (String) -> Bool) -> [String] {
+        var chips: [String] = []
+        func add(_ name: String) { if !chips.contains(name), chips.count < maxAppChips { chips.append(name) } }
+        let picks = uses.isEmpty ? ["messages"] : uses
+        for key in picks { for c in candidates[key] ?? [] where c.id.map(installed) == true { add(c.name) } }
+        if chips.count < 2 { for key in picks { for name in use(key).apps { if chips.count < 2 { add(name) } } } }
+        return chips
+    }
+    /// The bundle ID to open for an app name, if it has one.
+    static func bundleID(_ name: String) -> String? { candidates.values.joined().first { $0.name == name }?.id }
 
     static let steps = ["Your writing", "First words", "Your voice", "Everywhere"]
     static let phases = ["Welcome", "First words", "Your voice", "Everywhere"]
@@ -69,7 +87,7 @@ enum GuideText {
     static func cleanupLine(percent: Int?, ready: Bool) -> String { ready ? "Cleanup model ready" : "Cleanup model, \(percent ?? 0)%" }
     static func backTitle(_ minutes: Int) -> String { "That’s \(minutes) minutes back, every day." }
     static let backShort = "For the average person’s day of writing."
-    static func backMore(wpm: Int) -> String { "An estimate, if you dictate everything you’d type. Averages: \(wpm) words a minute, 1,900 words a day. Insights tracks your real total." }
+    static func backMore(wpm: Int) -> String { "An estimate, if you dictate everything you’d type. Averages: \(wpm) words a minute, 3,000 words a day. Insights tracks your real total." }
     static let youTitle = "That was you."
     static func youShort(app: String, style: String) -> String { "Typed into \(app), in \(style)." }
     static func nowTitle(_ app: String?) -> String { app == nil ? "Where will you use it first?" : app == anyApp ? "Now use it anywhere." : "Now put it in \(app!)." }
@@ -80,4 +98,35 @@ enum GuideText {
     static let sayInMore = "This window stays open while you do it."
     static let axTitle = "Type where your cursor is", axName = "Accessibility", axWhy = "Murmur pastes your words and never presses Return."
     static let imTitle = "Use the shortcut in every app", imName = "Input Monitoring", imWhy = "Murmur listens only for the shortcut and Escape."
+
+    // Terms, licences and sources.
+    static let termsAccept = "By continuing, you accept the Terms and model licences."
+    static let termsLink = "Terms", licencesLink = "model licences", sourcesLink = "Sources"
+    static let termsTitle = "Terms of Use"
+    static let termsBody = [
+        ("", "Murmur is free, open-source software under the MIT licence."),
+        ("As is.", "Murmur and the models are provided “as is”, without warranty of any kind. To the extent the law allows, the authors of Murmur are not liable for any loss or damage from using Murmur or the models, including models we fine-tuned and host. Nothing here limits rights you have by law that cannot be excluded."),
+        ("Check your text.", "Transcripts and cleaned text can be wrong, incomplete or change your meaning. Check anything that matters before you send or rely on it. Do not rely on Murmur for medical, legal, safety or emergency use."),
+        ("Other people.", "If you record meetings or calls, you are responsible for getting the consent the law requires from everyone recorded."),
+        ("Models.", "Murmur downloads speech and cleanup models. Each is licensed by its maker, and by downloading or using it you accept its licence (list in Settings > About). Murmur Cleanup 1.2B is under the LFM Open License: free to use, including commercially, unless your organisation has US$10 million or more in annual revenue."),
+        ("Cloud providers.", "If you connect your own cloud provider, your text goes to that provider under its terms."),
+        ("Changes.", "We may update these terms. The current version is in Settings > About."),
+        ("Contact.", "accessibility@clouddev.cc"),
+    ]
+    static let licencesTitle = "Model licences"
+    static let licencesList = [
+        "Parakeet: NVIDIA Open Model License / CC BY 4.0",
+        "Whisper large-v3-turbo: MIT",
+        "pyannote, WeSpeaker, Silero: see each model’s download notice",
+        "Murmur Cleanup 1.2B: LFM Open License v1.0",
+    ]
+    static let lfmNote = "Free to use. Companies with $10M+ revenue need a Liquid AI licence."
+    static let sourcesTitle = "Sources"
+    static let sources = [
+        "Typing speed: 51.56 words a minute, the average of 168,000 people. Dhakal, Feit, Kristensson and Oulasvirta, “Observations on Typing from 136 Million Keystrokes”, CHI 2018.",
+        "3,000 words a day is Murmur’s estimate.",
+    ]
+    // The cleanup model on page 3.
+    static func cleanupWaiting(_ percent: Int?) -> String { "The cleanup model is still downloading" + (percent.map { " (\($0)%)." } ?? ".") }
+    static let cleanupFailed = "The cleanup model stopped downloading. Check your connection."
 }

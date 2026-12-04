@@ -46,6 +46,7 @@ struct SettingsView: View {
     var meetingsTab = MeetingsPage.DetailTab.notes
     /// UI fixture only: the guide's page and state, in place of the saved ones.
     var guideFixture: GuideState?
+    @State var termsSheet: GuideSheet?
     @AppStorage(Prefs.sidebarCollapsed.key) var sidebarCollapsed = Prefs.sidebarCollapsed.fallback
     @AppStorage(Prefs.showDetailedSettingsInfo.key) var showDetailedSettingsInfo = Prefs.showDetailedSettingsInfo.fallback
     /// API address and model apply when editing ends (Return or leaving the field), not per keystroke.

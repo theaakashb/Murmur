@@ -2,11 +2,13 @@
 import AppKit
 
 extension AppController {
-    /// Starts the downloads the guide depends on, each through its normal flow (which still asks for consent): the speech model on a
-    /// local route, then the local cleanup model, so Polish and Professional can be shown by page 3. A model already there or downloading is left alone.
+    /// Starts the downloads the guide depends on: the speech model on a local route, then the local cleanup model, so Polish and
+    /// Professional can be shown by page 3. Called only after the first page's Continue, which accepts the Terms and model licences, so
+    /// these two skip the download sheet; every other download still asks. A model already there or downloading is left alone.
     func startGuideDownloads() {
-        if transcriptionRoute == .local, !requiredSpeechSlot.row.isReady, !requiredSpeechSlot.row.isWorking { downloadRequiredSpeechModel() }
-        if cleanupModelUsable, !localSlot.row.isReady, !localSlot.row.isWorking { downloadLocalModel() }
+        guard WelcomeGuide.termsAccepted() else { return }
+        if transcriptionRoute == .local, !requiredSpeechSlot.row.isReady, !requiredSpeechSlot.row.isWorking { downloadRequiredSpeechModel(confirmed: true) }
+        if cleanupModelUsable, !localSlot.row.isReady, !localSlot.row.isWorking { downloadLocalModel(confirmed: true) }
     }
     /// Cleanup beyond Faithful and Natural exists only for English dictation, and only where a model can run.
     var cleanupModelUsable: Bool { chosenSpeechModel == .parakeetEnglish && localSlot.downloader != nil }

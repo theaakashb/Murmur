@@ -269,6 +269,11 @@ func checkWelcomeGuide() {
         WelcomeGuide.save(page, defaults)
         check(WelcomeGuide.resumePage(defaults) == page, "every page resumes: \(page)")
     }
+    defaults.removeObject(forKey: WelcomeGuide.stepKey); defaults.set(2, forKey: "welcomeGuideStep")
+    check(WelcomeGuide.resumePage(defaults) == .uses, "an old guide's saved step reopens the new guide at page 1")
+    check(!WelcomeGuide.termsAccepted(defaults), "terms are not accepted before page 1's Continue")
+    WelcomeGuide.acceptTerms(defaults)
+    check(WelcomeGuide.termsAccepted(defaults) && defaults.object(forKey: WelcomeGuide.termsDateKey) != nil, "continuing past page 1 records the terms version and date")
     for stale in [-3, 4, 7] {
         defaults.set(stale, forKey: WelcomeGuide.stepKey)
         check(WelcomeGuide.resumePage(defaults) == .uses, "an unknown saved step (\(stale)) starts at page 1")
@@ -303,8 +308,16 @@ func checkWelcomeGuide() {
     check(GuidePace.times(2.0) == "2×" && GuidePace.times(2.44) == "2.4×" && GuidePace.times(2.45) == "2.5×" && GuidePace.times(1.2) == "1.2×", "ratio rounds to one decimal and drops a trailing .0")
     check(GuidePace(text: text, seconds: 8, ownWPM: 100).wpm == 100 && GuidePace(text: text, seconds: 8, ownWPM: 0).wpm == Insights.typingWPM, "own speed replaces the average; zero does not")
     let day = GuidePace(text: text, seconds: 8)
-    check(day.dayTyped == Int((1900 / Insights.typingWPM).rounded()) && day.daySaid == Int((1900 / (day.words / 8 * 60)).rounded()), "day figures follow the first dictation's pace")
+    check(day.dayTyped == Int((3000 / Insights.typingWPM).rounded()) && GuidePace.dailyWords == 3000 && day.daySaid == Int((3000 / (day.words / 8 * 60)).rounded()), "day figures follow the first dictation's pace")
     check(day.minutesBack == day.dayTyped - day.daySaid && day.saidShare == 8 / day.typed, "minutes back and the Said bar")
+    // Detected apps: installed candidates in order for the picks, deduped, at most five; fewer than two fills from the fixed list.
+    check(GuideText.appChips(uses: ["messages"]) { ["com.apple.MobileSMS", "com.hnc.Discord"].contains($0) } == ["Messages", "Discord"], "installed candidates only, in candidate order")
+    check(GuideText.appChips(uses: ["messages", "email"]) { _ in true } == ["Slack", "Messages", "WhatsApp", "Discord", "Telegram"], "at most five chips")
+    check(GuideText.appChips(uses: ["email"]) { _ in true } == ["Mail", "Outlook", "Spark"], "a website candidate is never detected")
+    check(GuideText.appChips(uses: ["notes"]) { $0 == "notion.id" } == ["Notion", "Notes"], "fewer than two detected fills from the fixed list")
+    check(GuideText.appChips(uses: ["prompts"]) { _ in false } == ["Claude", "ChatGPT"], "none detected falls back to the fixed list")
+    check(GuideText.appChips(uses: []) { $0 == "com.apple.MobileSMS" } == ["Messages", "Slack"], "no picks behaves as Messages")
+    check(GuideText.bundleID("Slack") == "com.tinyspeck.slackmacgap" && GuideText.bundleID("Gmail") == nil, "bundle IDs come from the candidate table")
     check(GuideText.uses.allSatisfy { $0.samples.count == GuideText.tone.count }, "every use has a sample in every style")
 }
 

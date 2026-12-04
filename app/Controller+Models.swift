@@ -27,7 +27,8 @@ extension AppController {
         return flow
     }
 
-    func downloadModel() {
+    func downloadModel() { downloadModel(confirmed: false) }
+    func downloadModel(confirmed: Bool) {
         var flow = flow(\.modelSlot, ready: .speech)
         flow.didDownload = { [weak self] result in
             if case .success = result, let self, let target = self.modelSlot.downloader?.target {
@@ -35,7 +36,7 @@ extension AppController {
                 UserDefaults.standard[Prefs.modelDirectory] = target.path
             }
         }
-        flow.download()
+        flow.download(confirmed: confirmed)
     }
     func downloadDictionaryModel() {
         var flow = flow(\.dictionarySlot)
@@ -48,10 +49,11 @@ extension AppController {
         flow.didRemove = { [weak self] in self?.dictionarySupportFailed = false; self?.prewarm() }
         flow.remove()
     }
-    func downloadLocalModel() {
+    func downloadLocalModel() { downloadLocalModel(confirmed: false) }
+    func downloadLocalModel(confirmed: Bool) {
         var flow = flow(\.localSlot, gated: false, ready: .cleanup)
         flow.didDownload = { _ in Task { await LocalCleanupRunner.shared.shutdown() } }
-        flow.download()
+        flow.download(confirmed: confirmed)
     }
     func removeLocalModel() {
         var flow = flow(\.localSlot, gated: false)
@@ -154,14 +156,15 @@ extension AppController {
         model == .parakeetEnglish ? modelDirectory : self[keyPath: speechModelSlot(for: model)].downloader?.target.path
     }
 
-    func downloadRequiredSpeechModel() {
+    func downloadRequiredSpeechModel() { downloadRequiredSpeechModel(confirmed: false) }
+    func downloadRequiredSpeechModel(confirmed: Bool) {
         let model = requiredSpeechModel
-        if model == .parakeetEnglish { downloadModel(); return }
+        if model == .parakeetEnglish { downloadModel(confirmed: confirmed); return }
         var flow = flow(speechModelSlot(for: model), ready: .speech)
         flow.didDownload = { [weak self] result in
             if case .success = result, self?.requiredSpeechModel == model { self?.prewarm() }
         }
-        flow.download()
+        flow.download(confirmed: confirmed)
     }
 
     func cancelRequiredSpeechModel() { requiredSpeechSlot.downloader?.cancel() }

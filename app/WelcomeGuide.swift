@@ -18,8 +18,14 @@ enum WelcomeGuide {
         var style: String?
         var wpm: Double?
         var more = false
+        /// The app the user chose on the last page. The only app name the guide keeps; the scan that finds installed apps is never stored.
+        var app: String?
     }
-    static let stepKey = "welcomeGuideStep", completedKey = "welcomeGuideCompletedVersion", progressKey = "welcomeGuideProgress"
+    /// The four-page guide saves its page apart from the old guide's `welcomeGuideStep`, so an old saved step reopens at page 1.
+    static let stepKey = "welcomeGuidePage", completedKey = "welcomeGuideCompletedVersion", progressKey = "welcomeGuideProgress"
+    static let termsVersionKey = "termsAcceptedVersion", termsDateKey = "termsAcceptedDate"
+    /// The version of the Terms the guide shows; raising it is a decision for the owner, not a re-prompt.
+    static let termsVersion = 1
 
     /// The page to reopen at; a missing or out-of-range saved value (including the old guide's) starts at page 1.
     static func resumePage(_ defaults: UserDefaults = .standard) -> Page {
@@ -31,6 +37,11 @@ enum WelcomeGuide {
         defaults.data(forKey: progressKey).flatMap { try? JSONDecoder().decode(Progress.self, from: $0) } ?? Progress()
     }
     static func save(_ progress: Progress, _ defaults: UserDefaults = .standard) { defaults.set(try? JSONEncoder().encode(progress), forKey: progressKey) }
+    /// Continuing past page 1 accepts the Terms and the model licences. Nothing downloads before this.
+    static func acceptTerms(_ defaults: UserDefaults = .standard, now: Date = Date()) {
+        defaults.set(termsVersion, forKey: termsVersionKey); defaults.set(now, forKey: termsDateKey)
+    }
+    static func termsAccepted(_ defaults: UserDefaults = .standard) -> Bool { defaults.integer(forKey: termsVersionKey) >= termsVersion }
     static func opensAtLaunch(_ defaults: UserDefaults = .standard) -> Bool { defaults.integer(forKey: completedKey) < version }
     static func complete(_ defaults: UserDefaults = .standard) {
         defaults.set(version, forKey: completedKey); defaults.removeObject(forKey: stepKey); defaults.removeObject(forKey: progressKey)
@@ -48,8 +59,8 @@ enum WelcomeGuide {
 struct GuidePace: Equatable {
     /// Dictation must be at least this many times faster than typing before the guide compares them.
     static let winRatio = 1.2
-    /// Mean words typed per active day among WhatPulse users, June 2025 to June 2026. Not yet approved by the owner.
-    static let dailyWords = 1900.0
+    /// Words typed in a day, for the final page. Murmur's own estimate (the owner's, not measured): never present it as measured or attribute it to a study.
+    static let dailyWords = 3000.0
 
     let words: Double, said: Double, wpm: Double, typed: Double, ratio: Double
     /// `seconds` is the measured recording length.

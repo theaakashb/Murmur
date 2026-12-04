@@ -493,7 +493,7 @@ let fixtureFlags: [(flag: String, meaning: String)] = [
     ("--local-transcription", "transcription route Local"),
     ("--custom-transcription", "transcription route Custom provider"),
     ("--dictation-languages a,b", "dictation languages to show"),
-    ("--guide STATE", "open the welcome guide in a state: 1a-1c, 2a-2k, 3a-3c, 4a-4h (without it the guide is marked finished)"),
+    ("--guide STATE", "open the welcome guide in a state: 1a-1c, 2a-2k, 3a-3d, 4a-4i (without it the guide is marked finished)"),
     ("--home-milestone", "seed a 10,000-word milestone on Home"),
     ("--explore-dots", "seed first use 10 days ago so Settings shows the explore dots"),
     ("--tab", "with --explore-dots: open the Cues pane instead of General"),
@@ -547,7 +547,7 @@ extension GuideState {
     static func fixture(_ name: String) -> GuideState? {
         let sample = GuideText.use("messages"), at = Dictionary(uniqueKeysWithValues: zip(CleanupStyle.allCases, sample.samples))
         var s = GuideState(); s.progress.uses = ["messages", "notes"]; s.progress.first = "messages"
-        s.model = .ready; s.cleanup = .ready
+        s.model = .ready; s.cleanup = .ready; s.micDenied = false; s.detected = ["Slack", "Messages", "Notes", "Notion"]
         func said() { s.heard = true; s.cheer = true; s.text = sample.samples[0]; s.seconds = sample.secs; s.tries = 1; s.previews = at }
         func slow(_ tries: Int) { s.seconds = 26; s.tries = tries }
         func done() { s.ax = .ok; s.im = .ok; s.real = .done }
@@ -569,6 +569,8 @@ extension GuideState {
         case "3a": said()
         case "3b": said(); s.style = .polish
         case "3c": said(); s.styles = [.faithful, .strict]; s.cleanup = .downloading(60)
+        case "3d": said(); s.styles = [.faithful, .strict]; s.cleanup = .failed(60)
+        case "4i": said(); s.style = .polish; s.detected = ["Mail"]
         case "4a": said(); s.style = .polish
         case "4b": said(); s.style = .polish; s.app = "Notion"
         case "4c": said(); s.style = .polish; s.app = "Notion"; s.tip = Permission.accessibility.title
