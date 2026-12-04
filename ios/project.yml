@@ -9,7 +9,7 @@ targets:
   Murmur:
     type: application
     platform: iOS
-    sources: [App, Shared, Resources, ../app/Insights.swift, ../app/Dictionary.swift, ../app/Learning.swift, ../app/PrivateFiles.swift, ../app/CleanupTypes.swift, ../app/CleanupText.swift, ../app/CleanupLexicon.swift, ../app/CleanupGuard.swift, ../app/RuleCleaner.swift, ../app/Cleanup.swift, ../module-one/cleanup/Runner/Sources/LocalCleanupRunner/PromptHeader.swift]
+    sources: [App, Shared, Resources, Keyboard/KeyboardView.swift, Keyboard/KeyboardModel.swift, ../app/Insights.swift, ../app/Dictionary.swift, ../app/Learning.swift, ../app/PrivateFiles.swift, ../app/CleanupTypes.swift, ../app/CleanupText.swift, ../app/CleanupLexicon.swift, ../app/CleanupGuard.swift, ../app/RuleCleaner.swift, ../app/Cleanup.swift, ../module-one/cleanup/Runner/Sources/LocalCleanupRunner/PromptHeader.swift]
     dependencies: [{ package: FluidAudio }, { package: LlamaBinary }, { target: MurmurKeyboard }, { target: MurmurWidgets }]
     info:
       path: Plists/Murmur.plist

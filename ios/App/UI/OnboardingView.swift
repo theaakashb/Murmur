@@ -190,12 +190,13 @@ struct OnboardingView: View {
         let isSample = firstText.isEmpty
         let pace = GuidePace(text: isSample ? u.samples[2] : firstText, seconds: isSample ? u.secs : spokenSeconds)
         return VStack(alignment: .leading, spacing: 18) {
-            guideHeader(!isSample && pace.isWin ? GuideText.backTitle(pace.minutesBack) : "Ready to dictate.", line: !isSample && pace.isWin ? GuideText.backShort : GuideText.sampleShort, more: !isSample && pace.isWin ? GuideText.backMore(wpm: pace.wpmShown, daily: GuidePace.dailyWords) : "The sample is illustrative. Phone typing averaged 36.2 words per minute in the cited study.")
-            VStack(alignment: .leading, spacing: 8) {
-                Text(isSample ? "Sample comparison" : "Your dictation compared with phone typing").font(Fonts.body(14, .medium))
-                ProgressView(value: pace.saidShare).tint(Palette.blue).accessibilityLabel("Sample speaking time relative to typing")
-                Text("Said: about \(pace.saidSeconds) seconds · Typed at the study average: about \(pace.typedSeconds) seconds").font(Fonts.body(13)).foregroundStyle(Palette.muted)
-                Button("Sources") { sheet = .sources }.font(Fonts.body(13)).foregroundStyle(Palette.blue)
+            guideHeader(!isSample && pace.isWin ? GuideText.backTitle(pace.minutesBack) : "Ready to dictate.", line: !isSample && pace.isWin ? GuideText.backShort : GuideText.sampleShort, more: !isSample && pace.isWin ? GuideText.backMore(wpm: pace.wpmShown, daily: GuidePace.dailyWords) : "The sample is illustrative. Phone typing averaged 36.2 words per minute in the cited study.") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(isSample ? "Sample comparison" : "Your dictation compared with phone typing").font(Fonts.body(14, .medium))
+                    ProgressView(value: pace.saidShare).tint(Palette.blue).accessibilityLabel("Sample speaking time relative to typing")
+                    Text("Said: about \(pace.saidSeconds) seconds · Typed at the study average: about \(pace.typedSeconds) seconds").font(Fonts.body(13)).foregroundStyle(Palette.muted)
+                    Button("Sources") { sheet = .sources }.font(Fonts.body(13)).foregroundStyle(Palette.blue)
+                }
             }
             todo(done: false, n: 0, "Put Murmur on the Action Button", action: ("Set up", { openSettings() }))
             Spacer(minLength: 0)
@@ -203,14 +204,14 @@ struct OnboardingView: View {
         }
     }
 
-    private func guideHeader(_ title: String, line: String? = nil, more: String? = nil) -> some View {
+    private func guideHeader(_ title: String, line: String? = nil, more: String? = nil, @ViewBuilder extra: () -> some View = { EmptyView() }) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(Fonts.title(34)).foregroundStyle(Palette.ink).accessibilityAddTraits(.isHeader)
             if let line { Text(line).font(Fonts.body(15)).foregroundStyle(Palette.muted) }
             if let more {
                 Button(details ? "Hide details" : "Show details") { details.toggle() }
                     .font(Fonts.body(13)).foregroundStyle(Palette.blue).accessibilityValue(details ? "Showing" : "Hidden")
-                if details { Text(more).font(Fonts.body(13)).foregroundStyle(Palette.muted) }
+                if details { Text(more).font(Fonts.body(13)).foregroundStyle(Palette.muted); extra() }
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -235,8 +236,8 @@ private struct ModelLine: View {
     @ObservedObject private var store = ModelStore.shared
     var body: some View {
         let pct = AppEnv.uitest ? 62 : Int(((store.parakeetProgress ?? 0) * 100).rounded())
-        Text(GuideText.modelLine(percent: pct, ready: !AppEnv.uitest && store.parakeetReady, failed: false) + " · speech 0.5 GB, cleanup 1.25 GB")
-            .font(Fonts.body(12)).foregroundStyle(Palette.muted).accessibilityIdentifier("modelLine")
+        Text(GuideText.modelLine(percent: pct, ready: !AppEnv.uitest && store.parakeetReady, failed: false) + " · 0.5 GB")
+            .font(Fonts.body(14)).foregroundStyle(Palette.muted).accessibilityIdentifier("modelLine")
     }
 }
 

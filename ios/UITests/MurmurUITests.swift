@@ -1,9 +1,9 @@
 import XCTest
 
 final class MurmurUITests: XCTestCase {
-    private func launch(onboarded: Bool) -> XCUIApplication {
+    private func launch(onboarded: Bool, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-uitest"] + (onboarded ? ["-onboarded"] : [])
+        app.launchArguments = ["-uitest"] + (onboarded ? ["-onboarded"] : []) + extra
         continueAfterFailure = false
         app.launch()
         return app
@@ -27,6 +27,7 @@ final class MurmurUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Now say it in Messages."].waitForExistence(timeout: 20)); shot("5-say-in")
         app.buttons["next"].tap()
         XCTAssertTrue(app.buttons["done"].waitForExistence(timeout: 20)); shot("6-win")
+        app.buttons["Show details"].tap(); shot("6-win-details")
         app.buttons["done"].tap()
         XCTAssertTrue(app.buttons["talk"].waitForExistence(timeout: 20)); shot("7-home")
     }
@@ -35,9 +36,32 @@ final class MurmurUITests: XCTestCase {
         let app = launch(onboarded: true)
         XCTAssertTrue(app.buttons["talk"].waitForExistence(timeout: 10)); shot("home")
         app.tabBars.buttons["History"].tap(); shot("history")
-        app.tabBars.buttons["Dictionary"].tap(); shot("dictionary")
+        app.tabBars.buttons["Dictionary"].tap(); shot("dictionary-empty")
+        let field = app.textFields["Preferred spelling"]
+        field.tap(); field.typeText("Murmur")
+        app.textFields.element(boundBy: 1).tap(); app.textFields.element(boundBy: 1).typeText("mermer, mur mur")
+        shot("dictionary-filled")
+        app.buttons["addEntry"].tap()
+        app.staticTexts["Names and terms Murmur should spell correctly."].tap()
+        XCTAssertTrue(app.buttons["Edit Murmur"].waitForExistence(timeout: 5)); shot("dictionary")
+        app.buttons["Delete Murmur"].tap()
         app.tabBars.buttons["Settings"].tap()
-        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 20)); shot("settings")
-        XCTAssertTrue(app.buttons["Diagnostics"].exists)
+        XCTAssertTrue(app.buttons["Diagnostics"].waitForExistence(timeout: 20)); shot("settings")
+    }
+
+    func testLargerText() {
+        let app = launch(onboarded: true, extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXL"])
+        XCTAssertTrue(app.buttons["talk"].waitForExistence(timeout: 10)); shot("home-large")
+        app.tabBars.buttons["Settings"].tap()
+        XCTAssertTrue(app.buttons["Diagnostics"].waitForExistence(timeout: 20)); shot("settings-large")
+    }
+
+    func testKeyboardStates() {
+        for state in ["idle", "listening", "typed", "setup"] {
+            let app = launch(onboarded: true, extra: ["-kbstate", state])
+            XCTAssertTrue(app.staticTexts["Sam"].waitForExistence(timeout: 10))
+            shot("keyboard-" + state)
+            app.terminate()
+        }
     }
 }

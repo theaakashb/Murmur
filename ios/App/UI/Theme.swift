@@ -116,3 +116,46 @@ struct MicIllustration: View {
         }.aspectRatio(1, contentMode: .fit).accessibilityHidden(true)
     }
 }
+
+/// A top-level screen in the Murmur look: serif title, one short line, ground colour, no system chrome.
+struct Screen<Content: View>: View {
+    let title: String, line: String?, more: String?
+    @ViewBuilder var content: Content
+    init(_ title: String, line: String? = nil, more: String? = nil, @ViewBuilder content: () -> Content) { self.title = title; self.line = line; self.more = more; self.content = content() }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Header(title, line: line, more: more).padding(.bottom, 12)
+                content
+            }.padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
+        }
+        .background(Palette.ground.ignoresSafeArea()).scrollDismissesKeyboard(.interactively)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+}
+
+struct Rule: View { var body: some View { Rectangle().fill(Palette.line).frame(height: 1) } }
+
+/// A ruled list row: hairline above, content centred in at least 48 points.
+extension View {
+    func ruledRow() -> some View { padding(.vertical, 10).frame(minHeight: 48).frame(maxWidth: .infinity, alignment: .leading).overlay(alignment: .top) { Rule() } }
+    /// Text input with a visible edge.
+    func inputField() -> some View {
+        font(Fonts.body(16)).foregroundStyle(Palette.ink).padding(.horizontal, 12).frame(minHeight: 48)
+            .background(Palette.card, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.muted.opacity(0.55), lineWidth: 1))
+    }
+}
+
+/// "Label ... value ›" as in the mock-up; label and value wrap at large text sizes.
+struct SettingRow: View {
+    let label: String, value: String
+    var chevron: String? = "chevron.right"
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(label).font(Fonts.body(16)).foregroundStyle(Palette.ink)
+            Spacer(minLength: 8)
+            Text(value).font(Fonts.body(16)).foregroundStyle(Palette.muted).multilineTextAlignment(.trailing)
+            if let chevron { Image(systemName: chevron).font(.caption2).foregroundStyle(Palette.muted).accessibilityHidden(true) }
+        }.contentShape(Rectangle())
+    }
+}
