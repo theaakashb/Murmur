@@ -329,3 +329,42 @@ public class WelcomeGuideTests
         Assert.DoesNotContain("stopped", GuideText.CleanupIdle + GuideText.ModelIdle);
     }
 }
+
+public class GuidePreviewTests
+{
+    [Fact]
+    public void ACustomProviderFailsOnlyForTheStylesThatNeedIt()
+    {
+        var none = new PreviewRun("hello there", HadCleaner: false, Held: false, FellBack: false);
+        Assert.Equal("hello there", GuidePreview.Resolve(CleanupChoice.CustomAPI, CleanupStyle.Faithful, none, "raw"));
+        Assert.Equal("hello there", GuidePreview.Resolve(CleanupChoice.CustomAPI, CleanupStyle.Natural, none, "raw"));
+        Assert.Null(GuidePreview.Resolve(CleanupChoice.CustomAPI, CleanupStyle.Polish, none, "raw"));
+        Assert.Null(GuidePreview.Resolve(CleanupChoice.CustomAPI, CleanupStyle.Professional, new PreviewRun("x", true, Held: true, false), "raw"));
+        Assert.Null(GuidePreview.Resolve(CleanupChoice.CustomAPI, CleanupStyle.Polish, new PreviewRun("x", true, false, FellBack: true), "raw"));
+        Assert.Equal("Polished.", GuidePreview.Resolve(CleanupChoice.CustomAPI, CleanupStyle.Polish, new PreviewRun("Polished.", true, false, false), "raw"));
+    }
+
+    [Fact]
+    public void LocalRoutesNeverFailAndShowTheTranscriptWhenNothingCameBack()
+    {
+        foreach (var route in new[] { CleanupChoice.LocalRules, CleanupChoice.LocalModel })
+        {
+            Assert.Equal("raw", GuidePreview.Resolve(route, CleanupStyle.Polish, new PreviewRun("", false, true, true), "raw"));
+            Assert.Equal("Clean.", GuidePreview.Resolve(route, CleanupStyle.Natural, new PreviewRun("Clean.", true, false, false), "raw"));
+        }
+    }
+
+    [Fact]
+    public void TheDayFigureFollowsTheLatestTryAtTheUsersOwnSpeed()
+    {
+        var text = string.Join(' ', Enumerable.Repeat("word", 40));
+        var slow = OnboardingPace.Measure(text, 60, null);
+        var fast = OnboardingPace.Measure(text, 8, null);
+        Assert.Null(GuidePreview.DayFigure(slow));          // a slow try: no daily claim
+        Assert.NotNull(GuidePreview.DayFigure(fast));       // a faster second try: the figure appears
+        Assert.Null(GuidePreview.DayFigure(null));          // a sample sentence: never a personal claim
+        var own = OnboardingPace.Measure(text, 8, 120);     // own speed recomputed: the figure changes with it
+        Assert.NotEqual(fast.MinutesBack, own.MinutesBack);
+        Assert.Equal(120, own.WpmShown);
+    }
+}

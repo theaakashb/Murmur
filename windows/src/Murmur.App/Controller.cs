@@ -218,6 +218,9 @@ internal sealed partial class Controller : IDisposable
 
     public void StopRecording() => Apply(machine.Finish());
 
+    /// <summary>Drops a recording or a dictation in progress without inserting anything (the guide closing mid-recording).</summary>
+    public void CancelRecording() => EscapePressed();
+
     /// <summary>Right Ctrl+C and the like: a key pressed during the first moments of a hold means a shortcut, not dictation.</summary>
     void OtherKeyWhileHeld()
     {

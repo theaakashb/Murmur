@@ -59,7 +59,7 @@ public static class GuideText
     public const string CoachTitle = "Got every word. Now try it a little faster.";
     public static string WinTitle(double ratio, bool ownSpeed) => $"That was {OnboardingPace.Times(ratio)} faster than {(ownSpeed ? "you type" : "the average person types")}.";
     public static string AwardTitle(int words) => $"You said {words} words. Murmur typed them.";
-    public static string WinMore(int wpm, bool ownSpeed) => ownSpeed ? "" : $"An estimate. The average person types {wpm} words a minute. ";
+    public static string WinMore(int wpm, bool ownSpeed) => ownSpeed ? "Using the typing speed you entered. " : $"An estimate. The average person types {wpm} words a minute. ";
     public const string OwnSpeedBefore = "I type", OwnSpeedAfter = "words a minute.";
     public const string StartWith = "Start with", Waiting = "Waiting for your voice…", Listening = "Listening…", Language = "English · Change";
     public const string StartDictating = "Start Dictating", Stop = "Stop and Transcribe", TryAgain = "Try Again", UseSample = "Use a Sample Sentence";
@@ -67,7 +67,7 @@ public static class GuideText
     public const string PreviewFailed = "These could not be previewed with your cleanup provider. Check it in Settings, or continue.";
     public const string NoResult = "No words came through. Try again, or use a sample sentence.";
     public const string Said = "Said", Typed = "Typed", TypedAverage = "Typed, on average";
-    public const string MicDenied = "Murmur can’t hear you yet. Turn on microphone access for desktop apps in Windows settings.";
+    public const string MicDenied = "Murmur can’t hear you. Allow microphone access in Windows settings.";
     public const string ModelFailed = "The speech model stopped downloading. Check your connection.";
     public const string ModelWait = "The speech model is still downloading.";
     public const string OpenSettings = "Open Settings", RetryDownload = "Retry Download", RetryPreview = "Retry Preview";
@@ -83,7 +83,9 @@ public static class GuideText
     public const string ShortcutRow = "Use the shortcut in every app", ShortcutWhy = "Murmur listens only for the shortcut and Escape. It pastes your words and never presses Enter.";
     public const string Ready = "Ready", ChangeKey = "Change Key", PressKey = "Press a key (Esc cancels)…";
     public static string NowSay(string app) => $"Now say it in {app}.";
-    public static string HoldAndTalk(string app, string key) => $"Click where you type in {app}, hold {key}, talk.";
+    public static string HoldBefore(string app) => $"Click where you type in {app}, hold ";
+    public const string HoldAfter = ", talk.", PickKey = "Pick a key", OpenApp = "Open ";
+    public static string HoldAndTalk(string app, string key) => HoldBefore(app) + key + HoldAfter;
     public const string WindowStaysOpen = "This window stays open while you do it.";
     public static string WaitingFor(string app) => $"Waiting for you in {app}…";
     public const string GoToMyApp = "Go to My App", YourApp = "your app", FirstDictation = "Your first dictation";

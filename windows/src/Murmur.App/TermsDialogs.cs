@@ -9,6 +9,14 @@ namespace Murmur.App;
 /// <summary>The Terms, the model licences and the acceptance line (words: GuideText; the owner's final text replaces the placeholders there).</summary>
 internal static class TermsDialogs
 {
+    /// <summary>Murmur's blue for the dialog's default button, not the Windows accent colour.</summary>
+    static ContentDialog Blue(ContentDialog d)
+    {
+        var accent = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 77, 111, 240));
+        foreach (var key in new[] { "AccentButtonBackground", "AccentButtonBackgroundPointerOver", "AccentButtonBackgroundPressed" }) d.Resources[key] = accent;
+        return d;
+    }
+
     /// <summary>The dialog text scrolls inside what the window leaves (title and buttons need about 200 px), so it stays readable at the smallest window.</summary>
     static double Fit(XamlRoot? root) => root is null ? 420 : Math.Clamp(root.Size.Height - 220, 120, 520);
 
@@ -57,8 +65,8 @@ internal static class TermsDialogs
     static async Task Show(XamlRoot? root, string title, UIElement body, string close = "Close", string? primary = null)
     {
         if (root is null) return;
-        var dialog = new ContentDialog { XamlRoot = root, Title = title, Content = new ScrollViewer { Content = body, MaxHeight = Fit(root), Padding = new Thickness(0, 0, 12, 0) }, CloseButtonText = close, PrimaryButtonText = primary ?? "", DefaultButton = ContentDialogButton.Close };
-        await MurmurStyle.Named(dialog, title).ShowAsync();
+        var dialog = new ContentDialog { XamlRoot = root, Title = title, Content = new ScrollViewer { Content = body, MaxHeight = Fit(root), Padding = new Thickness(0, 0, 12, 0) }, CloseButtonText = close, PrimaryButtonText = primary ?? "", DefaultButton = ContentDialogButton.None };
+        await Blue(MurmurStyle.Named(dialog, title)).ShowAsync();
     }
 
     /// <summary>One dialog at a time in WinUI: the licence link closes the Terms and opens the list.</summary>
@@ -67,8 +75,8 @@ internal static class TermsDialogs
         if (root is null) return;
         bool licences = false;
         ContentDialog? dialog = null;
-        dialog = new ContentDialog { XamlRoot = root, Title = GuideText.TermsTitle, Content = new ScrollViewer { Content = TermsContent(() => { licences = true; dialog!.Hide(); }), MaxHeight = Fit(root), Padding = new Thickness(0, 0, 12, 0) }, CloseButtonText = "Close", DefaultButton = ContentDialogButton.Close };
-        await MurmurStyle.Named(dialog, GuideText.TermsTitle).ShowAsync();
+        dialog = new ContentDialog { XamlRoot = root, Title = GuideText.TermsTitle, Content = new ScrollViewer { Content = TermsContent(() => { licences = true; dialog!.Hide(); }), MaxHeight = Fit(root), Padding = new Thickness(0, 0, 12, 0) }, CloseButtonText = "Close", DefaultButton = ContentDialogButton.None };
+        await Blue(MurmurStyle.Named(dialog, GuideText.TermsTitle)).ShowAsync();
         if (licences) await ShowLicences(root, s);
     }
     public static Task ShowLicences(XamlRoot? root, AppServices s) => Show(root, GuideText.LicencesTitle, LicencesContent(s));
@@ -99,7 +107,7 @@ internal static class TermsDialogs
             new Expander { Header = GuideText.TermsTitle, Content = TermsContent(), HorizontalAlignment = HorizontalAlignment.Stretch },
             new Expander { Header = GuideText.LicencesTitle, Content = LicencesContent(s), HorizontalAlignment = HorizontalAlignment.Stretch } } };
         var dialog = new ContentDialog { XamlRoot = root, Title = GuideText.TermsTitle, Content = new ScrollViewer { Content = body, MaxHeight = Fit(root) }, PrimaryButtonText = GuideText.Accept, CloseButtonText = GuideText.NotNow, DefaultButton = ContentDialogButton.Primary };
-        if (await MurmurStyle.Named(dialog, GuideText.TermsTitle).ShowAsync() != ContentDialogResult.Primary) return false;
+        if (await Blue(MurmurStyle.Named(dialog, GuideText.TermsTitle)).ShowAsync() != ContentDialogResult.Primary) return false;
         guide.AcceptTerms(DateTimeOffset.UtcNow);
         return true;
     }
