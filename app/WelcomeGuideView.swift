@@ -5,7 +5,7 @@ import SwiftUI
 
 // The four-page welcome guide: what you would rather say, your first words, your voice, and your first app.
 
-enum GuideModel: Equatable { case idle, ready, downloading(Int?), failed(Int?) }
+enum GuideModel: Equatable { case idle, ready, downloading(Int?), failed(Int?), cancelled }
 enum GuideSheet: String, Identifiable { case terms, licences, sources; var id: String { rawValue } }
 enum GuidePerm { case idle, wait, ok }
 enum GuideReal { case idle, wait, done }
@@ -35,6 +35,10 @@ struct GuideState {
     var burstT: Double?, calm = false
     /// Fixtures: a sheet already open.
     var sheet: GuideSheet?
+    /// The cleanup provider could not preview the sentence (no key, offline, model missing).
+    var previewFailed = false
+    /// Fixtures: the total still to download, in bytes.
+    var size: Int64?
     var micDenied: Bool?, model: GuideModel?, ax: GuidePerm?, im: GuidePerm?, cleanup: GuideModel?, styles: [CleanupStyle]?
 }
 
@@ -42,6 +46,7 @@ extension AppController {
     /// Murmur's two background models as the guide's left pane shows them.
     fileprivate func guideModel(_ slot: ModelSlot) -> GuideModel {
         let percent = slot.row.progress.map { Int(($0 * 100).rounded()) }
+        if case .failed(.cancelled) = slot.status { return .cancelled }
         return slot.row.isReady ? .ready : slot.row.isWorking ? .downloading(percent) : slot.row.actions.contains(.retry) ? .failed(percent) : .idle
     }
 }
@@ -49,6 +54,7 @@ extension AppController {
 struct WelcomeGuideView: View {
     @ObservedObject var controller: AppController
     let close: () -> Void
+    var changeLanguage: () -> Void = {}
     @State private var s: GuideState
     @State private var burst: (count: Int, seed: Int, t: Double)?
     @State private var cheering = false
@@ -61,11 +67,13 @@ struct WelcomeGuideView: View {
     private var calm: Bool { reduceMotion || s.calm }
     private let poll = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
-    init(controller: AppController, close: @escaping () -> Void, fixture: GuideState? = nil) {
-        self.controller = controller; self.close = close; fixed = fixture != nil
+    init(controller: AppController, close: @escaping () -> Void, changeLanguage: @escaping () -> Void = {}, fixture: GuideState? = nil) {
+        self.controller = controller; self.close = close; self.changeLanguage = changeLanguage; fixed = fixture != nil
         var start = fixture ?? GuideState(page: WelcomeGuide.startPage(), progress: WelcomeGuide.progress())
         if fixture == nil {
             start.style = CleanupStyle.allCases.first { $0.label == start.progress.style }
+            // A saved style that is not on offer now (the cleanup model is not ready) is cleared, not shown selected.
+            start.style = GuideText.restoredStyle(start.style?.label, offered: controller.guideStyles.map(\.label)).flatMap { l in CleanupStyle.allCases.first { $0.label == l } }
             // What was dictated is never kept, so a guide reopened past page 2 continues on the sample sentence.
             if start.page.rawValue > WelcomeGuide.Page.firstWords.rawValue {
                 let use = GuideText.use(start.progress.first ?? start.progress.uses.first)
@@ -122,18 +130,23 @@ struct WelcomeGuideView: View {
             // A guide reopened after terms were accepted carries on with the downloads it had started.
             if !fixed, s.page != .uses { controller.startGuideDownloads() }
         }
-        .onDisappear { controller.setupShowing = false; controller.setupResult = nil }
+        .onDisappear { controller.abandonSetupDictation(); controller.setupShowing = false; controller.setupResult = nil }
         .onChange(of: s.page) { WelcomeGuide.save(s.page) }
         .onChange(of: s.progress) { WelcomeGuide.save(s.progress) }
         .onChange(of: controller.setupResult) { if let result = controller.setupResult { land(result) } }
         .onChange(of: controller.phase) {
+            guard !fixed else { return }
             if controller.phase != .listening { s.listening = false } else if s.page == .firstWords { s.listening = true }
             // Back to ready or an error with no result: say so instead of staying silent.
             if awaiting, controller.phase == .ready || controller.phase == .error {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { if awaiting { awaiting = false; s.notice = GuideText.nothingHeard; announce(GuideText.nothingHeard) } }
             }
         }
-        .onChange(of: controller.lastDictationText) { dictatedInApp() }
+        .onChange(of: controller.lastDictationText) {
+            // A wipe or a deleted entry with the guide open: forget the words shown and their previews.
+            if controller.lastDictationText == nil, !s.sample, s.heard { s.text = ""; s.previews = [:]; s.previewFailed = false; if s.page == .firstWords { s.heard = false; s.cheer = false } }
+            dictatedInApp()
+        }
         .onReceive(poll) { _ in if s.page == .everywhere { controller.refreshPermissionsAndShortcut() } else { controller.refreshPermissions() }; tick() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in controller.refreshPermissionsAndShortcut() }
     }
@@ -141,7 +154,7 @@ struct WelcomeGuideView: View {
     private func tick() { ticks += 1 }
 
     private func go(_ page: WelcomeGuide.Page) {
-        s.page = page; s.tip = nil; burst = nil; s.fresh = false
+        s.page = page; s.tip = nil; burst = nil; s.fresh = false; awaiting = false
         if page == .voice { Task { await loadPreviews() } }
         if page == .everywhere { detectApps() }
         announce(page.title)
@@ -183,11 +196,15 @@ struct WelcomeGuideView: View {
             drawing
             Spacer(minLength: 8)
             if s.page == .uses { termsLine.padding(.bottom, 12) }
+            if let bytes = s.size ?? controller.guideDownloadBytes, bytes > 0 {
+                Text(GuideText.sizeLine(ModelFacts.formatBytes(bytes))).font(WindowType.body(12)).foregroundStyle(SetupPalette.muted)
+                    .frame(maxWidth: .infinity, alignment: .trailing).padding(.bottom, 4)
+            }
             HStack(alignment: .bottom, spacing: 16) {
                 Mark(cheering: cheering, calm: calm).frame(width: 48, height: 48).accessibilityHidden(true)
                 VStack(alignment: .trailing, spacing: 4) {
-                    if speech != .idle { meter(GuideText.modelLine(percent: speech.percent, ready: speech == .ready, failed: speech.failed), speech) }
-                    if let cleanup, cleanup != .idle { meter(GuideText.cleanupLine(percent: cleanup.percent, ready: cleanup == .ready), cleanup) }
+                    if speech != .idle { meter(GuideText.modelLine(percent: speech.percent, ready: speech == .ready, failed: speech.failed, cancelled: speech == .cancelled), speech) }
+                    if let cleanup, cleanup != .idle { meter(GuideText.cleanupLine(percent: cleanup.percent, ready: cleanup == .ready, failed: cleanup.failed, cancelled: cleanup == .cancelled), cleanup) }
                 }
             }
         }
@@ -237,13 +254,13 @@ struct WelcomeGuideView: View {
     // MARK: Pieces
 
     /// Title, one short line, and the rest behind Show details. The choice carries to the next pages.
-    private func head(_ title: String, _ short: String, _ extra: String? = nil, extraView: AnyView? = nil, sources: Bool = false) -> some View {
+    private func head(_ title: String, _ short: String, _ extra: String? = nil, extraView: AnyView? = nil, shortView: AnyView? = nil, sources: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(title).font(WindowType.body(40, weight: .medium)).tracking(-1.2).fixedSize(horizontal: false, vertical: true)
                 .id(title).transition(calm ? .identity : .opacity.combined(with: .offset(y: 10)))
                 .accessibilityAddTraits(.isHeader)
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                if !short.isEmpty { helpText(short, size: 13, color: SetupPalette.muted) }
+                if let shortView { shortView } else if !short.isEmpty { helpText(short, size: 13, color: SetupPalette.muted) }
                 Spacer(minLength: 0)
                 if extra != nil || extraView != nil {
                     Button(more ? "Hide details" : "Show details") { s.progress.more.toggle() }
@@ -282,10 +299,10 @@ struct WelcomeGuideView: View {
                 Text(label).font(WindowType.body(13, weight: on ? .semibold : .medium))
             }
             .padding(.horizontal, 14).frame(minHeight: 30)
-            .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(on ? Palette.accent : SetupPalette.muted, lineWidth: on ? 2 : 1))
+            .overlay(Capsule().strokeBorder(on ? Palette.accent : SetupPalette.muted, lineWidth: on ? 2 : 1)).clipShape(Capsule())
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+        .buttonStyle(.plain).focusEffectDisabled().padding(.horizontal, 2).accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private var listeningBars: some View {
@@ -373,15 +390,15 @@ struct WelcomeGuideView: View {
     private func resetDictation() { s.heard = false; s.sample = false; s.cheer = false; s.style = nil; s.tries = 0; s.text = ""; s.seconds = 0 }
 
     private var wordsPage: some View {
-        let g = pace, downloading = speech != .ready
+        let g = pace, downloading = speech != .ready, working = speech.isWorking || cleanup?.isWorking == true
         let top: AnyView
         if coach { top = AnyView(head(GuideText.coachTitle, "", GuideText.stayed)) }
         else if s.cheer {
             let extra = win ? GuideText.winMore(wpm: g.wpmShown, own: own) : GuideText.stayed
             top = AnyView(head(win ? GuideText.winTitle(g.times, own: own) : GuideText.slowTitle(g.wordCount), "", extra.isEmpty && !win ? nil : extra,
-                               extraView: win ? AnyView(wpmField) : nil, sources: win))
+                               extraView: win || own ? AnyView(wpmField) : nil, sources: win))
         } else if s.sample { top = AnyView(head(GuideText.sayTitle, GuideText.sampleShort)) }
-        else { top = AnyView(head(GuideText.sayTitle, GuideText.sayShort, downloading ? GuideText.sayMoreDownloading : GuideText.sayMore)) }
+        else { top = AnyView(head(GuideText.sayTitle, GuideText.sayShort, downloading ? GuideText.sayMoreDownloading : GuideText.sayMore, extraView: working ? AnyView(cancelButton) : nil)) }
         let shown = s.typed.map { n in s.text.split(separator: " ").prefix(n).joined(separator: " ") } ?? s.text
         return VStack(alignment: .leading, spacing: 0) {
             top
@@ -392,7 +409,14 @@ struct WelcomeGuideView: View {
                         ForEach(s.progress.uses, id: \.self) { k in chip(GuideText.use(k).name, on: use.key == k) { s.progress.first = k; resetDictation() } }
                     }.accessibilityElement(children: .contain).accessibilityLabel("Start with")
                 }
-                Text(use.to).font(WindowType.body(14, weight: .medium)).padding(.top, s.progress.uses.count > 1 && !s.heard ? 20 : 0).padding(.bottom, 8)
+                HStack {
+                    Text(use.to).font(WindowType.body(14, weight: .medium))
+                    Spacer()
+                    if !s.heard {
+                        Button { changeLanguage() } label: { Text("\(controller.dictationLanguages == ["en"] ? GuideText.englishLine : "Languages") · \(GuideText.changeLink)") }
+                            .buttonStyle(.plain).font(WindowType.body(13)).foregroundStyle(SetupPalette.muted).underline()
+                    }
+                }.padding(.top, s.progress.uses.count > 1 && !s.heard ? 20 : 0).padding(.bottom, 8)
                 ZStack(alignment: .topLeading) {
                     Text(s.heard ? shown : s.listening ? "Listening…" : "Waiting for your voice…").font(WindowType.body(16)).lineSpacing(3)
                         .foregroundStyle(s.heard ? SetupPalette.ink : SetupPalette.muted).padding(.horizontal, 14).padding(.vertical, 12)
@@ -406,6 +430,11 @@ struct WelcomeGuideView: View {
                 sayArea
             }.padding(.top, 24)
         }
+    }
+
+    /// Behind details: stops the guide's downloads; Start or Resume picks them up from the files already there.
+    private var cancelButton: some View {
+        Button("Cancel Download") { controller.cancelGuideDownloads() }.buttonStyle(.plain).font(WindowType.body(13)).foregroundStyle(SetupPalette.muted).underline()
     }
 
     private var wpmField: some View {
@@ -430,15 +459,18 @@ struct WelcomeGuideView: View {
         } else if speech.failed {
             alert(GuideText.modelFailed)
             HStack(spacing: 14) { Button("Retry Download") { controller.startGuideDownloads() }.buttonStyle(InkButtonStyle()); sampleButton }.padding(.top, 12)
+        } else if speech == .idle || speech == .cancelled {
+            alert(speech == .cancelled ? GuideText.speechCancelled : GuideText.speechNotStarted)
+            HStack(spacing: 14) { Button(speech == .cancelled ? "Resume Download" : "Start Download") { controller.startGuideDownloads() }.buttonStyle(InkButtonStyle()); sampleButton }.padding(.top, 12)
         } else if speech != .ready {
-            alert(GuideText.modelWaiting(speech.percent == 0 && speech == .idle ? nil : speech.percent))
+            alert(GuideText.modelWaiting(speech.percent))
             HStack(spacing: 14) { Button("Start Dictating") {}.buttonStyle(InkButtonStyle()).disabled(true); sampleButton }.padding(.top, 12)
         } else {
             HStack(spacing: 14) {
                 Button(s.listening ? "Stop and Transcribe" : s.heard ? "Try Again" : "Start Dictating") { dictate() }
                     .buttonStyle(InkButtonStyle(kind: s.heard && !coach ? .outline : .filled)).disabled(controller.isBusy && !s.listening)
                 if s.listening { listeningBars }
-                if controller.isBusy && !s.listening { Button("Cancel") { controller.cancelRecording() }.buttonStyle(InkButtonStyle(kind: .outline)) }
+                if controller.isBusy && !s.listening { Button("Cancel") { awaiting = false; controller.cancelRecording() }.buttonStyle(InkButtonStyle(kind: .outline)) }
             }.padding(.top, 16)
         }
     }
@@ -452,7 +484,7 @@ struct WelcomeGuideView: View {
         } else { controller.toggleSetupDictation() }
     }
     private func takeSample() {
-        s.heard = true; s.sample = true; s.cheer = false; s.listening = false
+        s.heard = true; s.sample = true; s.cheer = false; s.listening = false; awaiting = false; s.notice = nil
         s.text = use.samples[0]; s.seconds = use.secs
     }
     /// The words arrive one at a time, then the page celebrates.
@@ -480,7 +512,7 @@ struct WelcomeGuideView: View {
     private var voicePage: some View {
         let sample = s.sample
         return VStack(alignment: .leading, spacing: 0) {
-            head(GuideText.voiceTitle, GuideText.voiceShort(sample: sample, styles: styles.count), GuideText.voiceMore + (cleanup == nil ? "" : " " + GuideText.lfmNote))
+            head(GuideText.voiceTitle, GuideText.voiceShort(sample: sample, styles: styles.count), GuideText.voiceMore + (cleanup == nil ? "" : " " + GuideText.lfmNote), extraView: cleanup?.isWorking == true ? AnyView(cancelButton) : nil)
             VStack(spacing: 0) {
                 ForEach(styles, id: \.self) { style in
                     Button { s.style = style } label: {
@@ -506,26 +538,26 @@ struct WelcomeGuideView: View {
         }
         .task(id: styles.count) { await loadPreviews() }
     }
-    /// Polish and Professional wait for the cleanup model; Faithful and Natural work meanwhile.
+    /// Below the list: only what needs action. A download in progress shows on the left meter, not here.
     @ViewBuilder private var cleanupState: some View {
-        switch cleanup {
-        case .downloading(let percent): alert(GuideText.cleanupWaiting(percent))
-        case .failed, .idle:
-            if cleanup != nil, s.styles == nil || cleanup != .idle {
-                alert(GuideText.cleanupFailed)
-                Button("Retry Download") { controller.startGuideDownloads() }.buttonStyle(InkButtonStyle()).padding(.top, 12)
-            }
-        default: EmptyView()
+        let failed = cleanup?.failed == true
+        if failed || cleanup == .idle || cleanup == .cancelled {
+            alert(failed ? GuideText.cleanupFailed : cleanup == .cancelled ? GuideText.cleanupCancelled : GuideText.cleanupNotStarted)
+            Button(failed ? "Retry Download" : cleanup == .cancelled ? "Resume Download" : "Start Download") { controller.startGuideDownloads() }.buttonStyle(InkButtonStyle()).padding(.top, 12)
+        } else if s.previewFailed {
+            alert(GuideText.previewFailed)
+            Button("Retry") { s.previewFailed = false; Task { await loadPreviews() } }.buttonStyle(InkButtonStyle()).padding(.top, 12)
         }
     }
     private func preview(_ style: CleanupStyle) -> String {
         if s.sample { return use.samples[CleanupStyle.allCases.firstIndex(of: style) ?? 0] }
-        if style.needsModel, controller.cleanupChoice == .customAPI, !controller.localSlot.row.isReady { return GuideText.customPreview }
         return s.previews[style] ?? "…"
     }
     private func loadPreviews() async {
         guard !s.sample, !s.heard || !s.text.isEmpty, let raw = controller.setupResult?.raw ?? (s.text.isEmpty ? nil : s.text) else { return }
-        for style in styles where s.previews[style] == nil { s.previews[style] = await controller.guidePreview(raw, style: style) }
+        for style in styles where s.previews[style] == nil {
+            if let text = await controller.guidePreview(raw, style: style) { s.previews[style] = text } else { s.previewFailed = true }
+        }
     }
 
     private var everywherePage: some View {
@@ -545,10 +577,10 @@ struct WelcomeGuideView: View {
         }
         if perm(.accessibility) == .ok && perm(.inputMonitoring) == .ok {
             return AnyView(VStack(alignment: .leading, spacing: 0) {
-                head(GuideText.sayInTitle(target), GuideText.sayInShort(app: target, shortcut: controller.shortcutName), GuideText.sayInMore)
+                head(GuideText.sayInTitle(target), "", GuideText.sayInMore, shortView: AnyView(sayInLine(target)))
                 HStack(spacing: 14) {
                     if s.real == .wait { listeningBars; Text("Waiting for you in \(target)…").font(WindowType.body(13)).foregroundStyle(SetupPalette.muted) }
-                    else { Button(named ? "Open \(s.app!)" : "Go to My App") { waitForApp() }.buttonStyle(InkButtonStyle()) }
+                    else { Button(GuideText.openLabel(app: s.app, opens: appURL(s.app) != nil)) { waitForApp() }.buttonStyle(InkButtonStyle()) }
                 }.padding(.top, 24)
             })
         }
@@ -563,11 +595,27 @@ struct WelcomeGuideView: View {
         })
     }
 
+    /// "In Notion, click where you type, hold [Right Option] and talk." with the key drawn as a chip.
+    private func sayInLine(_ target: String) -> some View {
+        let line = GuideText.sayInShort(app: target)
+        return HStack(spacing: 6) {
+            Text(line.before)
+            Text(controller.shortcutName).font(WindowType.body(12, weight: .semibold)).padding(.horizontal, 8).padding(.vertical, 2)
+                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(SetupPalette.ink.opacity(0.4), lineWidth: 1)).foregroundStyle(SetupPalette.ink)
+            Text(line.after)
+        }.font(WindowType.body(13)).foregroundStyle(SetupPalette.muted).lineLimit(1).fixedSize()
+        .accessibilityElement(children: .ignore).accessibilityLabel("\(line.before) \(controller.shortcutName) \(line.after)")
+    }
+
     private func waitForApp() {
         baseline = controller.lastDictationText; s.real = .wait
-        if let app = s.app, app != GuideText.anyApp, let id = GuideText.bundleID(app), let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
-            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-        }
+        // Launches the app, or brings it forward if it runs; no permission is involved.
+        if let url = appURL(s.app) { NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) }
+    }
+    /// Where a named app is installed, by its detected bundle ID; nil for Another app and for websites.
+    private func appURL(_ app: String?) -> URL? {
+        guard let app, app != GuideText.anyApp, let id = GuideText.bundleID(app) else { return nil }
+        return NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
     }
     /// A real dictation landed in another app while the guide waited.
     private func dictatedInApp() {
@@ -591,11 +639,9 @@ struct WelcomeGuideView: View {
         }()
         return HStack(spacing: 8) {
             if page != .uses { Button("← Back") { go(WelcomeGuide.Page(rawValue: page.rawValue - 1)!) }.buttonStyle(InkButtonStyle(kind: .outline)) }
-            if s.real != .done { Button("Finish Later") { close() }.buttonStyle(InkButtonStyle(kind: .plain)).help("Closes the guide. It reopens where you stopped.") }
+            if s.real != .done { Button("Finish Later") { if let style = s.style { s.progress.style = style.label; WelcomeGuide.save(s.progress) }; close() }.buttonStyle(InkButtonStyle(kind: .plain)).help("Closes the guide. It reopens where you stopped.") }
             Spacer()
-            if page != .everywhere || s.real == .done {
-                Button(label) { next() }.buttonStyle(InkButtonStyle(kind: quiet ? .outline : .filled)).disabled(!enabled).keyboardShortcut(.defaultAction)
-            }
+            Button(label) { next() }.buttonStyle(InkButtonStyle(kind: quiet ? .outline : .filled)).disabled(!enabled).keyboardShortcut(.defaultAction)
         }.padding(.top, 24)
     }
     private func next() {
@@ -609,8 +655,9 @@ struct WelcomeGuideView: View {
 }
 
 extension GuideModel {
-    var percent: Int? { switch self { case .downloading(let p), .failed(let p): p; case .ready: 100; case .idle: 0 } }
+    var percent: Int? { switch self { case .downloading(let p), .failed(let p): p; case .ready: 100; case .idle, .cancelled: 0 } }
     var failed: Bool { if case .failed = self { true } else { false } }
+    var isWorking: Bool { if case .downloading = self { true } else { false } }
 }
 
 /// The mark's five bars, which wave when the page celebrates.
@@ -654,7 +701,7 @@ private struct Burst: View, Animatable {
 }
 
 extension SettingsView {
-    var setup: some View { WelcomeGuideView(controller: controller, close: { screen = .home }, fixture: guideFixture) }
+    var setup: some View { WelcomeGuideView(controller: controller, close: { screen = .home }, changeLanguage: { screen = .settings }, fixture: guideFixture) }
     func replayGuide() { WelcomeGuide.replay(); screen = .setup }
 }
 
@@ -681,13 +728,14 @@ struct GuideSheetView: View {
                         ForEach([controller.requiredSpeechSlot, controller.localSlot], id: \.facts.displayName) { slot in
                             if let license = slot.license { Text(slot.facts.displayName + "\n" + ModelFacts.licenseText(license)).font(WindowType.body(12)).foregroundStyle(SetupPalette.muted).textSelection(.enabled) }
                         }
-                    case .sources: ForEach(GuideText.sources, id: \.self) { Text($0).font(WindowType.body(13)).fixedSize(horizontal: false, vertical: true) }
+                    case .sources: ForEach(GuideText.sources(daily: GuidePace.dailyWords), id: \.self) { Text($0).font(WindowType.body(13)).fixedSize(horizontal: false, vertical: true) }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack { Spacer(); Button("Done") { dismiss() }.buttonStyle(InkButtonStyle()).keyboardShortcut(.defaultAction) }
         }
-        .padding(24).frame(width: 520, height: 420).foregroundStyle(SetupPalette.ink).background(SetupPalette.ground)
+        .padding(24).frame(width: 600, height: kind == .sources ? 230 : 600).foregroundStyle(SetupPalette.ink).background(SetupPalette.ground)
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(SetupPalette.ink.opacity(0.3), lineWidth: 1))
         .environment(\.openURL, OpenURLAction { url in kind = GuideSheet(rawValue: url.host ?? "") ?? kind; return .handled })
     }
     /// The bold lead-in and text; "list of model licences" opens the licence list in this same sheet.

@@ -55,6 +55,9 @@ enum GuideText {
     /// The bundle ID to open for an app name, if it has one.
     static func bundleID(_ name: String) -> String? { candidates.values.joined().first { $0.name == name }?.id }
 
+    /// A saved style label survives only if page 3 still offers it.
+    static func restoredStyle(_ label: String?, offered: [String]) -> String? { label.flatMap { offered.contains($0) ? $0 : nil } }
+
     static let steps = ["Your writing", "First words", "Your voice", "Everywhere"]
     static let phases = ["Welcome", "First words", "Your voice", "Everywhere"]
     /// In the order of `CleanupStyle.allCases`, like each use's samples.
@@ -83,10 +86,15 @@ enum GuideText {
     static func voiceShort(sample: Bool, styles: Int) -> String {
         "Here’s \(sample ? "a sample sentence" : "your sentence") \(["one", "two", "three", "four"][min(max(styles, 1), 4) - 1]) way\(styles == 1 ? "" : "s")."
     }
-    static func modelLine(percent: Int?, ready: Bool, failed: Bool) -> String {
-        failed ? "Speech model stopped at \(percent ?? 0)%" : ready ? "Speech model ready" : "Speech model, \(percent ?? 0)%"
+    static func sizeLine(_ size: String) -> String { "\(size) to download" }
+    static let speechCancelled = "The speech model download was cancelled."
+    static let cleanupCancelled = "The cleanup model download was cancelled."
+    static func modelLine(percent: Int?, ready: Bool, failed: Bool, cancelled: Bool = false) -> String {
+        cancelled ? "Speech model cancelled" : failed ? "Speech model stopped at \(percent ?? 0)%" : ready ? "Speech model ready" : "Speech model, \(percent ?? 0)%"
     }
-    static func cleanupLine(percent: Int?, ready: Bool) -> String { ready ? "Cleanup model ready" : "Cleanup model, \(percent ?? 0)%" }
+    static func cleanupLine(percent: Int?, ready: Bool, failed: Bool = false, cancelled: Bool = false) -> String {
+        cancelled ? "Cleanup model cancelled" : failed ? "Cleanup model stopped at \(percent ?? 0)%" : ready ? "Cleanup model ready" : "Cleanup model, \(percent ?? 0)%"
+    }
     static func backTitle(_ minutes: Int) -> String { "That’s \(minutes) minutes back, every day." }
     static let backShort = "For the average person’s day of writing."
     static func backMore(wpm: Int, daily: Double) -> String { "An estimate, if you dictate everything you’d type: \(wpm) words a minute is the average typist, and \(Int(daily).formatted()) words a day is Murmur’s estimate. Insights tracks your real total." }
@@ -96,8 +104,11 @@ enum GuideText {
     static let nowShort = "Pick an app, then turn on two permissions."
     static let nowMore = "Until both are on, Murmur can’t type into other apps."
     static func sayInTitle(_ app: String) -> String { "Now say it in \(app)." }
-    static func sayInShort(app: String, shortcut: String) -> String { "Open \(app), click where you type, then hold \(shortcut) and talk." }
-    static let sayInMore = "This window stays open while you do it."
+    /// The line before and after the shortcut, which the page draws as a key chip. One line, so no "Open".
+    static func sayInShort(app: String) -> (before: String, after: String) { ("In \(app), hold", "and talk.") }
+    /// "Open <app>" only when pressing it really launches or focuses that app; otherwise the button just starts the wait.
+    static func openLabel(app: String?, opens: Bool) -> String { opens && app != nil ? "Open \(app!)" : "Go to My App" }
+    static let sayInMore = "Click where you type first. This window stays open while you do it."
     static let axTitle = "Type where your cursor is", axName = "Accessibility", axWhy = "Murmur pastes your words and never presses Return."
     static let imTitle = "Use the shortcut in every app", imName = "Input Monitoring", imWhy = "Murmur listens only for the shortcut and Escape."
 
@@ -121,18 +132,21 @@ enum GuideText {
         "Whisper large-v3-turbo: MIT",
         "pyannote segmentation: CC BY 4.0 (credits below)",
         "WeSpeaker embeddings: CC BY 4.0 (credits below)",
-        "Silero voice activity detection: see its model notice",
+        "Silero voice activity detection: MIT",
         "Murmur Cleanup 1.2B: LFM Open License v1.0",
     ]
     static let lfmNote = "Free to use. Companies with $10M+ revenue need a Liquid AI licence for commercial use."
     static let sourcesTitle = "Sources"
-    static let sources = [
+    static func sources(daily: Double) -> [String] { [
         "Typing speed: 51.56 words a minute, the average of 168,000 people. Dhakal, Feit, Kristensson and Oulasvirta, “Observations on Typing from 136 Million Keystrokes”, CHI 2018.",
-        "3,000 words a day is Murmur’s estimate.",
-    ]
+        "\(Int(daily).formatted()) words a day is Murmur’s estimate.",
+    ] }
     // The cleanup model on page 3.
     static func cleanupWaiting(_ percent: Int?) -> String { "The cleanup model is still downloading" + (percent.map { " (\($0)%)." } ?? ".") }
     static let nothingHeard = "Murmur did not catch that. Try again."
-    static let customPreview = "Uses your Custom Provider."
+    static let previewFailed = "Murmur could not preview your sentence with your cleanup provider."
+    static let speechNotStarted = "The speech model has not been downloaded yet."
+    static let cleanupNotStarted = "The cleanup model has not been downloaded yet."
+    static let englishLine = "English", changeLink = "Change"
     static let cleanupFailed = "The cleanup model stopped downloading. Check your connection."
 }

@@ -556,12 +556,17 @@ extension GuideState {
         switch name {
         case "1a": s.progress.uses = []; s.progress.first = nil; s.model = .idle; s.cleanup = .idle
         case "1b": s.model = .idle; s.cleanup = .idle
-        case "1t": s.sheet = .terms
-        case "1l": s.sheet = .licences
+        case "1t": s.sheet = .terms; s.model = .idle; s.cleanup = .idle
+        case "1l": s.sheet = .licences; s.model = .idle; s.cleanup = .idle
         case "4s": said(); s.style = .polish; s.app = "Notion"; done(); s.sheet = .sources
         case "1c": s.progress.more = true; s.model = .idle; s.cleanup = .idle
         case "2a": s.model = .downloading(40)
-        case "2b": s.listening = true; s.model = .downloading(40)
+        case "2b": s.listening = true
+        case "2n": s.heard = true; s.sample = true; s.text = sample.samples[0]; s.seconds = sample.secs; s.previews = at
+        case "2o": break
+        case "2p": s.model = .idle
+        case "2q": s.model = .cancelled; s.cleanup = .cancelled
+        case "2r": s.model = .downloading(40); s.progress.more = true
         case "2c", "2e": said()
         case "2d": said(); s.burstT = 0.3
         case "2m": said(); s.burstT = 0.3; s.calm = true
@@ -575,6 +580,8 @@ extension GuideState {
         case "3b": said(); s.style = .polish
         case "3c": said(); s.styles = [.faithful, .strict]; s.cleanup = .downloading(60)
         case "3d": said(); s.styles = [.faithful, .strict]; s.cleanup = .failed(60)
+        case "3e": said(); s.previews = [:]; s.previewFailed = true; s.cleanup = nil
+        case "3f": said(); s.styles = [.faithful, .strict]; s.cleanup = .idle
         case "4i": said(); s.style = .polish; s.detected = ["Mail"]
         case "4a": said(); s.style = .polish
         case "4b": said(); s.style = .polish; s.app = "Notion"
@@ -583,9 +590,11 @@ extension GuideState {
         case "4e": said(); s.style = .polish; s.app = "Notion"; s.ax = .ok; s.im = .ok; s.real = .wait
         case "4f": said(); s.style = .polish; s.app = "Notion"; done()
         case "4g": said(); s.style = .polish; s.app = "Notion"; done(); s.progress.more = true
+        case "4j": said(); s.style = .polish; s.app = "Notion"; done(); s.burstT = 0.35
         case "4h": said(); slow(2); s.style = .polish; s.app = "Notion"; done()
         default: return nil
         }
+        s.size = s.model == .ready && s.cleanup == .ready ? 0 : 2_538_237_302
         return s
     }
 }

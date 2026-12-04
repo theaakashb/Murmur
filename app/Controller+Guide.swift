@@ -10,25 +10,50 @@ extension AppController {
         if transcriptionRoute == .local, !requiredSpeechSlot.row.isReady, !requiredSpeechSlot.row.isWorking { downloadRequiredSpeechModel(confirmed: true) }
         if cleanupModelUsable, !localSlot.row.isReady, !localSlot.row.isWorking { downloadLocalModel(confirmed: true) }
     }
+    /// What the guide will still download on this route, from the manifests' real sizes; nil when nothing is left. Models already
+    /// there, a cloud speech route and a Custom Provider cleanup route add nothing.
+    var guideDownloadBytes: Int64? {
+        var total: Int64 = 0
+        if transcriptionRoute == .local, !requiredSpeechSlot.row.isReady, let size = requiredSpeechSlot.downloader?.downloadSize { total += size }
+        if cleanupModelUsable, !localSlot.row.isReady, let size = localSlot.downloader?.downloadSize { total += size }
+        return total > 0 ? total : nil
+    }
+    /// Stops the guide's downloads; Start or Resume continues from the files already downloaded.
+    func cancelGuideDownloads() {
+        if requiredSpeechSlot.row.isWorking { requiredSpeechSlot.downloader?.cancel() }
+        if localSlot.row.isWorking { localSlot.downloader?.cancel() }
+    }
     /// Cleanup beyond Faithful and Natural exists only for English dictation, and only where a model can run.
     var cleanupModelUsable: Bool { chosenSpeechModel == .parakeetEnglish && cleanupChoice != .customAPI && localSlot.downloader != nil }
 
-    /// The styles the guide can show now. Polish and Professional need the cleanup model to be ready.
+    /// The styles page 3 can show now, on the user's own cleanup route. Local rules and the local model offer Polish and Professional once
+    /// the model is ready; a Custom Provider offers all four and says so when it cannot preview them. Apple's model is a writing-mode
+    /// engine here, not a cleanup route, so it adds none.
     var guideStyles: [CleanupStyle] {
         guard chosenSpeechModel == .parakeetEnglish else { return [.faithful] }
-        // On a Custom Provider route the model styles run there, so they are offered without the local model.
         return localSlot.row.isReady || cleanupChoice == .customAPI ? CleanupStyle.allCases : [.faithful, .strict]
     }
 
-    /// `raw` as `style` writes it, through the same processing and guard as a dictation. Never changes a setting.
-    func guidePreview(_ raw: String, style: CleanupStyle) async -> String {
+    /// `raw` as `style` writes it, through the same processing and guard as a dictation, on the user's own route; nil when that route
+    /// cannot produce it (no key, offline, model missing). The sentence goes only to a Custom Provider the user has set up and chosen,
+    /// never to any other. Never changes a setting.
+    func guidePreview(_ raw: String, style: CleanupStyle) async -> String? {
         guard let processing, style != .faithful else { return raw }
         let options = CleanupOptions(fillers: true, corrections: true, lists: true, punctuation: true, polish: style.needsModel, professional: style == .professional, spoken: true)
         var providers = CleanupProviders()
-        // The previews run only on this Mac; a Custom Provider never sees the sentence from the guide.
-        if style.needsModel { providers = CleanupProviders(route: .custom, custom: LocalModelCleanupProvider()) }
+        if style.needsModel {
+            if cleanupChoice == .customAPI {
+                let plan = routePlan(appliedRoutes, cleanupSendsText: true)
+                guard plan.refusal == nil, let cleaner = plan.cleaner else { return nil }
+                providers = CleanupProviders(route: .custom, custom: cleaner)
+            } else {
+                guard localSlot.row.isReady else { return nil }
+                providers = CleanupProviders(route: .custom, custom: LocalModelCleanupProvider())
+            }
+        }
         let result = await processing.processAsync(raw, style: DictationStyle(options: options), providers: providers)
+        if style.needsModel, result.providerError != nil || result.fallback != nil { return nil }
         if case .insert(let text) = result.outcome, !text.isEmpty { return text }
-        return raw
+        return style.needsModel ? nil : raw
     }
 }

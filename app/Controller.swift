@@ -232,14 +232,18 @@ enum ScreenRequest: Equatable {
     private var notificationObservers: [NSObjectProtocol] = []
     let environment: AppEnvironment
     let readyNotifier = ModelReadyNotifier()
-    private lazy var session: CaptureSession = {
+    /// The checks replace the microphone with this; nil in the app.
+    var captureFake: (start: (URL) throws -> Void, stop: () -> Bool)?
+    lazy var session: CaptureSession = {
         let session = CaptureSession(store: retry!, start: { [weak self] url in
             guard let self else { throw CaptureError("Application stopped") }
+            if let fake = self.captureFake { try fake.start(url); self.setPhase(.listening, self.listeningMessage); return }
             let recording = Capture(); self.capture = recording
             try recording.start(url: url)
             self.setPhase(.listening, self.listeningMessage)
         }, stop: { [weak self] in
             guard let self else { return false }
+            if let fake = self.captureFake { return fake.stop() }
             self.capture?.stop()
             self.dictation.recordingFailed = self.dictation.recordingFailed || self.capture?.failed == true
             let hasAudio = (self.capture?.frames ?? 0) > 0
@@ -641,7 +645,7 @@ enum ScreenRequest: Equatable {
             if next.destination?.secure == true { refuse("Password fields cannot receive dictation.", done: done); return }
             if next.destination?.pid == getpid() { next.destination = nil }
             next.insert = automaticInsertion; next.leadingSpace = intelligentLeadingSpace; next.modelDirectory = modelPath ?? modelDirectory
-            generation = UUID(); recoveryEntryID = nil
+            generation = UUID(); recoveryEntryID = nil; setupDiscard = false
             voiceEdit = pendingVoiceEdit.map { var edit = $0; edit.generation = generation; return edit }; pendingVoiceEdit = nil
             next.screen = screenForDestination(next.destination)
             dictation = next
@@ -769,6 +773,29 @@ enum ScreenRequest: Equatable {
         if listener.machine.state == .idle { if !isBusy { listener.emit(listener.machine.startToggled()) } } else { stopRecording() }
     }
     func stopRecording() { guard let listener else { return }; listener.emit(listener.machine.finish()) }
+    /// Set when the guide closes during a dictation: whatever it yields is deleted and delivered nowhere.
+    private(set) var setupDiscard = false
+    /// The guide closed. A recording is dropped; one already transcribing or cleaning up is deleted from History and never inserted.
+    func abandonSetupDictation() {
+        guard isBusy else { return }
+        if session.state == .listening { if let listener { listener.cancelByUser() } else { handle(.cancel) {} }; return }
+        setupDiscard = true
+        if providerRequest.isActive {
+            let id = requestStage == .cleanup ? recoveryEntryID : nil
+            cancelProviderRequest()
+            if let id, let store = records, let entry = try? store.entries().first(where: { $0.id == id }) { try? store.delete(entry); recoveryEntryID = nil; refreshHistory() }
+            setupDiscard = false
+        }
+    }
+    /// True when the guide was closed mid-dictation: the saved entry is deleted and the caller delivers nothing.
+    func discardIfAbandoned(_ entry: HistoryEntry, store: HistoryRouter<HistoryEntry>) -> Bool {
+        guard setupDiscard else { return false }
+        setupDiscard = false
+        try? store.delete(entry); if recoveryEntryID == entry.id { recoveryEntryID = nil }
+        lastDictationText = nil; setupResult = nil; refreshHistory()
+        setPhase(.ready, "Canceled."); bubble.hide()
+        return true
+    }
     func cancelRecording() {
         if providerRequest.isActive { cancelProviderRequest(); return }
         guard let listener else { return }; listener.cancelByUser()
@@ -1022,7 +1049,8 @@ enum ScreenRequest: Equatable {
     }
     /// Dictionary, then cleanup, for a transcript already saved to History. Local rules run here;
     /// any other cleanup route makes one provider call in a cancellable Task (no local fallback).
-    private func deliver(_ savedEntry: HistoryEntry, store: HistoryRouter<HistoryEntry>, token: UUID, done: @escaping () -> Void) {
+    func deliver(_ savedEntry: HistoryEntry, store: HistoryRouter<HistoryEntry>, token: UUID, done: @escaping () -> Void) {
+        if discardIfAbandoned(savedEntry, store: store) { endDictation(done); return }
         if let edit = voiceEdit, edit.generation == token { runVoiceEdit(edit, instruction: savedEntry.rawText, entry: savedEntry, store: store, done: done); return }
         dictation.cleanupStartedAt = ProcessInfo.processInfo.systemUptime
         // Saved with the next write of this entry; no extra disk write before insertion.
@@ -1092,7 +1120,10 @@ enum ScreenRequest: Equatable {
         case .cancelled: return "cancelled"
         }
     }
-    private func complete(_ result: ProcessingResult, entry savedEntry: HistoryEntry, store: HistoryRouter<HistoryEntry>, done: @escaping () -> Void) {
+    /// Whether Murmur itself is the frontmost app; the checks replace it.
+    var murmurIsFrontmost: () -> Bool = { NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() }
+    func complete(_ result: ProcessingResult, entry savedEntry: HistoryEntry, store: HistoryRouter<HistoryEntry>, done: @escaping () -> Void) {
+        if discardIfAbandoned(savedEntry, store: store) { endDictation(done); return }
         let outcome = result.outcome
         var entry = savedEntry
         // Consumed here for every outcome, so a later retry never measures from an old key release.
@@ -1147,7 +1178,7 @@ enum ScreenRequest: Equatable {
             do { try store.save(entry) } catch { setPhase(.error, "Could not save the processed transcript. The raw transcript is in History."); endDictation(done); return }
         }
         // First-run test dictation: Murmur never types into itself, so show the result on the setup screen.
-        if setupShowing && NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() {
+        if setupShowing && murmurIsFrontmost() {
             // ⌃⌘V still works if this flag was left on with no setup window visible.
             lastDictationText = processed
             setupResult = SetupResult(text: processed, raw: text, seconds: dictation.seconds)

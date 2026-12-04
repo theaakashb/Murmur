@@ -205,6 +205,92 @@ import AVFoundation
         precondition(controller.cleanupChoice == .customAPI && controller.cleanupProfessional,
                      "Professional restores the chosen provider")
 
+        // The welcome guide: History, Insights, closing mid-dictation, and cleanup previews on the user's own route.
+        guard let guideStore = controller.records else { preconditionFailure("the fixture has private storage") }
+        func ran<T>(_ work: @escaping () async -> T) -> T {
+            var out: T?; Task { @MainActor in out = await work() }
+            while out == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            return out!
+        }
+        func insightWords() throws -> Int {
+            let items = try guideStore.entries().map { InsightsItem(recordedAt: $0.recordedAt, rawText: $0.rawText, finalText: $0.finalText, seconds: $0.seconds, app: $0.app) }
+            if case .stats(let stats) = Insights.compute(items, historyOn: true, now: Date(), calendar: .current) { return stats.words }
+            return 0
+        }
+        func guideEntry(_ text: String) -> HistoryEntry {
+            var e = HistoryEntry(id: UUID().uuidString, recordedAt: Date(), rawText: text, finalText: text, insertionStatus: InsertionStatus.savedNotInserted.rawValue)
+            e.seconds = 4; return e
+        }
+        controller.murmurIsFrontmost = { true }
+        controller.setupShowing = true
+        let spoken = guideEntry("synthetic guide words here")
+        let base = try guideStore.entries().count, baseWords = try insightWords()
+        // A real dictation in the guide is saved like any other, and counts in Insights (History on).
+        try guideStore.save(spoken)
+        controller.complete(ProcessingResult(outcome: .insert(spoken.finalText), cleanupPath: .off), entry: spoken, store: guideStore, done: {})
+        precondition(controller.setupResult?.text == spoken.finalText, "the guide shows the dictation")
+        let afterSpoken = (try guideStore.entries().count, try insightWords())
+        precondition(afterSpoken.0 == base + 1 && afterSpoken.1 == baseWords + 4, "a real guide dictation is saved to History and counted in Insights")
+        // History off: it is kept in memory only, never written to disk, as for any dictation.
+        guideStore.persistsTranscripts = false
+        let offEntry = guideEntry("synthetic memory only words")
+        try guideStore.save(offEntry)
+        controller.complete(ProcessingResult(outcome: .insert(offEntry.finalText), cleanupPath: .off), entry: offEntry, store: guideStore, done: {})
+        precondition(guideStore.sessionOnlyIDs.contains(offEntry.id), "with History off a guide dictation stays in memory")
+        precondition(Insights.compute([], historyOn: false, now: Date(), calendar: .current) == .historyOff, "with History off Insights counts nothing")
+        guideStore.persistsTranscripts = true
+        // The sample sentence is Murmur's text: previewing it never touches History or Insights.
+        let beforeSample = (try guideStore.entries().count, try insightWords())
+        for style in CleanupStyle.allCases { _ = ran { await controller.guidePreview(GuideText.uses[0].samples[0], style: style) } }
+        let afterSample = (try guideStore.entries().count, try insightWords())
+        precondition(afterSample.0 == beforeSample.0 && afterSample.1 == beforeSample.1, "the sample sentence is never saved or counted")
+        precondition(GuidePace(text: GuideText.uses[0].samples[0], seconds: 8, ownWPM: nil).isWin(sample: true) == false, "a sample is never a win")
+        // Closing the guide while recording: the recording is canceled and nothing is delivered or kept.
+        controller.setupResult = nil; controller.lastDictationText = nil
+        let historyBefore = try guideStore.entries().count
+        controller.captureFake = (start: { try Data([1]).write(to: $0) }, stop: { true })
+        controller.murmurIsFrontmost = { true }; controller.setupShowing = true
+        controller.session.receive(.start, completed: {})
+        precondition(controller.session.state == .listening && controller.isBusy, "a guide recording is running")
+        controller.abandonSetupDictation()
+        let afterClose = try guideStore.entries().count
+        precondition(controller.session.state == .idle, "recording stops on close")
+        precondition(!controller.isBusy, "not busy after close \(controller.phase)")
+        precondition(controller.lastDictationText == nil && controller.setupResult == nil, "nothing to paste after close")
+        precondition(afterClose == historyBefore, "no History entry after close")
+        // Closing it while transcribing: the saved transcript is deleted and the delivery stops before any paste.
+        let closed = guideEntry("synthetic closed mid dictation")
+        try guideStore.save(closed)
+        controller.setPhase(.processing, "synthetic"); controller.murmurIsFrontmost = { false }
+        controller.abandonSetupDictation()
+        precondition(controller.setupDiscard, "closing a processing dictation marks it for discard")
+        controller.deliver(closed, store: guideStore, token: controller.generation, done: {})
+        let leftover = try guideStore.entries().contains { $0.id == closed.id }
+        precondition(controller.lastDictationText == nil && controller.setupResult == nil && !controller.setupDiscard && !leftover, "nothing is delivered or left to paste, and no History entry remains")
+        controller.captureFake = nil
+        controller.setPhase(.ready, ""); controller.setupShowing = false
+        // The user's own cleanup route: local rules offer two styles until the model is ready; a Custom Provider never previews
+        // without a configured provider, so the sentence goes nowhere.
+        controller.cleanupChoice = .localRules
+        precondition(controller.guideStyles == [.faithful, .strict] && !controller.localSlot.row.isReady, "the default route offers two styles")
+        precondition(ran { await controller.guidePreview("um hello there", style: .polish) } == nil, "the local model styles need the local model")
+        precondition(ran { await controller.guidePreview("hello there", style: .faithful) } == "hello there", "Faithful is the raw words")
+        controller.cleanupChoice = .localModel
+        precondition(!controller.cleanupModelUsable || controller.guideStyles.count == 2, "the local model route waits for its model")
+        controller.cleanupChoice = .customAPI
+        precondition(!controller.cleanupModelUsable, "no local cleanup model download on a Custom Provider route")
+        precondition(controller.guideStyles.count == 4, "a Custom Provider offers its own styles")
+        precondition(ran { await controller.guidePreview("um hello there", style: .polish) } == nil, "an unconfigured Custom Provider produces no preview and sends nothing")
+        // The size line: the manifests' real sizes, only for what this route will download.
+        controller.cleanupChoice = .localRules
+        let speechSize = controller.requiredSpeechSlot.downloader?.downloadSize, cleanupSize = controller.localSlot.downloader?.downloadSize
+        if controller.transcriptionRoute == .local, let speechSize, !controller.requiredSpeechSlot.row.isReady {
+            precondition(controller.guideDownloadBytes == speechSize + (controller.cleanupModelUsable && !controller.localSlot.row.isReady ? cleanupSize ?? 0 : 0), "the size line adds the speech and cleanup manifests")
+        }
+        controller.cleanupChoice = .customAPI
+        precondition(controller.guideDownloadBytes == (controller.transcriptionRoute == .local && !controller.requiredSpeechSlot.row.isReady ? speechSize : nil), "no cleanup bytes on a Custom Provider route")
+        controller.cleanupChoice = .localRules
+
         let created = Set(try manager.contentsOfDirectory(atPath: temp.path)).subtracting(before)
         guard let name = created.first(where: { $0.hasPrefix("Dictation-preview-") }) else { preconditionFailure("Preview storage missing") }
         let retry = try RetryAudio(directory: temp.appendingPathComponent(name).appendingPathComponent("retry-audio"))
