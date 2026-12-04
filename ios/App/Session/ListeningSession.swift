@@ -26,6 +26,7 @@ final class ListeningSession: ObservableObject {
     private let mic = MicCapture()
     private let archive: RecordingArchive
     private var recordingID: UUID?
+    private(set) var volatileRecording: (id: UUID, samples: [Float])?
     private var recoveryWasOff = false
     @Published private(set) var recoverable: [UUID] = []
     private let live = LiveActivityController()
@@ -53,7 +54,7 @@ final class ListeningSession: ObservableObject {
         Darwin.observe(Murmur.Note.finishDictation) { [weak self] in Task { @MainActor in self?.finishDictation() } }
         Darwin.observe(Murmur.Note.cancelDictation) { [weak self] in Task { @MainActor in self?.cancelDictation() } }
         Darwin.observe(Murmur.Note.resultDelivered) { [weak self] in Task { @MainActor in self?.acknowledgeDeliveries() } }
-        mic.onWriteFailure = { [weak self] in Task { @MainActor in self?.stop(); self?.lastError = "Recording could not be saved. Free storage and recover the available audio." } }
+        mic.onWriteFailure = { [weak self] in Task { @MainActor in self?.recordingWriteFailed() } }
         mic.onLevel = { [weak self] v in Task { @MainActor in self?.micLevel(v) } }
         mic.onLimit = { [weak self] in Task { @MainActor in self?.finishDictation() } }
         mic.onConfigChange = { [weak self] in Task { @MainActor in self?.routeChanged() } }
@@ -88,6 +89,17 @@ final class ListeningSession: ObservableObject {
         guard state != .off else { return }
         work?.cancel(); work = nil
         timer?.invalidate(); timer = nil
+        if state == .dictating {
+            let captured = mic.endCapture()
+            if !captured.writeFailed, let id = recordingID {
+                do { try archive.markComplete(id) } catch { lastError = error.localizedDescription }
+            }
+            if captured.writeFailed, let id = recordingID {
+                retainFailedRecording(id: id, samples: captured.samples)
+                lastError = "Recording could not be saved. Recover it before closing Murmur; the saved file may be incomplete."
+            }
+            recordingID = nil
+        }
         mic.stop()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         state = .off; expiresAt = nil; remaining = nil; level = 0
@@ -101,6 +113,7 @@ final class ListeningSession: ObservableObject {
             do { try await start() } catch { lastError = error.localizedDescription; return }
         }
         guard state == .listening else { return }
+        guard volatileRecording == nil else { lastError = "Recover or discard the unsaved recording first."; return }
         style = store.session.style
         self.source = source
         lastError = nil
@@ -123,7 +136,12 @@ final class ListeningSession: ObservableObject {
     /// Stops capturing and runs the pipeline in the background of the session.
     func finishDictation() {
         guard state == .dictating else { return }
-        let samples = mic.endCapture()
+        let captured = mic.endCapture()
+        if let id = recordingID {
+            if captured.writeFailed { retainFailedRecording(id: id, samples: captured.samples) }
+            else { do { try archive.markComplete(id) } catch { lastError = error.localizedDescription } }
+        }
+        let samples = captured.samples
         state = .processing; level = 0
         persist(); live.update(liveState)
         let src = source
@@ -152,7 +170,10 @@ final class ListeningSession: ObservableObject {
             if let recording { r.id = recording }
             guard !r.cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { lastError = "Nothing heard. Try again."; return }
             deliver(r, source: source)
-            if source == .app, let recording { try archive.discard(recording); refreshRecovery() }
+            if source == .app, let recording {
+                if volatileRecording?.id == recording { volatileRecording = nil }
+                try archive.discard(recording); refreshRecovery()
+            }
         } catch is CancellationError {
         } catch { lastError = error.localizedDescription }
     }
@@ -173,22 +194,26 @@ final class ListeningSession: ObservableObject {
     func retryRecording(_ id: UUID) {
         guard state != .processing, state != .dictating else { return }
         do {
-            let samples = try archive.samples(id)
+            let samples: [Float]
+            if let volatileRecording, volatileRecording.id == id { samples = volatileRecording.samples }
+            else { samples = try archive.samples(id) }
             recoveryWasOff = state == .off
             state = .processing
             work = Task { await process(samples: samples, source: .app, recording: id) }
         } catch { lastError = error.localizedDescription }
     }
 
+    func isRecordingIncomplete(_ id: UUID) -> Bool { archive.isIncomplete(id) }
+
     func discardRecording(_ id: UUID) {
-        do { try archive.discard(id); refreshRecovery() } catch { lastError = error.localizedDescription }
+        do { try archive.discard(id); if volatileRecording?.id == id { volatileRecording = nil }; refreshRecovery() } catch { lastError = error.localizedDescription }
     }
 
     func acknowledgeDeliveries() {
         for id in recoverable {
             let name = "delivered-\(id.uuidString).json"
             guard store.read(String.self, name) == id.uuidString else { continue }
-            do { try archive.discard(id); try FileManager.default.removeItem(at: store.dir.appendingPathComponent(name)) }
+            do { try archive.discard(id); if volatileRecording?.id == id { volatileRecording = nil }; try FileManager.default.removeItem(at: store.dir.appendingPathComponent(name)) }
             catch { lastError = error.localizedDescription }
         }
         refreshRecovery()
@@ -225,6 +250,19 @@ final class ListeningSession: ObservableObject {
         guard state == .dictating else { return }
         level = v
         if Date().timeIntervalSince(lastLevelWrite) >= 0.1 { lastLevelWrite = Date(); persist() }
+    }
+
+    func retainFailedRecording(id: UUID, samples: [Float]) {
+        volatileRecording = (id, samples)
+    }
+
+    private func recordingWriteFailed() {
+        guard state == .dictating, let id = recordingID else { return }
+        let captured = mic.endCapture()
+        retainFailedRecording(id: id, samples: captured.samples)
+        recordingID = nil
+        stop()
+        lastError = "Recording could not be saved. Recover it before closing Murmur; the saved file may be incomplete."
     }
 
     private func routeChanged() {

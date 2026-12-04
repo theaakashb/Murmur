@@ -50,12 +50,12 @@ final class MicCapture {
     }
 
     func beginCapture(file: FileHandle) { lock.lock(); samples = []; writeFailure = nil; recording = file; capturing = true; lock.unlock() }
-    func endCapture() -> [Float] {
+    func endCapture() -> (samples: [Float], writeFailed: Bool) {
         lock.lock(); defer { lock.unlock() }
         capturing = false
         try? recording?.close(); recording = nil
         let s = samples; samples = []
-        return s
+        return (s, writeFailure != nil)
     }
 
     private func handle(_ buf: AVAudioPCMBuffer, _ conv: AVAudioConverter, _ outFmt: AVAudioFormat) {
@@ -78,8 +78,10 @@ final class MicCapture {
         var hitLimit = false
         var failed = false
         if capturing {
-            do { try recording?.write(contentsOf: Data(buffer: p)) } catch { writeFailure = error; capturing = false; failed = true }
-            samples.append(contentsOf: p)
+            do { try retainAndWrite(p, samples: &samples) { data in
+                guard let recording else { throw CocoaError(.fileWriteUnknown) }
+                try recording.write(contentsOf: data)
+            } } catch { writeFailure = error; capturing = false; failed = true }
             if samples.count >= Self.maxSamples { capturing = false; hitLimit = true }
         }
         lock.unlock()
@@ -87,4 +89,10 @@ final class MicCapture {
         if failed { onWriteFailure?() }
         if hitLimit { onLimit?() }
     }
+}
+
+/// Retain each converted buffer before attempting disk I/O so a failed write cannot lose it while the app stays alive.
+func retainAndWrite(_ buffer: UnsafeBufferPointer<Float>, samples: inout [Float], write: (Data) throws -> Void) throws {
+    samples.append(contentsOf: buffer)
+    try write(Data(buffer: buffer))
 }

@@ -12,7 +12,19 @@ final class RecordingArchive {
         guard FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]) else {
             throw CocoaError(.fileWriteUnknown)
         }
-        return (id, try FileHandle(forWritingTo: url))
+        do {
+            try Data().write(to: marker(id), options: .atomic)
+            return (id, try FileHandle(forWritingTo: url))
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: marker(id))
+            throw error
+        }
+    }
+    private func marker(_ id: UUID) -> URL { directory.appendingPathComponent(id.uuidString).appendingPathExtension("incomplete") }
+    func isIncomplete(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: marker(id).path) }
+    func markComplete(_ id: UUID) throws {
+        if isIncomplete(id) { try FileManager.default.removeItem(at: marker(id)) }
     }
     func path(_ id: UUID) -> URL { directory.appendingPathComponent(id.uuidString).appendingPathExtension("pcm") }
     func recordings() throws -> [UUID] {
@@ -22,10 +34,14 @@ final class RecordingArchive {
     }
     func samples(_ id: UUID) throws -> [Float] {
         let data = try Data(contentsOf: path(id))
-        guard data.count % MemoryLayout<Float>.size == 0 else { throw CocoaError(.fileReadCorruptFile) }
+        let usableBytes = data.count - data.count % MemoryLayout<Float>.size
+        guard usableBytes == data.count || isIncomplete(id) else { throw CocoaError(.fileReadCorruptFile) }
         return data.withUnsafeBytes { bytes in
-            stride(from: 0, to: bytes.count, by: MemoryLayout<Float>.size).map { bytes.loadUnaligned(fromByteOffset: $0, as: Float.self) }
+            stride(from: 0, to: usableBytes, by: MemoryLayout<Float>.size).map { bytes.loadUnaligned(fromByteOffset: $0, as: Float.self) }
         }
     }
-    func discard(_ id: UUID) throws { try FileManager.default.removeItem(at: path(id)) }
+    func discard(_ id: UUID) throws {
+        try FileManager.default.removeItem(at: path(id))
+        try markComplete(id)
+    }
 }

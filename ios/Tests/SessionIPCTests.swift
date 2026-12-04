@@ -85,4 +85,28 @@ final class RecordingRecoveryTests: XCTestCase {
         XCTAssertEqual(Set(try archive.recordings()), Set([other]))
     }
 
+    func testFailedWriteRecoveryUsesFullMemoryInsteadOfPartialFile() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let (id, handle) = try archive.create()
+        try handle.write(contentsOf: Data([0, 0, 0, 0])); try handle.close()
+        let delivered = expectation(description: "recovered")
+        let samples = [Float](repeating: 0.1, count: 8_000)
+        let session = ListeningSession(store: SharedStore(dir: root.appendingPathComponent("shared")), archive: archive, copy: { _ in delivered.fulfill() }, pipeline: { SampleCheckingPipeline(expected: samples) })
+        session.retainFailedRecording(id: id, samples: samples)
+        session.retryRecording(id)
+        await fulfillment(of: [delivered], timeout: 5)
+        XCTAssertNil(session.volatileRecording)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: archive.path(id).path))
+    }
+
+}
+
+private struct SampleCheckingPipeline: DictationPipeline {
+    let expected: [Float]
+    func run(samples: [Float], style: Style) async throws -> DictationResult {
+        XCTAssertEqual(samples, expected)
+        return DictationResult(raw: "sample", cleaned: "Sample.", style: style)
+    }
 }

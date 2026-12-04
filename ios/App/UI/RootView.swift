@@ -26,14 +26,13 @@ struct HomeView: View {
     @ObservedObject private var session = ListeningSession.shared
     var body: some View {
         let words = history.reduce(0) { $0 + Insights.words($1.cleaned).count }
-        let minutes = Int((Double(words) / Insights.typingWPM).rounded())
         let days = streak(history)
         ScrollView {
             VStack(spacing: 18) {
                 if let error = session.lastError { Text(error).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
                 ForEach(session.recoverable, id: \.self) { id in
                     HStack {
-                        Text("Saved recording").font(Fonts.body(14))
+                        Text(session.isRecordingIncomplete(id) ? "Incomplete recording" : "Saved recording").font(Fonts.body(14))
                         Spacer()
                         Button("Recover") { session.retryRecording(id) }
                         Button("Discard", role: .destructive) { session.discardRecording(id) }
@@ -48,9 +47,10 @@ struct HomeView: View {
                     }
                 }.buttonStyle(.plain).accessibilityLabel("Tap to talk").accessibilityIdentifier("talk")
                 HStack(spacing: 8) {
-                    stat("\(minutes) min", "typing saved"); stat(words.formatted(), "words"); stat("\(days) \(days == 1 ? "day" : "days")", "in a row")
+                    stat("—", "typing saved"); stat(words.formatted(), "words"); stat("\(days) \(days == 1 ? "day" : "days")", "in a row")
                 }
                 VStack(spacing: 8) {
+                    if history.isEmpty { Text("Nothing yet. Your dictations appear here and in History.").font(Fonts.body(14)).foregroundStyle(Palette.muted).frame(maxWidth: .infinity, alignment: .leading) }
                     ForEach(history.prefix(3)) { r in entry(r) }
                 }
             }.padding(20)
@@ -103,7 +103,7 @@ struct HistoryView: View {
                 }
             }
             .scrollContentBackground(.hidden).background(Palette.ground)
-            .overlay { if history.isEmpty { Text("Nothing yet.").font(Fonts.body(15)).foregroundStyle(Palette.muted) } }
+            .overlay { if history.isEmpty { VStack(spacing: 8) { Text("Your dictation appears here").font(Fonts.body(20, .semibold)); Text("Completed transcripts are saved here before they are inserted.").font(Fonts.body(14)).foregroundStyle(Palette.muted) }.multilineTextAlignment(.center).padding() } }
             .navigationTitle("History").toolbarTitleDisplayMode(.large)
         }.onAppear { history = loadHistory() }
     }
