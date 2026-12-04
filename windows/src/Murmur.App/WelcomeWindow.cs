@@ -139,6 +139,8 @@ internal sealed class WelcomeWindow : Window
                     case "2j": presetMic = true; break;
                     case "2k": presetModel = ModelState.Failed; break;
                     case "2l": presetModel = ModelState.Idle; break;
+                    case "2p": presetModel = ModelState.Paused; guide.Details = true; break;
+                    case "2q": presetModel = ModelState.Wait; guide.Details = true; break;
                 }
                 break;
             case '3':
@@ -174,9 +176,9 @@ internal sealed class WelcomeWindow : Window
     IReadOnlyList<CleanupStyle> Styles => WelcomeGuide.UsableStyles(RouteSettings.Load(s.Settings).Cleanup, (presetCleanup is null ? s.CleanupSlot.Row.IsReady : presetCleanup == ModelState.Ready) && EnglishModel);
 
     // ---- model state: what page two and the left pane say ----
-    enum ModelState { Ready, Wait, Failed, Idle }
-    ModelState Model => presetModel ?? (CloudOnly || Speech.Row.IsReady ? ModelState.Ready : Speech.Row.IsWorking ? ModelState.Wait : Speech.Status.Kind == ModelStatusKind.NotDownloaded ? ModelState.Idle : ModelState.Failed);
-    ModelState Cleanup => presetCleanup ?? (s.CleanupSlot.Row.IsReady ? ModelState.Ready : s.CleanupSlot.Row.IsWorking ? ModelState.Wait : s.CleanupSlot.Status.Kind == ModelStatusKind.NotDownloaded ? ModelState.Idle : ModelState.Failed);
+    enum ModelState { Ready, Wait, Failed, Idle, Paused }
+    ModelState Model => presetModel ?? (CloudOnly || Speech.Row.IsReady ? ModelState.Ready : Speech.Row.IsWorking ? ModelState.Wait : Speech.Status.Kind == ModelStatusKind.NotDownloaded ? ModelState.Idle : Speech.Status.Error == ModelDownloadError.Cancelled ? ModelState.Paused : ModelState.Failed);
+    ModelState Cleanup => presetCleanup ?? (s.CleanupSlot.Row.IsReady ? ModelState.Ready : s.CleanupSlot.Row.IsWorking ? ModelState.Wait : s.CleanupSlot.Status.Kind == ModelStatusKind.NotDownloaded ? ModelState.Idle : s.CleanupSlot.Status.Error == ModelDownloadError.Cancelled ? ModelState.Paused : ModelState.Failed);
     int CleanupPercent => presetCleanup is not null ? 38 : (int)Math.Round((s.CleanupSlot.Row.Progress ?? 0) * 100);
     /// <summary>The cleanup model matters only when Polish and Professional could come from it: English, and not already on a model route.</summary>
     bool WantsCleanupModel => WelcomeGuide.DownloadsCleanupModel(RouteSettings.Load(s.Settings).Cleanup, EnglishModel);
@@ -193,10 +195,10 @@ internal sealed class WelcomeWindow : Window
     void UpdateMeters()
     {
         var speech = Model == ModelState.Ready ? 100 : Percent;
-        if (speechMeterText is not null) speechMeterText.Text = GuideText.Meter(speech, Model == ModelState.Failed, Model == ModelState.Idle);
+        if (speechMeterText is not null) speechMeterText.Text = GuideText.Meter(speech, Model == ModelState.Failed, Model == ModelState.Idle, Model == ModelState.Paused);
         if (speechBar is not null) speechBar.Value = speech;
         var cleanup = Cleanup == ModelState.Ready ? 100 : CleanupPercent;
-        if (cleanupMeterText is not null) cleanupMeterText.Text = GuideText.CleanupMeter(cleanup, Cleanup == ModelState.Failed, Cleanup == ModelState.Idle);
+        if (cleanupMeterText is not null) cleanupMeterText.Text = GuideText.CleanupMeter(cleanup, Cleanup == ModelState.Failed, Cleanup == ModelState.Idle, Cleanup == ModelState.Paused);
         if (cleanupBar is not null) cleanupBar.Value = cleanup;
     }
 
@@ -480,8 +482,17 @@ internal sealed class WelcomeWindow : Window
             if (cleanup) { cleanupMeterText = label; cleanupBar = bar; } else { speechMeterText = label; speechBar = bar; }
             return new() { Spacing = 5, Children = { label, bar } };
         }
-        if (page != GuidePage.Writing) meters.Children.Add(Meter(GuideText.Meter(Model == ModelState.Ready ? 100 : Percent, failed, Model == ModelState.Idle), Model == ModelState.Ready ? 100 : Percent, false));
-        if (page != GuidePage.Writing && WantsCleanupModel && modelsStarted) meters.Children.Add(Meter(GuideText.CleanupMeter(Cleanup == ModelState.Ready ? 100 : CleanupPercent, Cleanup == ModelState.Failed, Cleanup == ModelState.Idle), Cleanup == ModelState.Ready ? 100 : CleanupPercent, true));
+        if (page != GuidePage.Writing) meters.Children.Add(Meter(GuideText.Meter(Model == ModelState.Ready ? 100 : Percent, failed, Model == ModelState.Idle, Model == ModelState.Paused), Model == ModelState.Ready ? 100 : Percent, false));
+        if (page != GuidePage.Writing && WantsCleanupModel && modelsStarted) meters.Children.Add(Meter(GuideText.CleanupMeter(Cleanup == ModelState.Ready ? 100 : CleanupPercent, Cleanup == ModelState.Failed, Cleanup == ModelState.Idle, Cleanup == ModelState.Paused), Cleanup == ModelState.Ready ? 100 : CleanupPercent, true));
+        if (page != GuidePage.Writing && PendingBytes() is > 0 and var pending) meters.Children.Add(T(GuideText.SizeLine(pending), 12, false, "MurmurCaption"));
+        if (page != GuidePage.Writing && guide.Details && modelsStarted && (Model != ModelState.Ready || (WantsCleanupModel && Cleanup != ModelState.Ready)))
+        {
+            // Behind Show details: pause (cancel keeps the finished files) and resume from the same place, with no prompt.
+            var working = Model == ModelState.Wait || Cleanup == ModelState.Wait;
+            var control = new HyperlinkButton { Content = working ? GuideText.PauseDownloads : GuideText.ResumeDownloads, Padding = new Thickness(0), FontSize = 12 };
+            control.Click += (_, _) => { if (working) PauseModels(); else _ = StartModels(); };
+            meters.Children.Add(control);
+        }
         AutomationProperties.SetLiveSetting(meters, AutomationLiveSetting.Polite);
         var baseRow = new Grid { ColumnSpacing = 14, Margin = new Thickness(0, 12, 0, 0), ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition() }, Children = { mark, meters } };
         Grid.SetColumn(meters, 1);
@@ -691,10 +702,10 @@ internal sealed class WelcomeWindow : Window
             Alert(GuideText.MicDenied);
             panel.Children.Add(Buttons(Filled(GuideText.OpenSettings, () => _ = Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:privacy-microphone"))), sampleButton));
         }
-        else if (Model is ModelState.Failed or ModelState.Idle)
+        else if (Model is ModelState.Failed or ModelState.Idle or ModelState.Paused)
         {
-            Alert(Model == ModelState.Idle ? GuideText.ModelIdle : GuideText.ModelFailed);
-            panel.Children.Add(Buttons(Filled(Model == ModelState.Idle ? GuideText.StartDownload : GuideText.RetryDownload, () => { if (guide.TermsAccepted) _ = StartModels(speechOnly: true); }), sampleButton));
+            Alert(Model == ModelState.Idle ? GuideText.ModelIdle : Model == ModelState.Paused ? GuideText.ModelPaused : GuideText.ModelFailed);
+            panel.Children.Add(Buttons(Filled(Model == ModelState.Idle ? GuideText.StartDownload : Model == ModelState.Paused ? GuideText.ResumeDownload : GuideText.RetryDownload, () => { if (guide.TermsAccepted) _ = StartModels(speechOnly: true); }), sampleButton));
         }
         else if (Model == ModelState.Wait)
         {
@@ -738,10 +749,10 @@ internal sealed class WelcomeWindow : Window
         panel.Children.Add(list);
         if (WantsCleanupModel && Cleanup != ModelState.Ready && !(style is { } st0 && st0.NeedsModel()))
         {
-            var alert = new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Warning, Message = Cleanup switch { ModelState.Wait => GuideText.CleanupWait, ModelState.Idle => GuideText.CleanupIdle, _ => GuideText.CleanupFailed } };
+            var alert = new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Warning, Message = Cleanup switch { ModelState.Wait => GuideText.CleanupWait, ModelState.Idle => GuideText.CleanupIdle, ModelState.Paused => GuideText.CleanupPaused, _ => GuideText.CleanupFailed } };
             AutomationProperties.SetLiveSetting(alert, AutomationLiveSetting.Assertive);
             panel.Children.Add(alert);
-            if (Cleanup != ModelState.Wait && guide.TermsAccepted) panel.Children.Add(Filled(Cleanup == ModelState.Idle ? GuideText.StartDownload : GuideText.RetryDownload, () => _ = RetryCleanup()));
+            if (Cleanup != ModelState.Wait && guide.TermsAccepted) panel.Children.Add(Filled(Cleanup == ModelState.Idle ? GuideText.StartDownload : Cleanup == ModelState.Paused ? GuideText.ResumeDownload : GuideText.RetryDownload, () => _ = RetryCleanup()));
         }
         else if (previewFailed && !useSample)
         {
@@ -751,6 +762,16 @@ internal sealed class WelcomeWindow : Window
             panel.Children.Add(Filled(GuideText.RetryPreview, () => { previewFailed = false; previews.Clear(); Render(); }));
         }
         return Pg(panel, GuideText.UseStyle(style), style is not null || previewFailed, () => { if (style is { } st) controller.ApplyCleanupStyle(st); Go(GuidePage.Everywhere); });
+    }
+
+    /// <summary>What is still to download on this route, from the real manifest sizes (zero when everything needed is here).</summary>
+    long PendingBytes() => GuideDownloads.Pending(RouteSettings.Load(s.Settings).Cleanup, EnglishModel, speechNeeded: !CloudOnly, speechPresent: Model == ModelState.Ready,
+        speechBytes: Speech.Downloader?.DownloadSize ?? 0, cleanupPresent: Cleanup == ModelState.Ready, cleanupBytes: s.CleanupSlot.Downloader?.DownloadSize ?? 0);
+
+    void PauseModels()
+    {
+        controller.CancelRequiredSpeechModel();
+        s.CleanupSlot.Downloader?.Cancel();
     }
 
     async Task RetryCleanup() { try { await cleanupRow.StartDownload(); } catch (Exception) { } }

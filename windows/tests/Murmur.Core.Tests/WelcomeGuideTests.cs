@@ -415,3 +415,32 @@ public class GuideHistoryAndCloseTests
         Assert.Null(m.Release(1)); // the held key's release then finishes nothing
     }
 }
+
+public class GuideDownloadSizeTests
+{
+    const long Speech = 663_000_000, Cleanup = 1_246_257_120; // stand-ins for the manifest sizes the app passes in
+
+    [Fact]
+    public void TheTotalIsOnlyWhatDownloadsOnTheRoute()
+    {
+        // built-in rules and the managed local model: both models
+        Assert.Equal(Speech + Cleanup, GuideDownloads.Pending(CleanupChoice.LocalRules, true, true, false, Speech, false, Cleanup));
+        Assert.Equal(Speech + Cleanup, GuideDownloads.Pending(CleanupChoice.LocalModel, true, true, false, Speech, false, Cleanup));
+        // a Custom Provider: no cleanup bytes
+        Assert.Equal(Speech, GuideDownloads.Pending(CleanupChoice.CustomAPI, true, true, false, Speech, false, Cleanup));
+        // non-English dictation: no cleanup model
+        Assert.Equal(Speech, GuideDownloads.Pending(CleanupChoice.LocalRules, false, true, false, Speech, false, Cleanup));
+        // cloud-only transcription: no speech bytes
+        Assert.Equal(Cleanup, GuideDownloads.Pending(CleanupChoice.LocalRules, true, false, false, Speech, false, Cleanup));
+        Assert.Equal(0, GuideDownloads.Pending(CleanupChoice.CustomAPI, true, false, false, Speech, false, Cleanup));
+    }
+
+    [Fact]
+    public void ModelsAlreadyHereAreLeftOutAndTheLineUsesTheFormatter()
+    {
+        Assert.Equal(Cleanup, GuideDownloads.Pending(CleanupChoice.LocalRules, true, true, speechPresent: true, Speech, false, Cleanup));
+        Assert.Equal(Speech, GuideDownloads.Pending(CleanupChoice.LocalRules, true, true, false, Speech, cleanupPresent: true, Cleanup));
+        Assert.Equal(0, GuideDownloads.Pending(CleanupChoice.LocalRules, true, true, true, Speech, true, Cleanup));
+        Assert.Equal(ModelFacts.FormatBytes(Speech + Cleanup) + " to download", GuideText.SizeLine(Speech + Cleanup));
+    }
+}

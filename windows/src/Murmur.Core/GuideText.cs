@@ -65,13 +65,15 @@ public static class GuideText
     public const string StartDictating = "Start Dictating", Stop = "Stop and Transcribe", TryAgain = "Try Again", UseSample = "Use a Sample Sentence";
     public const string ModelIdle = "The speech model has not started downloading.", CleanupIdle = "The cleanup model has not started downloading.", StartDownload = "Start Download";
     public const string PreviewFailed = "These could not be previewed with your cleanup provider. Check it in Settings, or continue.";
+    public static string SizeLine(long bytes) => $"{ModelFacts.FormatBytes(bytes)} to download";
+    public const string PauseDownloads = "Pause downloads", ResumeDownloads = "Resume downloads", ModelPaused = "The speech model download is paused.", CleanupPaused = "The cleanup model download is paused.", ResumeDownload = "Resume Download";
     public const string NoResult = "No words came through. Try again, or use a sample sentence.";
     public const string Said = "Said", Typed = "Typed", TypedAverage = "Typed, on average";
     public const string MicDenied = "Murmur can’t hear you. Allow microphone access in Windows settings.";
     public const string ModelFailed = "The speech model stopped downloading. Check your connection.";
     public const string ModelWait = "The speech model is still downloading.";
     public const string OpenSettings = "Open Settings", RetryDownload = "Retry Download", RetryPreview = "Retry Preview";
-    public static string Meter(int percent, bool failed, bool idle = false) => idle ? "Speech model, waiting" : failed ? $"Speech model stopped at {percent}%" : percent < 100 ? $"Speech model, {percent}%" : "Speech model ready";
+    public static string Meter(int percent, bool failed, bool idle = false, bool paused = false) => idle ? "Speech model, waiting" : paused ? $"Speech model paused at {percent}%" : failed ? $"Speech model stopped at {percent}%" : percent < 100 ? $"Speech model, {percent}%" : "Speech model ready";
     // Page 3
     public const string VoiceTitle = "What do you want to sound like?", VoiceMore = "Murmur rewords what you say before typing it. You can change this in Settings.";
     public static string VoiceShort(bool sample, int count) => $"Here’s {(sample ? "a sample sentence" : "your sentence")} {(count switch { 2 => "two", 3 => "three", _ => "four" })} ways.";
@@ -99,7 +101,7 @@ public static class GuideText
     public const string SourcesLink = "Sources", SourcesTitle = "Sources", SourcesClose = "Close";
     public static string SourcesBody => $"Typing speed: {Insights.TypingWPM.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)} words a minute, the average of 168,000 people (Dhakal et al., CHI 2018).\n\n{OnboardingPace.DailyWords.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} words a day is Murmur’s estimate, not a measured figure.";
 
-    public static string CleanupMeter(int percent, bool failed, bool idle = false) => idle ? "Cleanup model, waiting" : failed ? $"Cleanup model stopped at {percent}%" : percent < 100 ? $"Cleanup model, {percent}%" : "Cleanup model ready";
+    public static string CleanupMeter(int percent, bool failed, bool idle = false, bool paused = false) => idle ? "Cleanup model, waiting" : paused ? $"Cleanup model paused at {percent}%" : failed ? $"Cleanup model stopped at {percent}%" : percent < 100 ? $"Cleanup model, {percent}%" : "Cleanup model ready";
 
     // Terms and model licences (the wording of private-handoff/terms-draft.md; the owner's final text replaces it)
     public const string TermsAcceptBefore = "By continuing, you accept the ", TermsAcceptMiddle = " and ", TermsAcceptAfter = ".", TermsLink = "Terms", LicencesLink = "model licences";
