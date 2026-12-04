@@ -88,7 +88,7 @@ public static class GuideText
     public static string HoldAndTalk(string app, string key) => HoldBefore(app) + key + HoldAfter;
     public const string WindowStaysOpen = "This window stays open while you do it.";
     public static string WaitingFor(string app) => $"Waiting for you in {app}…";
-    public const string GoToMyApp = "Go to My App", YourApp = "your app", FirstDictation = "Your first dictation";
+    public const string GoToMyApp = "Switch to My App", YourApp = "your app", FirstDictation = "Your first dictation";
     public static string MinutesBack(int minutes) => $"That’s {minutes} minutes back, every day.";
     public const string DayShort = "For the average person’s day of writing.";
     public static string DayMore(int wpm) => $"An estimate, if you dictate everything you’d type. Averages: {wpm} words a minute, {OnboardingPace.DailyWords.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} words a day, which is our estimate. Insights tracks your real total.";
