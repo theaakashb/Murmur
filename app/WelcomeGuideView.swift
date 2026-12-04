@@ -1,217 +1,576 @@
 import AppKit
+import AVFoundation
+import Combine
 import SwiftUI
 
-// The welcome guide: permission, model and test-dictation steps.
+// The four-page welcome guide: what you would rather say, your first words, your voice, and your first app.
 
-extension SettingsView {
-    private func guideInfo(_ step: WelcomeGuide.Step) -> (title: String, detail: String, done: Bool, action: String, run: () -> Void) {
-        switch step {
-        case .welcome: return ("A little room for thought.", "Speak freely. Your voice becomes text, right where you’re writing.", false, "", {})
-        case .microphone: return (Permission.microphone.title, "A little access, a clear reason. So Murmur can hear you while the shortcut is held. Audio stays on this Mac unless you choose a cloud route.", isAllowed(.microphone), permissionActionTitle(.microphone), { grant(.microphone) })
-        case .accessibility: return (Permission.accessibility.title, "So Murmur can paste into the field you are using. It never presses Return or sends a message.", isAllowed(.accessibility), permissionActionTitle(.accessibility), { grant(.accessibility) })
-        case .inputMonitoring: return (Permission.inputMonitoring.title, "So the shortcut works in every app. Murmur listens only for the shortcut, Escape and its two ⌃⌘ chords.", isAllowed(.inputMonitoring), permissionActionTitle(.inputMonitoring), { grant(.inputMonitoring) })
-        case .transcription: return ("Transcription", "Choose your languages and where Murmur transcribes your audio.", WelcomeGuide.isConfirmed(.transcription), "", {})
-        case .cleanup:
-            let detail = controller.chosenSpeechModel == .parakeetEnglish
-                ? "Choose where cleanup runs and how much it changes your words. Faithful keeps cleanup off."
-                : "With these languages, Murmur keeps your words as spoken and applies only the spellings you’ve added to Dictionary."
-            return ("Cleanup", detail, WelcomeGuide.isConfirmed(.cleanup), "", {})
-        case .model:
-            let slot = controller.requiredSpeechSlot
-            let cloudDictation = controller.transcriptionRoute != .local
-            let detail = [slot.facts.displayName, slot.downloader.map { "\(ModelFacts.formatBytes($0.downloadSize)) download" }]
-                .compactMap { $0 }.joined(separator: " · ")
-            return ("Speech model", cloudDictation ? (controller.meetingTranscription == .custom ? "Dictation and meeting transcription run in the cloud." : "Dictation runs in the cloud.") : detail,
-                    controller.speechModelSatisfied, slot.row.actions.contains(.retry) ? "Retry…" : "Download…", controller.downloadRequiredSpeechModel)
-        case .tryIt: return ("Find your words.", "Press \(controller.shortcutName) and say a sentence. With this window in front, your words land in the field below instead of another app.", !controller.setupTestTranscript.isEmpty, "", {})
-        }
+enum GuideModel: Equatable { case ready, downloading(Int?), failed(Int?) }
+enum GuidePerm { case idle, wait, ok }
+enum GuideReal { case idle, wait, done }
+
+/// Everything the guide shows that is not saved. The optional fields stand in for live state in the UI fixtures.
+struct GuideState {
+    var page = WelcomeGuide.Page.uses
+    var progress = WelcomeGuide.Progress()
+    var heard = false, sample = false, listening = false, cheer = false, fresh = false
+    /// Words of the first dictation shown so far while they land one at a time; nil once all are.
+    var typed: Int?
+    /// The first dictation's final text and measured recording length.
+    var text = "", seconds = 0.0
+    var tries = 0
+    var tip: String?
+    var app: String?
+    var style: CleanupStyle?
+    var previews: [CleanupStyle: String] = [:]
+    var real = GuideReal.idle
+    var requested: Set<Permission> = []
+    var micDenied: Bool?, model: GuideModel?, ax: GuidePerm?, im: GuidePerm?, cleanup: GuideModel?, styles: [CleanupStyle]?
+}
+
+extension AppController {
+    /// Murmur's two background models as the guide's left pane shows them.
+    fileprivate func guideModel(_ slot: ModelSlot) -> GuideModel {
+        let percent = slot.row.progress.map { Int(($0 * 100).rounded()) }
+        return slot.row.isReady ? .ready : slot.row.isWorking ? .downloading(percent) : .failed(percent)
+    }
+}
+
+struct WelcomeGuideView: View {
+    @ObservedObject var controller: AppController
+    let close: () -> Void
+    @State private var s: GuideState
+    @State private var burst: (count: Int, seed: Int, t: Double)?
+    @State private var cheering = false
+    @State private var grown = false
+    @State private var baseline: String?
+    @Environment(\.accessibilityReduceMotion) private var calm
+    private let poll = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    init(controller: AppController, close: @escaping () -> Void, fixture: GuideState? = nil) {
+        self.controller = controller; self.close = close
+        var start = fixture ?? GuideState(page: WelcomeGuide.resumePage(), progress: WelcomeGuide.progress())
+        if start.progress.first == nil { start.progress.first = start.progress.uses.first }
+        _s = State(initialValue: start)
     }
 
-    /// The site's drawing in two layers, tinted so it follows light and dark: blue ribbon, ink paper.
-    var welcome: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            help("Audio stays on this Mac unless you choose a cloud route. You see what a cloud route sends before you confirm it.")
-            ZStack {
-                ForEach(["hero-ink", "hero-ribbon"], id: \.self) { name in
-                    if let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Images"), let art = NSImage(contentsOf: url) {
-                        Image(nsImage: art).renderingMode(.template).resizable().scaledToFit()
-                            .foregroundStyle(name == "hero-ribbon" ? SetupPalette.blue : SetupPalette.ink)
-                    }
-                }
-            }
-            .frame(maxWidth: 380, maxHeight: 380).frame(maxWidth: .infinity, alignment: .center)
-            .accessibilityElement(children: .ignore).accessibilityLabel("A blue voice ribbon becomes ink lines on a curling sheet of paper.")
-        }
-    }
+    // MARK: Derived
 
-    /// Test dictation uses the routes and cleanup style chosen earlier in the guide.
-    var tryIt: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if !setupComplete { help("Finish the earlier steps first; dictation needs all of them.", color: Palette.ink).padding(.bottom, 12) }
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 12) {
-                    Text("Your shortcut").font(WindowType.body(14, weight: .medium))
-                    ShortcutPresetPicker(controller: controller)
+    private var use: GuideText.Use { GuideText.use(s.progress.first) }
+    private var pace: GuidePace { GuidePace(text: s.text, seconds: s.seconds, ownWPM: s.progress.wpm) }
+    private var win: Bool { pace.isWin }
+    private var coach: Bool { s.cheer && !s.sample && !win && s.tries < 2 }
+    private var own: Bool { s.progress.wpm != nil }
+    private var speech: GuideModel { s.model ?? (controller.transcriptionRoute != .local ? .ready : controller.guideModel(controller.requiredSpeechSlot)) }
+    private var cleanup: GuideModel? { s.cleanup ?? (controller.cleanupModelUsable ? controller.guideModel(controller.localSlot) : nil) }
+    private var styles: [CleanupStyle] { s.styles ?? controller.guideStyles }
+    private var micDenied: Bool { s.micDenied ?? [.denied, .restricted].contains(permission()) }
+    private func perm(_ p: Permission) -> GuidePerm {
+        if let fixed = p == .accessibility ? s.ax : s.im { return fixed }
+        let ok = p == .accessibility ? controller.accessibilityAuthorized : controller.inputMonitoringAuthorized
+        return ok ? .ok : s.requested.contains(p) ? .wait : .idle
+    }
+    private var more: Bool { s.progress.more }
+    private var voiced: Bool { s.listening || s.heard || s.page.rawValue > 1 }
+    private var inked: Bool { s.heard || s.page.rawValue > 1 }
+    private var apps: [String] { (s.progress.uses.isEmpty ? ["messages"] : s.progress.uses).flatMap { GuideText.use($0).apps } + [GuideText.anyApp] }
+    private var named: Bool { s.app != nil && s.app != GuideText.anyApp }
+
+    // MARK: Layout
+
+    var body: some View {
+        GeometryReader { geometry in
+            HStack(spacing: 0) {
+                leftPane.padding(24).frame(width: geometry.size.width * 5 / 12, alignment: .leading).frame(maxHeight: .infinity, alignment: .top)
+                    .background(SetupPalette.pane)
+                VStack(alignment: .leading, spacing: 0) {
+                    ScrollView { page.frame(maxWidth: .infinity, alignment: .leading) }
+                    footer
                 }
-                ShortcutRecorder(controller: controller)
+                .padding(24).background(SetupPalette.ground)
             }
-            .disabled(controller.isBusy).padding(.bottom, 16)
-            HStack(spacing: 10) {
-                let recording = controller.phase == .listening
-                Button(recording ? "Stop and Transcribe" : "Start Dictating") { controller.toggleSetupDictation() }
-                    .buttonStyle(InkButtonStyle()).disabled(!setupComplete || (controller.isBusy && !recording))
-                if controller.isBusy { Button("Cancel") { controller.cancelRecording() }.buttonStyle(InkButtonStyle(kind: .outline)) }
-                Text(!(controller.isBusy || controller.phase == .error) ? "Or hold \(controller.shortcutName) and speak." : controller.message)
-                    .font(WindowType.body(13)).foregroundStyle(SetupPalette.muted).fixedSize(horizontal: false, vertical: true)
-            }.padding(.bottom, 12)
-            TextEditor(text: $controller.setupTestTranscript)
-                .font(WindowType.body(16)).scrollContentBackground(.hidden)
-                .frame(minHeight: 96).padding(8)
-                .editorPlaceholder("Waiting for your voice…", when: controller.setupTestTranscript.isEmpty, size: 16)
-                .inputBox()
-                .accessibilityLabel("Test dictation")
-            let dictionaryTip = controller.learningEnabled
-                ? "Correct a misheard word within a minute of dictating to teach Murmur its spelling. You can also add names and terms in Dictionary."
-                : "Add names and terms in Dictionary, where you can also turn on learning from your spelling corrections."
-            help(controller.chosenSpeechModel == .parakeetEnglish ? dictionaryTip : "Add names and their misheard forms in Dictionary.")
-                .padding(.top, 16)
+            .foregroundStyle(SetupPalette.ink).tint(SetupPalette.blue)
         }
-        .onChange(of: controller.shortcut) { controller.settingsChanged() }
         .onAppear { controller.setupShowing = true }
         .onDisappear { controller.setupShowing = false }
+        .onChange(of: s.page) { WelcomeGuide.save(s.page) }
+        .onChange(of: s.progress) { WelcomeGuide.save(s.progress) }
+        .onChange(of: controller.setupResult) { if let result = controller.setupResult { land(result) } }
+        .onChange(of: controller.phase) { if controller.phase != .listening { s.listening = false } else if s.page == .firstWords { s.listening = true } }
+        .onChange(of: controller.lastDictationText) { dictatedInApp() }
+        .onReceive(poll) { _ in if s.page == .everywhere { controller.refreshPermissionsAndShortcut() } else { controller.refreshPermissions() }; tick() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in controller.refreshPermissionsAndShortcut() }
     }
+    @State private var ticks = 0
+    private func tick() { ticks += 1 }
 
-    func replayGuide() { WelcomeGuide.replay(); guideStep = .welcome; screen = .setup }
-
-    private func finishGuide() {
-        if let pending = WelcomeGuide.nextUnconfirmed() { guideStep = pending; return }
-        WelcomeGuide.complete(); guideStep = .welcome; screen = .home
+    private func go(_ page: WelcomeGuide.Page) {
+        s.page = page; s.tip = nil; burst = nil; s.fresh = false
+        if page == .voice { Task { await loadPreviews() } }
     }
+    private func animate(_ body: @escaping () -> Void) { if calm { body() } else { withAnimation(.easeOut(duration: 0.9)) { body() } } }
 
-    var setup: some View {
-        let index = WelcomeGuide.Step.allCases.firstIndex(of: guideStep)!, step = guideInfo(guideStep)
-        let last = guideStep == .tryIt
-        return GeometryReader { geometry in
-            HStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(guideStep.phase == .getReady ? "Get ready · \(index) of \(WelcomeGuide.Step.allCases.filter { $0.phase == .getReady }.count)" : guideStep.phase.title).font(WindowType.body(12, weight: .medium)).foregroundStyle(SetupPalette.muted).id(index)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("murmur").font(WindowType.body(40, weight: .medium)).tracking(-1.6)
-                    }
-                    .accessibilityElement(children: .combine).padding(.top, 16)
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(WelcomeGuide.Step.Phase.allCases, id: \.self) { phase in
-                                let current = phase == guideStep.phase
-                                let first = WelcomeGuide.Step.allCases.first { $0.phase == phase }!
-                                Button { guideStep = first } label: {
-                                    HStack(spacing: 12) {
-                                        Text(String(format: "%02d", phase.rawValue + 1)).font(WindowType.body(13)).foregroundStyle(SetupPalette.muted)
-                                        Text(phase.title).font(WindowType.body(14, weight: current ? .semibold : .regular)).foregroundStyle(SetupPalette.ink)
-                                        Spacer()
-                                    }
-                                    .frame(height: 40)
-                                    .overlay(alignment: .bottom) { Rectangle().fill(current ? SetupPalette.blue : Color.clear).frame(height: 2) }
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain).accessibilityAddTraits(current ? .isSelected : [])
-                                if phase == .getReady && current {
-                                    ForEach(WelcomeGuide.Step.allCases.filter { $0.phase == .getReady }, id: \.self) { sub in
-                                        let info = guideInfo(sub)
-                                        Button { guideStep = sub } label: {
-                                            HStack(spacing: 8) {
-                                                Text(info.title).font(WindowType.body(13, weight: sub == guideStep ? .semibold : .regular)).foregroundStyle(SetupPalette.ink)
-                                                Spacer()
-                                                if info.done { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(SetupPalette.blue).accessibilityLabel("Ready") }
-                                            }
-                                            .padding(.leading, 28).frame(minHeight: 30).contentShape(Rectangle())
-                                        }
-                                        .buttonStyle(.plain).accessibilityAddTraits(sub == guideStep ? .isSelected : [])
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .padding(.top, 28)
-                    Spacer()
-                    Logo.path(in: CGSize(width: 48, height: 48)).fill(SetupPalette.ink)
-                        .frame(width: 48, height: 48).accessibilityHidden(true)
-                }
-                .padding(24).frame(width: geometry.size.width * 5 / 12, alignment: .leading).frame(maxHeight: .infinity, alignment: .top)
-                .background(SetupPalette.pane)
+    // MARK: Left pane
 
-                VStack(alignment: .leading, spacing: 0) {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(step.title).font(WindowType.body(40, weight: .medium)).tracking(-1.2).fixedSize(horizontal: false, vertical: true)
-                            HStack(alignment: .top, spacing: 4) {
-                                help(step.detail)
-                                if guideStep == .model {
-                                    ModelInfoIcons(license: controller.requiredSpeechSlot.license.map(ModelFacts.licenseText), details: controller.requiredSpeechSlot.summary)
-                                }
-                            }.padding(.top, 10)
-                            Group {
-                                if guideStep == .transcription {
-                                    dictationLanguagePicker
-                                    transcriptionRoutes
-                                }
-                                else if guideStep == .cleanup {
-                                    if controller.chosenSpeechModel == .parakeetEnglish {
-                                        cleanupChoices
-                                        if cleanupStyle.wrappedValue != .faithful, controller.cleanupChoice == .customAPI { customCleanupSettings }
-                                        disclosure(controller.routeDisclosure(.cleanup)).padding(.top, 12)
-                                    }
-                                }
-                                else if guideStep == .welcome { welcome }
-                                else if last { tryIt }
-                                else {
-                                    let working = guideStep == .model && controller.requiredSpeechSlot.row.isWorking
-                                    VStack(alignment: .leading, spacing: 10) {
-                                        HStack(spacing: 14) {
-                                            if step.done { HStack(spacing: 6) { Image(systemName: "checkmark").foregroundStyle(SetupPalette.blue); Text("Ready").foregroundStyle(SetupPalette.ink) }.font(WindowType.body(14, weight: .semibold)).accessibilityElement(children: .combine) }
-                                            else if working { Button("Cancel", action: controller.cancelRequiredSpeechModel).buttonStyle(InkButtonStyle(kind: .outline)) }
-                                            else if guideStep != .model || controller.requiredSpeechSlot.downloader != nil {
-                                                Button(step.action, action: step.run).buttonStyle(InkButtonStyle())
-                                            }
-                                            Spacer()
-                                        }
-                                        if working {
-                                            help(controller.requiredSpeechSlot.row.statusText)
-                                            if let progress = controller.requiredSpeechSlot.row.progress { progressBar(progress) }
-                                        }
-                                        if guideStep == .model && !controller.requiredSpeechSlot.message.isEmpty { help(controller.requiredSpeechSlot.message) }
-                                        if !step.done && (guideStep == .inputMonitoring || guideStep == .accessibility) {
-                                            help("In System Settings, turn on Murmur. If it’s missing, use + to add Murmur from Applications. Return here to check access.", color: SetupPalette.muted)
-                                        }
-                                    }
-                                }
-                            }
-                            .padding(.top, 24)
+    private var leftPane: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(s.page.phase).font(WindowType.body(12, weight: .medium)).foregroundStyle(SetupPalette.muted)
+            Text("murmur").font(WindowType.body(40, weight: .medium)).tracking(-1.6).padding(.top, 16)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(WelcomeGuide.Page.allCases, id: \.self) { page in
+                    let current = page == s.page
+                    Button { if page.rawValue <= s.page.rawValue { go(page) } } label: {
+                        HStack(spacing: 12) {
+                            Text("0\(page.rawValue + 1)").font(WindowType.body(13)).foregroundStyle(SetupPalette.muted)
+                            Text(page.title).font(WindowType.body(14, weight: current ? .semibold : .regular))
+                            Spacer()
+                            if page.rawValue < s.page.rawValue { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(SetupPalette.blue).accessibilityLabel("Done") }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(height: 40).contentShape(Rectangle())
+                        .overlay(alignment: .bottom) { Rectangle().fill(current ? SetupPalette.blue : .clear).frame(height: 2) }
                     }
-                    HStack(spacing: 8) {
-                        if index > 0 { Button("← Back") { guideStep = WelcomeGuide.Step.allCases[index - 1] }.buttonStyle(InkButtonStyle(kind: .outline)) }
-                        Button("Not Now") { screen = .home }.buttonStyle(InkButtonStyle(kind: .plain))
-                        Spacer()
-                        if last {
-                            Button(WelcomeGuide.nextUnconfirmed() == nil ? "Finish" : "Review Choices →") { finishGuide() }.buttonStyle(InkButtonStyle(kind: .filled))
-                        } else {
-                            Button(guideStep == .welcome ? "Get started →" : guideStep.isConfiguration ? "Use These Settings →" : step.done ? "Continue →" : "Skip for Now →") {
-                                WelcomeGuide.confirm(guideStep)
-                                controller.settingsChanged()
-                                guideStep = WelcomeGuide.Step.allCases[index + 1]
-                            }
-                                .buttonStyle(InkButtonStyle(kind: step.done || guideStep == .welcome ? .filled : .outline))
-                        }
-                    }
-                    .padding(.top, 24)
+                    .buttonStyle(.plain).accessibilityAddTraits(current ? .isSelected : [])
                 }
-                .padding(24)
-                .background(SetupPalette.ground)
+            }.padding(.top, 28)
+            Spacer(minLength: 8)
+            drawing
+            Spacer(minLength: 8)
+            HStack(alignment: .bottom, spacing: 16) {
+                Mark(cheering: cheering, calm: calm).frame(width: 48, height: 48).accessibilityHidden(true)
+                VStack(alignment: .trailing, spacing: 4) {
+                    meter(GuideText.modelLine(percent: speech.percent, ready: speech == .ready, failed: speech.failed), speech)
+                    if let cleanup { meter(GuideText.cleanupLine(percent: cleanup.percent, ready: cleanup == .ready), cleanup) }
+                }
             }
-            .foregroundStyle(SetupPalette.ink)
-            .tint(SetupPalette.blue)
+        }
+    }
+    private func meter(_ text: String, _ state: GuideModel) -> some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            Text(text).font(WindowType.body(12)).foregroundStyle(SetupPalette.muted)
+            Rectangle().fill(SetupPalette.ink.opacity(0.16)).frame(height: 2)
+                .overlay(alignment: .leading) { GeometryReader { g in Rectangle().fill(SetupPalette.blue).frame(width: g.size.width * (state == .ready ? 1 : Double(state.percent ?? 0) / 100)) } }
+        }.frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    /// The site's drawing in two layers: the paper waits faint, the ribbon draws in when you speak, the paper inks in when your words land.
+    private var drawing: some View {
+        ZStack {
+            layer("hero-ink", SetupPalette.ink).opacity(inked ? 1 : 0.26).animation(calm ? nil : .easeOut(duration: 0.7), value: inked)
+            layer("hero-ribbon", SetupPalette.blue)
+                .mask(alignment: .leading) { GeometryReader { g in Rectangle().frame(width: voiced ? g.size.width : 0) } }
+                .animation(calm ? nil : .easeOut(duration: 1.5), value: voiced)
+            if let burst, !calm { Burst(count: burst.count, seed: burst.seed, t: burst.t).frame(width: 1, height: 1).offset(x: 20, y: 10) }
+        }
+        .frame(maxWidth: 330).aspectRatio(1, contentMode: .fit).frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(inked ? "A blue voice ribbon becomes ink lines on a curling sheet of paper." : voiced ? "A blue voice ribbon reaches a faint sheet of paper." : "A faint sheet of paper, waiting.")
+    }
+    @ViewBuilder private func layer(_ name: String, _ color: Color) -> some View {
+        if let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Images"), let art = NSImage(contentsOf: url) {
+            Image(nsImage: art).renderingMode(.template).resizable().scaledToFit().foregroundStyle(color)
+        }
+    }
+
+    private func celebrate(_ count: Int) {
+        cheering = false; burst = nil
+        guard !calm else { return }
+        burst = (count, count, 0); cheering = true
+        withAnimation(.easeOut(duration: 1.3)) { burst?.t = 1 }
+    }
+
+    // MARK: Pieces
+
+    /// Title, one short line, and the rest behind Show details. The choice carries to the next pages.
+    private func head(_ title: String, _ short: String, _ extra: String? = nil, extraView: AnyView? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title).font(WindowType.body(40, weight: .medium)).tracking(-1.2).fixedSize(horizontal: false, vertical: true)
+                .id(title).transition(calm ? .identity : .opacity.combined(with: .offset(y: 10)))
+                .accessibilityAddTraits(.isHeader)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if !short.isEmpty { helpText(short, size: 13, color: SetupPalette.muted) }
+                Spacer(minLength: 0)
+                if extra != nil || extraView != nil {
+                    Button(more ? "Hide details" : "Show details") { s.progress.more.toggle() }
+                        .buttonStyle(.plain).font(WindowType.body(13)).foregroundStyle(SetupPalette.muted).underline()
+                        .accessibilityValue(more ? "showing" : "hidden")
+                }
+            }.padding(.top, 10)
+            if more, let extra, !extra.isEmpty { helpText(extra, size: 13, color: SetupPalette.muted).padding(.top, 8) }
+            if more, let extraView { extraView.padding(.top, 8) }
+        }
+    }
+
+    private func option(_ title: String, detail: String? = nil, on: Bool, square: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 16) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: square ? 5 : 9).strokeBorder(on ? Palette.accent : SetupPalette.muted, lineWidth: 1.5).frame(width: 18, height: 18)
+                    if on { if square { RoundedRectangle(cornerRadius: 5).fill(Palette.accent).frame(width: 18, height: 18); Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white) }
+                            else { Circle().fill(Palette.accent).frame(width: 10, height: 10) } }
+                }
+                Text(title).font(WindowType.body(15, weight: on ? .semibold : .medium))
+                Spacer()
+                if let detail { Text(detail).font(WindowType.body(13)).foregroundStyle(on ? SetupPalette.ink : SetupPalette.muted) }
+            }
+            .frame(minHeight: 58).padding(.horizontal, 2).contentShape(Rectangle())
+            .overlay(alignment: .bottom) { Rectangle().fill(SetupPalette.ink.opacity(0.16)).frame(height: 1) }
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func chip(_ label: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if on { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(SetupPalette.blue) }
+                Text(label).font(WindowType.body(13, weight: on ? .semibold : .medium))
+            }
+            .padding(.horizontal, 14).frame(minHeight: 30)
+            .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(on ? Palette.accent : SetupPalette.muted, lineWidth: on ? 2 : 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private var listeningBars: some View {
+        HStack(spacing: 3) { ForEach(0..<5, id: \.self) { i in Capsule().fill(SetupPalette.blue).frame(width: 3, height: calm ? 14 : (cheering || s.listening ? [14, 22, 10, 22, 16][i] : 6)).animation(calm ? nil : .easeInOut(duration: 0.7).repeatForever(autoreverses: true).delay(Double(i) * 0.1), value: s.listening) } }
+            .frame(height: 22).accessibilityHidden(true)
+    }
+
+    /// Said against typed, to scale.
+    private func race(_ said: String, _ saidShare: Double, _ typedLabel: String, _ typedValue: String, _ saidValue: String) -> some View {
+        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
+            GridRow {
+                Text("Said").foregroundStyle(SetupPalette.muted)
+                bar(saidShare, SetupPalette.blue, opacity: 1, duration: 0.9)
+                Text(saidValue).fontWeight(.medium)
+            }
+            GridRow {
+                Text(typedLabel).foregroundStyle(SetupPalette.muted)
+                bar(1, SetupPalette.muted, opacity: 0.55, duration: 1.6)
+                Text(typedValue).fontWeight(.medium)
+            }
+        }
+        .font(WindowType.body(13)).padding(.top, 18)
+        .accessibilityElement(children: .ignore).accessibilityLabel(said)
+    }
+    private func bar(_ share: Double, _ color: Color, opacity: Double, duration: Double) -> some View {
+        GeometryReader { g in
+            RoundedRectangle(cornerRadius: 4).fill(color).opacity(opacity).frame(width: g.size.width * share * (grown || calm ? 1 : 0), height: 8).frame(maxHeight: .infinity, alignment: .center)
+                .animation(calm ? nil : .easeOut(duration: duration), value: grown)
+        }.frame(height: 8)
+    }
+
+    private func permRow(_ p: Permission, _ title: String, _ name: String, _ why: String) -> some View {
+        let state = perm(p), open = more || s.tip == p.title
+        return HStack(spacing: 20) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(title).font(WindowType.body(15, weight: .medium))
+                    Button { s.tip = s.tip == p.title ? nil : p.title } label: { Image(systemName: "info.circle").font(.system(size: 14)).foregroundStyle(open ? SetupPalette.blue : SetupPalette.muted) }
+                        .buttonStyle(.plain).accessibilityLabel("Why Murmur needs \(name)").accessibilityValue(open ? "showing" : "hidden")
+                }
+                if state == .wait { helpText(GuideText.settings, size: 13, color: SetupPalette.muted) }
+                else if open { helpText("\(name). \(why)", size: 13, color: SetupPalette.muted) }
+            }
+            Spacer()
+            switch state {
+            case .ok: HStack(spacing: 6) { Image(systemName: "checkmark").foregroundStyle(SetupPalette.blue); Text("Ready") }.font(WindowType.body(14, weight: .semibold)).accessibilityElement(children: .combine)
+            case .wait: HStack(spacing: 8) { listeningBars; Text("Waiting for macOS…").font(WindowType.body(14, weight: .semibold)) }
+            case .idle: Button("Open Settings") { s.requested.insert(p); controller.requestPermission(p) }.buttonStyle(InkButtonStyle())
+            }
+        }
+        .padding(.vertical, 12).padding(.horizontal, 2).frame(minHeight: 60)
+        .overlay(alignment: .bottom) { Rectangle().fill(SetupPalette.ink.opacity(0.16)).frame(height: 1) }
+    }
+
+    // MARK: Pages
+
+    @ViewBuilder private var page: some View {
+        switch s.page {
+        case .uses: usesPage
+        case .firstWords: wordsPage
+        case .voice: voicePage
+        case .everywhere: everywherePage
+        }
+    }
+
+    private var usesPage: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            head(GuideText.pickTitle, GuideText.pickShort, GuideText.pickMore)
+            VStack(spacing: 0) {
+                ForEach(GuideText.uses, id: \.key) { u in
+                    option(u.pain, detail: more ? u.sub : nil, on: s.progress.uses.contains(u.key), square: true) { pick(u.key) }
+                }
+            }
+            .overlay(alignment: .top) { Rectangle().fill(SetupPalette.ink.opacity(0.16)).frame(height: 1) }
+            .padding(.top, 24).accessibilityElement(children: .contain).accessibilityLabel("What you would rather say than type")
+        }
+    }
+
+    private func pick(_ key: String) {
+        let uses = s.progress.uses
+        s.progress.uses = uses.contains(key) ? uses.filter { $0 != key } : uses + [key]
+        if !s.progress.uses.contains(s.progress.first ?? "") { s.progress.first = s.progress.uses.first }
+        resetDictation(); s.app = nil
+    }
+    private func resetDictation() { s.heard = false; s.sample = false; s.cheer = false; s.style = nil; s.tries = 0; s.text = ""; s.seconds = 0 }
+
+    private var wordsPage: some View {
+        let g = pace, downloading = speech != .ready
+        let top: AnyView
+        if coach { top = AnyView(head(GuideText.coachTitle, "", GuideText.stayed)) }
+        else if s.cheer {
+            let extra = win ? GuideText.winMore(wpm: g.wpmShown, own: own) : GuideText.stayed
+            top = AnyView(head(win ? GuideText.winTitle(g.times, own: own) : GuideText.slowTitle(g.wordCount), "", extra.isEmpty && !win ? nil : extra,
+                               extraView: win ? AnyView(wpmField) : nil))
+        } else if s.sample { top = AnyView(head(GuideText.sayTitle, GuideText.sampleShort)) }
+        else { top = AnyView(head(GuideText.sayTitle, GuideText.sayShort, downloading ? GuideText.sayMoreDownloading : GuideText.sayMore)) }
+        let shown = s.typed.map { n in s.text.split(separator: " ").prefix(n).joined(separator: " ") } ?? s.text
+        return VStack(alignment: .leading, spacing: 0) {
+            top
+            VStack(alignment: .leading, spacing: 0) {
+                if s.progress.uses.count > 1 && !s.heard {
+                    HStack(spacing: 8) {
+                        Text("Start with").font(WindowType.body(13)).foregroundStyle(SetupPalette.muted)
+                        ForEach(s.progress.uses, id: \.self) { k in chip(GuideText.use(k).name, on: use.key == k) { s.progress.first = k; resetDictation() } }
+                    }.accessibilityElement(children: .contain).accessibilityLabel("Start with")
+                }
+                Text(use.to).font(WindowType.body(14, weight: .medium)).padding(.top, s.progress.uses.count > 1 && !s.heard ? 20 : 0).padding(.bottom, 8)
+                ZStack(alignment: .topLeading) {
+                    Text(s.heard ? shown : s.listening ? "Listening…" : "Waiting for your voice…").font(WindowType.body(16)).lineSpacing(3)
+                        .foregroundStyle(s.heard ? SetupPalette.ink : SetupPalette.muted).padding(.horizontal, 14).padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, minHeight: 104, alignment: .topLeading)
+                }
+                .inputBox(SetupPalette.ink.opacity(0.16)).accessibilityLabel("Dictated text")
+                if win && s.cheer {
+                    race("Saying it took \(g.saidSeconds) seconds. Typing it takes about \(g.typedSeconds).", g.saidShare, own ? "Typed" : "Typed, on average", "about \(g.typedSeconds) s", "\(g.saidSeconds) s")
+                }
+                sayArea
+            }.padding(.top, 24)
+        }
+    }
+
+    private var wpmField: some View {
+        HStack(spacing: 6) {
+            Text("I type")
+            TextField("", value: Binding(get: { s.progress.wpm ?? Insights.typingWPM.rounded() }, set: { s.progress.wpm = $0 > 0 ? min(max($0, 10), 200) : nil }), format: .number.precision(.fractionLength(0)))
+                .textFieldStyle(.roundedBorder).frame(width: 60).accessibilityLabel("Words you type a minute")
+            Text("words a minute.")
+        }.font(WindowType.body(13)).foregroundStyle(SetupPalette.muted)
+    }
+
+    @ViewBuilder private var sayArea: some View {
+        let sampleButton = Button("Use a Sample Sentence") { takeSample() }.buttonStyle(InkButtonStyle(kind: .outline))
+        if micDenied {
+            alert(GuideText.micDenied)
+            HStack(spacing: 14) { Button("Open Settings") { controller.openPermissionSettings(.microphone) }.buttonStyle(InkButtonStyle()); sampleButton }.padding(.top, 12)
+        } else if case .failed = speech {
+            alert(GuideText.modelFailed)
+            HStack(spacing: 14) { Button("Retry Download") { controller.startGuideDownloads() }.buttonStyle(InkButtonStyle()); sampleButton }.padding(.top, 12)
+        } else if case .downloading(let percent) = speech {
+            alert(GuideText.modelWaiting(percent))
+            HStack(spacing: 14) { Button("Start Dictating") {}.buttonStyle(InkButtonStyle()).disabled(true); sampleButton }.padding(.top, 12)
+        } else {
+            HStack(spacing: 14) {
+                Button(s.listening ? "Stop and Transcribe" : s.heard ? "Try Again" : "Start Dictating") { dictate() }
+                    .buttonStyle(InkButtonStyle(kind: s.heard && !coach ? .outline : .filled)).disabled(controller.isBusy && !s.listening)
+                if s.listening { listeningBars }
+                if controller.isBusy && !s.listening { Button("Cancel") { controller.cancelRecording() }.buttonStyle(InkButtonStyle(kind: .outline)) }
+            }.padding(.top, 16)
+        }
+    }
+    private func alert(_ text: String) -> some View { Text(text).font(WindowType.body(13, weight: .medium)).padding(.top, 14).fixedSize(horizontal: false, vertical: true) }
+
+    private func dictate() {
+        if s.listening { controller.toggleSetupDictation(); return }
+        s.heard = false; s.sample = false; s.cheer = false; s.typed = nil; grown = false
+        if permission() == .notDetermined {
+            AVCaptureDevice.requestAccess(for: .audio) { ok in DispatchQueue.main.async { controller.refreshPermissions(); if ok { controller.toggleSetupDictation() } } }
+        } else { controller.toggleSetupDictation() }
+    }
+    private func takeSample() {
+        s.heard = true; s.sample = true; s.cheer = false; s.listening = false
+        s.text = use.samples[0]; s.seconds = use.secs
+    }
+    /// The words arrive one at a time, then the page celebrates.
+    private func land(_ result: AppController.SetupResult) {
+        guard s.page == .firstWords, let seconds = result.seconds, !result.text.isEmpty else { return }
+        s.text = result.text; s.seconds = seconds; s.listening = false; s.heard = true; s.sample = false; s.cheer = false
+        let words = result.text.split(separator: " ").count
+        let done = {
+            s.typed = nil; s.cheer = true; s.tries += 1; grown = false
+            if !coach { celebrate(18) }
+            animate { grown = true }
+        }
+        if calm { done(); return }
+        s.typed = 0
+        Task { @MainActor in
+            for n in 1...max(words, 1) { try? await Task.sleep(nanoseconds: 60_000_000); s.typed = n }
+            done()
+        }
+    }
+
+    private var voicePage: some View {
+        let sample = s.sample
+        return VStack(alignment: .leading, spacing: 0) {
+            head(GuideText.voiceTitle, GuideText.voiceShort(sample: sample, styles: styles.count), GuideText.voiceMore)
+            VStack(spacing: 0) {
+                ForEach(styles, id: \.self) { style in
+                    Button { s.style = style } label: {
+                        HStack(alignment: .top, spacing: 16) {
+                            Circle().strokeBorder(s.style == style ? Palette.accent : SetupPalette.muted, lineWidth: 1.5).frame(width: 18, height: 18)
+                                .overlay { if s.style == style { Circle().fill(Palette.accent).frame(width: 10, height: 10) } }
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(style.label).font(WindowType.body(15, weight: s.style == style ? .semibold : .medium))
+                                if more, let tone = GuideText.tone[safe: CleanupStyle.allCases.firstIndex(of: style) ?? 0] { Text(tone).font(WindowType.body(12)).foregroundStyle(SetupPalette.muted) }
+                            }.frame(width: 120, alignment: .leading)
+                            Text(preview(style)).font(WindowType.body(14)).lineSpacing(2).foregroundStyle(s.style == style ? SetupPalette.ink : SetupPalette.muted)
+                                .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.vertical, 12).padding(.horizontal, 2).frame(minHeight: 58).contentShape(Rectangle())
+                        .overlay(alignment: .bottom) { Rectangle().fill(SetupPalette.ink.opacity(0.16)).frame(height: 1) }
+                    }
+                    .buttonStyle(.plain).accessibilityAddTraits(s.style == style ? .isSelected : [])
+                }
+            }
+            .overlay(alignment: .top) { Rectangle().fill(SetupPalette.ink.opacity(0.16)).frame(height: 1) }
+            .padding(.top, 24).accessibilityElement(children: .contain).accessibilityLabel("Cleanup style")
+        }
+        .task(id: styles.count) { await loadPreviews() }
+    }
+    private func preview(_ style: CleanupStyle) -> String { s.sample ? use.samples[CleanupStyle.allCases.firstIndex(of: style) ?? 0] : s.previews[style] ?? "…" }
+    private func loadPreviews() async {
+        guard !s.sample, !s.heard || !s.text.isEmpty, let raw = controller.setupResult?.raw ?? (s.text.isEmpty ? nil : s.text) else { return }
+        for style in styles where s.previews[style] == nil { s.previews[style] = await controller.guidePreview(raw, style: style) }
+    }
+
+    private var everywherePage: some View {
+        let g = pace, style = s.style ?? controller.cleanupStyle, target = named ? s.app! : "your app"
+        if s.real == .done {
+            let final = s.text
+            return AnyView(VStack(alignment: .leading, spacing: 0) {
+                (win ? head(GuideText.backTitle(g.minutesBack), GuideText.backShort, GuideText.backMore(wpm: g.wpmShown))
+                     : head(GuideText.youTitle, GuideText.youShort(app: target, style: style.label)))
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(named ? s.app! : "Your first dictation").font(WindowType.body(14, weight: .medium)).padding(.bottom, 8)
+                    Text(controller.lastDictationText ?? s.previews[style] ?? final).font(WindowType.body(16)).lineSpacing(3).padding(.horizontal, 14).padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, minHeight: 104, alignment: .topLeading).inputBox(SetupPalette.ink.opacity(0.16))
+                    if win { race("A day of writing takes about \(g.daySaid) minutes to say and \(g.dayTyped) to type.", g.daySaidShare, "Typed, on average", "\(g.dayTyped) min", "\(g.daySaid) min") }
+                }.padding(.top, 24)
+            })
+        }
+        if perm(.accessibility) == .ok && perm(.inputMonitoring) == .ok {
+            return AnyView(VStack(alignment: .leading, spacing: 0) {
+                head(GuideText.sayInTitle(target), GuideText.sayInShort(app: target, shortcut: controller.shortcutName), GuideText.sayInMore)
+                HStack(spacing: 14) {
+                    if s.real == .wait { listeningBars; Text("Waiting for you in \(target)…").font(WindowType.body(13)).foregroundStyle(SetupPalette.muted) }
+                    else { Button(named ? "Open \(s.app!)" : "Go to My App") { waitForApp() }.buttonStyle(InkButtonStyle()) }
+                }.padding(.top, 24)
+            })
+        }
+        return AnyView(VStack(alignment: .leading, spacing: 0) {
+            head(GuideText.nowTitle(s.app), GuideText.nowShort, GuideText.nowMore)
+            HStack(spacing: 8) { ForEach(apps, id: \.self) { a in chip(a, on: s.app == a) { s.app = a } } }.padding(.top, 24)
+                .accessibilityElement(children: .contain).accessibilityLabel("First app")
+            VStack(spacing: 0) {
+                permRow(.accessibility, GuideText.axTitle, GuideText.axName, GuideText.axWhy)
+                permRow(.inputMonitoring, GuideText.imTitle, GuideText.imName, GuideText.imWhy)
+            }.overlay(alignment: .top) { Rectangle().fill(SetupPalette.ink.opacity(0.16)).frame(height: 1) }.padding(.top, 20)
+        })
+    }
+
+    private func waitForApp() {
+        baseline = controller.lastDictationText; s.real = .wait
+        if let app = s.app, app != GuideText.anyApp, let id = GuideText.bundleIDs[app], let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        }
+    }
+    /// A real dictation landed in another app while the guide waited.
+    private func dictatedInApp() {
+        guard s.real == .wait, let text = controller.lastDictationText, text != baseline, controller.setupResult?.text != text else { return }
+        s.real = .done; s.fresh = true; grown = false
+        NSApp.activate(ignoringOtherApps: true)
+        celebrate(34); animate { grown = true }
+    }
+
+    // MARK: Footer
+
+    private var footer: some View {
+        let page = s.page
+        let (label, enabled, quiet): (String, Bool, Bool) = {
+            switch page {
+            case .uses: return ("Continue →", !s.progress.uses.isEmpty, false)
+            case .firstWords: return ("Continue →", s.heard, coach)
+            case .voice: return (s.style.map { "Use \($0.label) →" } ?? "Continue →", s.style != nil, false)
+            case .everywhere: return ("Finish", s.real == .done, false)
+            }
+        }()
+        return HStack(spacing: 8) {
+            if page != .uses { Button("← Back") { go(WelcomeGuide.Page(rawValue: page.rawValue - 1)!) }.buttonStyle(InkButtonStyle(kind: .outline)) }
+            if s.real != .done { Button("Finish Later") { close() }.buttonStyle(InkButtonStyle(kind: .plain)).help("Closes the guide. It reopens where you stopped.") }
+            Spacer()
+            if page != .everywhere || s.real == .done {
+                Button(label) { next() }.buttonStyle(InkButtonStyle(kind: quiet ? .outline : .filled)).disabled(!enabled)
+            }
+        }.padding(.top, 24)
+    }
+    private func next() {
+        switch s.page {
+        case .uses: controller.startGuideDownloads(); go(.firstWords)
+        case .firstWords: go(.voice)
+        case .voice: if let style = s.style { s.progress.style = style.label; controller.cleanupStyle = style }; go(.everywhere)
+        case .everywhere: WelcomeGuide.complete(); close()
         }
     }
 }
+
+extension GuideModel {
+    var percent: Int? { switch self { case .downloading(let p), .failed(let p): p; case .ready: 100 } }
+    var failed: Bool { if case .failed = self { true } else { false } }
+}
+
+/// The mark's five bars, which wave when the page celebrates.
+private struct Mark: View {
+    let cheering: Bool, calm: Bool
+    @State private var wave = false
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .topLeading) {
+                ForEach(Array(Logo.bars.enumerated()), id: \.offset) { i, r in
+                    let k = g.size.width / 96
+                    Rectangle().frame(width: r.width * k, height: r.height * k).offset(x: r.minX * k, y: r.minY * k)
+                        .scaleEffect(y: wave ? 0.4 : 1)
+                        .animation(cheering && !calm ? .easeInOut(duration: 0.32).repeatCount(4, autoreverses: true).delay(Double(i) * 0.08) : nil, value: wave)
+                }
+            }
+        }
+        .foregroundStyle(SetupPalette.ink)
+        .onChange(of: cheering) { wave = cheering; if cheering { DispatchQueue.main.asyncAfter(deadline: .now() + 1.7) { wave = false } } }
+    }
+}
+
+/// The mark's own bars thrown from the drawing, in its two colours; `t` runs 0 to 1.
+private struct Burst: View, Animatable {
+    let count: Int, seed: Int
+    var t: Double
+    var animatableData: Double { get { t } set { t = newValue } }
+    var body: some View {
+        var state = UInt32(truncatingIfNeeded: seed)
+        func r() -> Double { state = state &* 1664525 &+ 1013904223; return Double(state) / 4294967296 }
+        return ZStack {
+            ForEach(0..<count, id: \.self) { i in
+                let a = r() * .pi * 2, d = 70 + r() * (count > 20 ? 200 : 130), spin = r() * 360
+                Capsule().fill(i % 3 == 0 ? SetupPalette.ink : SetupPalette.blue).frame(width: 4, height: 16)
+                    .rotationEffect(.degrees(spin + 120 * t)).offset(x: cos(a) * d * t, y: (sin(a) * d - 30) * t)
+                    .opacity(t < 0.12 ? t / 0.12 : t < 0.65 ? 1 : max(0, (1 - t) / 0.35)).scaleEffect(0.3 + 0.7 * t)
+            }
+        }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+extension SettingsView {
+    var setup: some View { WelcomeGuideView(controller: controller, close: { screen = .home }, fixture: guideFixture) }
+    func replayGuide() { WelcomeGuide.replay(); screen = .setup }
+}
+
+private extension Array { subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil } }

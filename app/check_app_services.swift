@@ -263,44 +263,49 @@ func checkWelcomeGuide() {
     let defaultsSuite = "murmur-guide-check-\(UUID())"
     let defaults = UserDefaults(suiteName: defaultsSuite)!
     defer { defaults.removePersistentDomain(forName: defaultsSuite) }
-    check(WelcomeGuide.opensAtLaunch(defaults) && WelcomeGuide.resumeStep(defaults) == .welcome, "a new install opens the guide at Welcome")
-    check(WelcomeGuide.Step.allCases.map(\.phase).reduce(into: [WelcomeGuide.Step.Phase]()) { if $0.last != $1 { $0.append($1) } } == [.welcome, .getReady, .firstWords], "steps group into three ordered phases")
-    defaults.set(0, forKey: WelcomeGuide.stepKey)
-    check(WelcomeGuide.resumeStep(defaults) == .microphone, "an in-progress install keeps its saved microphone step")
-    for step in WelcomeGuide.Step.allCases {
-        WelcomeGuide.save(step, defaults)
-        check(WelcomeGuide.resumeStep(defaults) == step, "every guide step resumes: \(step)")
+    check(WelcomeGuide.opensAtLaunch(defaults) && WelcomeGuide.resumePage(defaults) == .uses, "a new install opens the guide at page 1")
+    check(WelcomeGuide.Page.allCases.count == 4 && GuideText.steps.count == 4 && GuideText.phases.count == 4, "the guide has four pages")
+    for page in WelcomeGuide.Page.allCases {
+        WelcomeGuide.save(page, defaults)
+        check(WelcomeGuide.resumePage(defaults) == page, "every page resumes: \(page)")
     }
-    check(WelcomeGuide.nextUnconfirmed(defaults) == .transcription, "jumping to the test cannot bypass route review")
-    WelcomeGuide.confirm(.transcription, defaults)
-    check(WelcomeGuide.nextUnconfirmed(defaults) == .cleanup, "cleanup location and style are next")
-    WelcomeGuide.confirm(.cleanup, defaults)
-    check(WelcomeGuide.nextUnconfirmed(defaults) == nil, "cleanup is the last first-run choice")
-    WelcomeGuide.save(.model, defaults)
-    check(WelcomeGuide.resumeStep(defaults) == .model, "quitting mid-guide resumes at the same step")
-    check(WelcomeGuide.opensAtLaunch(defaults), "permissions granted mid-guide still reopen it until it is finished")
-    defaults.set(-3, forKey: WelcomeGuide.stepKey)
-    check(WelcomeGuide.resumeStep(defaults) == .welcome, "an unknown saved step starts at Welcome")
+    for stale in [-3, 4, 7] {
+        defaults.set(stale, forKey: WelcomeGuide.stepKey)
+        check(WelcomeGuide.resumePage(defaults) == .uses, "an unknown saved step (\(stale)) starts at page 1")
+    }
+    var progress = WelcomeGuide.Progress(uses: ["notes"], first: "notes", style: "Polish", wpm: 70, more: true)
+    WelcomeGuide.save(progress, defaults)
+    check(WelcomeGuide.progress(defaults) == progress, "picks, first use, style, own speed and details persist")
+    progress.more = false
+    defaults.set(Data("not json".utf8), forKey: WelcomeGuide.progressKey)
+    check(WelcomeGuide.progress(defaults) == WelcomeGuide.Progress(), "unreadable saved choices start empty")
+    WelcomeGuide.save(.voice, defaults); WelcomeGuide.save(progress, defaults)
+    check(WelcomeGuide.opensAtLaunch(defaults), "choices made mid-guide still reopen it until it is finished")
     WelcomeGuide.complete(defaults)
     check(!WelcomeGuide.opensAtLaunch(defaults) && defaults.integer(forKey: WelcomeGuide.completedKey) == WelcomeGuide.version, "finishing records the version")
-    check(WelcomeGuide.resumeStep(defaults) == .welcome, "finishing clears the step")
-    // A later guide version shows it again to everyone who finished an older one.
+    check(WelcomeGuide.resumePage(defaults) == .uses && WelcomeGuide.progress(defaults) == WelcomeGuide.Progress(), "finishing clears the page and the choices")
     defaults.set(WelcomeGuide.version - 1, forKey: WelcomeGuide.completedKey)
     check(WelcomeGuide.opensAtLaunch(defaults), "a newer guide version reopens it")
-    WelcomeGuide.complete(defaults)
-    WelcomeGuide.save(.inputMonitoring, defaults); WelcomeGuide.replay(defaults)
-    check(WelcomeGuide.resumeStep(defaults) == .welcome && !WelcomeGuide.opensAtLaunch(defaults), "replay starts over and keeps completion")
-    check(WelcomeGuide.nextUnconfirmed(defaults) == .transcription, "replay asks users to confirm choices again")
-    let notSetUpSuite = "murmur-guide-new-\(UUID())"
-    let regrantSuite = "murmur-guide-regrant-\(UUID().uuidString)", regrant = UserDefaults(suiteName: regrantSuite)!
-    defer { regrant.removePersistentDomain(forName: regrantSuite) }
-    WelcomeGuide.complete(regrant)
-    check(!WelcomeGuide.opensAtLaunch(regrant), "a finished guide stays closed")
-    WelcomeGuide.reopenForPermissions(regrant)
-    check(WelcomeGuide.opensAtLaunch(regrant) && WelcomeGuide.resumeStep(regrant) == .microphone, "after the identifier change the guide reopens at the microphone step")
-    let notSetUp = UserDefaults(suiteName: notSetUpSuite)!
-    defer { notSetUp.removePersistentDomain(forName: notSetUpSuite) }
-    check(WelcomeGuide.opensAtLaunch(notSetUp), "an install that has not finished the guide sees it")
+    WelcomeGuide.complete(defaults); WelcomeGuide.save(.everywhere, defaults); WelcomeGuide.replay(defaults)
+    check(WelcomeGuide.resumePage(defaults) == .uses && !WelcomeGuide.opensAtLaunch(defaults), "replay starts over and keeps completion")
+    WelcomeGuide.reopenForPermissions(defaults)
+    check(WelcomeGuide.opensAtLaunch(defaults) && WelcomeGuide.resumePage(defaults) == .everywhere, "after the identifier change the guide reopens at the permissions page")
+
+    // The sums equal Insights for the same text and duration.
+    let text = String(repeating: "word ", count: 20).trimmingCharacters(in: .whitespaces)
+    let pace = GuidePace(text: text, seconds: 8)
+    check(pace.words == Insights.standardWords(text) && pace.wpm == Insights.typingWPM, "words and typing speed come from Insights")
+    check(abs((pace.typed - 8) - Insights.secondsSaved(final: text, seconds: 8)) < 1e-9, "typed minus said equals Insights' time saved")
+    check(abs(pace.ratio - pace.typed / 8) < 1e-9, "ratio is typed over said")
+    check(GuidePace(text: text, seconds: pace.typed / 1.2).isWin, "exactly 1.2 times faster is a win")
+    check(!GuidePace(text: text, seconds: pace.typed / 1.19).isWin, "just under 1.2 is not")
+    check(!GuidePace(text: text, seconds: 0).isWin && !GuidePace(text: "", seconds: 5).isWin, "no recording length or no words is never a win")
+    check(GuidePace.times(2.0) == "2×" && GuidePace.times(2.44) == "2.4×" && GuidePace.times(2.45) == "2.5×" && GuidePace.times(1.2) == "1.2×", "ratio rounds to one decimal and drops a trailing .0")
+    check(GuidePace(text: text, seconds: 8, ownWPM: 100).wpm == 100 && GuidePace(text: text, seconds: 8, ownWPM: 0).wpm == Insights.typingWPM, "own speed replaces the average; zero does not")
+    let day = GuidePace(text: text, seconds: 8)
+    check(day.dayTyped == Int((1900 / Insights.typingWPM).rounded()) && day.daySaid == Int((1900 / (day.words / 8 * 60)).rounded()), "day figures follow the first dictation's pace")
+    check(day.minutesBack == day.dayTyped - day.daySaid && day.saidShare == 8 / day.typed, "minutes back and the Said bar")
+    check(GuideText.uses.allSatisfy { $0.samples.count == GuideText.tone.count }, "every use has a sample in every style")
 }
 
 func checkSettingsSearch() {

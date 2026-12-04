@@ -1,50 +1,79 @@
-// Where the welcome guide is and which version of it was finished. Foundation only.
+// Where the welcome guide is, what the user picked in it, and the sums behind its two wins. Foundation only.
 import Foundation
 
-/// Where the guide is and which version of it was finished, in UserDefaults. Raise `version` when the
-/// guide changes enough that everyone should see it again.
+/// The four-page first-run guide: its saved place, saved choices and the pace maths.
 enum WelcomeGuide {
+    /// Not raised for the four-page guide: the owner decides whether everyone sees it again.
     static let version = 1
-    enum Step: Int, CaseIterable {
-        // `reopenForPermissions` saves the microphone step as raw value 0.
-        case microphone, accessibility, inputMonitoring, model, tryIt, transcription, cleanup, welcome
-        static let allCases: [Step] = [.welcome, .microphone, .accessibility, .inputMonitoring, .transcription, .cleanup, .model, .tryIt]
-        var isConfiguration: Bool { self == .transcription || self == .cleanup }
-        enum Phase: Int, CaseIterable { case welcome, getReady, firstWords
-            var title: String { ["Welcome", "Get ready", "First words"][rawValue] }
-        }
-        var phase: Phase { self == .welcome ? .welcome : self == .tryIt ? .firstWords : .getReady }
+    enum Page: Int, CaseIterable {
+        case uses, firstWords, voice, everywhere
+        var title: String { GuideText.steps[rawValue] }
+        var phase: String { GuideText.phases[rawValue] }
     }
-    static let stepKey = "welcomeGuideStep", completedKey = "welcomeGuideCompletedVersion"
+    /// What the guide remembers between launches. The details toggle carries across pages.
+    struct Progress: Codable, Equatable {
+        var uses: [String] = []
+        var first: String?
+        /// A `CleanupStyle` label.
+        var style: String?
+        var wpm: Double?
+        var more = false
+    }
+    static let stepKey = "welcomeGuideStep", completedKey = "welcomeGuideCompletedVersion", progressKey = "welcomeGuideProgress"
 
-    private static let reviewedKey = "welcomeGuideReviewedChoices"
-    static func confirm(_ step: Step, _ defaults: UserDefaults = .standard) {
-        guard step.isConfiguration else { return }
-        let reviewed = defaults.array(forKey: reviewedKey) as? [Int] ?? []
-        defaults.set(Array(Set(reviewed + [step.rawValue])), forKey: reviewedKey)
+    /// The page to reopen at; a missing or out-of-range saved value (including the old guide's) starts at page 1.
+    static func resumePage(_ defaults: UserDefaults = .standard) -> Page {
+        guard defaults.object(forKey: stepKey) != nil, let page = Page(rawValue: defaults.integer(forKey: stepKey)) else { return .uses }
+        return page
     }
-    static func isConfirmed(_ step: Step, _ defaults: UserDefaults = .standard) -> Bool {
-        (defaults.array(forKey: reviewedKey) as? [Int] ?? []).contains(step.rawValue)
+    static func save(_ page: Page, _ defaults: UserDefaults = .standard) { defaults.set(page.rawValue, forKey: stepKey) }
+    static func progress(_ defaults: UserDefaults = .standard) -> Progress {
+        defaults.data(forKey: progressKey).flatMap { try? JSONDecoder().decode(Progress.self, from: $0) } ?? Progress()
     }
-    static func nextUnconfirmed(_ defaults: UserDefaults = .standard) -> Step? {
-        Step.allCases.first { $0.isConfiguration && !isConfirmed($0, defaults) }
-    }
-
-    /// The step to reopen at; a missing or unknown saved step starts at Welcome.
-    static func resumeStep(_ defaults: UserDefaults = .standard) -> Step {
-        guard defaults.object(forKey: stepKey) != nil, let step = Step(rawValue: defaults.integer(forKey: stepKey)) else { return .welcome }
-        return step
-    }
-    static func save(_ step: Step, _ defaults: UserDefaults = .standard) { defaults.set(step.rawValue, forKey: stepKey) }
+    static func save(_ progress: Progress, _ defaults: UserDefaults = .standard) { defaults.set(try? JSONEncoder().encode(progress), forKey: progressKey) }
     static func opensAtLaunch(_ defaults: UserDefaults = .standard) -> Bool { defaults.integer(forKey: completedKey) < version }
     static func complete(_ defaults: UserDefaults = .standard) {
-        defaults.set(version, forKey: completedKey); defaults.removeObject(forKey: stepKey)
+        defaults.set(version, forKey: completedKey); defaults.removeObject(forKey: stepKey); defaults.removeObject(forKey: progressKey)
     }
-    /// After the bundle identifier changed, macOS has forgotten every permission. Reopen the guide at its
-    /// first permission step so its Allow buttons ask again; the choices already confirmed stay confirmed.
+    /// After the bundle identifier changed, macOS has forgotten every permission. Reopen the guide at the page that asks for them.
     static func reopenForPermissions(_ defaults: UserDefaults = .standard) {
-        defaults.removeObject(forKey: completedKey); save(.microphone, defaults)
+        defaults.removeObject(forKey: completedKey); save(.everywhere, defaults)
     }
     /// Replay from the menu starts over; finishing it again records the version again.
-    static func replay(_ defaults: UserDefaults = .standard) { defaults.removeObject(forKey: reviewedKey); save(.welcome, defaults) }
+    static func replay(_ defaults: UserDefaults = .standard) { defaults.removeObject(forKey: progressKey); save(.uses, defaults) }
+}
+
+/// The sums behind the first-dictation win and the final page. Same maths as Insights: five-character words,
+/// typing at `Insights.typingWPM` unless the user gives their own speed.
+struct GuidePace: Equatable {
+    /// Dictation must be at least this many times faster than typing before the guide compares them.
+    static let winRatio = 1.2
+    /// Mean words typed per active day among WhatPulse users, June 2025 to June 2026. Not yet approved by the owner.
+    static let dailyWords = 1900.0
+
+    let words: Double, said: Double, wpm: Double, typed: Double, ratio: Double
+    /// `seconds` is the measured recording length.
+    init(text: String, seconds: Double, ownWPM: Double? = nil) {
+        words = Insights.standardWords(text); said = seconds
+        wpm = ownWPM.flatMap { $0 > 0 ? $0 : nil } ?? Insights.typingWPM
+        typed = words / wpm * 60
+        ratio = seconds > 0 ? typed / seconds : 0
+    }
+    var isWin: Bool { ratio >= Self.winRatio }
+    var saidSeconds: Int { max(1, Int(said.rounded())) }
+    var typedSeconds: Int { Int(typed.rounded()) }
+    /// The Said bar's width against the Typed bar, 0 to 1.
+    var saidShare: Double { typed > 0 ? min(1, said / typed) : 0 }
+    var wpmShown: Int { Int(wpm.rounded()) }
+    var wordCount: Int { Int(words.rounded()) }
+    var dayTyped: Int { Int((Self.dailyWords / wpm).rounded()) }
+    var daySaid: Int { words > 0 && said > 0 ? Int((Self.dailyWords / (words / said * 60)).rounded()) : 0 }
+    var minutesBack: Int { dayTyped - daySaid }
+    var daySaidShare: Double { dayTyped > 0 ? min(1, Double(daySaid) / Double(dayTyped)) : 0 }
+    /// "2.4×"; one decimal, a trailing ".0" dropped.
+    var times: String { Self.times(ratio) }
+    static func times(_ ratio: Double) -> String {
+        let text = String(format: "%.1f", (ratio * 10).rounded() / 10)
+        return (text.hasSuffix(".0") ? String(text.dropLast(2)) : text) + "×"
+    }
 }

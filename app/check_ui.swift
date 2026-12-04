@@ -92,9 +92,11 @@ let fixtureNow = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, 
         if !args.contains("--system-appearance") { application.appearance = NSAppearance(named: light ? .aqua : .darkAqua) }
         // The fixture's defaults persist between runs: set the guide and History mode every time.
         UserDefaults.standard[Prefs.historyMode] = args.contains("--history-off") ? .off : .on
-        if let flag = args.firstIndex(of: "--guide") {
-            let step = args.indices.contains(flag + 1) ? Int(args[flag + 1]) ?? 0 : 0
-            UserDefaults.standard.set(0, forKey: WelcomeGuide.completedKey); UserDefaults.standard.set(step, forKey: WelcomeGuide.stepKey)
+        // --guide STATE: a welcome guide page and state (1a to 4h, as in the design mock); without it the guide is marked finished.
+        var guideFixture: GuideState?
+        if let flag = args.firstIndex(of: "--guide"), args.indices.contains(flag + 1) {
+            guideFixture = GuideState.fixture(args[flag + 1])
+            UserDefaults.standard.set(0, forKey: WelcomeGuide.completedKey)
         } else {
             WelcomeGuide.complete(.standard)
         }
@@ -151,7 +153,8 @@ let fixtureNow = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, 
         window.contentView = NSHostingView(rootView: SettingsView(controller: controller, screen: searching ? .settings : .home,
             settingsQuery: searching ? "meeting" : "", settingsSearchOpen: searching,
             editingModeID: args.contains("--mode-editor") ? WritingMode.presets[0].id : nil,
-            meetingsTab: args.contains("--transcript") ? .transcript : args.contains("--lecture-notes") ? .lecture : .notes).environment(\.utilityOpaquePreview, opaque))
+            meetingsTab: args.contains("--transcript") ? .transcript : args.contains("--lecture-notes") ? .lecture : .notes,
+            guideFixture: guideFixture).environment(\.utilityOpaquePreview, opaque))
         window.contentMinSize = NSSize(width: 880, height: 680)
         window.isReleasedWhenClosed = false
         window.center(); window.makeKeyAndOrderFront(nil)
@@ -490,7 +493,7 @@ let fixtureFlags: [(flag: String, meaning: String)] = [
     ("--local-transcription", "transcription route Local"),
     ("--custom-transcription", "transcription route Custom provider"),
     ("--dictation-languages a,b", "dictation languages to show"),
-    ("--guide N", "open the welcome guide at step 0 to 7 (7 is the welcome screen) (without it the guide is marked finished)"),
+    ("--guide STATE", "open the welcome guide in a state: 1a-1c, 2a-2k, 3a-3c, 4a-4h (without it the guide is marked finished)"),
     ("--home-milestone", "seed a 10,000-word milestone on Home"),
     ("--explore-dots", "seed first use 10 days ago so Settings shows the explore dots"),
     ("--tab", "with --explore-dots: open the Cues pane instead of General"),
@@ -538,3 +541,44 @@ let fixtureFlags: [(flag: String, meaning: String)] = [
     ("--report-issue", "open the Report an Issue window"),
     ("--report-details", "with --report-issue: details section expanded"),
 ]
+
+/// Synthetic states of the welcome guide, named as in the design mock. No dictation, download or permission is involved.
+extension GuideState {
+    static func fixture(_ name: String) -> GuideState? {
+        let sample = GuideText.use("messages"), at = Dictionary(uniqueKeysWithValues: zip(CleanupStyle.allCases, sample.samples))
+        var s = GuideState(); s.progress.uses = ["messages", "notes"]; s.progress.first = "messages"
+        s.model = .ready; s.cleanup = .ready
+        func said() { s.heard = true; s.cheer = true; s.text = sample.samples[0]; s.seconds = sample.secs; s.tries = 1; s.previews = at }
+        func slow(_ tries: Int) { s.seconds = 26; s.tries = tries }
+        func done() { s.ax = .ok; s.im = .ok; s.real = .done }
+        guard let page = name.first.flatMap({ Int(String($0)) }).flatMap({ WelcomeGuide.Page(rawValue: $0 - 1) }) else { return nil }
+        s.page = page
+        switch name {
+        case "1a": s.progress.uses = []; s.progress.first = nil; s.model = .downloading(40); s.cleanup = .downloading(12)
+        case "1b": s.model = .downloading(40); s.cleanup = .downloading(12)
+        case "1c": s.progress.more = true; s.model = .downloading(40)
+        case "2a": s.model = .downloading(40)
+        case "2b": s.listening = true; s.model = .downloading(40)
+        case "2c", "2d", "2e": said()
+        case "2f": said(); s.progress.more = true
+        case "2g": said(); slow(1)
+        case "2h": said(); slow(2)
+        case "2i": s.model = .downloading(64)
+        case "2j": s.micDenied = true
+        case "2k": s.model = .failed(64)
+        case "3a": said()
+        case "3b": said(); s.style = .polish
+        case "3c": said(); s.styles = [.faithful, .strict]; s.cleanup = .downloading(60)
+        case "4a": said(); s.style = .polish
+        case "4b": said(); s.style = .polish; s.app = "Notion"
+        case "4c": said(); s.style = .polish; s.app = "Notion"; s.tip = Permission.accessibility.title
+        case "4d": said(); s.style = .polish; s.app = "Notion"; s.ax = .ok; s.im = .wait
+        case "4e": said(); s.style = .polish; s.app = "Notion"; s.ax = .ok; s.im = .ok; s.real = .wait
+        case "4f": said(); s.style = .polish; s.app = "Notion"; done()
+        case "4g": said(); s.style = .polish; s.app = "Notion"; done(); s.progress.more = true
+        case "4h": said(); slow(2); s.style = .polish; s.app = "Notion"; done()
+        default: return nil
+        }
+        return s
+    }
+}

@@ -117,6 +117,9 @@ enum ScreenRequest: Equatable {
     /// While the first-run screen is open, a dictation made with Murmur in front lands here instead of being refused.
     var setupShowing = false
     @Published var setupTestTranscript = ""
+    /// The guide's last test dictation: the text, the raw transcript and the measured recording length.
+    @Published var setupResult: SetupResult?
+    struct SetupResult: Equatable { var id = UUID(); let text: String, raw: String, seconds: Double? }
     @Published var sessionOnlyIDs: Set<String> = []
     /// Home and Insights, from the History kept on disk only.
     @Published var insights: Insights = .empty
@@ -285,7 +288,7 @@ enum ScreenRequest: Equatable {
     }
     @Published var modeRecovery: ModeRecovery?
     /// Latest insertable dictation, including verified deliveries, kept in memory for ⌃⌘V.
-    var lastDictationText: String?
+    @Published var lastDictationText: String?
     var watch: Watch?
     var watchTimer: Timer?
     var keyTap: CFMachPort?
@@ -759,7 +762,11 @@ enum ScreenRequest: Equatable {
     }
     /// First-run Try it button: starts or ends a dictation without hiding Murmur, so the result lands in the guide.
     func toggleSetupDictation() {
-        guard let listener else { return }
+        // Without Input Monitoring there is no shortcut listener: drive the same start and finish by hand, as the shortcut would.
+        guard let listener else {
+            if session.state == .listening { handle(.finish) {} } else if !isBusy { handle(.start) {} }
+            return
+        }
         if listener.machine.state == .idle { if !isBusy { listener.emit(listener.machine.startToggled()) } } else { stopRecording() }
     }
     func stopRecording() { guard let listener else { return }; listener.emit(listener.machine.finish()) }
@@ -1143,7 +1150,9 @@ enum ScreenRequest: Equatable {
         // First-run test dictation: Murmur never types into itself, so show the result on the setup screen.
         if setupShowing && NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() {
             // ⌃⌘V still works if this flag was left on with no setup window visible.
-            setupTestTranscript = processed; lastDictationText = processed; setPhase(.ready, "Test dictation worked."); bubble.hide()
+            setupTestTranscript = processed; lastDictationText = processed
+            setupResult = SetupResult(text: processed, raw: text, seconds: dictation.seconds)
+            setPhase(.ready, "Test dictation worked."); bubble.hide()
             endDictation(done); return
         }
         lastDictationText = processed
