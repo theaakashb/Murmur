@@ -63,6 +63,7 @@ public static class GuideText
     public const string OwnSpeedBefore = "I type", OwnSpeedAfter = "words a minute.";
     public const string StartWith = "Start with", Waiting = "Waiting for your voice…", Listening = "Listening…", Language = "English · Change";
     public const string StartDictating = "Start Dictating", Stop = "Stop and Transcribe", TryAgain = "Try Again", UseSample = "Use a Sample Sentence";
+    public const string NoResult = "No words came through. Try again, or use a sample sentence.";
     public const string Said = "Said", Typed = "Typed", TypedAverage = "Typed, on average";
     public const string MicDenied = "Murmur can’t hear you yet. Turn on microphone access for desktop apps in Windows settings.";
     public const string ModelFailed = "The speech model stopped downloading. Check your connection.";

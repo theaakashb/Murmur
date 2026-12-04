@@ -98,10 +98,16 @@ public sealed class WelcomeGuide(ISettingsStore settings)
         return done < Version;
     }
 
-    public void Complete()
+    /// <summary>The page to reopen on: no terms: page one; page four without a dictation heard this run: page three, which then shows the sample sentences (nothing said is saved).</summary>
+    public GuidePage ResumePage(bool heard) => !TermsAccepted ? GuidePage.Writing : Page > GuidePage.Voice && !heard ? GuidePage.Voice : Page;
+
+    /// <summary>Finishes the guide; refused (false) while the terms are not accepted.</summary>
+    public bool Complete()
     {
+        if (!TermsAccepted) return false;
         settings.Set(CompletedKey, Version);
         Clear();
+        return true;
     }
 
     public void Replay()

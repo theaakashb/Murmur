@@ -56,7 +56,9 @@ internal sealed class WelcomeWindow : Window
         s = services;
         this.controller = controller;
         guide = new WelcomeGuide(s.Settings);
-        page = guide.Page;
+        page = guide.ResumePage(heard: false);
+        if (page != guide.Page) guide.Page = page;
+        if (page == GuidePage.Voice) heard = sample = true; // resumed here: no dictation is kept, the sample sentences stand in
         style = guide.Style;
         app = guide.App;
         Title = "Welcome to Murmur";
@@ -81,6 +83,7 @@ internal sealed class WelcomeWindow : Window
         Closed += (_, _) =>
         {
             poll.Stop(); typing.Stop(); closed.Cancel();
+            dictation = real = null; latest = first = null; previews.Clear(); // nothing said outlives the window
             controller.SetupDictated -= OnDictated;
             controller.SetupShowing = false; controller.SetupCapture = false;
             speechRow.Detach(); cleanupRow.Detach();
@@ -192,27 +195,38 @@ internal sealed class WelcomeWindow : Window
         catch (Exception) { /* a refused dialog or download leaves the row's own error; the page shows Retry Download */ }
     }
 
+    /// <summary>Tells Narrator (and other screen readers) what just changed; a no-op without one.</summary>
+    void Announce(string text)
+    {
+        try { FrameworkElementAutomationPeer.FromElement(root)?.RaiseNotificationEvent(AutomationNotificationKind.ActionCompleted, AutomationNotificationProcessing.ImportantMostRecent, text, "murmur-guide"); } catch (Exception) { }
+    }
+
     void Go(GuidePage next)
     {
         page = next; guide.Page = next;
         typing.Stop(); typed = null;
         Enter();
         Render();
+        Announce(GuideText.Steps[(int)next]);
     }
 
     // ---- the first dictation ----
     void StartListening()
     {
-        heard = false; sample = false; cheer = false; dictation = null; latest = null;
+        heard = false; sample = false; cheer = false; dictation = null; latest = null; noResult = false;
         controller.SetupCapture = true;
         controller.StartDictationFromHome();
         Render();
     }
 
+    bool noResult;
+
     void OnDictated(SetupDictation d) => s.UI.TryEnqueue(() =>
     {
+        if (d.Final.Length == 0) { noResult = true; Render(); Announce(GuideText.NoResult); return; }
+        noResult = false;
         if (page == GuidePage.FirstWords && !heard) Landed(d);
-        else if (page == GuidePage.Everywhere && sayStage && !realDone) { real = d; realDone = true; waitingReal = false; fresh = wave = true; burstN = 34; Render(); }
+        else if (page == GuidePage.Everywhere && sayStage && !realDone && d.Final.Length > 0) { real = d; realDone = true; waitingReal = false; fresh = wave = true; burstN = 34; Render(); Announce(titleBlock?.Text ?? ""); }
     });
 
     void Landed(SetupDictation d)
@@ -239,9 +253,10 @@ internal sealed class WelcomeWindow : Window
         cheer = true; fresh = true; wave = true;
         burstN = latest is { } l && WelcomeGuide.Receive(l, tries) == FirstTry.Coach ? 0 : 18;
         Render();
+        Announce(titleBlock?.Text ?? "");
     }
 
-    void UseSample() { heard = true; sample = true; cheer = false; dictation = null; latest = null; Render(); }
+    void UseSample() { heard = true; sample = true; cheer = false; dictation = null; latest = null; first = null; noResult = false; Render(); }
 
     // ---- building blocks ----
     static TextBlock T(string text, double size, bool medium = false, string style = "MurmurSettingLabel", double top = 0)
@@ -566,7 +581,7 @@ internal sealed class WelcomeWindow : Window
         AutomationProperties.SetName(box, "Words a minute you type");
         box.ValueChanged += (_, e) =>
         {
-            if (double.IsNaN(e.NewValue) || double.IsNaN(e.OldValue) || !guide.Details) return; // NaN before: the box was just built
+            if (double.IsNaN(e.NewValue) || double.IsNaN(e.OldValue) || !guide.Details || e.NewValue == e.OldValue || (guide.OwnWpm is null && Math.Round(e.NewValue) == (latest?.WpmShown ?? 0))) return; // built just now, re-committed, or still the average: store only a real change
             guide.OwnWpm = e.NewValue;
             if (dictation is { } d) latest = OnboardingPace.Measure(d.Final, d.Seconds, guide.OwnWpm);
             Render();
@@ -582,6 +597,7 @@ internal sealed class WelcomeWindow : Window
         var panel = new StackPanel { Spacing = 10, Margin = new Thickness(0, 6, 0, 0) };
         void Alert(string text) { var bar = new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Warning, Message = text }; AutomationProperties.SetLiveSetting(bar, AutomationLiveSetting.Assertive); panel.Children.Add(bar); }
         StackPanel Buttons(params UIElement[] items) { var r = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 }; foreach (var i in items) r.Children.Add(i); return r; }
+        if (noResult && !Listening) Alert(GuideText.NoResult);
         if (MicBlocked)
         {
             Alert(GuideText.MicDenied);
@@ -671,7 +687,7 @@ internal sealed class WelcomeWindow : Window
             var task = new StackPanel { Spacing = 10, Children = { T(named ? app! : GuideText.FirstDictation, 13, true, "MurmurCaption"), Box(real?.Final ?? "", false) } };
             if (win) task.Children.Add(Race(GuideText.Said, GuideText.TypedAverage, p.DaySaidShare, $"{p.DaySaidMinutes} {GuideText.Minutes}", $"{p.DayTypedMinutes} {GuideText.Minutes}", $"A day of writing takes about {p.DaySaidMinutes} minutes to say and {p.DayTypedMinutes} to type."));
             panel.Children.Add(task);
-            return Pg(panel, GuideText.Finish, true, () => { guide.Complete(); Close(); });
+            return Pg(panel, GuideText.Finish, true, () => { if (guide.Complete()) Close(); else Go(GuidePage.Writing); });
         }
         if (sayStage)
         {

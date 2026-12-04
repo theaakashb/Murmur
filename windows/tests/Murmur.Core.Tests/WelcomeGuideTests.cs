@@ -146,7 +146,8 @@ public class WelcomeGuideTests
     {
         var (guide, store) = Make();
         guide.Page = GuidePage.Voice;
-        guide.Complete();
+        guide.AcceptTerms(DateTimeOffset.UtcNow);
+        Assert.True(guide.Complete());
         Assert.True(!guide.OpensAtLaunch(false) && Convert.ToInt32(store.Get(WelcomeGuide.CompletedKey)) == WelcomeGuide.Version);
         Assert.Equal(GuidePage.Writing, guide.Page);
         store.Set(WelcomeGuide.CompletedKey, (long)(WelcomeGuide.Version - 1));
@@ -227,6 +228,7 @@ public class WelcomeGuideTests
     public void OnlyTheChosenAppIsPersisted()
     {
         var (guide, store) = Make();
+        guide.AcceptTerms(DateTimeOffset.UtcNow);
         guide.App = "Slack";
         Assert.Equal("Slack", new WelcomeGuide(store).App);
         Assert.Equal(1, store.Snapshot().Count(kv => kv.Key == WelcomeGuide.AppKey));
@@ -261,5 +263,33 @@ public class WelcomeGuideTests
         Assert.False(AppCandidates.Installed(AppCandidates.For(GuideUse.Prompts)[2], ["Cursors and pointers"]));
         Assert.True(AppCandidates.Installed(AppCandidates.For(GuideUse.Prompts)[2], ["Cursor"]));
         Assert.False(AppCandidates.Installed(AppCandidates.For(GuideUse.Email)[3], ["Gmail"]));
+    }
+
+    [Fact]
+    public void TheGuideCannotFinishWithoutTheTermsAndResumesWhereItCan()
+    {
+        var (guide, store) = Make();
+        guide.Page = GuidePage.Everywhere;
+        Assert.False(guide.Complete());
+        Assert.Equal(GuidePage.Everywhere, guide.Page);
+        Assert.Equal(GuidePage.Writing, guide.ResumePage(heard: false)); // no terms: page one
+        guide.AcceptTerms(DateTimeOffset.UtcNow);
+        Assert.Equal(GuidePage.Voice, guide.ResumePage(heard: false)); // page four without a sentence heard: page three, on the samples
+        Assert.Equal(GuidePage.Everywhere, guide.ResumePage(heard: true));
+        guide.Page = GuidePage.Voice;
+        Assert.Equal(GuidePage.Voice, guide.ResumePage(heard: false));
+        guide.Style = CleanupStyle.Natural;
+        Assert.Equal(CleanupStyle.Natural, new WelcomeGuide(store).Style); // the style is restored
+    }
+
+    [Fact]
+    public void LicencesCarryEveryDownloadableModelAndTheEstimateComesFromTheConstant()
+    {
+        var all = string.Join('\n', GuideText.LicenceList);
+        foreach (var name in new[] { "Parakeet", "CC BY 4.0", "Whisper", "pyannote", "WeSpeaker", "Silero", "Murmur Cleanup 1.2B", "LFM" }) Assert.Contains(name, all);
+        var daily = OnboardingPace.DailyWords.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Contains(daily + " words a day, which is our estimate", GuideText.DayMore(52));
+        Assert.Contains(daily + " words a day is Murmur", GuideText.SourcesBody);
+        Assert.Contains("estimate", GuideText.SourcesBody);
     }
 }

@@ -439,6 +439,7 @@ internal sealed partial class Controller : IDisposable
         phase = Phase.Error;
         TestEvents.Emit("error", ("stage", stage), ("reason", reason));
         bubble.ShowError(message, quick ? 2 : 8);
+        if (SetupCapture || SetupShowing) SetupDictated?.Invoke(new SetupDictation("", "", 0)); // the guide says so inline instead of staying silent
     }
 
     /// <summary>The local route under one deadline. The helper chain (chunks, whole-file retry, one-shot) can add up to 15 minutes of 300 s limits; on the deadline the helpers are killed and the audio is kept for retry.</summary>
@@ -575,6 +576,7 @@ internal sealed partial class Controller : IDisposable
         {
             phase = Phase.Ready;
             bubble.ShowNotice("Only filler words were heard, so nothing was inserted.", 5);
+            if (SetupCapture || SetupShowing) SetupDictated?.Invoke(new SetupDictation("", "", 0));
             return;
         }
         RecordTips(entry);
