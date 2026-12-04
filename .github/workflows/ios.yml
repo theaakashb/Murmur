@@ -26,8 +26,9 @@ jobs:
       - name: Build and test
         run: |
           cd ios
+          # Ad-hoc signing embeds entitlements; CODE_SIGNING_ALLOWED=NO drops the App Group and the app traps.
           set -o pipefail
-          xcodebuild test -project Murmur.xcodeproj -scheme Murmur -destination "platform=iOS Simulator,name=$SIM" -resultBundlePath "$RUNNER_TEMP/r.xcresult" CODE_SIGNING_ALLOWED=NO | tail -40
+          xcodebuild test -project Murmur.xcodeproj -scheme Murmur -destination "platform=iOS Simulator,name=$SIM" -resultBundlePath "$RUNNER_TEMP/r.xcresult" CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= | tail -40
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with: { name: results, path: "${{ runner.temp }}/r.xcresult" }
