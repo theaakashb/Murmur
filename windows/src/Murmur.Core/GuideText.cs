@@ -94,6 +94,8 @@ public static class GuideText
     public const string SourcesLink = "Sources", SourcesTitle = "Sources", SourcesClose = "Close";
     public static string SourcesBody => $"Typing speed: {Insights.TypingWPM.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)} words a minute, the average of 168,000 people (Dhakal et al., CHI 2018).\n\n{OnboardingPace.DailyWords.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} words a day is Murmur’s estimate, not a measured figure.";
 
+    public static string CleanupMeter(int percent, bool failed) => failed ? $"Cleanup model stopped at {percent}%" : percent < 100 ? $"Cleanup model, {percent}%" : "Cleanup model ready";
+
     // Terms and model licences (the wording of private-handoff/terms-draft.md; the owner's final text replaces it)
     public const string TermsAcceptBefore = "By continuing, you accept the ", TermsAcceptMiddle = " and ", TermsAcceptAfter = ".", TermsLink = "Terms", LicencesLink = "model licences";
     public const string TermsAcceptPlain = "By continuing, you accept the Terms and model licences.";

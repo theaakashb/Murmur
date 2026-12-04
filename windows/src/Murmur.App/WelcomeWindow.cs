@@ -3,6 +3,8 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Shapes;
 using Murmur.Core;
 using Murmur.Platform;
 using Windows.UI;
@@ -38,6 +40,13 @@ internal sealed class WelcomeWindow : Window
     CleanupStyle? style;
     string snapshot = "";
     IReadOnlyList<string>? installed; bool scanning;
+    // The celebration (the mock's burst, wave, title rise and bar growth): set when a win lands, played by the next Render, and never when the system turns animations off.
+    bool fresh, wave, play;
+    int burstN;
+    TextBlock? titleBlock;
+    readonly List<(Border Fill, bool Said)> raceFills = [];
+    Canvas? burstCanvas;
+    Rectangle[] markBars = [];
     TextBlock? boxText;
     // Visual checks only (a throwaway MURMUR_DATA_DIR plus MURMUR_WELCOME_STATE, like MURMUR_THEME): a state of the mock's gallery, shown without driving it.
     ModelState? presetModel, presetCleanup; bool? presetMic, presetListening; IReadOnlyList<string>? presetInstalled;
@@ -78,6 +87,12 @@ internal sealed class WelcomeWindow : Window
             if (controller.Listening) controller.StopRecording();
         };
         root.ActualThemeChanged += (_, _) => Render();
+        if (Environment.GetEnvironmentVariable("MURMUR_DATA_DIR") is { Length: > 0 } && int.TryParse(Environment.GetEnvironmentVariable("MURMUR_WELCOME_PLAY"), out var playAfter))
+        {
+            var once = new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(playAfter) };
+            once.Tick += (_, _) => { once.Stop(); fresh = wave = true; burstN = page == GuidePage.Everywhere ? 34 : 18; Render(); };
+            once.Start();
+        }
         Preset(Environment.GetEnvironmentVariable("MURMUR_DATA_DIR") is { Length: > 0 } ? Environment.GetEnvironmentVariable("MURMUR_WELCOME_STATE") : null);
         Enter();
         Render();
@@ -98,7 +113,7 @@ internal sealed class WelcomeWindow : Window
         {
             case '1': page = GuidePage.Writing; if (code == "1a") guide.Pick([]); guide.Details = code == "1c"; break;
             case '2':
-                page = GuidePage.FirstWords; guide.Details = code == "2f";
+                presetCleanup = ModelState.Wait; page = GuidePage.FirstWords; guide.Details = code == "2f";
                 switch (code)
                 {
                     case "2b": presetListening = true; break;
@@ -115,7 +130,7 @@ internal sealed class WelcomeWindow : Window
                 presetCleanup = code == "3c" ? ModelState.Wait : code == "3d" ? ModelState.Failed : code == "3e" ? ModelState.Ready : null;
                 break;
             default:
-                page = GuidePage.Everywhere; Heard(code == "4h" ? 26 : 8, code == "4h" ? 2 : 1); style = CleanupStyle.Natural; guide.Details = code == "4g";
+                presetCleanup = ModelState.Ready; page = GuidePage.Everywhere; Heard(code == "4h" ? 26 : 8, code == "4h" ? 2 : 1); style = CleanupStyle.Natural; guide.Details = code == "4g";
                 presetInstalled = ["Slack", "Microsoft Teams", "Notion", "Obsidian", "Notepad"];
                 if (code != "4a") app = "Notion";
                 if (code is "4e" or "4f" or "4g" or "4h") sayStage = true;
@@ -197,7 +212,7 @@ internal sealed class WelcomeWindow : Window
     void OnDictated(SetupDictation d) => s.UI.TryEnqueue(() =>
     {
         if (page == GuidePage.FirstWords && !heard) Landed(d);
-        else if (page == GuidePage.Everywhere && sayStage && !realDone) { real = d; realDone = true; waitingReal = false; Render(); }
+        else if (page == GuidePage.Everywhere && sayStage && !realDone) { real = d; realDone = true; waitingReal = false; fresh = wave = true; burstN = 34; Render(); }
     });
 
     void Landed(SetupDictation d)
@@ -214,8 +229,16 @@ internal sealed class WelcomeWindow : Window
     {
         var words = (dictation?.Final ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
         typed = (typed ?? 0) + 1;
-        if (typed > words.Length) { typing.Stop(); typed = null; cheer = true; Render(); return; }
+        if (typed > words.Length) { typing.Stop(); typed = null; Cheer(); return; }
         if (boxText is not null) boxText.Text = string.Join(' ', words.Take(typed.Value));
+    }
+
+    /// <summary>The words have landed: the page celebrates (a slow first try gets the mark's wave but no burst).</summary>
+    void Cheer()
+    {
+        cheer = true; fresh = true; wave = true;
+        burstN = latest is { } l && WelcomeGuide.Receive(l, tries) == FirstTry.Coach ? 0 : 18;
+        Render();
     }
 
     void UseSample() { heard = true; sample = true; cheer = false; dictation = null; latest = null; Render(); }
@@ -262,6 +285,8 @@ internal sealed class WelcomeWindow : Window
     {
         var h = T(title, 34, true);
         AutomationProperties.SetHeadingLevel(h, AutomationHeadingLevel.Level1);
+        titleBlock = h;
+        if (play && fresh) { h.Opacity = 0; h.RenderTransform = new CompositeTransform { TranslateY = 10 }; }
         var panel = new StackPanel { Spacing = 8, Children = { h } };
         var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         if (shortLine.Length > 0) line.Children.Add(T(shortLine, 14, false, "MurmurDescription"));
@@ -298,16 +323,22 @@ internal sealed class WelcomeWindow : Window
         share = Math.Clamp(share, 0.02, 1);
         var accent = MurmurStyle.ThemeBrush("MurmurAccent", root);
         var grid = new Grid { RowSpacing = 8, ColumnSpacing = 12, Margin = new Thickness(0, 12, 0, 0), ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(150) }, new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } }, RowDefinitions = { new RowDefinition(), new RowDefinition() } };
-        UIElement Track(Brush fill, double w) => new Grid { Height = 10, ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(w, GridUnitType.Star) }, new ColumnDefinition { Width = new GridLength(Math.Max(0, 1 - w), GridUnitType.Star) } }, Children = { new Border { Background = fill, CornerRadius = new CornerRadius(5) } } };
-        void Row(int r, string label, Brush fill, double w, string value)
+        UIElement Track(Brush fill, double w, bool said)
+        {
+            var bar = new Border { Background = fill, CornerRadius = new CornerRadius(5), RenderTransformOrigin = new Windows.Foundation.Point(0, 0.5) };
+            if (play && fresh) bar.RenderTransform = new ScaleTransform { ScaleX = 0 };
+            raceFills.Add((bar, said));
+            return new Grid { Height = 10, ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(w, GridUnitType.Star) }, new ColumnDefinition { Width = new GridLength(Math.Max(0, 1 - w), GridUnitType.Star) } }, Children = { bar } };
+        }
+        void Row(int r, string label, Brush fill, double w, string value, bool said)
         {
             var l = T(label, 13, false, "MurmurCaption"); Grid.SetRow(l, r);
-            var t = Track(fill, w); Grid.SetRow((FrameworkElement)t, r); Grid.SetColumn((FrameworkElement)t, 1);
+            var t = Track(fill, w, said); Grid.SetRow((FrameworkElement)t, r); Grid.SetColumn((FrameworkElement)t, 1);
             var v = T(value, 13, true, "MurmurCaption"); Grid.SetRow(v, r); Grid.SetColumn(v, 2);
             grid.Children.Add(l); grid.Children.Add(t); grid.Children.Add(v);
         }
-        Row(0, said, accent, share, saidValue);
-        Row(1, typedLabel, MurmurStyle.ThemeBrush("MurmurInk", root), 1, typedValue);
+        Row(0, said, accent, share, saidValue, true);
+        Row(1, typedLabel, MurmurStyle.ThemeBrush("MurmurInk", root), 1, typedValue, false);
         AutomationProperties.SetName(grid, alt);
         return grid;
     }
@@ -345,16 +376,30 @@ internal sealed class WelcomeWindow : Window
         bool inked = heard || page > GuidePage.FirstWords, voiced = Listening || inked;
         BitmapIcon Layer(string file, string brush, double opacity) => new() { UriSource = new Uri($"ms-appx:///Assets/{file}"), ShowAsMonochrome = true, Foreground = MurmurStyle.ThemeBrush(brush, root), Opacity = opacity, Width = 250, Height = 250 };
         var art = new Grid { Width = 250, Height = 250, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Children = { Layer("hero-ink.png", "MurmurInk", inked ? 1 : 0.26), Layer("hero-ribbon.png", "MurmurAccent", voiced ? 1 : 0) } };
+        burstCanvas = new Canvas { IsHitTestVisible = false };
+        art.Children.Add(burstCanvas);
         AutomationProperties.SetName(art, inked ? "A blue voice ribbon becomes ink lines on a curling sheet of paper." : voiced ? "A blue voice ribbon reaches a faint sheet of paper." : "A faint sheet of paper, waiting.");
         Grid.SetRow(art, 1);
         left.Children.Add(art);
 
-        var percent = Percent;
+        // The mark (five bars) and one small progress area: the speech model and, when it matters, the cleanup model.
+        var mark = new Canvas { Width = 48, Height = 48, VerticalAlignment = VerticalAlignment.Top };
+        var ink = MurmurStyle.ThemeBrush("MurmurInk", root);
+        markBars = new (double X, double Y, double W, double H)[] { (14, 36, 9, 24), (29, 14, 9, 68), (44, 30, 9, 36), (59, 22, 9, 52), (74, 38, 9, 20) }
+            .Select(r => new Rectangle { Width = r.W / 2, Height = r.H / 2, Fill = ink, RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5), RenderTransform = new CompositeTransform() }).ToArray();
+        for (int i = 0; i < markBars.Length; i++) { var r = new[] { (14, 36), (29, 14), (44, 30), (59, 22), (74, 38) }[i]; Canvas.SetLeft(markBars[i], r.Item1 / 2.0); Canvas.SetTop(markBars[i], r.Item2 / 2.0); mark.Children.Add(markBars[i]); }
+        AutomationProperties.SetAccessibilityView(mark, AccessibilityView.Raw);
+        var accent = MurmurStyle.ThemeBrush("MurmurAccent", root);
         var failed = Model == ModelState.Failed;
-        var meter = new StackPanel { Spacing = 6, Margin = new Thickness(0, 12, 0, 0), Children = { T(GuideText.Meter(Model == ModelState.Ready ? 100 : percent, failed), 12, false, "MurmurCaption"), new ProgressBar { Maximum = 100, Value = Model == ModelState.Ready ? 100 : percent, Height = 2, Foreground = MurmurStyle.ThemeBrush("MurmurAccent", root) } } };
-        AutomationProperties.SetLiveSetting(meter, AutomationLiveSetting.Polite);
+        var meters = new StackPanel { Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        StackPanel Meter(string text, double value) => new() { Spacing = 5, Children = { T(text, 12, false, "MurmurCaption"), new ProgressBar { Maximum = 100, Value = value, Height = 2, Foreground = accent } } };
+        meters.Children.Add(Meter(GuideText.Meter(Model == ModelState.Ready ? 100 : Percent, failed), Model == ModelState.Ready ? 100 : Percent));
+        if (WantsCleanupModel && modelsStarted) meters.Children.Add(Meter(GuideText.CleanupMeter(Cleanup == ModelState.Ready ? 100 : CleanupPercent, Cleanup == ModelState.Failed), Cleanup == ModelState.Ready ? 100 : CleanupPercent));
+        AutomationProperties.SetLiveSetting(meters, AutomationLiveSetting.Polite);
+        var baseRow = new Grid { ColumnSpacing = 14, Margin = new Thickness(0, 12, 0, 0), ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition() }, Children = { mark, meters } };
+        Grid.SetColumn(meters, 1);
         var foot = new StackPanel { Spacing = 10 };
-        foot.Children.Add(meter);
+        foot.Children.Add(baseRow);
         if (page == GuidePage.Writing) foot.Children.Add(TermsDialogs.AcceptLine(Root, s));
         Grid.SetRow(foot, 2);
         left.Children.Add(foot);
@@ -364,6 +409,8 @@ internal sealed class WelcomeWindow : Window
     void Render()
     {
         snapshot = Snapshot();
+        play = Motion && (fresh || wave || burstN > 0);
+        raceFills.Clear(); titleBlock = null;
         BuildLeft();
         right.Children.Clear(); right.RowDefinitions.Clear();
         right.RowDefinitions.Add(new RowDefinition());
@@ -384,6 +431,65 @@ internal sealed class WelcomeWindow : Window
         var button = quiet ? Outline(nextLabel, next, enabled: nextEnabled) : Filled(nextLabel, next, nextEnabled);
         Grid.SetColumn(button, 1); foot.Children.Add(button);
         Grid.SetRow(foot, 1); right.Children.Add(foot);
+        if (play) PlayMotion();
+        fresh = wave = false; burstN = 0;
+    }
+
+    // ---- the celebration (private-handoff/onboarding-mock: pop, wave, won, grow) ----
+    static void Animate(Storyboard sb, DependencyObject target, string property, double from, double to, double ms, double delayMs = 0, bool autoReverse = false, int repeat = 1)
+    {
+        var a = new DoubleAnimation { From = from, To = to, Duration = TimeSpan.FromMilliseconds(ms), BeginTime = TimeSpan.FromMilliseconds(delayMs), EasingFunction = new QuinticEase { EasingMode = EasingMode.EaseOut }, EnableDependentAnimation = true, AutoReverse = autoReverse };
+        if (repeat > 1) a.RepeatBehavior = new RepeatBehavior(repeat);
+        Storyboard.SetTarget(a, target); Storyboard.SetTargetProperty(a, property); sb.Children.Add(a);
+    }
+
+    void PlayMotion()
+    {
+        var sb = new Storyboard();
+        if (fresh)
+        {
+            if (titleBlock?.RenderTransform is CompositeTransform rise)
+            {
+                Animate(sb, titleBlock, "Opacity", 0, 1, 700);
+                Animate(sb, rise, "TranslateY", 10, 0, 700);
+            }
+            foreach (var (fill, said) in raceFills)
+                if (fill.RenderTransform is ScaleTransform grow) Animate(sb, grow, "ScaleX", 0, 1, said ? 900 : 1600);
+        }
+        if (wave)
+            for (int i = 0; i < markBars.Length; i++)
+            {
+                var a = new DoubleAnimation { From = 1, To = 0.4, Duration = TimeSpan.FromMilliseconds(320), BeginTime = TimeSpan.FromMilliseconds(80 * i), AutoReverse = true, RepeatBehavior = new RepeatBehavior(2), EnableDependentAnimation = true, EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } };
+                Storyboard.SetTarget(a, (CompositeTransform)markBars[i].RenderTransform); Storyboard.SetTargetProperty(a, "ScaleY"); sb.Children.Add(a);
+            }
+        if (burstN > 0 && burstCanvas is not null) Burst(sb, burstN);
+        sb.Begin();
+    }
+
+    /// <summary>A burst of the mark's own bars in the drawing's two colours, from the paper. The same generator as the mock, so the same spread.</summary>
+    void Burst(Storyboard sb, int n)
+    {
+        uint seed = (uint)n;
+        double Next() { seed = unchecked(seed * 1664525 + 1013904223); return seed / 4294967296.0; }
+        var blue = MurmurStyle.ThemeBrush("MurmurAccent", root); var ink = MurmurStyle.ThemeBrush("MurmurInk", root);
+        for (int i = 0; i < n; i++)
+        {
+            double a = Next() * Math.PI * 2, d = 70 + Next() * (n > 20 ? 200 : 130), rot = Math.Round(Next() * 360), delay = Next() * 180;
+            double x = Math.Round(Math.Cos(a) * d), y = Math.Round(Math.Sin(a) * d - 30);
+            var t = new CompositeTransform { ScaleX = 0.3, ScaleY = 0.3, Rotation = rot };
+            var bar = new Rectangle { Width = 4, Height = 16, RadiusX = 2, RadiusY = 2, Fill = i % 3 != 0 ? blue : ink, Opacity = 0, RenderTransform = t, RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5) };
+            Canvas.SetLeft(bar, 140 - 2); Canvas.SetTop(bar, 130 - 8);
+            burstCanvas!.Children.Add(bar);
+            var begin = TimeSpan.FromMilliseconds(delay);
+            Animate(sb, t, "TranslateX", 0, x, 1300, delay); Animate(sb, t, "TranslateY", 0, y, 1300, delay);
+            Animate(sb, t, "Rotation", rot, rot + 120, 1300, delay); Animate(sb, t, "ScaleX", 0.3, 1, 1300, delay); Animate(sb, t, "ScaleY", 0.3, 1, 1300, delay);
+            var fade = new DoubleAnimationUsingKeyFrames { BeginTime = begin, EnableDependentAnimation = true };
+            fade.KeyFrames.Add(new LinearDoubleKeyFrame { KeyTime = TimeSpan.Zero, Value = 0 });
+            fade.KeyFrames.Add(new LinearDoubleKeyFrame { KeyTime = TimeSpan.FromMilliseconds(156), Value = 1 });
+            fade.KeyFrames.Add(new LinearDoubleKeyFrame { KeyTime = TimeSpan.FromMilliseconds(845), Value = 1 });
+            fade.KeyFrames.Add(new LinearDoubleKeyFrame { KeyTime = TimeSpan.FromMilliseconds(1300), Value = 0 });
+            Storyboard.SetTarget(fade, bar); Storyboard.SetTargetProperty(fade, "Opacity"); sb.Children.Add(fade);
+        }
     }
 
     (UIElement, string, bool, Action, bool) Pg(UIElement content, string label, bool enabled, Action next, bool quiet = false) => (content, label, enabled, next, quiet);
