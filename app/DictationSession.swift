@@ -20,6 +20,8 @@ struct DictationSession {
     var modelDirectory = ""
     var started = Date()
     var recordingFailed = false
+    /// Started while the guide was open and Murmur frontmost: the only dictation the guide may cancel when it closes.
+    var fromGuide = false
     /// This dictation's recording length, kept with its History entry for Insights.
     var seconds: Double?
     // Uptime marks for timing logs only: when the key was released, when transcription began, and when cleanup began.

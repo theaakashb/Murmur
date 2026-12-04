@@ -591,10 +591,12 @@ extension GuideState {
         case "4f": said(); s.style = .polish; s.app = "Notion"; done()
         case "4g": said(); s.style = .polish; s.app = "Notion"; done(); s.progress.more = true
         case "4j": said(); s.style = .polish; s.app = "Notion"; done(); s.burstT = 0.35
+        case "4k": said(); s.style = .polish; s.app = "Notion"; s.ax = .ok; s.im = .ok; s.opens = true
+        case "4l": said(); s.style = .polish; s.app = GuideText.anyApp; s.ax = .ok; s.im = .ok
+        case "4m": said(); s.style = .polish; s.app = "Gmail"; s.ax = .ok; s.im = .ok; s.opens = false
         case "4h": said(); slow(2); s.style = .polish; s.app = "Notion"; done()
         default: return nil
         }
-        s.size = s.model == .ready && s.cleanup == .ready ? 0 : 2_538_237_302
         return s
     }
 }

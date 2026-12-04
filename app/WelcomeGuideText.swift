@@ -107,7 +107,10 @@ enum GuideText {
     /// The line before and after the shortcut, which the page draws as a key chip. One line, so no "Open".
     static func sayInShort(app: String) -> (before: String, after: String) { ("In \(app), hold", "and talk.") }
     /// "Open <app>" only when pressing it really launches or focuses that app; otherwise the button just starts the wait.
-    static func openLabel(app: String?, opens: Bool) -> String { opens && app != nil ? "Open \(app!)" : "Go to My App" }
+    static func openLabel(app: String?, opens: Bool, another: Bool = false) -> String {
+        if opens, let app { return "Open \(app)" }
+        return another || app == nil ? "Go to My App" : "Ready in \(app!)"
+    }
     static let sayInMore = "Click where you type first. This window stays open while you do it."
     static let axTitle = "Type where your cursor is", axName = "Accessibility", axWhy = "Murmur pastes your words and never presses Return."
     static let imTitle = "Use the shortcut in every app", imName = "Input Monitoring", imWhy = "Murmur listens only for the shortcut and Escape."

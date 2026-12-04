@@ -5,17 +5,24 @@ extension AppController {
     /// Starts the downloads the guide depends on: the speech model on a local route, then the local cleanup model, so Polish and
     /// Professional can be shown by page 3. Called only after the first page's Continue, which accepts the Terms and model licences, so
     /// these two skip the download sheet; every other download still asks. A model already there or downloading is left alone.
-    func startGuideDownloads() {
+    /// `resumingCancelled` is false when the guide merely reopens: a download the user cancelled stays cancelled until they press Resume.
+    func startGuideDownloads(resumingCancelled: Bool = true) {
         guard WelcomeGuide.termsAccepted() else { return }
-        if transcriptionRoute == .local, !requiredSpeechSlot.row.isReady, !requiredSpeechSlot.row.isWorking { downloadRequiredSpeechModel(confirmed: true) }
-        if cleanupModelUsable, !localSlot.row.isReady, !localSlot.row.isWorking { downloadLocalModel(confirmed: true) }
+        func wanted(_ slot: ModelSlot) -> Bool {
+            if case .failed(.cancelled) = slot.status, !resumingCancelled { return false }
+            return !slot.row.isReady && !slot.row.isWorking
+        }
+        if transcriptionRoute == .local, wanted(requiredSpeechSlot) { downloadRequiredSpeechModel(confirmed: true) }
+        if cleanupModelUsable, wanted(localSlot) { downloadLocalModel(confirmed: true) }
     }
     /// What the guide will still download on this route, from the manifests' real sizes; nil when nothing is left. Models already
     /// there, a cloud speech route and a Custom Provider cleanup route add nothing.
-    var guideDownloadBytes: Int64? {
+    var guideDownloadBytes: Int64? { guideBytes(speechPending: !requiredSpeechSlot.row.isReady, cleanupPending: !localSlot.row.isReady) }
+    /// The same rule for the states the guide shows (the fixtures pass theirs).
+    func guideBytes(speechPending: Bool, cleanupPending: Bool) -> Int64? {
         var total: Int64 = 0
-        if transcriptionRoute == .local, !requiredSpeechSlot.row.isReady, let size = requiredSpeechSlot.downloader?.downloadSize { total += size }
-        if cleanupModelUsable, !localSlot.row.isReady, let size = localSlot.downloader?.downloadSize { total += size }
+        if transcriptionRoute == .local, speechPending, let size = requiredSpeechSlot.downloader?.downloadSize { total += size }
+        if cleanupModelUsable, cleanupPending, let size = localSlot.downloader?.downloadSize { total += size }
         return total > 0 ? total : nil
     }
     /// Stops the guide's downloads; Start or Resume continues from the files already downloaded.

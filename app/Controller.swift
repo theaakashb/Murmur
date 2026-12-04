@@ -610,7 +610,7 @@ enum ScreenRequest: Equatable {
         source = nil; listener = nil
     }
     private func refuse(_ message: String, done: () -> Void) { session.resetShortcut?(); setPhase(.error, message); done() }
-    private func handle(_ action: ShortcutMachine.Action, done: @escaping () -> Void) {
+    func handle(_ action: ShortcutMachine.Action, done: @escaping () -> Void) {
         // A refused start never adopts the capture begun on the tap thread; delete it.
         defer { if action == .start, let retry { prestart.discard(store: retry) } }
         guard sessionAvailable else { done(); return }
@@ -646,6 +646,7 @@ enum ScreenRequest: Equatable {
             if next.destination?.pid == getpid() { next.destination = nil }
             next.insert = automaticInsertion; next.leadingSpace = intelligentLeadingSpace; next.modelDirectory = modelPath ?? modelDirectory
             generation = UUID(); recoveryEntryID = nil; setupDiscard = false
+            next.fromGuide = setupShowing && murmurIsFrontmost()
             voiceEdit = pendingVoiceEdit.map { var edit = $0; edit.generation = generation; return edit }; pendingVoiceEdit = nil
             next.screen = screenForDestination(next.destination)
             dictation = next
@@ -775,9 +776,14 @@ enum ScreenRequest: Equatable {
     func stopRecording() { guard let listener else { return }; listener.emit(listener.machine.finish()) }
     /// Set when the guide closes during a dictation: whatever it yields is deleted and delivered nowhere.
     private(set) var setupDiscard = false
+    /// Counts pastes and field inserts attempted; the checks assert it stays 0 when a dictation is discarded.
+    private(set) var insertionAttempts = 0
+    /// The checks replace the real paste with this so a delivery can be observed without touching another app.
+    var insertionOverride: ((String) -> InsertionResult)?
     /// The guide closed. A recording is dropped; one already transcribing or cleaning up is deleted from History and never inserted.
     func abandonSetupDictation() {
-        guard isBusy else { return }
+        // Only a dictation the guide started: one into another app (page 4) belongs to the user and is left alone.
+        guard isBusy, dictation.fromGuide else { return }
         if session.state == .listening { if let listener { listener.cancelByUser() } else { handle(.cancel) {} }; return }
         setupDiscard = true
         if providerRequest.isActive {
@@ -1214,7 +1220,8 @@ enum ScreenRequest: Equatable {
                 let readable = target.map { insertionTextRole($0.role) && $0.value != nil && $0.selection != nil } ?? false
                 let cleanupTook = entry.timing?.cleanup ?? 0
                 entry.timing?.handoff = inserting - (dictation.cleanupStartedAt + cleanupTook)
-                let insertion = readable ? insertText(entry.finalText, into: target!) : pasteIntoFrontmostApp(entry.finalText)
+                insertionAttempts += 1
+                let insertion = insertionOverride?(entry.finalText) ?? (readable ? insertText(entry.finalText, into: target!) : pasteIntoFrontmostApp(entry.finalText))
                 timingLog.notice("insert app=\(target?.bundleID ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none", privacy: .public) role=\(target?.role ?? "none", privacy: .public) status=\(insertion.status.rawValue, privacy: .public) took=\(ProcessInfo.processInfo.systemUptime - inserting, format: .fixed(precision: 3)) detail=\(insertion.detail, privacy: .public)")
                 let inserted = ProcessInfo.processInfo.systemUptime
                 // The text is visible when ⌘V is posted or the field first reads back matching; the

@@ -212,63 +212,108 @@ import AVFoundation
             while out == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
             return out!
         }
-        func insightWords() throws -> Int {
-            let items = try guideStore.entries().map { InsightsItem(recordedAt: $0.recordedAt, rawText: $0.rawText, finalText: $0.finalText, seconds: $0.seconds, app: $0.app) }
-            if case .stats(let stats) = Insights.compute(items, historyOn: true, now: Date(), calendar: .current) { return stats.words }
-            return 0
+        func insights() throws -> (entries: Int, words: Int, stats: Insights) {
+            let all = try guideStore.entries()
+            let items = all.map { InsightsItem(recordedAt: $0.recordedAt, rawText: $0.rawText, finalText: $0.finalText, seconds: $0.seconds, app: $0.app) }
+            let result = Insights.compute(items, historyOn: controller.appliedHistoryMode == .on, now: Date(), calendar: .current)
+            if case .stats(let stats) = result { return (all.count, stats.words, result) }
+            return (all.count, 0, result)
         }
-        func guideEntry(_ text: String) -> HistoryEntry {
-            var e = HistoryEntry(id: UUID().uuidString, recordedAt: Date(), rawText: text, finalText: text, insertionStatus: InsertionStatus.savedNotInserted.rawValue)
+        func guideEntry(_ raw: String, _ final: String? = nil) -> HistoryEntry {
+            var e = HistoryEntry(id: UUID().uuidString, recordedAt: Date(), rawText: raw, finalText: final ?? raw, insertionStatus: InsertionStatus.savedNotInserted.rawValue)
             e.seconds = 4; return e
         }
         controller.murmurIsFrontmost = { true }
         controller.setupShowing = true
+        // A real dictation in the guide: complete() itself saves the processed text, and it counts in Insights (History on).
         let spoken = guideEntry("synthetic guide words here")
-        let base = try guideStore.entries().count, baseWords = try insightWords()
-        // A real dictation in the guide is saved like any other, and counts in Insights (History on).
-        try guideStore.save(spoken)
-        controller.complete(ProcessingResult(outcome: .insert(spoken.finalText), cleanupPath: .off), entry: spoken, store: guideStore, done: {})
-        precondition(controller.setupResult?.text == spoken.finalText, "the guide shows the dictation")
-        let afterSpoken = (try guideStore.entries().count, try insightWords())
-        precondition(afterSpoken.0 == base + 1 && afterSpoken.1 == baseWords + 4, "a real guide dictation is saved to History and counted in Insights")
-        // History off: it is kept in memory only, never written to disk, as for any dictation.
-        guideStore.persistsTranscripts = false
-        let offEntry = guideEntry("synthetic memory only words")
-        try guideStore.save(offEntry)
-        controller.complete(ProcessingResult(outcome: .insert(offEntry.finalText), cleanupPath: .off), entry: offEntry, store: guideStore, done: {})
-        precondition(guideStore.sessionOnlyIDs.contains(offEntry.id), "with History off a guide dictation stays in memory")
-        precondition(Insights.compute([], historyOn: false, now: Date(), calendar: .current) == .historyOff, "with History off Insights counts nothing")
-        guideStore.persistsTranscripts = true
-        // The sample sentence is Murmur's text: previewing it never touches History or Insights.
-        let beforeSample = (try guideStore.entries().count, try insightWords())
-        for style in CleanupStyle.allCases { _ = ran { await controller.guidePreview(GuideText.uses[0].samples[0], style: style) } }
-        let afterSample = (try guideStore.entries().count, try insightWords())
-        precondition(afterSample.0 == beforeSample.0 && afterSample.1 == beforeSample.1, "the sample sentence is never saved or counted")
-        precondition(GuidePace(text: GuideText.uses[0].samples[0], seconds: 8, ownWPM: nil).isWin(sample: true) == false, "a sample is never a win")
-        // Closing the guide while recording: the recording is canceled and nothing is delivered or kept.
+        let base = try insights()
+        controller.complete(ProcessingResult(outcome: .insert("Synthetic guide words here."), cleanupPath: .off), entry: spoken, store: guideStore, done: {})
+        let afterSpoken = try insights()
+        precondition(controller.setupResult?.text == "Synthetic guide words here." && controller.lastDictationText == "Synthetic guide words here.", "the guide shows the dictation")
+        let savedFinal = try guideStore.entries().first { $0.id == spoken.id }?.finalText
+        precondition(afterSpoken.entries == base.entries + 1 && afterSpoken.words == base.words + 4 && savedFinal == "Synthetic guide words here.",
+                     "a real guide dictation is saved to History by complete() and counted in Insights")
+        // History off, set on the controller: the same dictation is kept in memory only and Insights counts nothing.
+        controller.appliedHistoryMode = .off; guideStore.persistsTranscripts = false
+        let offEntry = guideEntry("synthetic memory only words", "Synthetic memory only words.")
+        controller.complete(ProcessingResult(outcome: .insert("Synthetic memory only words!"), cleanupPath: .off), entry: offEntry, store: guideStore, done: {})
+        precondition(guideStore.sessionOnlyIDs.contains(offEntry.id), "with History off the guide dictation stays in memory")
+        let offStats = try insights().stats
+        precondition(offStats == .historyOff, "with History off Insights counts nothing")
+        controller.appliedHistoryMode = .on; guideStore.persistsTranscripts = true
+        // The sample sentence: the guide's own sample path touches no History, Insights or controller state.
+        let beforeSample = try insights()
         controller.setupResult = nil; controller.lastDictationText = nil
-        let historyBefore = try guideStore.entries().count
+        var sampleState = GuideState(); sampleState.takeSample(GuideText.uses[0])
+        precondition(sampleState.sample && sampleState.heard && sampleState.text == GuideText.uses[0].samples[0], "the sample fills the guide")
+        for style in CleanupStyle.allCases { _ = ran { await controller.guidePreview(sampleState.text, style: style) } }
+        let afterSample = try insights()
+        precondition(afterSample.entries == beforeSample.entries && afterSample.words == beforeSample.words && controller.setupResult == nil && controller.lastDictationText == nil, "the sample sentence is never saved or counted")
+        precondition(GuidePace(text: sampleState.text, seconds: sampleState.seconds, ownWPM: nil).isWin(sample: sampleState.sample) == false, "a sample is never a win")
+        // Closing the guide while recording, with a ShortcutListener present: the recording is canceled; nothing is inserted or kept.
+        let listener = ShortcutListener(binding: ShortcutBinding(stored: controller.shortcut), onAction: { action, done in controller.handle(action, done: done) })
+        controller.listener = listener
         controller.captureFake = (start: { try Data([1]).write(to: $0) }, stop: { true })
-        controller.murmurIsFrontmost = { true }; controller.setupShowing = true
-        controller.session.receive(.start, completed: {})
+        var attemptsBefore = controller.insertionAttempts
+        var historyBefore = try guideStore.entries().count
+        func closedClean(_ why: String) throws {
+            precondition(controller.session.state == .idle && !controller.isBusy, "\(why): recording stopped, not busy (\(controller.phase))")
+            precondition(controller.lastDictationText == nil && controller.setupResult == nil && controller.insertionAttempts == attemptsBefore, "\(why): nothing delivered or inserted")
+            let now = try guideStore.entries().count
+            precondition(now == historyBefore, "\(why): History is unchanged")
+        }
+        controller.setupResult = nil; controller.lastDictationText = nil
+        controller.dictation.fromGuide = true
+        _ = listener.machine.startToggled(); controller.session.receive(.start, completed: {})
         precondition(controller.session.state == .listening && controller.isBusy, "a guide recording is running")
         controller.abandonSetupDictation()
-        let afterClose = try guideStore.entries().count
-        precondition(controller.session.state == .idle, "recording stops on close")
-        precondition(!controller.isBusy, "not busy after close \(controller.phase)")
-        precondition(controller.lastDictationText == nil && controller.setupResult == nil, "nothing to paste after close")
-        precondition(afterClose == historyBefore, "no History entry after close")
-        // Closing it while transcribing: the saved transcript is deleted and the delivery stops before any paste.
-        let closed = guideEntry("synthetic closed mid dictation")
-        try guideStore.save(closed)
-        controller.setPhase(.processing, "synthetic"); controller.murmurIsFrontmost = { false }
+        try closedClean("closing while recording")
+        // A dictation the user started into another app is not the guide's: closing the guide leaves it alone.
+        controller.dictation.fromGuide = false
+        _ = listener.machine.startToggled(); controller.session.receive(.start, completed: {})
         controller.abandonSetupDictation()
-        precondition(controller.setupDiscard, "closing a processing dictation marks it for discard")
-        controller.deliver(closed, store: guideStore, token: controller.generation, done: {})
-        let leftover = try guideStore.entries().contains { $0.id == closed.id }
-        precondition(controller.lastDictationText == nil && controller.setupResult == nil && !controller.setupDiscard && !leftover, "nothing is delivered or left to paste, and no History entry remains")
-        controller.captureFake = nil
-        controller.setPhase(.ready, ""); controller.setupShowing = false
+        precondition(controller.session.state == .listening && controller.isBusy, "a real dictation into another app keeps recording when the guide closes")
+        controller.session.receive(.cancel, completed: {}); _ = listener.machine.cancel(); controller.setPhase(.ready, "")
+        // The dictation the guide waits for on page 4 is the user's own, started by the shortcut: closing the guide mid-processing
+        // leaves it alone, and complete() inserts and saves it as normal.
+        let realEntry = guideEntry("synthetic real words here")
+        try guideStore.save(realEntry)
+        controller.dictation.fromGuide = false; controller.dictation.insert = true
+        controller.setupShowing = false; controller.murmurIsFrontmost = { false }
+        controller.insertionOverride = { _ in InsertionResult(status: .verified, detail: "synthetic", snapshot: nil) }
+        controller.setPhase(.processing, "synthetic")
+        controller.abandonSetupDictation()
+        precondition(!controller.setupDiscard, "closing the guide does not mark the user's own dictation for discard")
+        controller.complete(ProcessingResult(outcome: .insert("Synthetic real words here."), cleanupPath: .off), entry: realEntry, store: guideStore, done: {})
+        let realSaved = try guideStore.entries().first { $0.id == realEntry.id }
+        precondition(controller.insertionAttempts == 1 && controller.lastDictationText == "Synthetic real words here." && realSaved?.finalText == "Synthetic real words here.", "a shortcut-started dictation completes, inserts and is saved after the guide closes")
+        attemptsBefore = controller.insertionAttempts; historyBefore = try guideStore.entries().count
+        controller.insertionOverride = nil; controller.setPhase(.ready, ""); controller.dictation.fromGuide = true; controller.murmurIsFrontmost = { false }
+        controller.setupResult = nil; controller.lastDictationText = nil
+        // Closing while transcribing: the saved transcript is deleted, and complete() and deliver() stop before any insert.
+        controller.dictation.fromGuide = true; controller.murmurIsFrontmost = { false }
+        for stage in ["deliver", "complete"] {
+            let closed = guideEntry("synthetic closed mid dictation")
+            try guideStore.save(closed)
+            controller.setPhase(.processing, "synthetic")
+            controller.abandonSetupDictation()
+            precondition(controller.setupDiscard, "closing a processing dictation marks it for discard")
+            if stage == "deliver" { controller.deliver(closed, store: guideStore, token: controller.generation, done: {}) }
+            else { controller.complete(ProcessingResult(outcome: .insert(closed.finalText), cleanupPath: .off), entry: closed, store: guideStore, done: {}) }
+            try closedClean("closing while transcribing (\(stage))")
+        }
+        // The provider-active branch: a cloud cleanup in flight when the guide closes is canceled and its saved transcript deleted.
+        let inFlight = guideEntry("synthetic cloud words")
+        try guideStore.save(inFlight)
+        controller.recoveryEntryID = inFlight.id; controller.requestStage = .cleanup; controller.requestDone = {}
+        controller.providerRequest.start({ try? await Task.sleep(nanoseconds: 5_000_000_000); return 0 }, deliver: { _ in })
+        controller.setPhase(.processing, "synthetic")
+        controller.abandonSetupDictation()
+        precondition(!controller.providerRequest.isActive && !controller.setupDiscard, "closing cancels the provider request")
+        try closedClean("closing during a cloud request")
+        controller.captureFake = nil; controller.listener = nil
+        controller.setPhase(.ready, ""); controller.setupShowing = false; controller.murmurIsFrontmost = { true }
         // The user's own cleanup route: local rules offer two styles until the model is ready; a Custom Provider never previews
         // without a configured provider, so the sentence goes nowhere.
         controller.cleanupChoice = .localRules
@@ -277,6 +322,15 @@ import AVFoundation
         precondition(ran { await controller.guidePreview("hello there", style: .faithful) } == "hello there", "Faithful is the raw words")
         controller.cleanupChoice = .localModel
         precondition(!controller.cleanupModelUsable || controller.guideStyles.count == 2, "the local model route waits for its model")
+        // Local model route with its model ready offers all four styles (where the build has the manifest); Apple is not a cleanup route on Mac,
+        // and a configured Custom Provider cannot be previewed here without sending text over the network, so no seam is used for it.
+        if controller.localSlot.downloader != nil {
+            controller.cleanupChoice = .localModel
+            let keptStatus = controller.localSlot.status
+            controller.localSlot.status = .ready
+            precondition(controller.guideStyles.count == 4 && controller.guideBytes(speechPending: false, cleanupPending: false) == nil, "the local model route offers all four styles once ready, with nothing left to download")
+            controller.localSlot.status = keptStatus
+        }
         controller.cleanupChoice = .customAPI
         precondition(!controller.cleanupModelUsable, "no local cleanup model download on a Custom Provider route")
         precondition(controller.guideStyles.count == 4, "a Custom Provider offers its own styles")

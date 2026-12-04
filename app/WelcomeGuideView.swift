@@ -10,6 +10,14 @@ enum GuideSheet: String, Identifiable { case terms, licences, sources; var id: S
 enum GuidePerm { case idle, wait, ok }
 enum GuideReal { case idle, wait, done }
 
+extension GuideState {
+    /// The sample sentence: Murmur's text, shown as if heard. Touches no controller, History or Insights.
+    mutating func takeSample(_ use: GuideText.Use) {
+        heard = true; sample = true; cheer = false; listening = false; notice = nil
+        text = use.samples[0]; seconds = use.secs
+    }
+}
+
 /// Everything the guide shows that is not saved. The optional fields stand in for live state in the UI fixtures.
 struct GuideState {
     var page = WelcomeGuide.Page.uses
@@ -37,8 +45,8 @@ struct GuideState {
     var sheet: GuideSheet?
     /// The cleanup provider could not preview the sentence (no key, offline, model missing).
     var previewFailed = false
-    /// Fixtures: the total still to download, in bytes.
-    var size: Int64?
+    /// Fixtures: whether "Open <app>" would launch the chosen app on this Mac.
+    var opens: Bool?
     var micDenied: Bool?, model: GuideModel?, ax: GuidePerm?, im: GuidePerm?, cleanup: GuideModel?, styles: [CleanupStyle]?
 }
 
@@ -128,7 +136,7 @@ struct WelcomeGuideView: View {
         .onAppear {
             controller.setupShowing = true; if s.page == .everywhere { detectApps() }
             // A guide reopened after terms were accepted carries on with the downloads it had started.
-            if !fixed, s.page != .uses { controller.startGuideDownloads() }
+            if !fixed, s.page != .uses { controller.startGuideDownloads(resumingCancelled: false) }
         }
         .onDisappear { controller.abandonSetupDictation(); controller.setupShowing = false; controller.setupResult = nil }
         .onChange(of: s.page) { WelcomeGuide.save(s.page) }
@@ -196,7 +204,7 @@ struct WelcomeGuideView: View {
             drawing
             Spacer(minLength: 8)
             if s.page == .uses { termsLine.padding(.bottom, 12) }
-            if let bytes = s.size ?? controller.guideDownloadBytes, bytes > 0 {
+            if let bytes = controller.guideBytes(speechPending: speech != .ready, cleanupPending: cleanup != nil && cleanup != .ready), bytes > 0 {
                 Text(GuideText.sizeLine(ModelFacts.formatBytes(bytes))).font(WindowType.body(12)).foregroundStyle(SetupPalette.muted)
                     .frame(maxWidth: .infinity, alignment: .trailing).padding(.bottom, 4)
             }
@@ -293,16 +301,8 @@ struct WelcomeGuideView: View {
     }
 
     private func chip(_ label: String, on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                if on { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(SetupPalette.blue) }
-                Text(label).font(WindowType.body(13, weight: on ? .semibold : .medium))
-            }
-            .padding(.horizontal, 14).frame(minHeight: 30)
-            .overlay(Capsule().strokeBorder(on ? Palette.accent : SetupPalette.muted, lineWidth: on ? 2 : 1)).clipShape(Capsule())
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).focusEffectDisabled().padding(.horizontal, 2).accessibilityAddTraits(on ? .isSelected : [])
+        Button(action: action) { ChipFace(label: label, on: on) }
+            .buttonStyle(.plain).focusEffectDisabled().padding(.horizontal, 4).accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private var listeningBars: some View {
@@ -350,7 +350,7 @@ struct WelcomeGuideView: View {
             switch state {
             case .ok: HStack(spacing: 6) { Image(systemName: "checkmark").foregroundStyle(SetupPalette.blue); Text("Ready") }.font(WindowType.body(14, weight: .semibold)).accessibilityElement(children: .combine)
             case .wait: HStack(spacing: 8) { listeningBars; Text("Waiting for macOS…").font(WindowType.body(14, weight: .semibold)) }
-            case .idle: Button("Open Settings") { s.requested.insert(p); controller.requestPermission(p) }.buttonStyle(InkButtonStyle())
+            case .idle: Button("Open Settings") { s.requested.insert(p); controller.requestPermission(p) }.buttonStyle(InkButtonStyle(guide: true))
             }
         }
         .padding(.vertical, 12).padding(.horizontal, 2).frame(minHeight: 60)
@@ -451,26 +451,26 @@ struct WelcomeGuideView: View {
     }
 
     @ViewBuilder private var sayArea: some View {
-        let sampleButton = Button("Use a Sample Sentence") { takeSample() }.buttonStyle(InkButtonStyle(kind: .outline))
+        let sampleButton = Button("Use a Sample Sentence") { takeSample() }.buttonStyle(InkButtonStyle(kind: .outline, guide: true))
         if let notice = s.notice, !micDenied { alert(notice) }
         if micDenied {
             alert(GuideText.micDenied)
-            HStack(spacing: 14) { Button("Open Settings") { controller.openPermissionSettings(.microphone) }.buttonStyle(InkButtonStyle()); sampleButton }.padding(.top, 12)
+            HStack(spacing: 14) { Button("Open Settings") { controller.openPermissionSettings(.microphone) }.buttonStyle(InkButtonStyle(guide: true)); sampleButton }.padding(.top, 12)
         } else if speech.failed {
             alert(GuideText.modelFailed)
-            HStack(spacing: 14) { Button("Retry Download") { controller.startGuideDownloads() }.buttonStyle(InkButtonStyle()); sampleButton }.padding(.top, 12)
+            HStack(spacing: 14) { Button("Retry Download") { controller.startGuideDownloads() }.buttonStyle(InkButtonStyle(guide: true)); sampleButton }.padding(.top, 12)
         } else if speech == .idle || speech == .cancelled {
             alert(speech == .cancelled ? GuideText.speechCancelled : GuideText.speechNotStarted)
-            HStack(spacing: 14) { Button(speech == .cancelled ? "Resume Download" : "Start Download") { controller.startGuideDownloads() }.buttonStyle(InkButtonStyle()); sampleButton }.padding(.top, 12)
+            HStack(spacing: 14) { Button(speech == .cancelled ? "Resume Download" : "Start Download") { controller.startGuideDownloads() }.buttonStyle(InkButtonStyle(guide: true)); sampleButton }.padding(.top, 12)
         } else if speech != .ready {
             alert(GuideText.modelWaiting(speech.percent))
-            HStack(spacing: 14) { Button("Start Dictating") {}.buttonStyle(InkButtonStyle()).disabled(true); sampleButton }.padding(.top, 12)
+            HStack(spacing: 14) { Button("Start Dictating") {}.buttonStyle(InkButtonStyle(guide: true)).disabled(true); sampleButton }.padding(.top, 12)
         } else {
             HStack(spacing: 14) {
                 Button(s.listening ? "Stop and Transcribe" : s.heard ? "Try Again" : "Start Dictating") { dictate() }
-                    .buttonStyle(InkButtonStyle(kind: s.heard && !coach ? .outline : .filled)).disabled(controller.isBusy && !s.listening)
+                    .buttonStyle(InkButtonStyle(kind: s.heard && !coach ? .outline : .filled, guide: true)).disabled(controller.isBusy && !s.listening)
                 if s.listening { listeningBars }
-                if controller.isBusy && !s.listening { Button("Cancel") { awaiting = false; controller.cancelRecording() }.buttonStyle(InkButtonStyle(kind: .outline)) }
+                if controller.isBusy && !s.listening { Button("Cancel") { awaiting = false; controller.cancelRecording() }.buttonStyle(InkButtonStyle(kind: .outline, guide: true)) }
             }.padding(.top, 16)
         }
     }
@@ -484,8 +484,7 @@ struct WelcomeGuideView: View {
         } else { controller.toggleSetupDictation() }
     }
     private func takeSample() {
-        s.heard = true; s.sample = true; s.cheer = false; s.listening = false; awaiting = false; s.notice = nil
-        s.text = use.samples[0]; s.seconds = use.secs
+        awaiting = false; s.takeSample(use)
     }
     /// The words arrive one at a time, then the page celebrates.
     private func land(_ result: AppController.SetupResult) {
@@ -543,10 +542,10 @@ struct WelcomeGuideView: View {
         let failed = cleanup?.failed == true
         if failed || cleanup == .idle || cleanup == .cancelled {
             alert(failed ? GuideText.cleanupFailed : cleanup == .cancelled ? GuideText.cleanupCancelled : GuideText.cleanupNotStarted)
-            Button(failed ? "Retry Download" : cleanup == .cancelled ? "Resume Download" : "Start Download") { controller.startGuideDownloads() }.buttonStyle(InkButtonStyle()).padding(.top, 12)
+            Button(failed ? "Retry Download" : cleanup == .cancelled ? "Resume Download" : "Start Download") { controller.startGuideDownloads() }.buttonStyle(InkButtonStyle(guide: true)).padding(.top, 12)
         } else if s.previewFailed {
             alert(GuideText.previewFailed)
-            Button("Retry") { s.previewFailed = false; Task { await loadPreviews() } }.buttonStyle(InkButtonStyle()).padding(.top, 12)
+            Button("Retry") { s.previewFailed = false; Task { await loadPreviews() } }.buttonStyle(InkButtonStyle(guide: true)).padding(.top, 12)
         }
     }
     private func preview(_ style: CleanupStyle) -> String {
@@ -580,7 +579,7 @@ struct WelcomeGuideView: View {
                 head(GuideText.sayInTitle(target), "", GuideText.sayInMore, shortView: AnyView(sayInLine(target)))
                 HStack(spacing: 14) {
                     if s.real == .wait { listeningBars; Text("Waiting for you in \(target)…").font(WindowType.body(13)).foregroundStyle(SetupPalette.muted) }
-                    else { Button(GuideText.openLabel(app: s.app, opens: appURL(s.app) != nil)) { waitForApp() }.buttonStyle(InkButtonStyle()) }
+                    else { Button(GuideText.openLabel(app: s.app, opens: s.opens ?? (appURL(s.app) != nil), another: !named)) { waitForApp() }.buttonStyle(InkButtonStyle(guide: true)) }
                 }.padding(.top, 24)
             })
         }
@@ -603,7 +602,7 @@ struct WelcomeGuideView: View {
             Text(controller.shortcutName).font(WindowType.body(12, weight: .semibold)).padding(.horizontal, 8).padding(.vertical, 2)
                 .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(SetupPalette.ink.opacity(0.4), lineWidth: 1)).foregroundStyle(SetupPalette.ink)
             Text(line.after)
-        }.font(WindowType.body(13)).foregroundStyle(SetupPalette.muted).lineLimit(1).fixedSize()
+        }.font(WindowType.body(13)).foregroundStyle(SetupPalette.muted).lineLimit(1).truncationMode(.middle)
         .accessibilityElement(children: .ignore).accessibilityLabel("\(line.before) \(controller.shortcutName) \(line.after)")
     }
 
@@ -638,10 +637,10 @@ struct WelcomeGuideView: View {
             }
         }()
         return HStack(spacing: 8) {
-            if page != .uses { Button("← Back") { go(WelcomeGuide.Page(rawValue: page.rawValue - 1)!) }.buttonStyle(InkButtonStyle(kind: .outline)) }
-            if s.real != .done { Button("Finish Later") { if let style = s.style { s.progress.style = style.label; WelcomeGuide.save(s.progress) }; close() }.buttonStyle(InkButtonStyle(kind: .plain)).help("Closes the guide. It reopens where you stopped.") }
+            if page != .uses { Button("← Back") { go(WelcomeGuide.Page(rawValue: page.rawValue - 1)!) }.buttonStyle(InkButtonStyle(kind: .outline, guide: true)) }
+            if s.real != .done { Button("Finish Later") { if let style = s.style { s.progress.style = style.label; WelcomeGuide.save(s.progress) }; close() }.buttonStyle(InkButtonStyle(kind: .plain, guide: true)).help("Closes the guide. It reopens where you stopped.") }
             Spacer()
-            Button(label) { next() }.buttonStyle(InkButtonStyle(kind: quiet ? .outline : .filled)).disabled(!enabled).keyboardShortcut(.defaultAction)
+            Button(label) { next() }.buttonStyle(InkButtonStyle(kind: quiet ? .outline : .filled, guide: true)).disabled(!enabled).keyboardShortcut(.defaultAction)
         }.padding(.top, 24)
     }
     private func next() {
@@ -658,6 +657,22 @@ extension GuideModel {
     var percent: Int? { switch self { case .downloading(let p), .failed(let p): p; case .ready: 100; case .idle, .cancelled: 0 } }
     var failed: Bool { if case .failed = self { true } else { false } }
     var isWorking: Bool { if case .downloading = self { true } else { false } }
+}
+
+/// A chip's face. The system focus ring is square-cornered and clips against the capsule, so the face is clipped to its capsule and the keyboard focus is drawn inside it as a thick ring.
+private struct ChipFace: View {
+    let label: String, on: Bool
+    @Environment(\.isFocused) private var focused
+    var body: some View {
+        HStack(spacing: 6) {
+            if on { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(SetupPalette.blue) }
+            Text(label).font(WindowType.body(13, weight: on ? .semibold : .medium))
+        }
+        .padding(.horizontal, 14).frame(minHeight: 30)
+        .overlay(Capsule().strokeBorder(on ? Palette.accent : SetupPalette.muted, lineWidth: on ? 2 : 1))
+        .overlay(Capsule().strokeBorder(SetupPalette.blue, lineWidth: 3).opacity(focused ? 1 : 0))
+        .clipShape(Capsule()).contentShape(Capsule())
+    }
 }
 
 /// The mark's five bars, which wave when the page celebrates.
@@ -732,7 +747,7 @@ struct GuideSheetView: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            HStack { Spacer(); Button("Done") { dismiss() }.buttonStyle(InkButtonStyle()).keyboardShortcut(.defaultAction) }
+            HStack { Spacer(); Button("Done") { dismiss() }.buttonStyle(InkButtonStyle(guide: true)).keyboardShortcut(.defaultAction) }
         }
         .padding(24).frame(width: 600, height: kind == .sources ? 230 : 600).foregroundStyle(SetupPalette.ink).background(SetupPalette.ground)
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(SetupPalette.ink.opacity(0.3), lineWidth: 1))
