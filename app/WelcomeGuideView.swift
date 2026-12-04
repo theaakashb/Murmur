@@ -28,6 +28,8 @@ struct GuideState {
     var requested: Set<Permission> = []
     /// Installed apps for the last page's chips; nil until the page has looked. Never saved.
     var detected: [String]?
+    /// Fixtures: the burst frozen at this point (0 to 1), and reduced motion forced on.
+    var burstT: Double?, calm = false
     var micDenied: Bool?, model: GuideModel?, ax: GuidePerm?, im: GuidePerm?, cleanup: GuideModel?, styles: [CleanupStyle]?
 }
 
@@ -49,7 +51,8 @@ struct WelcomeGuideView: View {
     @State private var baseline: String?
     @State private var sheet: GuideSheet?
     private let fixed: Bool
-    @Environment(\.accessibilityReduceMotion) private var calm
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var calm: Bool { reduceMotion || s.calm }
     private let poll = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     init(controller: AppController, close: @escaping () -> Void, fixture: GuideState? = nil) {
@@ -57,7 +60,7 @@ struct WelcomeGuideView: View {
         var start = fixture ?? GuideState(page: WelcomeGuide.resumePage(), progress: WelcomeGuide.progress())
         if start.progress.first == nil { start.progress.first = start.progress.uses.first }
         if start.app == nil { start.app = start.progress.app }
-        _s = State(initialValue: start); _grown = State(initialValue: fixture != nil)
+        _s = State(initialValue: start); _burst = State(initialValue: start.burstT.map { (18, 18, $0) }); _cheering = State(initialValue: start.burstT != nil); _grown = State(initialValue: fixture != nil)
     }
 
     // MARK: Derived
@@ -592,13 +595,14 @@ private struct Burst: View, Animatable {
     var t: Double
     var animatableData: Double { get { t } set { t = newValue } }
     var body: some View {
+        let eased = 1 - pow(1 - t, 3) // thrown out fast, then slowing
         var state = UInt32(truncatingIfNeeded: seed)
         func r() -> Double { state = state &* 1664525 &+ 1013904223; return Double(state) / 4294967296 }
         return ZStack {
             ForEach(0..<count, id: \.self) { i in
                 let a = r() * .pi * 2, d = 70 + r() * (count > 20 ? 200 : 130), spin = r() * 360
                 Capsule().fill(i % 3 == 0 ? SetupPalette.ink : SetupPalette.blue).frame(width: 4, height: 16)
-                    .rotationEffect(.degrees(spin + 120 * t)).offset(x: cos(a) * d * t, y: (sin(a) * d - 30) * t)
+                    .rotationEffect(.degrees(spin + 120 * t)).offset(x: cos(a) * d * eased, y: (sin(a) * d - 30) * eased)
                     .opacity(t < 0.12 ? t / 0.12 : t < 0.65 ? 1 : max(0, (1 - t) / 0.35)).scaleEffect(0.3 + 0.7 * t)
             }
         }.allowsHitTesting(false).accessibilityHidden(true)
@@ -614,7 +618,7 @@ private extension Array { subscript(safe i: Int) -> Element? { indices.contains(
 
 /// Terms of Use, the model licences and the sources behind the figures: plain text in a sheet.
 struct GuideSheetView: View {
-    let kind: GuideSheet
+    @State var kind: GuideSheet
     let controller: AppController
     @Environment(\.dismiss) private var dismiss
     var body: some View {
@@ -624,7 +628,7 @@ struct GuideSheetView: View {
                     Text(title).font(WindowType.body(24, weight: .medium))
                     switch kind {
                     case .terms: ForEach(Array(GuideText.termsBody.enumerated()), id: \.offset) { _, p in
-                        (Text(p.0.isEmpty ? "" : p.0 + " ").bold() + Text(p.1)).font(WindowType.body(13)).fixedSize(horizontal: false, vertical: true) }
+                        Text(paragraph(p.0, p.1)).font(WindowType.body(13)).fixedSize(horizontal: false, vertical: true) }
                     case .licences:
                         ForEach(GuideText.licencesList, id: \.self) { Text($0).font(WindowType.body(13)) }
                         Text(GuideText.lfmNote).font(WindowType.body(13))
@@ -639,6 +643,14 @@ struct GuideSheetView: View {
             HStack { Spacer(); Button("Done") { dismiss() }.buttonStyle(InkButtonStyle()).keyboardShortcut(.defaultAction) }
         }
         .padding(24).frame(width: 520, height: 420).foregroundStyle(SetupPalette.ink).background(SetupPalette.ground)
+        .environment(\.openURL, OpenURLAction { url in kind = GuideSheet(rawValue: url.host ?? "") ?? kind; return .handled })
+    }
+    /// The bold lead-in and text; "list of model licences" opens the licence list in this same sheet.
+    private func paragraph(_ lead: String, _ body: String) -> AttributedString {
+        var lead = AttributedString(lead.isEmpty ? "" : lead + " "); lead.inlinePresentationIntent = .stronglyEmphasized
+        var text = AttributedString(body)
+        if let range = text.range(of: GuideText.licencesListLink) { text[range].link = URL(string: "guide://licences"); text[range].underlineStyle = .single }
+        return lead + text
     }
     private var title: String { kind == .terms ? GuideText.termsTitle : kind == .licences ? GuideText.licencesTitle : GuideText.sourcesTitle }
 }

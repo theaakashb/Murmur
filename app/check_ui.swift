@@ -493,7 +493,7 @@ let fixtureFlags: [(flag: String, meaning: String)] = [
     ("--local-transcription", "transcription route Local"),
     ("--custom-transcription", "transcription route Custom provider"),
     ("--dictation-languages a,b", "dictation languages to show"),
-    ("--guide STATE", "open the welcome guide in a state: 1a-1c, 2a-2k, 3a-3d, 4a-4i (without it the guide is marked finished)"),
+    ("--guide STATE", "open the welcome guide in a state: 1a-1c, 2a-2m, 3a-3d, 4a-4i (without it the guide is marked finished)"),
     ("--home-milestone", "seed a 10,000-word milestone on Home"),
     ("--explore-dots", "seed first use 10 days ago so Settings shows the explore dots"),
     ("--tab", "with --explore-dots: open the Cues pane instead of General"),
@@ -559,7 +559,9 @@ extension GuideState {
         case "1c": s.progress.more = true; s.model = .idle; s.cleanup = .idle
         case "2a": s.model = .downloading(40)
         case "2b": s.listening = true; s.model = .downloading(40)
-        case "2c", "2d", "2e": said()
+        case "2c", "2e": said()
+        case "2d": said(); s.burstT = 0.3
+        case "2m": said(); s.burstT = 0.3; s.calm = true
         case "2f": said(); s.progress.more = true
         case "2g": said(); slow(1)
         case "2h": said(); slow(2)

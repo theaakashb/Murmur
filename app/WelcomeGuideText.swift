@@ -101,16 +101,16 @@ enum GuideText {
 
     // Terms, licences and sources.
     static let termsAccept = "By continuing, you accept the Terms and model licences."
-    static let termsLink = "Terms", licencesLink = "model licences", sourcesLink = "Sources"
+    static let termsLink = "Terms", licencesLink = "model licences", licencesListLink = "list of model licences", sourcesLink = "Sources"
     static let termsTitle = "Terms of Use"
     static let termsBody = [
         ("", "Murmur is free, open-source software under the MIT licence."),
         ("As is.", "Murmur and the models are provided “as is”, without warranty of any kind. To the extent the law allows, the authors of Murmur are not liable for any loss or damage from using Murmur or the models, including models we fine-tuned and host. Nothing here limits rights you have by law that cannot be excluded."),
         ("Check your text.", "Transcripts and cleaned text can be wrong, incomplete or change your meaning. Check anything that matters before you send or rely on it. Do not rely on Murmur for medical, legal, safety or emergency use."),
         ("Other people.", "If you record meetings or calls, you are responsible for getting the consent the law requires from everyone recorded."),
-        ("Models.", "Murmur downloads speech and cleanup models. Each is licensed by its maker, and by downloading or using it you accept its licence (list in Settings > About). Murmur Cleanup 1.2B is under the LFM Open License: free to use, but commercial use by an organisation with US$10 million or more in annual revenue is not licensed."),
+        ("Models.", "Murmur downloads speech and cleanup models. Each is licensed by its maker, and by downloading or using it you accept its licence (list of model licences). Murmur Cleanup 1.2B is under the LFM Open License: free to use, but commercial use by an organisation with US$10 million or more in annual revenue is not licensed."),
         ("Cloud providers.", "If you connect your own cloud provider, your text goes to that provider under its terms."),
-        ("Changes.", "We may update these terms. The current version is in Settings > About."),
+        ("Changes.", "We may update these terms. The current version is at murmurdictation.com/terms."),
         ("Contact.", "questions@clouddev.cc"),
     ]
     static let licencesTitle = "Model licences"
