@@ -547,16 +547,16 @@ extension GuideState {
     static func fixture(_ name: String) -> GuideState? {
         let sample = GuideText.use("messages"), at = Dictionary(uniqueKeysWithValues: zip(CleanupStyle.allCases, sample.samples))
         var s = GuideState(); s.progress.uses = ["messages", "notes"]; s.progress.first = "messages"
-        s.model = .ready; s.cleanup = .ready; s.micDenied = false; s.detected = ["Slack", "Messages", "Notes", "Notion"]
+        s.model = .ready; s.cleanup = .ready; s.micDenied = false; s.ax = .idle; s.im = .idle; s.detected = ["Slack", "Messages", "Notes", "Notion"]
         func said() { s.heard = true; s.cheer = true; s.text = sample.samples[0]; s.seconds = sample.secs; s.tries = 1; s.previews = at }
         func slow(_ tries: Int) { s.seconds = 26; s.tries = tries }
         func done() { s.ax = .ok; s.im = .ok; s.real = .done }
         guard let page = name.first.flatMap({ Int(String($0)) }).flatMap({ WelcomeGuide.Page(rawValue: $0 - 1) }) else { return nil }
         s.page = page
         switch name {
-        case "1a": s.progress.uses = []; s.progress.first = nil; s.model = .downloading(40); s.cleanup = .downloading(12)
-        case "1b": s.model = .downloading(40); s.cleanup = .downloading(12)
-        case "1c": s.progress.more = true; s.model = .downloading(40)
+        case "1a": s.progress.uses = []; s.progress.first = nil; s.model = .idle; s.cleanup = .idle
+        case "1b": s.model = .idle; s.cleanup = .idle
+        case "1c": s.progress.more = true; s.model = .idle; s.cleanup = .idle
         case "2a": s.model = .downloading(40)
         case "2b": s.listening = true; s.model = .downloading(40)
         case "2c", "2d", "2e": said()

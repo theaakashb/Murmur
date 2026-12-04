@@ -111,7 +111,7 @@ enum GuideText {
         ("Models.", "Murmur downloads speech and cleanup models. Each is licensed by its maker, and by downloading or using it you accept its licence (list in Settings > About). Murmur Cleanup 1.2B is under the LFM Open License: free to use, including commercially, unless your organisation has US$10 million or more in annual revenue."),
         ("Cloud providers.", "If you connect your own cloud provider, your text goes to that provider under its terms."),
         ("Changes.", "We may update these terms. The current version is in Settings > About."),
-        ("Contact.", "accessibility@clouddev.cc"),
+        ("Contact.", "questions@clouddev.cc"),
     ]
     static let licencesTitle = "Model licences"
     static let licencesList = [
