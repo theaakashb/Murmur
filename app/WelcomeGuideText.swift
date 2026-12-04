@@ -108,7 +108,7 @@ enum GuideText {
         ("As is.", "Murmur and the models are provided “as is”, without warranty of any kind. To the extent the law allows, the authors of Murmur are not liable for any loss or damage from using Murmur or the models, including models we fine-tuned and host. Nothing here limits rights you have by law that cannot be excluded."),
         ("Check your text.", "Transcripts and cleaned text can be wrong, incomplete or change your meaning. Check anything that matters before you send or rely on it. Do not rely on Murmur for medical, legal, safety or emergency use."),
         ("Other people.", "If you record meetings or calls, you are responsible for getting the consent the law requires from everyone recorded."),
-        ("Models.", "Murmur downloads speech and cleanup models. Each is licensed by its maker, and by downloading or using it you accept its licence (list in Settings > About). Murmur Cleanup 1.2B is under the LFM Open License: free to use, including commercially, unless your organisation has US$10 million or more in annual revenue."),
+        ("Models.", "Murmur downloads speech and cleanup models. Each is licensed by its maker, and by downloading or using it you accept its licence (list in Settings > About). Murmur Cleanup 1.2B is under the LFM Open License: free to use, but commercial use by an organisation with US$10 million or more in annual revenue is not licensed."),
         ("Cloud providers.", "If you connect your own cloud provider, your text goes to that provider under its terms."),
         ("Changes.", "We may update these terms. The current version is in Settings > About."),
         ("Contact.", "questions@clouddev.cc"),
@@ -120,7 +120,7 @@ enum GuideText {
         "pyannote, WeSpeaker, Silero: see each model’s download notice",
         "Murmur Cleanup 1.2B: LFM Open License v1.0",
     ]
-    static let lfmNote = "Free to use. Companies with $10M+ revenue need a Liquid AI licence."
+    static let lfmNote = "Free to use. Companies with $10M+ revenue need a Liquid AI licence for commercial use."
     static let sourcesTitle = "Sources"
     static let sources = [
         "Typing speed: 51.56 words a minute, the average of 168,000 people. Dhakal, Feit, Kristensson and Oulasvirta, “Observations on Typing from 136 Million Keystrokes”, CHI 2018.",
