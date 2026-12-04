@@ -90,7 +90,7 @@ internal sealed class WelcomeWindow : Window
         {
             poll.Stop(); typing.Stop(); closed.Cancel();
             dictation = real = null; latest = null; previews.Clear(); // nothing said outlives the window
-            controller.CancelRecording(); // first, while the guide's capture flags still hold: a cancelled dictation is delivered nowhere
+            controller.CancelGuideDictation(); // only the dictation the guide itself started (page 2); first, while the capture flags still hold, so it is delivered nowhere
             controller.SetupDictated -= OnDictated; controller.ShortcutPressed -= OnKeyPressed; s.DataReopened -= OnWiped;
             controller.SetupShowing = false; controller.SetupCapture = false;
             speechRow.Detach(); cleanupRow.Detach(); installed = null; AppScanner.Forget(); // nothing is inserted into another app, and the scanned names are dropped
@@ -252,7 +252,7 @@ internal sealed class WelcomeWindow : Window
     {
         heard = false; sample = false; cheer = false; dictation = null; latest = null; noResult = false; landed = null; NewDictation();
         controller.SetupCapture = true;
-        controller.StartDictationFromHome();
+        controller.StartGuideDictation();
         Render();
     }
 
