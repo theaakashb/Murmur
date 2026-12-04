@@ -13,6 +13,7 @@
 		03A4ABABB627679F62E71C72 /* SessionPaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8B9E798071F8A70D1D5C5DC /* SessionPaceTests.swift */; };
 		0588854BBE25F24D592E8FE7 /* BenchReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97E93C89AD7D9293E376A0DA /* BenchReport.swift */; };
 		0AA70604A7FA90BBE5628903 /* MurmurWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B2B2502E843CAAC820FB528 /* MurmurWidgets.swift */; };
+		0B1E5086DF5C2FE83CA0E7C9 /* GuideRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD151C9CC08449ED0730BDBC /* GuideRecorder.swift */; };
 		0E4834C9CF0B68B3671F12A0 /* KeyboardModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FA6A95B61B14D7DDC0FC96A /* KeyboardModel.swift */; };
 		107C23DE42FF988D4084B202 /* Learning.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AB676721C1B2D284AB5E0C3 /* Learning.swift */; };
 		132648B9FC36BE146F080C84 /* GuidePaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11C3DE31944C2BF0667AD30F /* GuidePaceTests.swift */; };
@@ -21,6 +22,7 @@
 		207248E47146073630C05874 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 0073C304E7F2258AF1696E30 /* PrivacyInfo.xcprivacy */; };
 		25EFA7426DDE61BB7CACDC00 /* StopListeningIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0D3D8EE231693004DB45467 /* StopListeningIntent.swift */; };
 		26B10428DAC8A57FA857A317 /* RecordingArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB81EBCED6F937C4F6283D54 /* RecordingArchive.swift */; };
+		28D78FB9653F76845C9D27BF /* GuidePreviewStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24657577390012E01890F93F /* GuidePreviewStateTests.swift */; };
 		2AADF2B05B5D7F1C702E35DB /* BenchReportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA484B9F989ACF0C9A9340E8 /* BenchReportTests.swift */; };
 		2BD39EF5A622F8B879F90582 /* MurmurWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BC46683E71A8D32F7DD1E8A5 /* MurmurWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		2F417D0F83F738131D8B2DE1 /* MurmurKeyboard.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 05AD0D5776C091609CEE64DC /* MurmurKeyboard.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -82,6 +84,7 @@
 		EE531739EAED6383E1ECF91F /* clip12s.wav in Resources */ = {isa = PBXBuildFile; fileRef = B4B641841D25726604DC1200 /* clip12s.wav */; };
 		F14EFE472AE3C00D8634925D /* InstrumentSerif-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 66E514381FEE2D2450099D30 /* InstrumentSerif-Regular.ttf */; };
 		F411626836DE0A54A664FBFD /* KeyboardShot.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6E500C5753E2E4DDFF00484 /* KeyboardShot.swift */; };
+		F8A9464AA7505954A7879995 /* GuidePreviewState.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFF5934EBB3932C18EC2D5E1 /* GuidePreviewState.swift */; };
 		FC03E02EF259113CC2330496 /* ListeningSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42F75895B7B16B1582A6D55A /* ListeningSession.swift */; };
 /* End PBXBuildFile section */
 
@@ -143,6 +146,7 @@
 		1A35F98C74ACAE72334ACF5D /* CleanupLexicon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CleanupLexicon.swift; sourceTree = "<group>"; };
 		1EC05706BDDF617F2CBF12AD /* MurmurTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MurmurTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		21BD1A26CF19A855CCCD7771 /* cleanup-corpus.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "cleanup-corpus.json"; sourceTree = "<group>"; };
+		24657577390012E01890F93F /* GuidePreviewStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuidePreviewStateTests.swift; sourceTree = "<group>"; };
 		25D2A8CC9BF72301AF8F0D1B /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		2CE099368D4E935DD7F82BF6 /* RuleCleaner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuleCleaner.swift; sourceTree = "<group>"; };
 		2D256C009CA49000A57D6793 /* PromptHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PromptHeader.swift; sourceTree = "<group>"; };
@@ -186,6 +190,7 @@
 		C8392BB04B63BEA3B63121AD /* DMSans.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = DMSans.ttf; sourceTree = "<group>"; };
 		CA698E8C183EEAA350A212D0 /* EngineCleanupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EngineCleanupTests.swift; sourceTree = "<group>"; };
 		CA753C4D252E21290F01D586 /* ListeningPace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningPace.swift; sourceTree = "<group>"; };
+		CD151C9CC08449ED0730BDBC /* GuideRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuideRecorder.swift; sourceTree = "<group>"; };
 		CE0E42331A1F2BE30BECA0BD /* BackgroundHostAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundHostAdapter.swift; sourceTree = "<group>"; };
 		CE1523D10347CE1496F0AC69 /* DMSans-OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "DMSans-OFL.txt"; sourceTree = "<group>"; };
 		D0BC77E286807656E721C030 /* HistoryManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryManager.swift; sourceTree = "<group>"; };
@@ -204,7 +209,8 @@
 		F3CE4361BD08A9B56ACC1B4C /* Dictionary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Dictionary.swift; sourceTree = "<group>"; };
 		F4573BBE2D6D420355B0E311 /* DictationPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationPipeline.swift; sourceTree = "<group>"; };
 		FE00D2933EEE629FA98C3B63 /* SharedStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedStoreTests.swift; sourceTree = "<group>"; };
-		"TEMP_32097C85-DB7E-42F5-AEBD-7ACD5C20B993" /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
+		FFF5934EBB3932C18EC2D5E1 /* GuidePreviewState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuidePreviewState.swift; sourceTree = "<group>"; };
+		"TEMP_6EC3416E-FEFB-4C97-B306-27BDFA5D1344" /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -248,6 +254,7 @@
 				CA698E8C183EEAA350A212D0 /* EngineCleanupTests.swift */,
 				4B61518B172B090DEBE3A5AA /* EngineModelStoreTests.swift */,
 				11C3DE31944C2BF0667AD30F /* GuidePaceTests.swift */,
+				24657577390012E01890F93F /* GuidePreviewStateTests.swift */,
 				8CDA227A12D00C03E022B677 /* HistoryManagerTests.swift */,
 				E4663289B426233F33DE91F0 /* PhoneDictionaryTests.swift */,
 				B407CAF79752C27E46B3DE83 /* RecordingArchiveTests.swift */,
@@ -302,6 +309,7 @@
 			isa = PBXGroup;
 			children = (
 				8B022848395042053E796217 /* DictationView.swift */,
+				FFF5934EBB3932C18EC2D5E1 /* GuidePreviewState.swift */,
 				B6E500C5753E2E4DDFF00484 /* KeyboardShot.swift */,
 				6EEEB8485979634C3299CB0E /* OnboardingView.swift */,
 				25D2A8CC9BF72301AF8F0D1B /* RootView.swift */,
@@ -408,6 +416,7 @@
 			isa = PBXGroup;
 			children = (
 				F4573BBE2D6D420355B0E311 /* DictationPipeline.swift */,
+				CD151C9CC08449ED0730BDBC /* GuideRecorder.swift */,
 				D0BC77E286807656E721C030 /* HistoryManager.swift */,
 				D43C7DAB7CB3F5EFB36AAA4A /* ListeningActivityAttributes.swift */,
 				CA753C4D252E21290F01D586 /* ListeningPace.swift */,
@@ -483,10 +492,10 @@
 			path = UITests;
 			sourceTree = "<group>";
 		};
-		"TEMP_B2378E9B-6436-48E5-91D7-79EDB77BA9D3" /* ios */ = {
+		"TEMP_F29B9A90-9E90-45FB-991C-473C383646BB" /* ios */ = {
 			isa = PBXGroup;
 			children = (
-				"TEMP_32097C85-DB7E-42F5-AEBD-7ACD5C20B993" /* Base.xcconfig */,
+				"TEMP_6EC3416E-FEFB-4C97-B306-27BDFA5D1344" /* Base.xcconfig */,
 			);
 			path = ios;
 			sourceTree = "<group>";
@@ -707,6 +716,8 @@
 				DB31DC390885192518DE86F2 /* DictationPipeline.swift in Sources */,
 				31378017F6DA6B36144D482B /* DictationView.swift in Sources */,
 				00879E51326BA7951192CF87 /* Dictionary.swift in Sources */,
+				F8A9464AA7505954A7879995 /* GuidePreviewState.swift in Sources */,
+				0B1E5086DF5C2FE83CA0E7C9 /* GuideRecorder.swift in Sources */,
 				61827FC50131982EFC1780AF /* HistoryManager.swift in Sources */,
 				4EECD40F90B9CEBFC4D050A1 /* Insights.swift in Sources */,
 				485072155E737DE244FD24DA /* KeyboardModel.swift in Sources */,
@@ -774,6 +785,7 @@
 				388270CC5715FF6B29C20110 /* EngineCleanupTests.swift in Sources */,
 				8670741B135A8361766BAA00 /* EngineModelStoreTests.swift in Sources */,
 				132648B9FC36BE146F080C84 /* GuidePaceTests.swift in Sources */,
+				28D78FB9653F76845C9D27BF /* GuidePreviewStateTests.swift in Sources */,
 				A5CA1F82031FD1EAD8BFA4B0 /* HistoryManagerTests.swift in Sources */,
 				59F52F3B08DDB9793CA80BA5 /* PhoneDictionaryTests.swift in Sources */,
 				6972092BBD9F7832E6D0493F /* RecordingArchiveTests.swift in Sources */,
@@ -915,7 +927,7 @@
 		};
 		9191DF2C32DAEF5A429C8A63 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_32097C85-DB7E-42F5-AEBD-7ACD5C20B993" /* Base.xcconfig */;
+			baseConfigurationReference = "TEMP_6EC3416E-FEFB-4C97-B306-27BDFA5D1344" /* Base.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -1009,7 +1021,7 @@
 		};
 		CD9AB829B5233A7B770568EE /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_32097C85-DB7E-42F5-AEBD-7ACD5C20B993" /* Base.xcconfig */;
+			baseConfigurationReference = "TEMP_6EC3416E-FEFB-4C97-B306-27BDFA5D1344" /* Base.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;

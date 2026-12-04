@@ -10,10 +10,10 @@ struct OnboardingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var sheet: GuideInfoSheet?
     @State private var downloadTask: Task<Void, Never>?
-    @ObservedObject private var session = ListeningSession.shared
-    @State private var recordingStarted: Date?
-    @State private var spokenSeconds: Double = 0
-    @State private var firstText = ""
+    @ObservedObject private var store = ModelStore.shared
+    @State private var guide = GuidePreviewState()
+    @State private var recorder = GuideRecorder()
+    @State private var recordError: String?
     private var picks: Set<String> { Set(picksRaw.split(separator: "\n").map(String.init)) }
     @AppStorage("style") private var styleRaw = Style.polish.rawValue
     @AppStorage("keyboardAdded") private var keyboardAdded = false
@@ -65,10 +65,13 @@ struct OnboardingView: View {
         }
     }
 
-    // 2. First words: microphone prompt, model download
+    // 2. First words: microphone prompt, model download, a real recording
     private var say: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            guideHeader(firstText.isEmpty ? GuideText.sayTitle : (GuidePace(text: firstText, seconds: spokenSeconds).isWin ? GuideText.winTitle(GuidePace(text: firstText, seconds: spokenSeconds).times, own: false) : GuideText.coachTitle), line: firstText.isEmpty ? GuideText.sayShort : "An estimate using the 36.2 wpm phone typing study average.", more: "iOS asks for the microphone once. Audio stays on this iPhone. " + GuideText.sayMoreDownloading)
+        let pace = guide.pace
+        return VStack(alignment: .leading, spacing: 18) {
+            guideHeader(pace.map { $0.isWin ? GuideText.winTitle($0.times, own: false) : GuideText.coachTitle } ?? GuideText.sayTitle,
+                        line: guide.heardText ?? guide.captureNotice ?? GuideText.sayShort,
+                        more: "iOS asks for the microphone once. Audio stays on this iPhone and is not saved. " + GuideText.sayMoreDownloading)
             Spacer()
             ZStack {
                 Circle().fill(Palette.pane).frame(width: 140, height: 140)
@@ -76,24 +79,16 @@ struct OnboardingView: View {
                 LogoBars().fill(.white).frame(width: 44, height: 44)
             }.frame(maxWidth: .infinity).accessibilityElement().accessibilityLabel("Microphone")
             Spacer()
-            if !firstText.isEmpty {
-                let pace = GuidePace(text: firstText, seconds: spokenSeconds)
+            if let pace {
                 ProgressView(value: pace.saidShare).tint(Palette.blue).accessibilityLabel("Speaking time compared with the phone typing study average")
-                Text("Said: \(pace.saidSeconds) seconds · phone typing average: \(pace.typedSeconds) seconds").font(Fonts.body(13)).foregroundStyle(Palette.muted)
+                Text(pace.isWin ? "Said: \(pace.saidSeconds) seconds · phone typing average: \(pace.typedSeconds) seconds" : "You said \(pace.wordCount) words.").font(Fonts.body(13)).foregroundStyle(Palette.muted)
                 Button("Sources") { sheet = .sources }.font(Fonts.body(13)).foregroundStyle(Palette.blue)
             }
             if !AppEnv.uitest {
-                Button(session.state == .dictating ? "Finish dictation" : "Start dictating") {
-                    if session.state == .dictating {
-                        spokenSeconds = recordingStarted.map { Date().timeIntervalSince($0) } ?? 0
-                        session.finishDictation()
-                    } else {
-                        recordingStarted = Date()
-                        Task { await session.beginDictation() }
-                    }
-                }.buttonStyle(PillButton(kind: .blue)).disabled(session.state == .processing)
+                Button(guide.capture == .recording ? "Finish dictation" : guide.capture == .transcribing ? "Transcribing…" : "Start dictating") { toggleRecording() }
+                    .buttonStyle(PillButton(kind: .blue)).disabled(guide.capture == .transcribing || mic != .granted || !store.parakeetReady)
             }
-            if let error = session.lastError { Text(error).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
+            if let recordError { Text(recordError).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
             if mic == .denied { Text(GuideText.micDenied.replacingOccurrences(of: "System Settings", with: "Settings")).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
             ModelLine().frame(maxWidth: .infinity)
             if downloadTask != nil { Button("Cancel download") { downloadTask?.cancel() }.font(Fonts.body(13)).accessibilityHint("Stops model downloads") }
@@ -101,17 +96,27 @@ struct OnboardingView: View {
                 Text(setupError).font(Fonts.body(14)).foregroundStyle(Palette.muted)
                 if downloadTask == nil { Button("Retry download") { startDownloads() }.font(Fonts.body(14)).foregroundStyle(Palette.blue) }
             }
-            Button("Use a Sample Sentence") { next() }.font(Fonts.body(14)).foregroundStyle(Palette.blue).frame(maxWidth: .infinity, minHeight: 44)
-            Button("Continue") { next() }.buttonStyle(PillButton()).disabled(mic == .unknown)
-        }
-        .onChange(of: session.lastResult?.id) { _, _ in
-            if spokenSeconds > 0, let result = session.lastResult { firstText = result.cleaned }
+            Button("Use a Sample Sentence") { guide.useSample(); next() }.font(Fonts.body(14)).foregroundStyle(Palette.blue).frame(maxWidth: .infinity, minHeight: 44)
+            Button("Continue") { if guide.heardText == nil { guide.useSample() }; next() }.buttonStyle(PillButton()).disabled(mic == .unknown || guide.isBusy)
         }
         .task {
             if AppEnv.uitest { return }
             let ok = await AVAudioApplication.requestRecordPermission()
             mic = ok ? .granted : .denied
             startDownloads()
+        }
+    }
+
+    private func toggleRecording() {
+        recordError = nil
+        if guide.capture == .recording {
+            guide.stopRecording()
+            Task {
+                do { let r = try await recorder.stop(); guide.finish(text: r.text, seconds: r.seconds) }
+                catch { guide.failTranscription() }
+            }
+        } else {
+            do { try recorder.start(); guide.startRecording() } catch { recordError = error.localizedDescription }
         }
     }
 
@@ -129,25 +134,49 @@ struct OnboardingView: View {
         }
     }
 
-    // 3. Your voice
+    // 3. Your voice: the sentence in four styles
     private var voice: some View {
-        let styles = Array(zip(Style.allCases, GuideText.tone).enumerated()).map { (label: $0.element.1, style: $0.element.0, i: $0.offset) }
+        let styles = Array(zip(Style.allCases, GuideText.tone))
+        let cleanupReady = store.localURL(.murmurCleanupQ8) != nil
         return VStack(alignment: .leading, spacing: 18) {
-            guideHeader(GuideText.voiceTitle, line: GuideText.voiceShort(sample: true, styles: 4), more: GuideText.voiceMore + " " + GuideText.sampleShort)
+            guideHeader(GuideText.voiceTitle, line: guide.header, more: GuideText.voiceMore + " " + GuideText.sampleShort)
             VStack(spacing: 8) {
-                ForEach(styles, id: \.i) { s in
-                    Button { styleRaw = s.style.rawValue } label: {
+                ForEach(styles, id: \.0) { style, label in
+                    Button { styleRaw = style.rawValue } label: {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(s.label).font(Fonts.body(16, .medium))
-                            Text(sample.samples[s.i]).font(Fonts.body(13)).foregroundStyle(Palette.muted)
-                                .lineLimit(styleRaw == s.style.rawValue ? nil : 1)
-                        }.foregroundStyle(Palette.ink).row(on: styleRaw == s.style.rawValue)
-                    }.buttonStyle(.plain).accessibilityAddTraits(styleRaw == s.style.rawValue ? .isSelected : [])
+                            Text(label).font(Fonts.body(16, .medium))
+                            Text(previewText(style)).font(Fonts.body(13)).foregroundStyle(Palette.muted)
+                                .lineLimit(styleRaw == style.rawValue ? nil : 1)
+                        }.foregroundStyle(Palette.ink).row(on: styleRaw == style.rawValue)
+                    }.buttonStyle(.plain).accessibilityAddTraits(styleRaw == style.rawValue ? .isSelected : [])
+                }
+            }
+            if let note = guide.notice(cleanupReady: cleanupReady, cleanupPercent: store.progress[.murmurCleanupQ8].map { Int(($0 * 100).rounded()) }) {
+                Text(note).font(Fonts.body(14)).foregroundStyle(Palette.muted).accessibilityIdentifier("previewNotice")
+                if guide.preview(.polish) == .failed || guide.preview(.professional) == .failed {
+                    Button("Retry") { guide.begin(rules: GuidePreviews.instant(guide.heardText ?? "")); Task { await loadPreviews() } }.font(Fonts.body(14)).foregroundStyle(Palette.blue)
                 }
             }
             Spacer(minLength: 0)
             Button("Continue") { next() }.buttonStyle(PillButton())
         }
+        .task { await loadPreviews() }
+    }
+
+    private func previewText(_ style: Style) -> String {
+        switch guide.preview(style) { case .ready(let t): t; case .loading: "…"; case .failed: "Not available" }
+    }
+
+    private func loadPreviews() async {
+        if guide.capture == .idle || guide.capture == .nothingHeard { guide.useSample() }
+        guard let raw = guide.heardText else {
+            if guide.previews.isEmpty { guide.begin(rules: Dictionary(uniqueKeysWithValues: zip(Style.allCases, sample.samples))) }
+            return
+        }
+        if guide.previews.isEmpty { guide.begin(rules: GuidePreviews.instant(raw)) }
+        // Polish and Professional wait for the cleanup model while it downloads.
+        while store.localURL(.murmurCleanupQ8) == nil, downloadTask != nil { try? await Task.sleep(for: .milliseconds(500)) }
+        for style in [Style.polish, .professional] where guide.preview(style) == .loading { guide.set(style, await GuidePreviews.model(raw, style: style)) }
     }
 
     // 4. Everywhere: keyboard and Full Access
@@ -187,8 +216,8 @@ struct OnboardingView: View {
     // 6. The win
     private var win: some View {
         let u = GuideText.use(picks.sorted().first)
-        let isSample = firstText.isEmpty
-        let pace = GuidePace(text: isSample ? u.samples[2] : firstText, seconds: isSample ? u.secs : spokenSeconds)
+        let isSample = guide.heardText == nil
+        let pace = GuidePace(text: guide.heardText ?? u.samples[2], seconds: isSample ? u.secs : guide.seconds)
         return VStack(alignment: .leading, spacing: 18) {
             guideHeader(!isSample && pace.isWin ? GuideText.backTitle(pace.minutesBack) : "Ready to dictate.", line: !isSample && pace.isWin ? GuideText.backShort : GuideText.sampleShort, more: !isSample && pace.isWin ? GuideText.backMore(wpm: pace.wpmShown, daily: GuidePace.dailyWords) : "The sample is illustrative. Phone typing averaged 36.2 words per minute in the cited study.") {
                 VStack(alignment: .leading, spacing: 8) {

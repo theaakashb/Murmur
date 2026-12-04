@@ -32,6 +32,18 @@ final class MurmurUITests: XCTestCase {
         XCTAssertTrue(app.buttons["talk"].waitForExistence(timeout: 20)); shot("7-home")
     }
 
+    func testSampleSentencePath() {
+        let app = launch(onboarded: false)
+        app.buttons["Messages I answer all day"].tap()
+        app.buttons["Continue"].tap()
+        XCTAssertTrue(app.buttons["Use a Sample Sentence"].waitForExistence(timeout: 20)); shot("2-say-sample")
+        app.buttons["Use a Sample Sentence"].tap()
+        XCTAssertTrue(app.staticTexts["What do you want to sound like?"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["Here’s a sample sentence four ways."].exists)
+        XCTAssertTrue(app.buttons["Word for word"].exists || app.staticTexts["Word for word"].exists)
+        shot("3-voice-sample")
+    }
+
     func testHomeAndSettings() {
         let app = launch(onboarded: true)
         XCTAssertTrue(app.buttons["talk"].waitForExistence(timeout: 10)); shot("home")
