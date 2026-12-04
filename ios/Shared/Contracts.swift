@@ -14,7 +14,8 @@ public enum Murmur {
     }
 }
 
-public enum Style: String, Codable, CaseIterable { case natural, polish, pro }
+/// Mirrors the Mac CleanupStyle (faithful, strict = "Natural", polish, professional). Codable and free of CleanupOptions so the keyboard stays small; the app maps it to CleanupStyle.
+public enum Style: String, Codable, CaseIterable { case faithful, strict, polish, professional }
 
 public struct SessionState: Codable, Equatable {
     public var listening = false          // listening session alive
