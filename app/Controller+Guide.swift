@@ -11,12 +11,13 @@ extension AppController {
         if cleanupModelUsable, !localSlot.row.isReady, !localSlot.row.isWorking { downloadLocalModel(confirmed: true) }
     }
     /// Cleanup beyond Faithful and Natural exists only for English dictation, and only where a model can run.
-    var cleanupModelUsable: Bool { chosenSpeechModel == .parakeetEnglish && localSlot.downloader != nil }
+    var cleanupModelUsable: Bool { chosenSpeechModel == .parakeetEnglish && cleanupChoice != .customAPI && localSlot.downloader != nil }
 
     /// The styles the guide can show now. Polish and Professional need the cleanup model to be ready.
     var guideStyles: [CleanupStyle] {
         guard chosenSpeechModel == .parakeetEnglish else { return [.faithful] }
-        return localSlot.row.isReady ? CleanupStyle.allCases : [.faithful, .strict]
+        // On a Custom Provider route the model styles run there, so they are offered without the local model.
+        return localSlot.row.isReady || cleanupChoice == .customAPI ? CleanupStyle.allCases : [.faithful, .strict]
     }
 
     /// `raw` as `style` writes it, through the same processing and guard as a dictation. Never changes a setting.

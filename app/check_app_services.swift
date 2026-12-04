@@ -312,12 +312,32 @@ func checkWelcomeGuide() {
     check(day.minutesBack == day.dayTyped - day.daySaid && day.saidShare == 8 / day.typed, "minutes back and the Said bar")
     // Detected apps: installed candidates in order for the picks, deduped, at most five; fewer than two fills from the fixed list.
     check(GuideText.appChips(uses: ["messages"]) { ["com.apple.MobileSMS", "com.hnc.Discord"].contains($0) } == ["Messages", "Discord"], "installed candidates only, in candidate order")
-    check(GuideText.appChips(uses: ["messages", "email"]) { _ in true } == ["Slack", "Messages", "WhatsApp", "Discord", "Telegram"], "at most five chips")
+    check(GuideText.appChips(uses: ["messages", "email"]) { _ in true } == ["Slack", "Mail", "Messages", "Outlook", "WhatsApp"], "picks share the chips round-robin, at most five")
+    check(GuideText.appChips(uses: ["messages", "email", "notes", "prompts"]) { _ in true } == ["Slack", "Mail", "Notes", "Claude", "Messages"], "four picks each show an app before any shows a second")
     check(GuideText.appChips(uses: ["email"]) { _ in true } == ["Mail", "Outlook", "Spark"], "a website candidate is never detected")
     check(GuideText.appChips(uses: ["notes"]) { $0 == "notion.id" } == ["Notion", "Notes"], "fewer than two detected fills from the fixed list")
     check(GuideText.appChips(uses: ["prompts"]) { _ in false } == ["Claude", "ChatGPT"], "none detected falls back to the fixed list")
     check(GuideText.appChips(uses: []) { $0 == "com.apple.MobileSMS" } == ["Messages", "Slack"], "no picks behaves as Messages")
     check(GuideText.bundleID("Slack") == "com.tinyspeck.slackmacgap" && GuideText.bundleID("Gmail") == nil, "bundle IDs come from the candidate table")
+    // Review fixes.
+    let fresh = UserDefaults(suiteName: "murmur-guide-resume-\(UUID())")!
+    WelcomeGuide.save(.voice, fresh); WelcomeGuide.save(WelcomeGuide.Progress(uses: ["notes"], first: "notes", style: "Polish"), fresh)
+    check(WelcomeGuide.startPage(fresh) == .uses, "a saved page 3 without accepted terms opens at page 1")
+    WelcomeGuide.acceptTerms(fresh)
+    check(WelcomeGuide.startPage(fresh) == .voice && WelcomeGuide.progress(fresh).style == "Polish", "page 3 resumes with its picks and saved style")
+    WelcomeGuide.save(.everywhere, fresh)
+    check(WelcomeGuide.startPage(fresh) == .everywhere, "page 4 resumes")
+    WelcomeGuide.save(WelcomeGuide.Progress(), fresh)
+    check(WelcomeGuide.startPage(fresh) == .uses, "no picks cannot resume past page 1")
+    let first = fresh.object(forKey: WelcomeGuide.termsDateKey) as? Date
+    WelcomeGuide.acceptTerms(fresh, now: Date().addingTimeInterval(3600))
+    check(fresh.object(forKey: WelcomeGuide.termsDateKey) as? Date == first, "a replay keeps the first accepted date")
+    fresh.removePersistentDomain(forName: "murmur-guide-resume")
+    check(!WelcomeGuide.isUsable(text: "hello", seconds: nil) && !WelcomeGuide.isUsable(text: "  ", seconds: 4) && !WelcomeGuide.isUsable(text: "hello", seconds: 0) && WelcomeGuide.isUsable(text: "hello", seconds: 3), "a dictation needs words and a measured length")
+    check(!pace.isWin(sample: true) && pace.isWin(sample: false), "a sample sentence never makes a time-saved claim")
+    check(GuideText.licencesList.contains { $0.contains("pyannote") } && GuideText.licencesList.contains { $0.contains("WeSpeaker") } && GuideText.licencesList.contains { $0.contains("Silero") } && GuideText.licencesList.contains { $0.contains("Parakeet") }, "the licence list names every model")
+    check(GuideText.backMore(wpm: 52, daily: GuidePace.dailyWords).contains("estimate") && GuideText.backMore(wpm: 52, daily: GuidePace.dailyWords).contains(Int(GuidePace.dailyWords).formatted()), "the daily figure is called an estimate and comes from the constant")
+    check(!GuideText.termsBody.contains { $0.1.contains("Settings > About") } && GuideText.termsBody.contains { $0.1.contains("murmurdictation.com/terms") }, "terms point to the website, not an About pane")
     check(GuideText.uses.allSatisfy { $0.samples.count == GuideText.tone.count }, "every use has a sample in every style")
 }
 

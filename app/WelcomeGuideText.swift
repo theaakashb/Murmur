@@ -46,7 +46,9 @@ enum GuideText {
         var chips: [String] = []
         func add(_ name: String) { if !chips.contains(name), chips.count < maxAppChips { chips.append(name) } }
         let picks = uses.isEmpty ? ["messages"] : uses
-        for key in picks { for c in candidates[key] ?? [] where c.id.map(installed) == true { add(c.name) } }
+        // Round-robin: one installed candidate per pick in turn, so every picked use shows an app if one is installed.
+        let found = picks.map { key in (candidates[key] ?? []).filter { $0.id.map(installed) == true }.map(\.name) }
+        for round in 0..<(found.map(\.count).max() ?? 0) { for list in found where round < list.count { add(list[round]) } }
         if chips.count < 2 { for key in picks { for name in use(key).apps { if chips.count < 2 { add(name) } } } }
         return chips
     }
@@ -87,7 +89,7 @@ enum GuideText {
     static func cleanupLine(percent: Int?, ready: Bool) -> String { ready ? "Cleanup model ready" : "Cleanup model, \(percent ?? 0)%" }
     static func backTitle(_ minutes: Int) -> String { "That’s \(minutes) minutes back, every day." }
     static let backShort = "For the average person’s day of writing."
-    static func backMore(wpm: Int) -> String { "An estimate, if you dictate everything you’d type. Averages: \(wpm) words a minute, 3,000 words a day. Insights tracks your real total." }
+    static func backMore(wpm: Int, daily: Double) -> String { "An estimate, if you dictate everything you’d type: \(wpm) words a minute is the average typist, and \(Int(daily).formatted()) words a day is Murmur’s estimate. Insights tracks your real total." }
     static let youTitle = "That was you."
     static func youShort(app: String, style: String) -> String { "Typed into \(app), in \(style)." }
     static func nowTitle(_ app: String?) -> String { app == nil ? "Where will you use it first?" : app == anyApp ? "Now use it anywhere." : "Now put it in \(app!)." }
@@ -117,7 +119,9 @@ enum GuideText {
     static let licencesList = [
         "Parakeet: NVIDIA Open Model License / CC BY 4.0",
         "Whisper large-v3-turbo: MIT",
-        "pyannote, WeSpeaker, Silero: see each model’s download notice",
+        "pyannote segmentation: CC BY 4.0 (credits below)",
+        "WeSpeaker embeddings: CC BY 4.0 (credits below)",
+        "Silero voice activity detection: see its model notice",
         "Murmur Cleanup 1.2B: LFM Open License v1.0",
     ]
     static let lfmNote = "Free to use. Companies with $10M+ revenue need a Liquid AI licence for commercial use."
@@ -128,5 +132,7 @@ enum GuideText {
     ]
     // The cleanup model on page 3.
     static func cleanupWaiting(_ percent: Int?) -> String { "The cleanup model is still downloading" + (percent.map { " (\($0)%)." } ?? ".") }
+    static let nothingHeard = "Murmur did not catch that. Try again."
+    static let customPreview = "Uses your Custom Provider."
     static let cleanupFailed = "The cleanup model stopped downloading. Check your connection."
 }

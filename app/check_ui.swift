@@ -493,7 +493,7 @@ let fixtureFlags: [(flag: String, meaning: String)] = [
     ("--local-transcription", "transcription route Local"),
     ("--custom-transcription", "transcription route Custom provider"),
     ("--dictation-languages a,b", "dictation languages to show"),
-    ("--guide STATE", "open the welcome guide in a state: 1a-1c, 2a-2m, 3a-3d, 4a-4i (without it the guide is marked finished)"),
+    ("--guide STATE", "open the welcome guide in a state: 1a-1c, 2a-2m, 3a-3d, 4a-4i, 1t/1l/4s open the Terms, licences and Sources sheets (without it the guide is marked finished)"),
     ("--home-milestone", "seed a 10,000-word milestone on Home"),
     ("--explore-dots", "seed first use 10 days ago so Settings shows the explore dots"),
     ("--tab", "with --explore-dots: open the Cues pane instead of General"),
@@ -549,13 +549,16 @@ extension GuideState {
         var s = GuideState(); s.progress.uses = ["messages", "notes"]; s.progress.first = "messages"
         s.model = .ready; s.cleanup = .ready; s.micDenied = false; s.ax = .idle; s.im = .idle; s.detected = ["Slack", "Messages", "Notes", "Notion"]
         func said() { s.heard = true; s.cheer = true; s.text = sample.samples[0]; s.seconds = sample.secs; s.tries = 1; s.previews = at }
-        func slow(_ tries: Int) { s.seconds = 26; s.tries = tries }
+        func slow(_ tries: Int) { s.seconds = 26; s.tries = tries; s.coaching = tries < 2 }
         func done() { s.ax = .ok; s.im = .ok; s.real = .done }
         guard let page = name.first.flatMap({ Int(String($0)) }).flatMap({ WelcomeGuide.Page(rawValue: $0 - 1) }) else { return nil }
         s.page = page
         switch name {
         case "1a": s.progress.uses = []; s.progress.first = nil; s.model = .idle; s.cleanup = .idle
         case "1b": s.model = .idle; s.cleanup = .idle
+        case "1t": s.sheet = .terms
+        case "1l": s.sheet = .licences
+        case "4s": said(); s.style = .polish; s.app = "Notion"; done(); s.sheet = .sources
         case "1c": s.progress.more = true; s.model = .idle; s.cleanup = .idle
         case "2a": s.model = .downloading(40)
         case "2b": s.listening = true; s.model = .downloading(40)

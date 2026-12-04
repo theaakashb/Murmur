@@ -116,7 +116,6 @@ enum ScreenRequest: Equatable {
     @Published var historyNotice: String?
     /// While the first-run screen is open, a dictation made with Murmur in front lands here instead of being refused.
     var setupShowing = false
-    @Published var setupTestTranscript = ""
     /// The guide's last test dictation: the text, the raw transcript and the measured recording length.
     @Published var setupResult: SetupResult?
     struct SetupResult: Equatable { var id = UUID(); let text: String, raw: String, seconds: Double? }
@@ -1150,7 +1149,7 @@ enum ScreenRequest: Equatable {
         // First-run test dictation: Murmur never types into itself, so show the result on the setup screen.
         if setupShowing && NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() {
             // ⌃⌘V still works if this flag was left on with no setup window visible.
-            setupTestTranscript = processed; lastDictationText = processed
+            lastDictationText = processed
             setupResult = SetupResult(text: processed, raw: text, seconds: dictation.seconds)
             setPhase(.ready, "Test dictation worked."); bubble.hide()
             endDictation(done); return

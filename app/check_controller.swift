@@ -235,13 +235,13 @@ import AVFoundation
         precondition(controller.phase == .error && controller.pasteFailure?.text == entry.finalText && controller.message.contains("nothing was pasted"), "text that could not be saved first: not pasted, with the card")
         controller.showInsertionResult(InsertionResult(status: .unverified, detail: "clipboard paste into an unreadable field", snapshot: nil), entryID: entry.id, text: entry.finalText)
         precondition(controller.pasteFailure == nil && controller.phase == .ready, "an unconfirmed paste (Electron, no readable field) stays quiet")
-        controller.setupTestTranscript = entry.finalText
+        controller.setupResult = AppController.SetupResult(text: entry.finalText, raw: entry.finalText, seconds: 4)
         controller.deleteEntry(entry)
         precondition(controller.lastDictationText == entry.finalText && controller.recoveryEntryID == entry.id, "failed deletion preserves recovery")
         let historyStore = try HistoryStore(directory: temp.appendingPathComponent(name).appendingPathComponent("history"))
         try historyStore.save(entry)
         controller.deleteEntry(entry)
-        precondition(controller.lastDictationText == nil && controller.setupTestTranscript.isEmpty && controller.recoveryEntryID == nil, "deleting the transcript clears recovery buffers")
+        precondition(controller.lastDictationText == nil && controller.setupResult == nil && controller.recoveryEntryID == nil, "deleting the transcript clears recovery buffers")
         controller.history = [entry]; controller.recoveryEntryID = entry.id
         controller.shortcut = "fn"; controller.phase = .error
         controller.dismissStatus()
@@ -331,7 +331,7 @@ import AVFoundation
         controller.transcriptionRoute = .custom
         precondition(controller.speechModelSatisfied, "a custom transcription route needs no local speech model")
         controller.transcriptionRoute = keptRoute
-        controller.lastDictationText = "held synthetic text"; controller.setupTestTranscript = "setup synthetic text"
+        controller.lastDictationText = "held synthetic text"; controller.setupResult = AppController.SetupResult(text: "setup synthetic text", raw: "setup synthetic raw", seconds: 3)
         let chunk = temp.appendingPathComponent(name).appendingPathComponent("chunks/abandoned.wav")
         try Data([4, 5, 6]).write(to: chunk)
         let dismissedKey = Prefs.dismissedSuggestions.key, keptDismissed = UserDefaults.standard.object(forKey: dismissedKey)
@@ -343,10 +343,10 @@ import AVFoundation
         controller.phase = .processing
         controller.deleteConfirmedData()
         precondition(UserDefaults.standard[Prefs.dismissedSuggestions] == ["synthetic"], "busy wipe keeps dismissed suggestions")
-        precondition(controller.lastDictationText != nil && !controller.setupTestTranscript.isEmpty && manager.fileExists(atPath: recovery.path), "busy wipe refuses")
+        precondition(controller.lastDictationText != nil && controller.setupResult != nil && manager.fileExists(atPath: recovery.path), "busy wipe refuses")
         controller.phase = .ready
         controller.deleteConfirmedData()
-        precondition(controller.lastDictationText == nil && controller.setupTestTranscript.isEmpty, "wipe clears paste and setup buffers")
+        precondition(controller.lastDictationText == nil && controller.setupResult == nil, "wipe clears paste and setup buffers")
         precondition(UserDefaults.standard.object(forKey: dismissedKey) == nil, "wipe removes the words of dismissed dictionary suggestions")
         if let keptDismissed { UserDefaults.standard.set(keptDismissed, forKey: dismissedKey) }
         precondition(leftoverKeys.allSatisfy { UserDefaults.standard.object(forKey: $0) == nil }, "wipe removes the Professional hint state, the never-detect-calls list and the meeting consent")

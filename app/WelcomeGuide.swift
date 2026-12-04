@@ -32,6 +32,16 @@ enum WelcomeGuide {
         guard defaults.object(forKey: stepKey) != nil, let page = Page(rawValue: defaults.integer(forKey: stepKey)) else { return .uses }
         return page
     }
+    /// Where the guide opens. Nothing is kept of what was dictated, so the guide cannot start past page 1 without picks, and never
+    /// without accepted terms (a reopen for permissions included).
+    static func startPage(_ defaults: UserDefaults = .standard) -> Page {
+        let page = resumePage(defaults)
+        return page == .uses || (termsAccepted(defaults) && !progress(defaults).uses.isEmpty) ? page : .uses
+    }
+    /// A dictation is only a result when it has words and a measured length.
+    static func isUsable(text: String, seconds: Double?) -> Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (seconds ?? 0) > 0
+    }
     static func save(_ page: Page, _ defaults: UserDefaults = .standard) { defaults.set(page.rawValue, forKey: stepKey) }
     static func progress(_ defaults: UserDefaults = .standard) -> Progress {
         defaults.data(forKey: progressKey).flatMap { try? JSONDecoder().decode(Progress.self, from: $0) } ?? Progress()
@@ -39,7 +49,9 @@ enum WelcomeGuide {
     static func save(_ progress: Progress, _ defaults: UserDefaults = .standard) { defaults.set(try? JSONEncoder().encode(progress), forKey: progressKey) }
     /// Continuing past page 1 accepts the Terms and the model licences. Nothing downloads before this.
     static func acceptTerms(_ defaults: UserDefaults = .standard, now: Date = Date()) {
-        defaults.set(termsVersion, forKey: termsVersionKey); defaults.set(now, forKey: termsDateKey)
+        // The first accepted date stays; a replay does not move it.
+        if defaults.object(forKey: termsDateKey) == nil || !termsAccepted(defaults) { defaults.set(now, forKey: termsDateKey) }
+        defaults.set(termsVersion, forKey: termsVersionKey)
     }
     static func termsAccepted(_ defaults: UserDefaults = .standard) -> Bool { defaults.integer(forKey: termsVersionKey) >= termsVersion }
     static func opensAtLaunch(_ defaults: UserDefaults = .standard) -> Bool { defaults.integer(forKey: completedKey) < version }
@@ -71,6 +83,8 @@ struct GuidePace: Equatable {
         ratio = seconds > 0 ? typed / seconds : 0
     }
     var isWin: Bool { ratio >= Self.winRatio }
+    /// The sample sentence is canned: it never makes a personal time-saved claim.
+    func isWin(sample: Bool) -> Bool { !sample && isWin }
     var saidSeconds: Int { max(1, Int(said.rounded())) }
     var typedSeconds: Int { Int(typed.rounded()) }
     /// The Said bar's width against the Typed bar, 0 to 1.
