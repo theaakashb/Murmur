@@ -54,6 +54,7 @@ final class ListeningSession: ObservableObject {
         style = store.session.style
         refreshRecovery()
         acknowledgeDeliveries()
+        expirePending()
         persist()   // a previous run may have died while "listening"
         Darwin.observe(Murmur.Note.startDictation) { [weak self] in Task { @MainActor in await self?.keyboardStart() } }
         Darwin.observe(Murmur.Note.finishDictation) { [weak self] in Task { @MainActor in if self?.source == .keyboard { self?.finishDictation() } } }
@@ -186,7 +187,7 @@ final class ListeningSession: ObservableObject {
             r.request = request
             guard !r.cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { fail("Nothing heard. Try again."); return }
             deliver(r, source: source)
-            if source == .app, let recording {
+            if let recording {   // the text is in History now, so the audio is not kept
                 if volatileRecording?.id == recording { volatileRecording = nil }
                 try archive.discard(recording); refreshRecovery()
             }
@@ -261,7 +262,13 @@ final class ListeningSession: ObservableObject {
         expiresAt = e; remaining = ListeningPace.remaining(expiresAt: e, now: Date())
     }
 
+    /// Result text nobody picked up must not sit in the shared container.
+    func expirePending(now: Date = Date()) {
+        if let p = store.pending, now.timeIntervalSince(p.at) > 300 { store.pending = nil }
+    }
+
     private func tick() {
+        expirePending()
         guard state == .listening, let e = expiresAt else { return }
         if ListeningPace.isExpired(expiresAt: e, now: Date()) { stop() } else { remaining = ListeningPace.remaining(expiresAt: e, now: Date()) }
     }

@@ -70,6 +70,16 @@ final class SessionIPCTests: XCTestCase {
         XCTAssertTrue(s.history.isEmpty)
     }
 
+    func testUnreadPendingExpires() {
+        let s = store()
+        let session = ListeningSession(store: s, copy: { _ in }, pipeline: { nil })
+        s.pending = DictationResult(raw: "a", cleaned: "A", style: .polish)
+        session.expirePending(now: Date())
+        XCTAssertNotNil(s.pending)
+        session.expirePending(now: Date().addingTimeInterval(400))
+        XCTAssertNil(s.pending)
+    }
+
     func testInitClearsStaleListeningFlag() {
         let s = store()
         var v = SessionState(); v.listening = true; v.dictating = true; s.session = v
