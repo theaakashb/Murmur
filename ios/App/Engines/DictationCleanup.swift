@@ -11,7 +11,7 @@ actor DictationCleanup {
     private static let punctuationOnly = CleanupOptions(fillers: false, corrections: false, lists: false, punctuation: true)
     private let cleaner: CleanupEngine
     private let modelURL: () -> URL?
-    private var loaded = false
+    private var loading: Task<Void, Error>?
     /// Dictionary terms the guard may respell to, and the model's `[vocab:]` line.
     var terms: [String] = []
 
@@ -31,7 +31,7 @@ actor DictationCleanup {
         let (options, trusted) = Self.settings(style)
         if !options.anyEnabled || raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return raw }
         guard let url = modelURL() else { throw DictationCleanupError.modelMissing }
-        if !loaded { try await cleaner.load(model: url, gpuLayers: 0); loaded = true }
+        try await ready(url)
         var parts: [String] = []
         for section in CleanupSections.split(raw, target: 150, keepingCorrectionsAttached: true) {
             let text = await clean(section, style: style, options: options, trusted: trusted)
@@ -40,7 +40,16 @@ actor DictationCleanup {
         return parts.joined(separator: " ")
     }
 
-    func unload() { cleaner.unload(); loaded = false }
+    func unload() { cleaner.unload(); loading = nil }
+
+    private func ready(_ url: URL) async throws {
+        if loading == nil { loading = Task { try await cleaner.load(model: url, gpuLayers: 0) } }
+        do { try await loading?.value } catch { loading = nil; throw error }
+    }
+    /// Loads the cleanup model ahead of the first cleanup, when this style uses it.
+    func warm(style: Style) async {
+        if Self.settings(style).options.anyEnabled, let url = modelURL() { try? await ready(url) }
+    }
 
     private func clean(_ section: String, style: Style, options: CleanupOptions, trusted: Bool) async -> String {
         let sent = options.professional && options.corrections ? CleanupGuard.applyCommaFreeCorrections(section) : section

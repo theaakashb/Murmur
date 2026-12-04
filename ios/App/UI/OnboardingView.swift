@@ -70,7 +70,7 @@ struct OnboardingView: View {
         let pace = guide.pace
         return VStack(alignment: .leading, spacing: 18) {
             guideHeader(pace.map { $0.isWin ? GuideText.winTitle($0.times, own: false) : GuideText.coachTitle } ?? GuideText.sayTitle,
-                        line: guide.heardText ?? guide.captureNotice ?? GuideText.sayShort,
+                        line: guide.captureNotice ?? (pace == nil ? GuideText.sayShort : nil),
                         more: "iOS asks for the microphone once. Audio stays on this iPhone and is not saved. " + GuideText.sayMoreDownloading)
             Spacer()
             ZStack {
@@ -79,6 +79,14 @@ struct OnboardingView: View {
                 LogoBars().fill(.white).frame(width: 44, height: 44)
             }.frame(maxWidth: .infinity).accessibilityElement().accessibilityLabel("Microphone")
             Spacer()
+            // The one place the user's words land, so page 2 never leaves them guessing.
+            ScrollView {
+                if let heard = guide.heardText { RevealText(text: heard).foregroundStyle(Palette.ink) }
+                else {
+                    Text(guide.capture == .recording ? "Listening…" : guide.capture == .transcribing ? "Transcribing…" : "Your words appear here.")
+                        .foregroundStyle(Palette.muted).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }.font(Fonts.body(17)).frame(maxHeight: 110).row().accessibilityIdentifier("heard")
             if let pace {
                 ProgressView(value: pace.saidShare).tint(Palette.blue).accessibilityLabel("Speaking time compared with the phone typing study average")
                 Text(pace.isWin ? "Said: \(pace.saidSeconds) seconds · phone typing average: \(pace.typedSeconds) seconds" : "You said \(pace.wordCount) words.").font(Fonts.body(13)).foregroundStyle(Palette.muted)
@@ -145,8 +153,8 @@ struct OnboardingView: View {
                     Button { styleRaw = style.rawValue } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(label).font(Fonts.body(16, .medium))
-                            Text(previewText(style)).font(Fonts.body(13)).foregroundStyle(Palette.muted)
-                                .lineLimit(styleRaw == style.rawValue ? nil : 1)
+                            RevealText(text: previewText(style)).font(Fonts.body(14)).foregroundStyle(Palette.muted)
+                                .lineLimit(styleRaw == style.rawValue ? nil : 2)
                         }.foregroundStyle(Palette.ink).row(on: styleRaw == style.rawValue)
                     }.buttonStyle(.plain).accessibilityAddTraits(styleRaw == style.rawValue ? .isSelected : [])
                 }
@@ -235,7 +243,7 @@ struct OnboardingView: View {
 
     private func guideHeader(_ title: String, line: String? = nil, more: String? = nil, @ViewBuilder extra: () -> some View = { EmptyView() }) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(Fonts.title(34)).foregroundStyle(Palette.ink).accessibilityAddTraits(.isHeader)
+            Text(title).font(Fonts.title(34)).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
             if let line { Text(line).font(Fonts.body(15)).foregroundStyle(Palette.muted) }
             if let more {
                 Button(details ? "Hide details" : "Show details") { details.toggle() }
@@ -293,5 +301,22 @@ private struct GuideInfoView: View {
             }.background(Palette.ground).navigationTitle(sheet == .terms ? GuideText.termsTitle : sheet == .licences ? GuideText.licencesTitle : GuideText.sourcesTitle)
                 .toolbar { Button("Done") { dismiss() } }
         }
+    }
+}
+
+/// Text arriving word by word. The hidden full text holds the final size so nothing jumps.
+private struct RevealText: View {
+    let text: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = 0
+    var body: some View {
+        let words = text.split(separator: " ")
+        Text(text).hidden().frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .topLeading) { Text(words.prefix(reduceMotion ? words.count : shown).joined(separator: " ")) }
+            .accessibilityElement().accessibilityLabel(text)
+            .task(id: text) {
+                shown = 0
+                for i in 0...words.count { shown = i; try? await Task.sleep(for: .milliseconds(55)); if Task.isCancelled { return } }
+            }
     }
 }

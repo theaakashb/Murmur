@@ -81,7 +81,7 @@ enum GuideText {
     static let micDenied = "Murmur can’t hear you yet. Turn on Microphone for Murmur in System Settings."
     static let modelFailed = "The speech model stopped downloading. Check your connection."
     static func modelWaiting(_ percent: Int?) -> String { "The speech model is still downloading" + (percent.map { " (\($0)%)." } ?? ".") }
-    static func winTitle(_ times: String, own: Bool) -> String { "That was \(times) faster than \(own ? "you type" : "the phone typing study average")." }
+    static func winTitle(_ times: String, own: Bool) -> String { "That was \(times) faster than \(own ? "you type" : "typing")." }
     static func winMore(wpm: Int, own: Bool) -> String { own ? "" : "An estimate. The study average for phone typing is 36.2 words a minute (Palin et al., MobileHCI 2019). " }
     static func slowTitle(_ words: Int) -> String { "You said \(words) words. Murmur typed them." }
     static func voiceShort(sample: Bool, styles: Int) -> String {

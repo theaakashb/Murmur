@@ -135,6 +135,7 @@ final class ListeningSession: ObservableObject {
         requestID = source == .keyboard ? store.request?.id : nil
         state = .dictating; expiresAt = nil; remaining = nil
         persist(); live.update(liveState)
+        if let p = pipeline() { let style = style; Task { await p.warm(style: style) } }
     }
 
     /// Handles murmur://listen from the keyboard hop: start the session; the UI shows "Listening is on. Swipe back."

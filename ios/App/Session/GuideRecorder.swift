@@ -4,7 +4,7 @@ import AVFoundation
 @MainActor final class GuideRecorder {
     private let mic = MicCapture()
     private let transcriber = ParakeetTranscriber()
-    private var loaded = false
+    private var loading: Task<Void, Error>?
     private var startedAt = Date()
 
     func start() throws {
@@ -15,6 +15,8 @@ import AVFoundation
         // MicCapture writes through a file handle; the guide discards the audio.
         mic.beginCapture(file: FileHandle(forWritingAtPath: "/dev/null")!)
         startedAt = Date()
+        // Load the speech model while the user talks, not after they finish.
+        if loading == nil { loading = Task { try await transcriber.load() } }
     }
 
     func stop() async throws -> (text: String, seconds: Double) {
@@ -22,7 +24,7 @@ import AVFoundation
         let samples = mic.endCapture().samples
         mic.stop()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        if !loaded { try await transcriber.load(); loaded = true }
+        do { try await loading?.value } catch { loading = nil; throw error }
         return (try await transcriber.transcribe(samples), seconds)
     }
 }
