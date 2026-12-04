@@ -578,6 +578,8 @@ internal sealed partial class Controller : IDisposable
             return;
         }
         RecordTips(entry);
+        var dictated = new SetupDictation(transcript.Text, result.FinalText, capture.Seconds);
+        if (SetupCapture) { phase = Phase.Ready; bubble.Hide(); SetupDictated?.Invoke(dictated); return; }
         if (!ss.Insert) { ShowNotPasted(entry, result.FinalText); return; }
 
         var target = await Task.Run(() => FocusProbe.Capture(readText: ss.LeadingSpace));
@@ -603,6 +605,7 @@ internal sealed partial class Controller : IDisposable
                 ReportPaste(d.Value, final.Id, text);
                 if (d.Value.Status != InsertionStatus.Failed)
                 {
+                    SetupDictated?.Invoke(dictated);
                     // A mode that couldn't rewrite says so; otherwise the Mac's "N changes" chip.
                     if (ModeFeedback.Notice(mode, engine is not null, result.Fallback) is { } modeNotice) bubble.ShowNotice(modeNotice, 6);
                     else OfferChanges(final, text, d.Value.Anchor);

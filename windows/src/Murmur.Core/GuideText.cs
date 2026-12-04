@@ -83,7 +83,6 @@ public static class GuideText
     public static string HoldAndTalk(string app, string key) => $"Open {app}, click where you type, then hold {key} and talk.";
     public const string WindowStaysOpen = "This window stays open while you do it.";
     public static string WaitingFor(string app) => $"Waiting for you in {app}…";
-    public static string OpenApp(string app) => $"Open {app}";
     public const string GoToMyApp = "Go to My App", YourApp = "your app", FirstDictation = "Your first dictation";
     public static string MinutesBack(int minutes) => $"That’s {minutes} minutes back, every day.";
     public const string DayShort = "For the average person’s day of writing.";

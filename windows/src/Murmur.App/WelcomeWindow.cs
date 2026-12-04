@@ -5,88 +5,169 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Murmur.Core;
 using Murmur.Platform;
-using WinRT.Interop;
-using Step = Murmur.Core.WelcomeGuide.Step;
+using Windows.UI;
 
 namespace Murmur.App;
 
-/// <summary>The welcome guide (app/WelcomeGuideView.swift) for Windows: microphone privacy, an optional replacement for a missing Right Ctrl, the two routes, the speech model, and a test dictation.</summary>
-internal sealed partial class WelcomeWindow : Window
+/// <summary>The first-run guide: four pages (Your writing, First words, Your voice, Everywhere), the drawing and a speech-model line in the left pane.
+/// Its words are GuideText's, its sums OnboardingPace's, its saved state WelcomeGuide's. Windows has no Accessibility or Input Monitoring permission,
+/// so the fourth page checks the hold-to-talk key instead.</summary>
+internal sealed class WelcomeWindow : Window
 {
     readonly AppServices s;
     readonly Controller controller;
     readonly WelcomeGuide guide;
     readonly Grid left = new() { Padding = new Thickness(24) };
-    readonly StackPanel leftBody = new();
-    readonly Grid right = new() { Padding = new Thickness(24) };
-    readonly Dictionary<Step, SettingsView> settingsViews = [];
-    Step step;
-    bool missingRightCtrl, micChecked, micOk;
-    ModelRow? modelRow;
+    readonly Grid right = new() { Padding = new Thickness(32, 24, 32, 24) };
+    readonly Windows.UI.ViewManagement.UISettings system = new();
+    readonly Microsoft.UI.Xaml.DispatcherTimer poll = new() { Interval = TimeSpan.FromMilliseconds(300) };
+    readonly Microsoft.UI.Xaml.DispatcherTimer typing = new() { Interval = TimeSpan.FromMilliseconds(60) };
+    readonly CancellationTokenSource closed = new();
+    readonly ModelRow speechRow, cleanupRow;
+    readonly Dictionary<CleanupStyle, string> previews = [];
+    readonly HashSet<CleanupStyle> previewing = [];
+    readonly Grid root;
+
+    GuidePage page;
+    bool heard, sample, cheer, sayStage, realDone, modelsStarted, waitingReal;
+    int tries;
+    int? typed;
+    SetupDictation? dictation, real;
+    Pace? latest, first;
+    string? app;
+    CleanupStyle? style;
+    string snapshot = "";
+    TextBlock? boxText;
 
     internal WelcomeWindow(AppServices services, Controller controller)
     {
         s = services;
         this.controller = controller;
         guide = new WelcomeGuide(s.Settings);
-        // No Right Ctrl on this keyboard (Copilot-key laptops): the user turns the extra step on from the Microphone step, or already chose another key.
-        missingRightCtrl = s.Settings.Get(Prefs.Shortcut).StartsWith("custom:", StringComparison.Ordinal);
-        step = guide.ResumeStep(missingRightCtrl);
+        page = guide.Page;
+        style = guide.Style;
         Title = "Welcome to Murmur";
         var caption = new TitleBar { Title = "Welcome to Murmur" };
         AutomationProperties.SetName(caption, "Welcome title bar");
         var body = new Grid { ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(5, GridUnitType.Star) }, new ColumnDefinition { Width = new GridLength(7, GridUnitType.Star) } } };
-        var leftHost = new Border { Child = left, Style = MurmurStyle.Style("MurmurSidebarPane") };
-        left.Children.Add(leftBody);
-        body.Children.Add(leftHost);
+        body.Children.Add(new Border { Child = left, Style = MurmurStyle.Style("MurmurSidebarPane") });
         Grid.SetColumn(right, 1);
         body.Children.Add(right);
-        var root = new Grid { RowDefinitions = { new RowDefinition { Height = GridLength.Auto }, new RowDefinition() }, Style = MurmurStyle.Style("MurmurWindowRoot"), Children = { caption, body } };
+        root = new Grid { RowDefinitions = { new RowDefinition { Height = GridLength.Auto }, new RowDefinition() }, Style = MurmurStyle.Style("MurmurWindowRoot"), Children = { caption, body } };
         Grid.SetRow(body, 1);
         Content = root;
         MurmurStyle.SetTitleBar(this, caption);
         MurmurStyle.SetInitialSize(this, 1000, 680);
-        controller.SetupShowing = step == Step.TryIt;
-        // A closed window raises no Unloaded: drop the model rows' subscriptions to the controller here.
-        Closed += (_, _) => { controller.SetupShowing = false; modelRow?.Detach(); foreach (var view in settingsViews.Values) view.Detach(); };
+        // The two downloads the guide starts in the background: the same rows (and confirmation dialogs) as Settings.
+        speechRow = new ModelRow(s, controller.RequiredSpeechSlot, controller, Root, go => { s.Local.Release(); go(); }, () => { }, required: true);
+        cleanupRow = new ModelRow(s, s.CleanupSlot, controller, Root, go => { LocalCleanupRunner.Shared.Shutdown(); go(); }, () => { });
+        controller.SetupDictated += OnDictated;
+        poll.Tick += (_, _) => Poll();
+        typing.Tick += (_, _) => TypeNext();
+        poll.Start();
+        Closed += (_, _) =>
+        {
+            poll.Stop(); typing.Stop(); closed.Cancel();
+            controller.SetupDictated -= OnDictated;
+            controller.SetupShowing = false; controller.SetupCapture = false;
+            speechRow.Detach(); cleanupRow.Detach();
+            if (controller.Listening) controller.StopRecording();
+        };
+        root.ActualThemeChanged += (_, _) => Render();
+        Enter();
         Render();
     }
 
-    /// <summary>The chosen languages use the English Parakeet model (the Mac's chosenSpeechModel == .parakeetEnglish).</summary>
-    bool EnglishModel => (DictationLanguages.Create(s.Settings.Get(Prefs.DictationLanguages)) ?? DictationLanguages.English).LocalModel == LocalSpeechModel.ParakeetEnglish;
-    bool CloudOnly => RouteSettings.Load(s.Settings).Transcription != TranscriptionRoute.Local && MeetingRoute.Load(s.Settings) == MeetingTranscription.Cloud && !controller.RequiredSpeechSlot.Row.IsReady;
-
-    string Shortcut =>ShortcutSpec.Label(s.Settings.Get(Prefs.Shortcut));
     XamlRoot? Root() => Content.XamlRoot;
+    bool Motion => system.AnimationsEnabled;
+    string Key => ShortcutSpec.Label(s.Settings.Get(Prefs.Shortcut));
+    bool CloudOnly => RouteSettings.Load(s.Settings).Transcription != TranscriptionRoute.Local && MeetingRoute.Load(s.Settings) == MeetingTranscription.Cloud && !controller.RequiredSpeechSlot.Row.IsReady;
+    bool EnglishModel => (DictationLanguages.Create(s.Settings.Get(Prefs.DictationLanguages)) ?? DictationLanguages.English).LocalModel == LocalSpeechModel.ParakeetEnglish;
+    bool LocalAudio => RouteSettings.Load(s.Settings).Transcription == TranscriptionRoute.Local;
+    GuideUse First => guide.First;
+    IReadOnlyList<GuideUse> Uses => guide.Uses;
+    GuideUseText UseText => GuideText.For(First);
+    ModelSlot Speech => controller.RequiredSpeechSlot;
+    bool MicBlocked => MicrophonePrivacy.Read() == MicrophonePrivacy.State.Blocked;
+    IReadOnlyList<CleanupStyle> Styles => WelcomeGuide.UsableStyles(RouteSettings.Load(s.Settings).Cleanup, s.CleanupSlot.Row.IsReady && EnglishModel);
 
-    IReadOnlyList<Step> Steps => WelcomeGuide.Steps(missingRightCtrl);
+    // ---- model state: what page two and the left pane say ----
+    enum ModelState { Ready, Wait, Failed }
+    ModelState Model => CloudOnly || Speech.Row.IsReady ? ModelState.Ready : Speech.Row.IsWorking ? ModelState.Wait : ModelState.Failed;
+    int Percent => (int)Math.Round((Speech.Row.Progress ?? 0) * 100);
 
-    static string PhaseTitle(WelcomeGuide.Phase phase) => phase switch { WelcomeGuide.Phase.Welcome => "Welcome", WelcomeGuide.Phase.GetReady => "Get ready", _ => "First words" };
+    string Snapshot() => $"{controller.Listening}|{controller.IsBusy}|{Model}|{Percent}|{MicBlocked}|{Styles.Count}|{Speech.Status.Kind}";
 
-    (string Title, string Detail) Info(Step st) => st switch
+    void Poll()
     {
-        Step.Microphone => ("Microphone", "A little access, a clear reason. So Murmur can hear you while the shortcut is held. Audio stays on this PC unless you choose a cloud route."),
-        Step.RecordShortcut => ("Your key", "This keyboard may not have a Right Ctrl key; some laptops use that spot for Copilot. Pick another key to hold while you speak."),
-        Step.Transcription => ("Transcription", "Choose your languages and where Murmur transcribes your audio."),
-        Step.Cleanup => ("Cleanup", EnglishModel
-            ? "Choose where cleanup runs and how much it changes your words. Faithful keeps cleanup off."
-            : "With these languages, Murmur keeps your words as spoken and applies only the spellings you’ve added to Dictionary."),
-        Step.Model => ("Speech model", CloudOnly ? "Dictation and meeting transcription run in the cloud."
-            : controller.RequiredSpeechSlot is { Downloader: { } d } slot ? $"{slot.Facts.DisplayName} · {ModelFacts.FormatBytes(d.DownloadSize)} download" : controller.RequiredSpeechSlot.Facts.DisplayName),
-        Step.TryIt => ("Find your words.", $"Hold {Shortcut} and say a sentence in any app. Or click the field below, then hold {Shortcut} and speak."),
-        _ => ("A little room for thought.", "Speak freely. Your voice becomes text, right where you’re writing."),
-    };
+        var now = Snapshot();
+        if (now == snapshot) return;
+        snapshot = now;
+        Render();
+    }
 
-    bool Done(Step st) => st switch
+    // ---- moving between pages ----
+    void Enter()
     {
-        Step.Microphone => MicrophonePrivacy.Read() != MicrophonePrivacy.State.Blocked && micOk,
-        Step.RecordShortcut => s.Settings.Get(Prefs.Shortcut).StartsWith("custom:", StringComparison.Ordinal),
-        Step.Transcription or Step.Cleanup => guide.IsConfirmed(st),
-        // As on the Mac (guideInfo .model): the row's own state, and nothing to download when both routes are in the cloud.
-        Step.Model => controller.RequiredSpeechSlot.Row.IsReady || CloudOnly,
-        _ => false,
-    };
+        controller.SetupCapture = page == GuidePage.FirstWords;
+        controller.SetupShowing = page == GuidePage.Everywhere;
+        if (page != GuidePage.Writing && !modelsStarted) { modelsStarted = true; _ = StartModels(); }
+    }
 
+    async Task StartModels()
+    {
+        try
+        {
+            if (!CloudOnly && !Speech.Row.IsReady && !Speech.InFlight && Speech.Row.Actions.Contains(ModelRowAction.Download)) await speechRow.StartDownload();
+            if (EnglishModel && !s.CleanupSlot.Row.IsReady && !s.CleanupSlot.InFlight && s.CleanupSlot.Row.Actions.Contains(ModelRowAction.Download)) await cleanupRow.StartDownload();
+        }
+        catch (Exception) { /* a refused dialog or download leaves the row's own error; the page shows Retry Download */ }
+    }
+
+    void Go(GuidePage next)
+    {
+        page = next; guide.Page = next;
+        typing.Stop(); typed = null;
+        Enter();
+        Render();
+    }
+
+    // ---- the first dictation ----
+    void StartListening()
+    {
+        heard = false; sample = false; cheer = false; dictation = null; latest = null;
+        controller.SetupCapture = true;
+        controller.StartDictationFromHome();
+        Render();
+    }
+
+    void OnDictated(SetupDictation d) => s.UI.TryEnqueue(() =>
+    {
+        if (page == GuidePage.FirstWords && !heard) Landed(d);
+        else if (page == GuidePage.Everywhere && sayStage && !realDone) { real = d; realDone = true; waitingReal = false; Render(); }
+    });
+
+    void Landed(SetupDictation d)
+    {
+        dictation = d; heard = true; sample = false; cheer = false; tries++;
+        latest = OnboardingPace.Measure(d.Final, d.Seconds, guide.OwnWpm);
+        first ??= latest;
+        previews.Clear();
+        if (!Motion) { cheer = true; Render(); return; }
+        typed = 0; Render(); typing.Start();
+    }
+
+    void TypeNext()
+    {
+        var words = (dictation?.Final ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        typed = (typed ?? 0) + 1;
+        if (typed > words.Length) { typing.Stop(); typed = null; cheer = true; Render(); return; }
+        if (boxText is not null) boxText.Text = string.Join(' ', words.Take(typed.Value));
+    }
+
+    void UseSample() { heard = true; sample = true; cheer = false; dictation = null; latest = null; Render(); }
+
+    // ---- building blocks ----
     static TextBlock T(string text, double size, bool medium = false, string style = "MurmurSettingLabel", double top = 0)
     {
         var t = MurmurStyle.Text(text, style);
@@ -95,177 +176,361 @@ internal sealed partial class WelcomeWindow : Window
         return t;
     }
 
-    internal static Button Filled(string text, Action click)
+    static Button Filled(string text, Action click, bool enabled = true)
     {
-        var accent = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 77, 111, 240));
-        var b = MurmurStyle.Named(new Button { Content = text, BorderThickness = new Thickness(0), Style = MurmurStyle.Style("AccentButtonStyle"), MinHeight = 36, Padding = new Thickness(18, 0, 18, 0), CornerRadius = new CornerRadius(18) }, text);
+        var accent = new SolidColorBrush(Color.FromArgb(255, 77, 111, 240));
+        var b = MurmurStyle.Named(new Button { Content = text, BorderThickness = new Thickness(0), Style = MurmurStyle.Style("AccentButtonStyle"), MinHeight = 36, Padding = new Thickness(18, 0, 18, 0), CornerRadius = new CornerRadius(18), IsEnabled = enabled }, text);
         foreach (var key in new[] { "AccentButtonBackground", "AccentButtonBackgroundPointerOver", "AccentButtonBackgroundPressed" }) b.Resources[key] = accent;
         b.Click += (_, _) => click();
         return b;
     }
 
-    static Button Outline(string text, Action click, bool plain = false)
+    static Button Outline(string text, Action click, bool plain = false, bool enabled = true)
     {
-        var b = MurmurStyle.Named(new Button { Content = text, MinHeight = 36, Padding = new Thickness(18, 0, 18, 0), CornerRadius = new CornerRadius(18) }, text);
-        if (plain) { b.BorderThickness = new Thickness(0); b.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent); }
+        var b = MurmurStyle.Named(new Button { Content = text, MinHeight = 36, Padding = new Thickness(18, 0, 18, 0), CornerRadius = new CornerRadius(18), IsEnabled = enabled }, text);
+        if (plain) { b.BorderThickness = new Thickness(0); b.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent); }
         b.Click += (_, _) => click();
         return b;
     }
 
-    void Go(Step next) { controller.SetupShowing = next == Step.TryIt; step = next; guide.Save(next); Render(); }
+    /// <summary>The title, one short line and, behind Show details, the rest. The choice carries to the next pages.</summary>
+    StackPanel Head(string title, string shortLine, string? more)
+    {
+        var h = T(title, 34, true);
+        AutomationProperties.SetHeadingLevel(h, AutomationHeadingLevel.Level1);
+        var panel = new StackPanel { Spacing = 8, Children = { h } };
+        var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        if (shortLine.Length > 0) line.Children.Add(T(shortLine, 14, false, "MurmurDescription"));
+        if (!string.IsNullOrEmpty(more))
+        {
+            var toggle = new HyperlinkButton { Content = guide.Details ? GuideText.HideDetails : GuideText.ShowDetails, Padding = new Thickness(0) };
+            toggle.Click += (_, _) => { guide.Details = !guide.Details; Render(); };
+            line.Children.Add(toggle);
+        }
+        if (line.Children.Count > 0) panel.Children.Add(line);
+        if (guide.Details && !string.IsNullOrEmpty(more)) panel.Children.Add(T(more, 13, false, "MurmurCaption"));
+        return panel;
+    }
 
+    Border Box(string text, bool empty)
+    {
+        boxText = T(text, 16, false, empty ? "MurmurCaption" : "MurmurDescription");
+        boxText.FontSize = 16;
+        return new Border { Child = boxText, MinHeight = 96, Padding = new Thickness(14), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), BorderBrush = MurmurStyle.ThemeBrush("MurmurRule", root), Margin = new Thickness(0, 4, 0, 0) };
+    }
+
+    /// <summary>Two bars to scale: what was said and what typing takes.</summary>
+    UIElement Race(string said, string typedLabel, double share, string saidValue, string typedValue, string alt)
+    {
+        share = Math.Clamp(share, 0.02, 1);
+        var accent = MurmurStyle.ThemeBrush("MurmurAccent", root);
+        var grid = new Grid { RowSpacing = 8, ColumnSpacing = 12, Margin = new Thickness(0, 12, 0, 0), ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(150) }, new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } }, RowDefinitions = { new RowDefinition(), new RowDefinition() } };
+        UIElement Track(Brush fill, double w) => new Grid { Height = 10, ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(w, GridUnitType.Star) }, new ColumnDefinition { Width = new GridLength(Math.Max(0, 1 - w), GridUnitType.Star) } }, Children = { new Border { Background = fill, CornerRadius = new CornerRadius(5) } } };
+        void Row(int r, string label, Brush fill, double w, string value)
+        {
+            var l = T(label, 13, false, "MurmurCaption"); Grid.SetRow(l, r);
+            var t = Track(fill, w); Grid.SetRow((FrameworkElement)t, r); Grid.SetColumn((FrameworkElement)t, 1);
+            var v = T(value, 13, true, "MurmurCaption"); Grid.SetRow(v, r); Grid.SetColumn(v, 2);
+            grid.Children.Add(l); grid.Children.Add(t); grid.Children.Add(v);
+        }
+        Row(0, said, accent, share, saidValue);
+        Row(1, typedLabel, MurmurStyle.ThemeBrush("MurmurInk", root), 1, typedValue);
+        AutomationProperties.SetName(grid, alt);
+        return grid;
+    }
+
+    // ---- the left pane ----
+    void BuildLeft()
+    {
+        left.Children.Clear(); left.RowDefinitions.Clear();
+        left.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        left.RowDefinitions.Add(new RowDefinition());
+        left.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var top = new StackPanel { Children = { T(GuideText.Phases[(int)page], 12, true, "MurmurTabOff"), T("murmur", 40, true, "MurmurSettingLabel", 16) } };
+        var list = new StackPanel { Margin = new Thickness(0, 24, 0, 0) };
+        for (int i = 0; i < GuideText.Steps.Length; i++)
+        {
+            bool current = i == (int)page;
+            var row = new Grid { ColumnSpacing = 12, Height = 40, ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } } };
+            var num = T($"{i + 1:00}", 13, false, "MurmurTabOff");
+            var name = T(GuideText.Steps[i], 14, current); Grid.SetColumn(name, 1);
+            num.VerticalAlignment = name.VerticalAlignment = VerticalAlignment.Center;
+            row.Children.Add(num); row.Children.Add(name);
+            if (i < (int)page) { var tick = new FontIcon { Glyph = "", FontSize = 12, Style = MurmurStyle.Style("MurmurAccentIcon") }; Grid.SetColumn(tick, 2); row.Children.Add(tick); }
+            var bar = new Border { Height = 2, VerticalAlignment = VerticalAlignment.Bottom, Opacity = current ? 1 : 0, Style = MurmurStyle.Style("MurmurBubbleDot") };
+            Grid.SetColumnSpan(bar, 3); row.Children.Add(bar);
+            var button = MurmurStyle.Named(new Button { Content = row, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(0), CornerRadius = new CornerRadius(0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0), IsEnabled = i <= (int)page }, GuideText.Steps[i]);
+            if (current) AutomationProperties.SetAccessibilityView(button, AccessibilityView.Content);
+            var target = (GuidePage)i;
+            button.Click += (_, _) => Go(target);
+            list.Children.Add(button);
+        }
+        top.Children.Add(list);
+        left.Children.Add(top);
+
+        // The paper waits faint, the voice ribbon appears when they speak, and the paper inks in when their words land.
+        bool inked = heard || page > GuidePage.FirstWords, voiced = controller.Listening || inked;
+        BitmapIcon Layer(string file, string brush, double opacity) => new() { UriSource = new Uri($"ms-appx:///Assets/{file}"), ShowAsMonochrome = true, Foreground = MurmurStyle.ThemeBrush(brush, root), Opacity = opacity, Width = 250, Height = 250 };
+        var art = new Grid { Width = 250, Height = 250, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Children = { Layer("hero-ink.png", "MurmurInk", inked ? 1 : 0.26), Layer("hero-ribbon.png", "MurmurAccent", voiced ? 1 : 0) } };
+        AutomationProperties.SetName(art, inked ? "A blue voice ribbon becomes ink lines on a curling sheet of paper." : voiced ? "A blue voice ribbon reaches a faint sheet of paper." : "A faint sheet of paper, waiting.");
+        Grid.SetRow(art, 1);
+        left.Children.Add(art);
+
+        var percent = Percent;
+        var failed = Model == ModelState.Failed;
+        var meter = new StackPanel { Spacing = 6, Margin = new Thickness(0, 12, 0, 0), Children = { T(GuideText.Meter(Model == ModelState.Ready ? 100 : percent, failed), 12, false, "MurmurCaption"), new ProgressBar { Maximum = 100, Value = Model == ModelState.Ready ? 100 : percent, Height = 2 } } };
+        AutomationProperties.SetLiveSetting(meter, AutomationLiveSetting.Polite);
+        Grid.SetRow(meter, 2);
+        left.Children.Add(meter);
+    }
+
+    // ---- the right pane ----
     void Render()
     {
-        var steps = Steps;
-        int index = steps.ToList().IndexOf(step);
-        if (index < 0) { step = steps[0]; index = 0; }
-        var phase = WelcomeGuide.PhaseFor(step);
-        var ready = steps.Where(x => WelcomeGuide.PhaseFor(x) == WelcomeGuide.Phase.GetReady).ToList();
-
-        leftBody.Children.Clear();
-        leftBody.Children.Add(T(phase == WelcomeGuide.Phase.GetReady ? $"Get ready · {ready.IndexOf(step) + 1} of {ready.Count}" : PhaseTitle(phase), 12, true, "MurmurTabOff"));
-        leftBody.Children.Add(T("murmur", 40, true, "MurmurSettingLabel", 16));
-        var list = new StackPanel { Margin = new Thickness(0, 28, 0, 0) };
-        int n = 1;
-        foreach (var p in new[] { WelcomeGuide.Phase.Welcome, WelcomeGuide.Phase.GetReady, WelcomeGuide.Phase.FirstWords })
-        {
-            bool current = p == phase;
-            var first = steps.First(x => WelcomeGuide.PhaseFor(x) == p);
-            var row = new Grid { ColumnSpacing = 12, Height = 40, ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition() } };
-            row.Children.Add(T($"{n++:00}", 13, false, "MurmurTabOff"));
-            var name = T(PhaseTitle(p), 14, current); Grid.SetColumn(name, 1); row.Children.Add(name);
-            foreach (var c in row.Children.OfType<TextBlock>()) c.VerticalAlignment = VerticalAlignment.Center;
-            var bar = new Border { Height = 2, VerticalAlignment = VerticalAlignment.Bottom, Opacity = current ? 1 : 0, Style = MurmurStyle.Style("MurmurBubbleDot") };
-            Grid.SetColumnSpan(bar, 2); row.Children.Add(bar);
-            var button = MurmurStyle.Named(new Button { Content = row, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(0), CornerRadius = new CornerRadius(0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0) }, PhaseTitle(p));
-            button.Click += (_, _) => Go(first);
-            list.Children.Add(button);
-            if (p == WelcomeGuide.Phase.GetReady && current)
-                foreach (var sub in ready)
-                {
-                    var subRow = new Grid { Margin = new Thickness(28, 0, 0, 0), MinHeight = 30, ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } } };
-                    var label = T(Info(sub).Title, 13, sub == step); label.VerticalAlignment = VerticalAlignment.Center;
-                    subRow.Children.Add(label);
-                    if (Done(sub)) { var tick = new FontIcon { Glyph = "\uE73E", FontSize = 12, Style = MurmurStyle.Style("MurmurAccentIcon") }; Grid.SetColumn(tick, 1); AutomationProperties.SetName(tick, "Ready"); subRow.Children.Add(tick); }
-                    var sb = MurmurStyle.Named(new Button { Content = subRow, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0) }, Info(sub).Title);
-                    var target = sub;
-                    sb.Click += (_, _) => Go(target);
-                    list.Children.Add(sb);
-                }
-        }
-        leftBody.Children.Add(list);
-
-        right.Children.Clear();
-        right.RowDefinitions.Clear();
+        snapshot = Snapshot();
+        BuildLeft();
+        right.Children.Clear(); right.RowDefinitions.Clear();
         right.RowDefinitions.Add(new RowDefinition());
         right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        var (title, detail) = Info(step);
-        var head = T(title, 40, true);
-        AutomationProperties.SetHeadingLevel(head, AutomationHeadingLevel.Level1);
-        var content = new StackPanel { Children = { head, T(detail, 13, false, "MurmurDescription", 10), Body() } };
-        right.Children.Add(MurmurStyle.Named(new ScrollViewer { Content = content, Padding = new Thickness(0, 0, 12, 0) }, "Welcome step"));
+        var (content, nextLabel, nextEnabled, next, quiet) = page switch
+        {
+            GuidePage.Writing => PageWriting(),
+            GuidePage.FirstWords => PageFirstWords(),
+            GuidePage.Voice => PageVoice(),
+            _ => PageEverywhere(),
+        };
+        right.Children.Add(MurmurStyle.Named(new ScrollViewer { Content = content, Padding = new Thickness(0, 0, 12, 0) }, "Welcome page"));
+        var foot = new Grid { Margin = new Thickness(0, 24, 0, 0), ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } } };
+        var nav = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        if (page > GuidePage.Writing) nav.Children.Add(Outline(GuideText.Back, () => Go(page - 1)));
+        if (!(page == GuidePage.Everywhere && realDone)) nav.Children.Add(Outline(GuideText.FinishLater, Close, plain: true));
+        foot.Children.Add(nav);
+        var button = quiet ? Outline(nextLabel, next, enabled: nextEnabled) : Filled(nextLabel, next, nextEnabled);
+        Grid.SetColumn(button, 1); foot.Children.Add(button);
+        Grid.SetRow(foot, 1); right.Children.Add(foot);
+    }
 
-        var nav = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 24, 0, 0) };
-        if (index > 0) nav.Children.Add(Outline("← Back", () => Go(steps[index - 1])));
-        nav.Children.Add(Outline("Not Now", Close, plain: true));
-        var spacer = new Grid { ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } }, Margin = new Thickness(0, 24, 0, 0) };
-        Button next;
-        if (step == Step.TryIt) next = Filled(guide.NextUnconfirmed() == null ? "Finish" : "Review Choices →", Finish);
+    (UIElement, string, bool, Action, bool) Pg(UIElement content, string label, bool enabled, Action next, bool quiet = false) => (content, label, enabled, next, quiet);
+
+    // 1. Your writing
+    (UIElement, string, bool, Action, bool) PageWriting()
+    {
+        var panel = new StackPanel { Spacing = 20, Children = { Head(GuideText.WritingTitle, GuideText.WritingShort, GuideText.WritingMore) } };
+        var options = new StackPanel { Spacing = 8 };
+        foreach (var use in Enum.GetValues<GuideUse>())
+        {
+            var t = GuideText.For(use);
+            var text = new StackPanel { Children = { T(t.Pain, 15, true) } };
+            if (guide.Details) text.Children.Add(T(t.Sub, 12, false, "MurmurCaption"));
+            var box = MurmurStyle.Named(new CheckBox { Content = text, IsChecked = Uses.Contains(use), MinHeight = 44, Padding = new Thickness(8, 0, 0, 0) }, t.Pain);
+            var pick = use;
+            box.Click += (_, _) => { var list = Uses.ToList(); if (!list.Remove(pick)) list.Add(pick); guide.Pick(list); first = null; ResetFirstWords(); Render(); };
+            options.Children.Add(box);
+        }
+        panel.Children.Add(options);
+        return Pg(panel, GuideText.Continue, Uses.Count > 0, () => Go(GuidePage.FirstWords));
+    }
+
+    void ResetFirstWords() { heard = sample = cheer = false; tries = 0; dictation = null; latest = null; real = null; app = null; sayStage = realDone = waitingReal = false; previews.Clear(); }
+
+    // 2. First words
+    (UIElement, string, bool, Action, bool) PageFirstWords()
+    {
+        var u = UseText;
+        var ownSpeed = guide.OwnWpm is not null;
+        var coach = cheer && !sample && latest is { } l0 && WelcomeGuide.Receive(l0, tries) == FirstTry.Coach;
+        StackPanel top;
+        if (coach) top = Head(GuideText.CoachTitle, "", GuideText.AudioStayed);
+        else if (cheer && latest is { } p)
+        {
+            var win = p.Win;
+            top = win ? Head(GuideText.WinTitle(p.Ratio, ownSpeed), "", GuideText.WinMore(p.WpmShown, ownSpeed) + "")
+                : Head(GuideText.AwardTitle(p.Words is var w ? (int)Math.Round(w) : 0), "", LocalAudio ? GuideText.AudioStayed : null);
+        }
+        else if (sample) top = Head(GuideText.SayTitle, GuideText.SampleShort, null);
+        else top = Head(GuideText.SayTitle, GuideText.SayShort, Model == ModelState.Ready ? (LocalAudio ? GuideText.SayMore : null) : GuideText.SayMoreModel);
+        if (cheer && latest is { Win: true } && !coach) top.Children.Add(OwnSpeedRow());
+
+        var task = new StackPanel { Spacing = 10, Margin = new Thickness(0, 20, 0, 0) };
+        if (Uses.Count > 1 && !heard && !controller.Listening)
+        {
+            var chips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { T(GuideText.StartWith, 13, false, "MurmurCaption") } };
+            foreach (var use in Uses)
+            {
+                var radio = MurmurStyle.Named(new RadioButton { Content = GuideText.For(use).Name, GroupName = "start", IsChecked = use == First, MinWidth = 0 }, GuideText.For(use).Name);
+                var pick = use;
+                radio.Click += (_, _) => { guide.First = pick; Render(); };
+                chips.Children.Add(radio);
+            }
+            AutomationProperties.SetName(chips, GuideText.StartWith);
+            task.Children.Add(chips);
+        }
+        task.Children.Add(T(u.To, 13, true, "MurmurCaption"));
+        var shown = heard ? (typed is { } n ? string.Join(' ', (dictation?.Final ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(n)) : sample ? u.Sample[0] : dictation?.Final ?? "") : controller.Listening ? GuideText.Listening : GuideText.Waiting;
+        var boxed = Box(shown, !heard);
+        AutomationProperties.SetLiveSetting(boxed, AutomationLiveSetting.Polite);
+        task.Children.Add(boxed);
+        if (cheer && latest is { Win: true } win2 && !coach)
+            task.Children.Add(Race(GuideText.Said, ownSpeed ? GuideText.Typed : GuideText.TypedAverage, win2.SaidShare, $"{win2.SaidSeconds} {GuideText.Seconds}", $"about {win2.TypedSeconds} {GuideText.Seconds}",
+                $"Saying it took {win2.SaidSeconds} seconds. Typing it takes about {win2.TypedSeconds}."));
+        task.Children.Add(SayRow(coach));
+        bool ready = heard && (cheer || sample);
+        return Pg(new StackPanel { Children = { top, task } }, GuideText.Continue, ready, () => Go(GuidePage.Voice), quiet: coach);
+    }
+
+    UIElement OwnSpeedRow()
+    {
+        var box = new NumberBox { Minimum = OnboardingPace.MinOwnWpm, Maximum = OnboardingPace.MaxOwnWpm, Value = latest?.WpmShown ?? 0, Width = 90, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Hidden, ValidationMode = NumberBoxValidationMode.InvalidInputOverwritten };
+        AutomationProperties.SetName(box, "Words a minute you type");
+        box.ValueChanged += (_, e) =>
+        {
+            if (double.IsNaN(e.NewValue) || !guide.Details) return;
+            guide.OwnWpm = e.NewValue;
+            if (dictation is { } d) latest = OnboardingPace.Measure(d.Final, d.Seconds, guide.OwnWpm);
+            Render();
+        };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 6, 0, 0), Visibility = guide.Details ? Visibility.Visible : Visibility.Collapsed, Children = { T(GuideText.OwnSpeedBefore, 13, false, "MurmurCaption"), box, T(GuideText.OwnSpeedAfter, 13, false, "MurmurCaption") } };
+        foreach (var c in row.Children.OfType<TextBlock>()) c.VerticalAlignment = VerticalAlignment.Center;
+        return row;
+    }
+
+    UIElement SayRow(bool coach)
+    {
+        var sampleButton = Outline(GuideText.UseSample, UseSample);
+        var panel = new StackPanel { Spacing = 10, Margin = new Thickness(0, 6, 0, 0) };
+        void Alert(string text) { var bar = new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Warning, Message = text }; AutomationProperties.SetLiveSetting(bar, AutomationLiveSetting.Assertive); panel.Children.Add(bar); }
+        StackPanel Buttons(params UIElement[] items) { var r = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 }; foreach (var i in items) r.Children.Add(i); return r; }
+        if (MicBlocked)
+        {
+            Alert(GuideText.MicDenied);
+            panel.Children.Add(Buttons(Filled(GuideText.OpenSettings, () => _ = Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:privacy-microphone"))), sampleButton));
+        }
+        else if (Model == ModelState.Failed)
+        {
+            Alert(GuideText.ModelFailed);
+            panel.Children.Add(Buttons(Filled(GuideText.RetryDownload, () => { modelsStarted = false; Enter(); }), sampleButton));
+        }
+        else if (Model == ModelState.Wait)
+        {
+            Alert(GuideText.ModelWait(Percent));
+            panel.Children.Add(Buttons(Filled(GuideText.StartDictating, () => { }, enabled: false), sampleButton));
+        }
+        else if (controller.Listening)
+        {
+            panel.Children.Add(Buttons(Filled(GuideText.Stop, controller.StopRecording), T("▁▃▅▃▁", 18, false, "MurmurCaption")));
+        }
         else
         {
-            // While the speech model downloads, Continue is the way on (the download keeps going and a notification says when it is ready).
-            bool downloading = step == Step.Model && controller.RequiredSpeechSlot.Row.IsWorking;
-            var label = step == Step.Welcome ? "Get started →" : WelcomeGuide.IsConfiguration(step) ? "Use These Settings →" : Done(step) || downloading ? OnboardingText.ContinueWhileDownloading : "Skip for Now →";
-            var go = () => { guide.Confirm(step); Go(steps[index + 1]); };
-            next = step == Step.Welcome || Done(step) || downloading ? Filled(label, go) : Outline(label, go);
-        }
-        spacer.Children.Add(nav); Grid.SetColumn(next, 1); spacer.Children.Add(next);
-        Grid.SetRow(spacer, 1);
-        right.Children.Add(spacer);
-    }
-
-    void Finish()
-    {
-        if (guide.NextUnconfirmed() is { } pending) { Go(pending); return; }
-        guide.Complete();
-        Close();
-    }
-
-    UIElement Body()
-    {
-        var panel = new StackPanel { Spacing = 10, Margin = new Thickness(0, 24, 0, 0) };
-        switch (step)
-        {
-            case Step.Welcome:
-                panel.Children.Add(MurmurStyle.Text("Audio stays on this PC unless you choose a cloud route. You see what a cloud route sends before you confirm it.", "MurmurDescription"));
-                break;
-            case Step.Microphone:
-                var privacy = MicrophonePrivacy.Read();
-                var status = MurmurStyle.Text(privacy == MicrophonePrivacy.State.Blocked ? "Windows is blocking microphone access for desktop apps. Turn it on in Windows settings, then press Check."
-                    : micChecked ? (micOk ? "Microphone found and allowed." : "No microphone was found. Check that one is connected.")
-                    : privacy == MicrophonePrivacy.State.Allowed ? "Windows allows microphone access." : "", "MurmurCaption");
-                AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
-                panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { Filled("Open Microphone Settings", () => _ = Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:privacy-microphone"))), Outline("Check Microphone", CheckMic) } });
-                panel.Children.Add(status);
-                panel.Children.Add(MurmurStyle.Text("Turn on “Let desktop apps access your microphone” in Windows settings, then come back here.", "MurmurCaption"));
-                var noKey = new HyperlinkButton { Content = missingRightCtrl ? "I do have a Right Ctrl key" : "My keyboard has no Right Ctrl key", Padding = new Thickness(0) };
-                noKey.Click += (_, _) => { missingRightCtrl = !missingRightCtrl; Render(); };
-                panel.Children.Add(noKey);
-                break;
-            case Step.RecordShortcut:
-                var recorded = MurmurStyle.Text(ShortcutSpec.Label(s.Settings.Get(Prefs.Shortcut)), "MurmurSettingLabel");
-                recorded.FontSize = 28; recorded.FontWeight = Microsoft.UI.Text.FontWeights.Bold;
-                var record = Filled("Record key", () => { });
-                record.Click += async (_, _) =>
-                {
-                    record.IsEnabled = false;
-                    recorded.Text = "Press a key (Esc cancels)…";
-                    var vk = await controller.RecordNextKey();
-                    if (vk != 0) { s.Settings.Set(Prefs.Shortcut, ShortcutSpec.Custom(vk)); controller.ReloadShortcuts(); }
-                    recorded.Text = ShortcutSpec.Label(s.Settings.Get(Prefs.Shortcut));
-                    record.IsEnabled = true;
-                };
-                panel.Children.Add(recorded); panel.Children.Add(record);
-                break;
-            case Step.Transcription:
-            case Step.Cleanup:
-                if (!settingsViews.TryGetValue(step, out var view)) settingsViews[step] = view = new SettingsView(s, controller, Root, () => WindowNative.GetWindowHandle(this));
-                // The language picker is part of the Transcription pane (SettingsView.BuildTranscription), as on the Mac; Cleanup shows nothing to choose for other languages.
-                // The Mac shows a bare page here; say plainly that there is nothing to set (a fresh-PC user read the empty page as broken).
-                if (step == Step.Cleanup && !EnglishModel)
-                {
-                    panel.Children.Add(MurmurStyle.Card(new StackPanel { Spacing = 6, Children = { MurmurStyle.Text(OnboardingText.NothingToSetTitle, "BodyStrongTextBlockStyle"), MurmurStyle.Text(OnboardingText.NothingToSetBody, "MurmurCaption") } }));
-                    break;
-                }
-                var pane = view.Body(step == Step.Cleanup ? "Cleanup" : "Transcription");
-                if (pane.Parent is Panel old) old.Children.Remove(pane);
-                panel.Children.Add(pane);
-                break;
-            case Step.Model:
-                // Rebuilt each time: the required model follows the chosen languages.
-                modelRow?.Detach();
-                if (CloudOnly) break;
-                modelRow = new ModelRow(s, controller.RequiredSpeechSlot, controller, Root, go => { s.Local.Release(); go(); }, () => Render(), required: true, onboarding: true);
-                if (modelRow.Panel.Parent is Panel op) op.Children.Remove(modelRow.Panel);
-                panel.Children.Add(MurmurStyle.Card(modelRow.Panel));
-                break;
-            case Step.TryIt:
-                var test = MurmurStyle.Named(new TextBox { PlaceholderText = "Waiting for your voice…", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 96, FontSize = 16 }, "Test dictation");
-                panel.Children.Add(MurmurStyle.Text($"Your shortcut: {Shortcut}. Change it in Settings → Dictation.", "MurmurCaption"));
-                panel.Children.Add(test);
-                var tip = s.Settings.Get(Prefs.LearningEnabled)
-                    ? "Correct a misheard word within a minute of dictating to teach Murmur its spelling. You can also add names and terms in Dictionary."
-                    : "Add names and terms in Dictionary. You can also turn on learning from your spelling corrections in Learning.";
-                panel.Children.Add(MurmurStyle.Text(EnglishModel ? tip : "Add names and their misheard forms in Dictionary.", "MurmurCaption"));
-                break;
+            var label = heard && !sample ? GuideText.TryAgain : GuideText.StartDictating;
+            panel.Children.Add(Buttons(heard && !coach ? Outline(label, StartListening) : Filled(label, StartListening, enabled: !controller.IsBusy)));
         }
         return panel;
     }
 
-    void CheckMic()
+    // 3. Your voice
+    (UIElement, string, bool, Action, bool) PageVoice()
     {
-        try { micOk = AudioCapture.ListDevices().Any(); } catch (Exception) { micOk = false; }
-        micChecked = true;
-        Render();
+        var styles = Styles;
+        if (style is { } saved && !styles.Contains(saved)) style = null;
+        var useSample = sample || dictation is null;
+        var u = UseText;
+        var panel = new StackPanel { Spacing = 16, Children = { Head(GuideText.VoiceTitle, GuideText.VoiceShort(useSample, styles.Count), GuideText.VoiceMore) } };
+        var list = new StackPanel { Spacing = 8 };
+        foreach (var st in styles)
+        {
+            var text = useSample ? u.Sample[(int)st] : previews.GetValueOrDefault(st);
+            if (text is null && !useSample) Preview(st);
+            var who = new StackPanel { Width = 150, Children = { T(GuideText.StyleName(st), 15, true) } };
+            if (guide.Details) who.Children.Add(T(GuideText.Tone(st), 12, false, "MurmurCaption"));
+            var row = new Grid { ColumnSpacing = 12, ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition() }, Children = { who } };
+            var body = T(text ?? "…", 14, false, "MurmurDescription"); Grid.SetColumn(body, 1); row.Children.Add(body);
+            var radio = MurmurStyle.Named(new RadioButton { Content = row, GroupName = "style", IsChecked = style == st, MinHeight = 56, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch }, GuideText.StyleName(st));
+            var pick = st;
+            radio.Click += (_, _) => { style = pick; guide.Style = pick; Render(); };
+            list.Children.Add(radio);
+        }
+        panel.Children.Add(list);
+        return Pg(panel, GuideText.UseStyle(style), style is not null, () => { if (style is { } st) { controller.ApplyCleanupStyle(st); Go(GuidePage.Everywhere); } });
+    }
+
+    void Preview(CleanupStyle st)
+    {
+        if (dictation is not { } d || !previewing.Add(st)) return;
+        _ = Task.Run(async () =>
+        {
+            string text;
+            try { text = await controller.PreviewStyleAsync(d.Raw, st, closed.Token); } catch (Exception) { text = d.Final; }
+            s.UI.TryEnqueue(() => { previewing.Remove(st); if (closed.IsCancellationRequested) return; previews[st] = text.Length > 0 ? text : d.Final; if (page == GuidePage.Voice) Render(); });
+        });
+    }
+
+    // 4. Everywhere
+    (UIElement, string, bool, Action, bool) PageEverywhere()
+    {
+        var named = app is { } a && a != GuideText.AnyApp;
+        var target = named ? app! : GuideText.YourApp;
+        var chosen = style ?? guide.Style ?? CleanupStyle.Polish;
+        if (!Styles.Contains(chosen)) chosen = CleanupStyle.Natural;
+        var panel = new StackPanel { Spacing = 16 };
+        if (realDone)
+        {
+            var win = first is { Win: true } f;
+            var p = first ?? default;
+            panel.Children.Add(win ? Head(GuideText.MinutesBack(p.MinutesBack), GuideText.DayShort, GuideText.DayMore(p.WpmShown)) : Head(GuideText.ThatWasYou, GuideText.TypedInto(target, GuideText.StyleName(chosen)), null));
+            var task = new StackPanel { Spacing = 10, Children = { T(named ? app! : GuideText.FirstDictation, 13, true, "MurmurCaption"), Box(real?.Final ?? "", false) } };
+            if (win) task.Children.Add(Race(GuideText.Said, GuideText.TypedAverage, p.DaySaidShare, $"{p.DaySaidMinutes} {GuideText.Minutes}", $"{p.DayTypedMinutes} {GuideText.Minutes}", $"A day of writing takes about {p.DaySaidMinutes} minutes to say and {p.DayTypedMinutes} to type."));
+            panel.Children.Add(task);
+            return Pg(panel, GuideText.Finish, true, () => { guide.Complete(); Close(); });
+        }
+        if (sayStage)
+        {
+            panel.Children.Add(Head(GuideText.NowSay(target), GuideText.HoldAndTalk(target, Key), GuideText.WindowStaysOpen));
+            var task = waitingReal
+                ? (UIElement)new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { T("▁▃▅▃▁", 18, false, "MurmurCaption"), T(GuideText.WaitingFor(target), 14, true) } }
+                : Filled(GuideText.GoToMyApp, () => { waitingReal = true; Minimize(); Render(); });
+            panel.Children.Add(task);
+            return Pg(panel, GuideText.Finish, false, () => { });
+        }
+        panel.Children.Add(Head(app is null ? GuideText.WhereTitle : named ? GuideText.NowPut(app) : GuideText.UseAnywhere, GuideText.WhereShort, GuideText.WhereMore));
+        var apps = Uses.SelectMany(x => GuideText.For(x).Apps).Distinct().Append(GuideText.AnyApp).ToList();
+        if (Uses.Count == 0) apps = [.. GuideText.For(GuideUse.Messages).Apps, GuideText.AnyApp];
+        var chips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        foreach (var name in apps.Take(5))
+        {
+            var radio = MurmurStyle.Named(new RadioButton { Content = name, GroupName = "app", IsChecked = app == name, MinWidth = 0 }, name);
+            var pick = name;
+            radio.Click += (_, _) => { app = pick; Render(); };
+            chips.Children.Add(radio);
+        }
+        AutomationProperties.SetName(chips, "First app");
+        panel.Children.Add(chips);
+        panel.Children.Add(ShortcutPermission());
+        return Pg(panel, GuideText.Continue, app is not null, () => { sayStage = true; Render(); });
+    }
+
+    /// <summary>Windows has one thing to confirm instead of two permissions: the hold-to-talk key, with its reason behind an info button.</summary>
+    UIElement ShortcutPermission()
+    {
+        var row = new Grid { ColumnSpacing = 12, Margin = new Thickness(0, 8, 0, 0), ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = GridLength.Auto } } };
+        var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { T(GuideText.ShortcutRow, 15, true), MurmurStyle.Info(GuideText.ShortcutWhy, "Why Murmur needs a shortcut") } };
+        ((FrameworkElement)title.Children[0]).VerticalAlignment = VerticalAlignment.Center;
+        row.Children.Add(title);
+        var key = T(Key, 14, true); key.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(key, 1); row.Children.Add(key);
+        var ready = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { new FontIcon { Glyph = "", FontSize = 12, Style = MurmurStyle.Style("MurmurAccentIcon") }, T(GuideText.Ready, 14, true) } };
+        ready.VerticalAlignment = VerticalAlignment.Center;
+        var change = Outline(GuideText.ChangeKey, async () =>
+        {
+            var vk = await controller.RecordNextKey();
+            if (vk != 0) { s.Settings.Set(Prefs.Shortcut, ShortcutSpec.Custom(vk)); controller.ReloadShortcuts(); }
+            Render();
+        }, plain: true);
+        var right2 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { ready, change } };
+        Grid.SetColumn(right2, 2); row.Children.Add(right2);
+        return row;
+    }
+
+    void Minimize()
+    {
+        try { if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter p) p.Minimize(); } catch (Exception) { }
     }
 }
