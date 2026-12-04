@@ -19,8 +19,8 @@ public static class LocalNotesIdentity
     public const string File = "gemma-3-4b-it-Q4_K_M.gguf";
     /// <summary>Notes as written by this route say where they came from: the route name stored with them.</summary>
     public const string NotesRouteName = "Gemma 3 4B (on this PC)";
-    public const string GemmaTerms = "https://ai.google.dev/gemma/terms";
-    public const string GemmaProhibitedUse = "https://ai.google.dev/gemma/prohibited_use_policy";
+    public const string GemmaTerms = "https://gemma.ai/resources/terms/";
+    public const string GemmaProhibitedUse = "https://gemma.ai/resources/prohibited-use/";
 }
 
 /// <summary>The model's download facts, shown in Settings › Meetings and confirmed before any byte is downloaded. The Gemma terms are not a standard open licence, so the
