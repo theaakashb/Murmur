@@ -27,13 +27,13 @@ $provider = Start-Job -ArgumentList $port, $reqLog, "$Out\delay.txt" -ScriptBloc
 }
 
 # $expect: nothing-recording / nothing-transcribing (guide-started; the recording must have begun, and after the close the controller must be Idle with no session), nothing (sample), delivered (shortcut-started).
-function Run-Case($name, [scriptblock]$closeAt, [bool]$hold = $true, [string]$state = '2a', [string]$expect = 'nothing') {
+function Run-Case($name, [scriptblock]$closeAt, [bool]$hold = $true, [string]$state = '2a', [string]$expect = 'nothing', [string]$extra = '') {
     $script:btnMissing = $false
     $data = "$Out\data-$name"; New-Item -ItemType Directory $data | Out-Null; $synth = "$data\synthetic"; New-Item -ItemType Directory $synth | Out-Null
     Copy-Item $Wav "$synth\clip.wav"; "$synth\clip.wav" | Set-Content "$synth\next.txt" -NoNewline
     $settings = [ordered]@{ transcriptionRoute = 'cloud'; cleanupChoice = 'custom-api'; cleanupPolish = $true; customAPIBaseURL = "http://127.0.0.1:$port/v1"; customTranscriptionAPIBaseURL = "http://127.0.0.1:$port/v1"; customAPIModel = 'x'; customTranscriptionModel = 'x'; automaticInsertion = $true; historyMode = 'on'; shortcut = 'right-ctrl' }
     [IO.File]::WriteAllText("$data\settings.json", ($settings | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
-    @('@echo off', "set MURMUR_DATA_DIR=$data", "set MURMUR_SYNTHETIC_AUDIO=$synth", 'set MURMUR_TEST_EVENTS=1', "set MURMUR_WELCOME_STATE=$state", "`"$Exe`" --welcome") | Set-Content "$Out\launch-$name.cmd" -Encoding ASCII
+    @('@echo off', "set MURMUR_DATA_DIR=$data", "set MURMUR_SYNTHETIC_AUDIO=$synth", 'set MURMUR_TEST_EVENTS=1', "set MURMUR_WELCOME_STATE=$state", "`"$Exe`" --welcome $extra") | Set-Content "$Out\launch-$name.cmd" -Encoding ASCII
     Get-Process notepad -EA SilentlyContinue | Stop-Process -Force; Start-Sleep 1; Start-Process notepad.exe | Out-Null; Start-Sleep 3 # the store Notepad's launcher exits at once: the real process is found by name
     Get-Process Murmur -EA SilentlyContinue | Stop-Process -Force; Start-Sleep 1; $seen = @()
     $l = Start-Process cmd.exe "/c $Out\launch-$name.cmd" -PassThru -WindowStyle Hidden
@@ -55,7 +55,7 @@ function Run-Case($name, [scriptblock]$closeAt, [bool]$hold = $true, [string]$st
     Fg; Start-Sleep 1; Say "$name foreground before hold: $([K]::Fore())"
     if ($hold) { [K]::keybd_event(0xA3, 0, 0, [UIntPtr]::Zero) }   # hold Right Ctrl
     & $closeAt $win
-    Start-Sleep $(if ($hold -or $name -eq "guide-transcribing") { 28 } else { 4 })
+    Start-Sleep $(if ($hold -or $name -eq "guide-transcribing" -or $name -eq "home-start") { 28 } else { 4 })
     $events = Get-Content "$data\diagnostics\events.jsonl" -EA SilentlyContinue
     $hist = @(Get-ChildItem "$data\history" -Recurse -File -EA SilentlyContinue | ? { $_.Name -ne '.history.lock' })
     $text = ReadNp
@@ -79,6 +79,7 @@ function Run-Case($name, [scriptblock]$closeAt, [bool]$hold = $true, [string]$st
         # Delivered = the app's own paste event says the insertion was verified, and the History entry records the dictation into notepad (Notepad's UIA text lags, so it is not used here).
         $entry = if ($hist.Count -ge 1) { Get-Content $hist[0].FullName -Raw } else { '' }
         if (!($events -match '"event":"paste","status":"verified"')) { $why += 'no verified paste' }
+        if ($expect -eq 'delivered-page2') { $shown = @($win.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | ? { $_.Current.Name -like '*synthetic words*' }); if ($shown.Count -gt 0) { $why += 'the guide showed the dictation' } }
         if ($hist.Count -ne 1 -or !($entry -match '"app":"notepad"') -or !($entry -match 'synthetic words for the guide')) { $why += 'History entry missing or wrong' }
     }
     Say "$name RESULT ($expect expected): $(if ($why.Count -eq 0) { 'PASS' } else { 'FAIL: ' + ($why -join '; ') })"
@@ -98,4 +99,8 @@ try {
     # 2. Shortcut-started dictation during the page-four wait; the guide closes mid-recording; it must be delivered and saved.
     '0' | Set-Content "$Out\delay.txt"
     foreach ($n in 1..2) { Run-Case "shortcut-page4-$n" { param($win) Start-Sleep 1.5; Close-Win $win; Start-Sleep 0.5; Fg; Start-Sleep 2; [K]::keybd_event(0xA3, 0, 2, [UIntPtr]::Zero) } $true '4e' 'delivered' }
+    # 4. Page 2 open, shortcut-started dictation with Notepad focused: inserted and saved, nothing shown in the guide's sentence box.
+    Run-Case 'shortcut-page2' { param($win) Start-Sleep 1.5; Fg; Start-Sleep 2.5; [K]::keybd_event(0xA3, 0, 2, [UIntPtr]::Zero) } $true '2a' 'delivered-page2'
+    # 5. Home's Start Dictation, then the guide closes mid-recording: delivered and saved (a tap of the shortcut finishes the toggled recording).
+    Run-Case 'home-start' { param($win) $main = $null; for ($i = 0; $i -lt 20 -and !$main; $i++) { Start-Sleep -Milliseconds 500; $main = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, 'Murmur'))) }; if ($main) { Invoke-Button $main 'Start Dictation' } else { Say 'main window not found'; $script:btnMissing = $true }; Start-Sleep 1; Fg; Start-Sleep 1.5; Close-Win $win; Start-Sleep 1; Fg; [K]::keybd_event(0xA3, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 100; [K]::keybd_event(0xA3, 0, 2, [UIntPtr]::Zero) } $false '4e' 'delivered' '--home'
 } finally { [K]::keybd_event(0xA3, 0, 2, [UIntPtr]::Zero); Stop-Job $provider -EA SilentlyContinue; Remove-Job $provider -Force -EA SilentlyContinue; Say 'done' }

@@ -216,7 +216,8 @@ internal sealed class WelcomeWindow : Window
     // ---- moving between pages ----
     void Enter()
     {
-        controller.SetupCapture = page == GuidePage.FirstWords;
+        if (page != GuidePage.FirstWords) controller.CancelGuideDictation(); // leaving page 2 drops the guide's own dictation instead of inserting it elsewhere
+        controller.SetupCapture = page == GuidePage.FirstWords; // only a dictation the guide itself started is diverted (Controller)
         controller.SetupShowing = page == GuidePage.Everywhere;
         // No model download before the user has continued past page one (that Continue is the acceptance).
         if (page != GuidePage.Writing && !modelsStarted && guide.TermsAccepted) { modelsStarted = true; _ = StartModels(); }
@@ -252,7 +253,7 @@ internal sealed class WelcomeWindow : Window
     {
         if (controller.IsBusy) return; // somebody else's dictation is running: never touch it or divert it into the guide
         heard = false; sample = false; cheer = false; dictation = null; latest = null; noResult = false; landed = null; NewDictation();
-        if (controller.StartGuideDictation()) controller.SetupCapture = true;
+        controller.StartGuideDictation(); // page 2 is already capturing (Enter); only this dictation is diverted
         Render();
     }
 

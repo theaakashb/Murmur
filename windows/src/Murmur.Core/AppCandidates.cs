@@ -23,11 +23,18 @@ public static class AppCandidates
     /// <summary>A Start menu shortcut that starts the app itself, not its uninstaller, installer, help or licence page.</summary>
     public static bool Launchable(string shortcutName) => !NotTheApp.Any(w => shortcutName.Contains(w, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>Whole-name match (the app's name or a fragment, with or without "Microsoft "), so "Notepad++" is not Notepad. A versioned shortcut name simply does not launch.</summary>
+    static bool IsTheApp(AppCandidate app, string shortcutName)
+    {
+        var n = shortcutName.Trim();
+        return new[] { app.Name }.Concat(app.Match).Any(m => n.Equals(m, StringComparison.OrdinalIgnoreCase) || n.Equals("Microsoft " + m, StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>The shortcut path to open for the chosen chip, or null when none of the scanned shortcuts is the app.</summary>
     public static string? LaunchPath(AppCandidate? candidate, string chip, IEnumerable<(string Name, string Path)> links)
     {
         foreach (var (name, path) in links)
-            if (Launchable(name) && (candidate is not null ? Installed(candidate, [name]) : name.Equals(chip, StringComparison.OrdinalIgnoreCase))) return path;
+            if (Launchable(name) && (candidate is not null ? IsTheApp(candidate, name) : name.Equals(chip, StringComparison.OrdinalIgnoreCase))) return path;
         return null;
     }
 

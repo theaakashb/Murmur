@@ -414,6 +414,22 @@ public class GuideDictationOwnerTests
     }
 
     [Fact]
+    public void AShortcutDictationWhilePageTwoIsOpenIsInsertedNotDiverted()
+    {
+        Assert.False(GuideDictationOwner.DivertsResult(guideOwned: false, setupCapture: true));
+        Assert.False(GuideDictationOwner.TellsGuideNoResult(guideOwned: false, setupCapture: true, setupShowing: false)); // its failure is the normal bubble only
+    }
+
+    [Fact]
+    public void TheGuidesOwnDictationOnPageTwoIsDivertedAndPageFourIsAlwaysTold()
+    {
+        Assert.True(GuideDictationOwner.DivertsResult(true, setupCapture: true));
+        Assert.False(GuideDictationOwner.DivertsResult(true, setupCapture: false)); // the guide moved on
+        Assert.True(GuideDictationOwner.TellsGuideNoResult(true, true, false));
+        Assert.True(GuideDictationOwner.TellsGuideNoResult(false, false, setupShowing: true));
+    }
+
+    [Fact]
     public void OwnershipEndsWithTheSessionSoALaterHomeOrShortcutDictationIsSafe()
     {
         var o = new GuideDictationOwner();
@@ -433,6 +449,14 @@ public class GuideLaunchTargetTests
     {
         foreach (var name in new[] { "Uninstall Slack", "Slack Setup", "Install Slack", "Slack Help", "Slack Readme", "Slack License", "Slack Licence" })
             Assert.Null(AppCandidates.LaunchPath(Slack, "Slack", [(name, "C:/x.lnk")]));
+    }
+
+    [Fact]
+    public void NotepadPlusPlusIsNotNotepad()
+    {
+        Assert.Null(AppCandidates.LaunchPath(Notepad, "Notepad", [("Notepad++", "C:/pp.lnk")]));
+        Assert.Equal("C:/n.lnk", AppCandidates.LaunchPath(Notepad, "Notepad", [("Notepad++", "C:/pp.lnk"), ("Notepad", "C:/n.lnk")]));
+        Assert.Equal("C:/t.lnk", AppCandidates.LaunchPath(new AppCandidate("Teams", ["teams"]), "Teams", [("Microsoft Teams", "C:/t.lnk")]));
     }
 
     [Fact]
