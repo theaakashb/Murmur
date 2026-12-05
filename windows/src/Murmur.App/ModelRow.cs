@@ -21,10 +21,8 @@ internal sealed class ModelRow
     readonly ModelFlow? flow;
     readonly Controller? controller;
     readonly Action? changedHandler;
-    readonly bool onboarding;
     /// <summary>The speech model a controller-owned row (the required model, or the meetings' model) acts on; null for rows that own their flow.</summary>
     readonly Func<LocalSpeechModel>? speechModel;
-    readonly TextBlock hint = MurmurStyle.Text("", "MurmurCaption");
 
     /// <summary>Stops a required-model row listening to the controller. The owner calls it when it replaces the row and when its window closes.</summary>
     public void Detach() { if (controller is not null && changedHandler is not null) controller.SpeechModelChanged -= changedHandler; }
@@ -38,10 +36,9 @@ internal sealed class ModelRow
 
     /// <param name="release">Stops what holds the model's files open, before they are deleted.</param>
     /// <param name="changed">After the slot's state changed (the page re-checks what that enables).</param>
-    /// <param name="onboarding">The Welcome step: a filled "Download name (size)" button and a line saying what happens next.</param>
-    public ModelRow(AppServices services, ModelSlot slot, Controller controller, Func<XamlRoot?> root, Action<Action> release, Action changed, bool required = false, bool onboarding = false, Func<LocalSpeechModel>? speechModel = null)
+    public ModelRow(AppServices services, ModelSlot slot, Controller controller, Func<XamlRoot?> root, Action<Action> release, Action changed, bool required = false, Func<LocalSpeechModel>? speechModel = null)
     {
-        s = services; this.slot = slot; this.root = root; this.onboarding = onboarding;
+        s = services; this.slot = slot; this.root = root;
         var facts = slot.Facts;
         if (required) speechModel = () => controller.RequiredSpeechModel;
         if (speechModel is not null)
@@ -77,18 +74,13 @@ internal sealed class ModelRow
         Panel.Children.Add(status);
         Panel.Children.Add(bar);
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        var size = slot.Downloader is { } sized ? ModelFacts.FormatBytes(sized.DownloadSize) : "";
-        foreach (var (action, label, click) in new (ModelRowAction, string, Func<Task>)[] { (ModelRowAction.Download, onboarding ? OnboardingText.DownloadButton(facts.DisplayName, size) : "Download", Download), (ModelRowAction.Retry, onboarding ? "Retry download" : "Retry", Download), (ModelRowAction.Reinstall, "Reinstall", Download), (ModelRowAction.Cancel, "Cancel", () => { if (controller is not null) controller.CancelSpeechModel(speechModel!()); else flow!.Cancel(); return Task.CompletedTask; }), (ModelRowAction.Remove, "Remove", Remove) })
+        foreach (var (action, label, click) in new (ModelRowAction, string, Func<Task>)[] { (ModelRowAction.Download, "Download", () => Download()), (ModelRowAction.Retry, "Retry", () => Download()), (ModelRowAction.Reinstall, "Reinstall", () => Download()), (ModelRowAction.Cancel, "Cancel", () => { if (controller is not null) controller.CancelSpeechModel(speechModel!()); else flow!.Cancel(); return Task.CompletedTask; }), (ModelRowAction.Remove, "Remove", Remove) })
         {
-            // The Welcome step has one obvious action: the accent-filled download button (the Mac's InkButtonStyle "Download…").
-            var button = onboarding && action is ModelRowAction.Download or ModelRowAction.Retry
-                ? WelcomeWindow.Filled(label, () => { })
-                : MurmurStyle.Named(new Button { Content = label }, $"{label} {facts.Title}");
+            var button = MurmurStyle.Named(new Button { Content = label }, $"{label} {facts.Title}");
             button.Click += async (_, _) => await click();
             buttons[action] = button; row.Children.Add(button);
         }
         Panel.Children.Add(row);
-        if (onboarding) Panel.Children.Add(hint);
         Panel.Children.Add(message);
         Refresh();
     }
@@ -117,19 +109,22 @@ internal sealed class ModelRow
             button.Visibility = row.Actions.Contains(action) ? Visibility.Visible : Visibility.Collapsed;
             button.IsEnabled = !slot.InFlight || action == ModelRowAction.Cancel;
         }
-        hint.Text = row.IsReady ? OnboardingText.ReadyHint : row.IsWorking ? OnboardingText.DownloadingHint : row.Actions.Contains(ModelRowAction.Download) ? OnboardingText.DownloadHint : "";
-        hint.Visibility = hint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         message.Message = slot.Message;
         message.Severity = slot.Status.Error is { } error && error != ModelDownloadError.Cancelled
             ? InfoBarSeverity.Error : InfoBarSeverity.Informational;
         message.IsOpen = slot.Message.Length != 0;
     }
 
-    async Task Download()
+    /// <summary>The guide's background download: the user accepted the Terms and the model licences by continuing on page one, so there is no second confirmation. Same flow and gates as the Download button.</summary>
+    public Task StartDownload() => Download(confirm: false);
+
+    async Task Download(bool confirm = true)
     {
         if (slot.Downloader is not { } downloader || slot.InFlight) return;
+        // A download that starts outside the guide first shows the acceptance (once), then the usual licence-and-size confirmation.
+        if (confirm && !await TermsDialogs.Ensure(root(), s)) return;
         var text = slot.Facts.Confirmation(downloader.DownloadSize, downloader.License, downloader.Target);
-        answer.Yes = await Ask(text.Title, text.Body, "Download");
+        answer.Yes = confirm ? await Ask(text.Title, text.Body, "Download") : new WelcomeGuide(s.Settings).TermsAccepted;
         if (controller is not null) { controller.SpeechModelDialogs = answer; controller.DownloadSpeechModel(speechModel!()); } else flow!.Download();
         answer.Yes = false;
     }

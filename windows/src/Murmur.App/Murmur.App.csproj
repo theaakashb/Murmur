@@ -35,6 +35,7 @@
   </ItemGroup>
   <!-- The logo on the "Murmur is ready" notification (from app/AppIcon.icns). -->
   <ItemGroup>
+    <Content Include="Assets\hero-ink.png;Assets\hero-ribbon.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\murmur-logo.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <!-- Flag images for the dictation language picker (lipis/flag-icons, MIT; see Assets\Flags\README.md). -->

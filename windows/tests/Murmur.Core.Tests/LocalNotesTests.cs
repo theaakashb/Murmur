@@ -66,8 +66,8 @@ public sealed class LocalNotesTests
             Assert.Equal("Download Gemma 3 4B (2.49 GB)?", title);
             Assert.Equal(warns, body.Contains(Warning, StringComparison.Ordinal));
             if (warns) Assert.EndsWith("\n\n" + Warning, body);
-            Assert.Contains("Gemma Terms of Use: https://ai.google.dev/gemma/terms", body);
-            Assert.Contains("https://ai.google.dev/gemma/prohibited_use_policy", body);
+            Assert.Contains("Gemma Terms of Use: https://gemma.ai/resources/terms/", body);
+            Assert.Contains("https://gemma.ai/resources/prohibited-use/", body);
             Assert.Contains("checks every file against its pinned checksum", body);
         }
         finally { NotesGpu.Probe = before; NotesGpu.Reset(); }

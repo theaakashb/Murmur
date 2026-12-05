@@ -23,6 +23,8 @@ internal sealed partial class Controller : IDisposable
         public required DictationLanguages Languages { get; init; }
         public ActiveEdit? VoiceEdit { get; init; }
         public bool SeparateEdit { get; init; }
+        /// <summary>Started by the guide's own Start Dictating (see GuideDictationOwner).</summary>
+        public bool ForGuide { get; set; }
         public required RouteSettings Routes { get; init; }
         public required CleanupOptions Options { get; init; }
         public required bool Insert { get; init; }
@@ -74,7 +76,7 @@ internal sealed partial class Controller : IDisposable
     EarlyStart? early;
     int generation;
     volatile int phaseRaw;
-    Phase phase { get => (Phase)phaseRaw; set => phaseRaw = (int)value; } // read by the hook thread
+    Phase phase { get => (Phase)phaseRaw; set { phaseRaw = (int)value; if (value is not (Phase.Listening or Phase.Processing)) guide.Ended(); } } // read by the hook thread
     string? lastText;
 
     public Controller(AppServices services, Bubble bubble)
@@ -161,8 +163,12 @@ internal sealed partial class Controller : IDisposable
 
     // ---- trigger (UI thread) ----
 
+    /// <summary>The hold-to-talk key went down (the guide shows its shortcut as confirmed once it has).</summary>
+    public event Action? ShortcutPressed;
+
     void Pressed(double t, bool repeat)
     {
+        if (!repeat) ShortcutPressed?.Invoke();
         machine.PressToToggle = s.Settings.Get(Prefs.PressToToggle);
         if (!repeat) pressedAt = t;
         Apply(machine.Press(t, repeat), t);
@@ -214,9 +220,29 @@ internal sealed partial class Controller : IDisposable
     public bool Listening => phase == Phase.Listening;
 
     /// <summary>Home's Start Dictation (Controller.startDictationFromHome on the Mac): a toggled recording; Stop or the shortcut finishes it.</summary>
+    readonly GuideDictationOwner guide = new();
+
+    /// <summary>The guide's own Start Dictating (page 2). True only if a session really began; only that one is discarded when the guide closes.</summary>
+    public bool StartGuideDictation()
+    {
+        bool wasIdle = machine.State == ShortcutState.Idle && !IsBusy;
+        StartDictationFromHome();
+        guide.Started(wasIdle, IsBusy);
+        bool owned = guide.ShouldDiscard(IsBusy);
+        if (owned && session is { } started) started.ForGuide = true;
+        return owned;
+    }
+
     public void StartDictationFromHome() { if (machine.State == ShortcutState.Idle && !IsBusy) Apply(machine.StartToggled()); }
 
     public void StopRecording() => Apply(machine.Finish());
+
+    /// <summary>The guide closing: drops the dictation the guide itself started (recording or transcribing), delivering and saving nothing. Anything the shortcut or Home started, including the page-four dictation into the user's app, goes on as normal.</summary>
+    public void CancelGuideDictation()
+    {
+        if (guide.ShouldDiscard(IsBusy)) EscapePressed();
+        TestEvents.Emit("guide-closed", ("busy", IsBusy), ("session", session is not null), ("state", machine.State.ToString()));
+    }
 
     /// <summary>Right Ctrl+C and the like: a key pressed during the first moments of a hold means a shortcut, not dictation.</summary>
     void OtherKeyWhileHeld()
@@ -439,6 +465,7 @@ internal sealed partial class Controller : IDisposable
         phase = Phase.Error;
         TestEvents.Emit("error", ("stage", stage), ("reason", reason));
         bubble.ShowError(message, quick ? 2 : 8);
+        if (GuideDictationOwner.TellsGuideNoResult(ss.ForGuide, SetupCapture, SetupShowing)) SetupDictated?.Invoke(new SetupDictation("", "", 0)); // the guide says so inline instead of staying silent
     }
 
     /// <summary>The local route under one deadline. The helper chain (chunks, whole-file retry, one-shot) can add up to 15 minutes of 300 s limits; on the deadline the helpers are killed and the audio is kept for retry.</summary>
@@ -575,9 +602,12 @@ internal sealed partial class Controller : IDisposable
         {
             phase = Phase.Ready;
             bubble.ShowNotice("Only filler words were heard, so nothing was inserted.", 5);
+            if (GuideDictationOwner.TellsGuideNoResult(ss.ForGuide, SetupCapture, SetupShowing)) SetupDictated?.Invoke(new SetupDictation("", "", 0));
             return;
         }
         RecordTips(entry);
+        var dictated = new SetupDictation(transcript.Text, result.FinalText, capture.Seconds);
+        if (GuideDictationOwner.DivertsResult(ss.ForGuide, SetupCapture)) { phase = Phase.Ready; bubble.Hide(); SetupDictated?.Invoke(dictated); return; }
         if (!ss.Insert) { ShowNotPasted(entry, result.FinalText); return; }
 
         var target = await Task.Run(() => FocusProbe.Capture(readText: ss.LeadingSpace));
@@ -603,6 +633,7 @@ internal sealed partial class Controller : IDisposable
                 ReportPaste(d.Value, final.Id, text);
                 if (d.Value.Status != InsertionStatus.Failed)
                 {
+                    if (SetupShowing || ss.ForGuide) SetupDictated?.Invoke(dictated); // page 4 learns of the real dictation; page 2 only of its own
                     // A mode that couldn't rewrite says so; otherwise the Mac's "N changes" chip.
                     if (ModeFeedback.Notice(mode, engine is not null, result.Fallback) is { } modeNotice) bubble.ShowNotice(modeNotice, 6);
                     else OfferChanges(final, text, d.Value.Anchor);

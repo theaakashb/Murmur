@@ -81,9 +81,9 @@ Derived from the Swift app at commit `c70cdb1`. References are `app/<file>:<line
 | tips.rewrites | [date] | [] | Rewrite times, 7-day window | Tips.swift:11, 98-101 | same |
 | tips.firstUse | date | none | First use | Tips.swift:11, 59 | same |
 | tips.openedPanes | [int] | [] | Settings panes opened | Tips.swift:11, 125-130 | same |
-| welcomeGuideStep | int | absent = welcome | Saved guide step | WelcomeGuide.swift:20, 37-43 | same; steps rewritten for Windows |
-| welcomeGuideCompletedVersion | int | 0 | Guide version finished (current 1) | WelcomeGuide.swift:20, 46-57 | same, no migration |
-| welcomeGuideReviewedChoices | [int] | [] | Reviewed guide steps | WelcomeGuide.swift:22, 25-29 | same |
+| welcomeGuidePage | int | absent = page one | The guide page to reopen on (0 to 3; anything else is page one) | WelcomeGuide.swift (new guide) | same; four pages, Murmur.Core WelcomeGuide.cs |
+| welcomeGuideUses, welcomeGuideFirst, welcomeGuideStyle, welcomeGuideWpm, welcomeGuideDetails | string, string, int, double, bool | absent | The user's picks (comma separated use names), the use shown first, the chosen cleanup style, their own typing speed (10 to 200), and the Show details choice | WelcomeGuide.swift (new guide) | same |
+| welcomeGuideCompletedVersion | int | 0 | Guide version finished (current 1; not raised for the four-page guide) | WelcomeGuide.swift:20, 46-57 | same, no migration |
 | professionalHints | bool | true | Suggest Professional in History | ProfessionalHintView.swift:11, 25 | same |
 | professionalHintState | JSON | empty | Suggestion counters | ProfessionalHintView.swift:11, 22 | same |
 | SUEnableAutomaticChecks, Sparkle keys | Sparkle | Sparkle default | Sparkle's own state | AppUpdater.swift:34-36 | not ported |

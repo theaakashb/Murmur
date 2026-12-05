@@ -86,7 +86,7 @@
       ],
       "license": {
         "name": "Gemma Terms of Use",
-        "url": "https://ai.google.dev/gemma/terms"
+        "url": "https://gemma.ai/resources/terms/"
       }
     },
     "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8": {
