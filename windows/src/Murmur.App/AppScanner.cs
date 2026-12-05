@@ -41,6 +41,6 @@ internal static class AppScanner
         catch (Exception) { }
         if (File.Exists(Path.Combine(Environment.SystemDirectory, "notepad.exe"))) { names.Add("Notepad"); links.TryAdd("Notepad", Path.Combine(Environment.SystemDirectory, "notepad.exe")); }
         Links = links;
-        return [.. names];
+        return names.ToArray();
     }
 }

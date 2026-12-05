@@ -111,7 +111,7 @@ internal sealed class WelcomeWindow : Window
     {
         if (string.IsNullOrEmpty(code) || code.Length < 2) return;
         keySeen = true; modelsStarted = true; presetModel = ModelState.Ready; guide.AcceptTerms(DateTimeOffset.UtcNow);
-        guide.Pick([GuideUse.Messages, GuideUse.Notes]); guide.First = GuideUse.Messages;
+        guide.Pick(new[] { GuideUse.Messages, GuideUse.Notes }); guide.First = GuideUse.Messages;
         var u = UseText;
         void Heard(int seconds, int tryCount)
         {
@@ -150,7 +150,7 @@ internal sealed class WelcomeWindow : Window
                 break;
             default:
                 presetCleanup = ModelState.Ready; page = GuidePage.Everywhere; Heard(code == "4h" ? 26 : 8, code == "4h" ? 2 : 1); style = CleanupStyle.Natural; guide.Details = code == "4g";
-                presetInstalled = ["Slack", "Microsoft Teams", "Notion", "Obsidian", "Notepad"];
+                presetInstalled = new[] { "Slack", "Microsoft Teams", "Notion", "Obsidian", "Notepad" };
                 if (code != "4a") app = "Notion";
                 presetLink = code != "4n";
                 if (code is "4m" or "4n") { sayStage = true; app = code == "4n" ? GuideText.AnyApp : "Notion"; }
@@ -906,7 +906,7 @@ internal sealed class WelcomeWindow : Window
         var candidate = picksCandidates().FirstOrDefault(c => c.Name == chip);
         return AppCandidates.LaunchPath(candidate, chip, AppScanner.Links.Select(kv => (kv.Key, kv.Value)));
 
-        IEnumerable<AppCandidate> picksCandidates() => (Uses.Count > 0 ? Uses : [GuideUse.Messages]).SelectMany(AppCandidates.For);
+        IEnumerable<AppCandidate> picksCandidates() => (Uses.Count > 0 ? Uses : new List<GuideUse> { GuideUse.Messages }).SelectMany(AppCandidates.For);
     }
 
     /// <summary>Starts it as the Start menu would; nothing else is touched, and a failure just leaves the guide waiting for the user to open it themselves.</summary>
