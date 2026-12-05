@@ -7,8 +7,6 @@ struct SettingsView: View {
     @ObservedObject var controller: AppController
     enum Screen { case home, insights, meetings, settings, history, setup }
     @State var screen = Screen.home
-    /// The welcome guide's current step, saved as it changes so the guide resumes there.
-    @State var guideStep = WelcomeGuide.Step.welcome
     @State private var requestedPermissions: Set<Permission> = []
     /// The last settings pane, restored by ⌘, and on relaunch.
     @AppStorage(Prefs.settingsSection.key) var section = SettingsPane.general
@@ -46,6 +44,9 @@ struct SettingsView: View {
     @State private var checkedSetup = false
     @State var editingModeID: UUID?
     var meetingsTab = MeetingsPage.DetailTab.notes
+    /// UI fixture only: the guide's page and state, in place of the saved ones.
+    var guideFixture: GuideState?
+    @State var termsSheet: GuideSheet?
     @AppStorage(Prefs.sidebarCollapsed.key) var sidebarCollapsed = Prefs.sidebarCollapsed.fallback
     @AppStorage(Prefs.showDetailedSettingsInfo.key) var showDetailedSettingsInfo = Prefs.showDetailedSettingsInfo.fallback
     /// API address and model apply when editing ends (Return or leaving the field), not per keystroke.
@@ -96,13 +97,11 @@ struct SettingsView: View {
             controller.refreshPermissions(); controller.refreshHistory(); controller.refreshInputDevices()
             if !checkedSetup {
                 checkedSetup = true
-                guideStep = WelcomeGuide.resumeStep()
                 if WelcomeGuide.opensAtLaunch() { screen = .setup }
             }
             showRequestedScreen()
         }
         .onChange(of: controller.screenRequest) { showRequestedScreen() }
-        .onChange(of: guideStep) { WelcomeGuide.save(guideStep) }
         // Permissions are granted in System Settings; re-read them on return.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in controller.refreshPermissions() }
     }

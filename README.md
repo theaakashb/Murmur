@@ -56,7 +56,7 @@ See [SECURITY.md](SECURITY.md) for reporting and secret-scanning instructions.
 
 Murmur keeps dictation local by default. Review these data flows before enabling optional features:
 
-- Transcription and cleanup run on this Mac by default. Only three things use the network: model downloads (when you ask for one), update checks, and a Custom Provider you set up with your own key.
+- Transcription and cleanup run on this Mac by default. Only three things use the network: model downloads (when you ask for one, or when the welcome guide starts them after you accept its Terms and model licences; the size is shown and you can cancel), update checks, and a Custom Provider you set up with your own key.
 - Writing modes run on the AI engine that matches your cleanup choice: Apple Intelligence on this Mac (macOS 26) for local routes, or your Custom Provider. With the Local model, the Email, Notes and Prompt presets run on the Local model. A mode dictation is sent only to that engine.
 - Voice edit (your dictation key when text is selected, or a separate shortcut you record) sends the text you selected and your spoken instruction to the AI engine that matches your cleanup route, only when you press it: Apple Intelligence on this Mac for local routes, or your Custom Provider at its address. If that engine fails, the text is never sent to another one. When an edit is applied, History saves the original selection, your instruction and the result on this Mac, with the same retention and Delete All Data as dictations; with History Off nothing is kept after Murmur quits.
 - A Custom Provider is opt-in. Settings displays the destination and data disclosure inline. Cloud transcription does not silently switch providers; failed or rejected AI cleanup can use local rules. It uses your own credentials where required; loopback servers can work without a key.
@@ -90,7 +90,7 @@ The folders still use the app's old name, Dictation. Optional dictionary-support
 
 ## Dictation languages
 
-Choose languages in the Welcome Guide or **Settings → Transcription**. Local English dictation uses Parakeet Unified. Murmur uses Parakeet TDT v3 when it covers every selected language, and Whisper large-v3-turbo for broader selections such as Hindi or Arabic. Download the recommended model once to dictate offline. With a multilingual selection, Murmur preserves the transcript and applies explicit spellings you added to Dictionary.
+Choose languages in **Settings → Transcription**. Local English dictation uses Parakeet Unified. Murmur uses Parakeet TDT v3 when it covers every selected language, and Whisper large-v3-turbo for broader selections such as Hindi or Arabic. Download the recommended model once to dictate offline. With a multilingual selection, Murmur preserves the transcript and applies explicit spellings you added to Dictionary.
 
 Language choices apply to dictation.
 

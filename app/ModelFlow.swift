@@ -23,16 +23,19 @@ import AppKit
     private var state: ModelSlot? { owner.map { $0[keyPath: slot] } }
     private func update(_ change: (inout ModelSlot) -> Void) { if let owner { change(&owner[keyPath: slot]) } }
 
-    func download() {
+    /// `confirmed`: the user already accepted the model licences (the welcome guide's first Continue), so no sheet asks again.
+    func download(confirmed: Bool = false) {
         guard let state else { return }
         guard let downloader = state.downloader else { update { $0.message = ModelDownloadError.invalidManifest.userMessage }; return }
         if let refusal = downloadGate() { update { $0.message = refusal }; return }
         if state.inFlight { return }
         // The license and size are shown before any byte is fetched.
         let text = state.facts.confirmation(downloadSize: downloader.downloadSize, license: downloader.license, folder: downloader.target)
-        let alert = NSAlert(); alert.messageText = text.title; alert.informativeText = text.body
-        alert.addButton(withTitle: "Download"); alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if !confirmed {
+            let alert = NSAlert(); alert.messageText = text.title; alert.informativeText = text.body
+            alert.addButton(withTitle: "Download"); alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
         // A dictation may have started while the alert was open.
         if let refusal = downloadGate() { update { $0.message = refusal }; return }
         update { $0.inFlight = true; $0.message = "" }
