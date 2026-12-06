@@ -4,15 +4,16 @@ Work is paused. This file is what a new agent needs to pick it up. The App Revie
 
 ## State
 
-- Branch `ios`, pushed, CI green on `d7e94bb` (the commit before this file). 33 commits ahead of `main` and 13 behind; merge `origin/main` first and re-run the tests, because the iPhone target compiles shared files from `../app/`.
+- Branch `ios`, pushed. It exists only on GitHub: the local worktree and local branch were removed on 2026-12-06 at the owner's request. Create a new worktree from `origin/ios` to continue.
+- CI was green on `d7e94bb` (the commit before this file). 33 commits ahead of `main` and 13 behind; merge `origin/main` first and re-run the tests, because the iPhone target compiles shared files from `../app/`.
 - Not merged to `main`, no pull request open.
-- TestFlight: App Store Connect record "Murmur: Private Dictation", bundle `cc.clouddev.murmur.ios`. Build 1044 was uploaded on 2026-12-04 and Apple answered "Upload succeeded". Nobody has confirmed that processing finished, and no tester group exists yet.
+- TestFlight: App Store Connect record "Murmur: Private Dictation", bundle `cc.clouddev.murmur.ios`. Build 1044 was uploaded on 2026-12-04 and Apple answered "Upload succeeded". The owner has seen the build in TestFlight. Nobody has reported installing or testing it.
 - The owner's iPhone 16 Pro (iOS 27.3) has a Debug build from commit `c381f8e`: everything except the app icon and the TestFlight settings.
 
 ## Build and test
 
 - Xcode 27.2. The project is generated: edit `project.yml`, then run `xcodegen generate` in `ios/`.
-- `ios/build-llama.sh` builds the ignored `Packages/LlamaBinary/llama.xcframework` (skips when present).
+- `ios/build-llama.sh` builds the ignored `Packages/LlamaBinary/llama.xcframework` (skips when present). A new worktree has to run it once; it clones and builds llama.cpp.
 - Tests: `xcodebuild -project Murmur.xcodeproj -scheme Murmur -destination 'platform=iOS Simulator,name=iPhone 17e' test`. About three minutes; the UI tests take most of it.
 - Device builds need the ignored `ios/Local.xcconfig` with one line, `DEVELOPMENT_TEAM = <team id>`. The owner's copy and the three ignored `Resources/BenchClips/*.wav` files are kept outside git in `private-handoff/ios-local-files/` of the main checkout. Without the clips the app builds, and only Diagnostics fails.
 - `ios/testflight.sh` archives a Release build; `ios/testflight.sh upload` sends it to App Store Connect. The build number is the commit count.
@@ -47,12 +48,13 @@ Work is paused. This file is what a new agent needs to pick it up. The App Revie
 
 ## Open work, roughly in order
 
-1. Merge `origin/main`, run the tests on the small and large simulators in light and dark.
-2. Confirm TestFlight build 1044 processed, create the internal tester group, install from TestFlight.
-3. Run the phone checks listed above.
-4. Onboarding wording and flow polish. The owner said it needs it and has not yet named the screens.
-5. Unit tests for the paths added without them: model warm-up, the keyboard adopting an app-started recording, the Live Activity ending, the go-back screen.
-6. Diagnostics: `sessionAliveSec` records the same number whether the session survived the run or died at that moment. Record which.
-7. `APP_REVIEW.md`: add that listening continues in the background with no Live Activity after the first dictation, and that audio mixes with other apps.
-8. Not built: Dictionary correction learning (the Mac version needs Accessibility; a narrower version could learn from edits made while the Murmur keyboard is showing), "typing saved" on Home (iPhone History keeps no recording durations), the user's own provider.
-9. Before an App Store release: EU trader status in App Store Connect (the owner's declaration), external TestFlight review, screenshots.
+1. Set up: new worktree from `origin/ios`, copy `Local.xcconfig` and `BenchClips/` back from `private-handoff/ios-local-files/` in the main checkout, run `ios/build-llama.sh`. The owner keeps `private-handoff/`: never delete it, it is not in git.
+2. Merge `origin/main`, run the tests on the small and large simulators in light and dark.
+3. Install build 1044 from TestFlight on the owner's phone, or upload a newer build first.
+4. Run the phone checks listed above.
+5. Onboarding wording and flow polish. The owner said it needs it and has not yet named the screens.
+6. Unit tests for the paths added without them: model warm-up, the keyboard adopting an app-started recording, the Live Activity ending, the go-back screen.
+7. Diagnostics: `sessionAliveSec` records the same number whether the session survived the run or died at that moment. Record which.
+8. `APP_REVIEW.md`: add that listening continues in the background with no Live Activity after the first dictation, and that audio mixes with other apps.
+9. Not built: Dictionary correction learning (the Mac version needs Accessibility; a narrower version could learn from edits made while the Murmur keyboard is showing), "typing saved" on Home (iPhone History keeps no recording durations), the user's own provider.
+10. Before an App Store release: EU trader status in App Store Connect (the owner's declaration), external TestFlight review, screenshots.
