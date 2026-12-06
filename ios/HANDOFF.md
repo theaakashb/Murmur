@@ -1,0 +1,58 @@
+# Murmur for iPhone: handoff (2026-12-06)
+
+Work is paused. This file is what a new agent needs to pick it up. The App Review notes are in `APP_REVIEW.md`.
+
+## State
+
+- Branch `ios`, pushed, CI green on `d7e94bb` (the commit before this file). 33 commits ahead of `main` and 13 behind; merge `origin/main` first and re-run the tests, because the iPhone target compiles shared files from `../app/`.
+- Not merged to `main`, no pull request open.
+- TestFlight: App Store Connect record "Murmur: Private Dictation", bundle `cc.clouddev.murmur.ios`. Build 1044 was uploaded on 2026-12-04 and Apple answered "Upload succeeded". Nobody has confirmed that processing finished, and no tester group exists yet.
+- The owner's iPhone 16 Pro (iOS 27.3) has a Debug build from commit `c381f8e`: everything except the app icon and the TestFlight settings.
+
+## Build and test
+
+- Xcode 27.2. The project is generated: edit `project.yml`, then run `xcodegen generate` in `ios/`.
+- `ios/build-llama.sh` builds the ignored `Packages/LlamaBinary/llama.xcframework` (skips when present).
+- Tests: `xcodebuild -project Murmur.xcodeproj -scheme Murmur -destination 'platform=iOS Simulator,name=iPhone 17e' test`. About three minutes; the UI tests take most of it.
+- Device builds need the ignored `ios/Local.xcconfig` with one line, `DEVELOPMENT_TEAM = <team id>`. The owner's copy and the three ignored `Resources/BenchClips/*.wav` files are kept outside git in `private-handoff/ios-local-files/` of the main checkout. Without the clips the app builds, and only Diagnostics fails.
+- `ios/testflight.sh` archives a Release build; `ios/testflight.sh upload` sends it to App Store Connect. The build number is the commit count.
+- From a Mac with the phone attached, a Debug build launched with `-loadbench` writes `Documents/bench-loads.json`; `Documents/audio-log.txt` records audio-session events. Both are read with `xcrun devicectl device copy from`.
+
+## Decisions the owner made
+
+- Keyboard ships in v1, laid out with the mic in a top bar. The keyboard may open Murmur when listening is off (the top App Review risk, see `APP_REVIEW.md`).
+- "Keep listening for": Off, 5, 15 (default), "Until I turn it off".
+- Music keeps playing during a dictation.
+- The Live Activity ends when a dictation finishes; listening continues without it.
+- After the keyboard opens Murmur, a full screen says how to swipe back and offers "Start recording now". The keyboard adopts that recording and inserts its text.
+- App Store name "Murmur: Private Dictation". No "keyboard" in the name.
+
+## Platform facts, measured or checked
+
+- A keyboard cannot record audio, cannot learn which app hosts it, and the app cannot send the user back. The swipe is the only return.
+- A background app may not interrupt other audio: `setCategory(.record)` plus `setActive(true)` failed with 560557684 on the phone. Pausing music for a dictation is not available from the keyboard flow.
+- The microphone indicator stays while listening is on. Holding the microphone is what keeps the app alive for the keyboard.
+- First speech-model load after each install took 23 s on the iPhone 16 Pro, then 0.2 to 0.5 s. Cleanup model load: 3 s cold, 0.1 to 1.7 s after. The app now loads the speech model after its download and both models when listening starts.
+- In the background on that phone: 26 s of audio transcribed in 0.23 s; a 45-word cleanup took 1.45 s on CPU (2 threads, 39 tokens/s); peak memory about 800 MB; Metal cleanup fails with `decodeFailed`, so cleanup is CPU only.
+
+## Not verified on a phone
+
+- "Start recording now" on the go-back screen, and the keyboard adopting that recording.
+- The keyboard opening Murmur one second after a tap when the app was killed.
+- The Live Activity ending after a dictation.
+- "Until I turn it off" over hours: calls, other recording apps and memory pressure can still end the session.
+- Transcription quality with music playing from the phone's speaker, and any Bluetooth headphone route.
+- Any phone other than the iPhone 16 Pro, in particular ones with less memory.
+- The Release build: every number above is from Debug builds.
+
+## Open work, roughly in order
+
+1. Merge `origin/main`, run the tests on the small and large simulators in light and dark.
+2. Confirm TestFlight build 1044 processed, create the internal tester group, install from TestFlight.
+3. Run the phone checks listed above.
+4. Onboarding wording and flow polish. The owner said it needs it and has not yet named the screens.
+5. Unit tests for the paths added without them: model warm-up, the keyboard adopting an app-started recording, the Live Activity ending, the go-back screen.
+6. Diagnostics: `sessionAliveSec` records the same number whether the session survived the run or died at that moment. Record which.
+7. `APP_REVIEW.md`: add that listening continues in the background with no Live Activity after the first dictation, and that audio mixes with other apps.
+8. Not built: Dictionary correction learning (the Mac version needs Accessibility; a narrower version could learn from edits made while the Murmur keyboard is showing), "typing saved" on Home (iPhone History keeps no recording durations), the user's own provider.
+9. Before an App Store release: EU trader status in App Store Connect (the owner's declaration), external TestFlight review, screenshots.
