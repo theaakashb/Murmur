@@ -35,7 +35,7 @@ public class LexiconTests
     {
         var dir = TempDirs.New("known-names");
         var store = new DictionaryStore(dir, Lexicon.English.IsCommonWord, Lexicon.English.IsKnownName);
-        foreach (var term in new[] { "Roberto", "Stephen" }) store.Add(term, [], DictionarySource.Learned);
+        foreach (var term in new[] { "Roberto", "Stephen" }) store.Add(term, [], EntrySource.Learned);
         foreach (var text in new[] { "Ask Robert and Steven.", "Ask robert and steven." })
             Assert.Equal(text, store.Apply(text));
     }
