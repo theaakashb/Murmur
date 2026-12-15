@@ -224,10 +224,14 @@ public sealed class DictionaryStore
     /// <summary>The lexicon for lexicon-gated respelling and learned-variant skipping; null disables both. Set once where the store is built (VOCABULARY.md).</summary>
     public Func<string, bool>? IsCommonWord { get; set; }
 
-    public DictionaryStore(string directory, Func<string, bool>? isCommonWord = null)
+    /// <summary>Says a Capitalized word is already a known name, so only a doubled letter may respell it. Without it, the lexicon is asked about the capitalized word.</summary>
+    public Func<string, bool>? IsKnownName { get; set; }
+
+    public DictionaryStore(string directory, Func<string, bool>? isCommonWord = null, Func<string, bool>? isKnownName = null)
     {
         Directory = directory;
         IsCommonWord = isCommonWord;
+        IsKnownName = isKnownName;
         Reload();
     }
 
@@ -375,7 +379,7 @@ public sealed class DictionaryStore
                 if (table.TryGetValue(key, out var hit)) { spans.Add((length, hit)); continue; }
                 if (length != 1 || SwiftText.Count(key) < 5 || !SwiftText.Characters(key).All(SwiftText.IsLetter) || isCommonWord is not { } common || common(key)) continue;
                 // Recognized names allow only one doubled letter, not broader phonetic swaps.
-                bool unfamiliar = SwiftText.Count(key) >= 6 && !common(TermText.Capitalized(key));
+                bool unfamiliar = SwiftText.Count(key) >= 6 && !(IsKnownName ?? common)(TermText.Capitalized(key));
                 var exact = terms.Where(t => TermText.Fold(t.Preferred) == key).ToList();
                 var candidates = exact.Count == 0 ? terms.Where(term =>
                     (unfamiliar || AddsDoubledLetter(key, TermText.Fold(term.Preferred))) &&

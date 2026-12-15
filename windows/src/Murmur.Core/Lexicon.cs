@@ -13,6 +13,7 @@ namespace Murmur.Core;
 public sealed class Lexicon
 {
     const string Resource = "shared/lexicon/english-scowl-60.txt.gz";
+    const string NamesResource = "shared/lexicon/english-names-60.txt.gz";
 
     static readonly Lazy<Lexicon> english = new(LoadEnglish, LazyThreadSafetyMode.ExecutionAndPublication);
 
@@ -20,8 +21,14 @@ public sealed class Lexicon
     public static Lexicon English => english.Value;
 
     readonly HashSet<string> words;
+    readonly HashSet<string> names;
 
-    public Lexicon(IEnumerable<string> lowercaseWords) => words = new HashSet<string>(lowercaseWords, StringComparer.Ordinal);
+    /// <summary><paramref name="lowercaseNames"/> are the lowercased known names (words SCOWL lists only with a capital: Robert, Paris); they are never common words.</summary>
+    public Lexicon(IEnumerable<string> lowercaseWords, IEnumerable<string>? lowercaseNames = null)
+    {
+        words = new HashSet<string>(lowercaseWords, StringComparer.Ordinal);
+        names = new HashSet<string>(lowercaseNames ?? [], StringComparer.Ordinal);
+    }
 
     public int Count => words.Count;
 
@@ -42,17 +49,29 @@ public sealed class Lexicon
         return true;
     }
 
+    /// <summary>
+    /// True for a known name written Capitalized ("Robert", not "robert" or "ROBERT"). Not part of <see cref="IsCommonWord"/>:
+    /// the dictionary uses it only to decide that a word is already a name, so it is not respelled loosely.
+    /// </summary>
+    public bool IsKnownName(string word)
+    {
+        var w = word.Trim();
+        return w.Length > 0 && w == char.ToUpperInvariant(w[0]) + w[1..].ToLowerInvariant() && names.Contains(w.ToLowerInvariant());
+    }
+
     bool Base(string w) => words.Contains(w) || (w.EndsWith("'s", StringComparison.Ordinal) && words.Contains(w[..^2]));
 
-    static Lexicon LoadEnglish()
+    static Lexicon LoadEnglish() => new(Read(Resource, 90_000), Read(NamesResource, 9_000));
+
+    static List<string> Read(string resource, int capacity)
     {
-        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(Resource)
-            ?? throw new InvalidOperationException($"Missing embedded resource {Resource}.");
+        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(resource)
+            ?? throw new InvalidOperationException($"Missing embedded resource {resource}.");
         using var gzip = new GZipStream(stream, CompressionMode.Decompress);
         using var reader = new StreamReader(gzip, new UTF8Encoding(false));
-        var list = new List<string>(90_000);
+        var list = new List<string>(capacity);
         for (var line = reader.ReadLine(); line != null; line = reader.ReadLine())
             if (line.Length > 0) list.Add(line);
-        return new Lexicon(list);
+        return list;
     }
 }

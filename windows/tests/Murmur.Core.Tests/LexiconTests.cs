@@ -17,6 +17,29 @@ public class LexiconTests
      InlineData("OpenAI"), InlineData("recieve"), InlineData("lunhc"), InlineData("xq-zv"), InlineData("lunch-zzzq"), InlineData("-"), InlineData(""), InlineData("  ")]
     public void NamesBrandsAndMisspellingsAreNotCommon(string word) => Assert.False(Lexicon.English.IsCommonWord(word));
 
+    [Theory]
+    [InlineData("Robert"), InlineData("Steven"), InlineData("Jessica"), InlineData("Paris")]
+    public void CapitalizedNamesAreKnownButNeverCommon(string name)
+    {
+        Assert.True(Lexicon.English.IsKnownName(name));
+        Assert.False(Lexicon.English.IsCommonWord(name));
+    }
+
+    [Theory]
+    [InlineData("robert"), InlineData("ROBERT"), InlineData("Zorvix"), InlineData("lunch"), InlineData("")]
+    public void OnlyCapitalizedNamesAreKnown(string word) => Assert.False(Lexicon.English.IsKnownName(word));
+
+    // The real list, not a stub: a known name is respelled only by a doubled letter, so Robert and Steven stay.
+    [Fact]
+    public void KnownNamesAreNotRespelledToTheirNeighbours()
+    {
+        var dir = TempDirs.New("known-names");
+        var store = new DictionaryStore(dir, Lexicon.English.IsCommonWord, Lexicon.English.IsKnownName);
+        foreach (var term in new[] { "Roberto", "Stephen" }) store.Add(term, [], EntrySource.Learned);
+        foreach (var text in new[] { "Ask Robert and Steven.", "Ask robert and steven." })
+            Assert.Equal(text, store.Apply(text));
+    }
+
     [Fact]
     public void LoadsOnceAndIsSafeFromManyThreads()
     {
