@@ -9,7 +9,8 @@
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <!-- Users install no runtime (PLAN.md): ship .NET with the app, as the helpers already do. -->
     <SelfContained>true</SelfContained>
-    <!-- x64 by default; pass -r win-arm64 for a native Windows on ARM build. -->
+    <!-- x64 by default; -p:Platform=ARM64 or -r win-arm64 gives a native Windows on ARM build. -->
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' AND '$(Platform)' == 'ARM64'">win-arm64</RuntimeIdentifier>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
     <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
     <Platforms>x64;ARM64</Platforms>
