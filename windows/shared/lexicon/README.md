@@ -55,6 +55,16 @@ With the rules below, on the committed fixture (`NSSpellChecker-sample.tsv` in t
 lowercased words with the Mac's verdicts: 2,500 drawn from the SCOWL superset plus every sampled word outside it): 4,065
 agree (85.47%), 15 false "common", 676 false "not common". On the whole sample: 13,364 / 17,289 (77.30%), 87 false "common".
 
+## Known names (`english-names-60.txt.gz`)
+
+A second file, from the same pinned release and selection, holds the words SCOWL lists only with a capital letter and
+written Capitalized (`[A-Z][a-z]+`): 8,995 lowercased words (71,945 bytes, SHA-256 `afb15edbde1b44fd607c86a7960884b4718543a91eaa902bfc55ce93e62951f1`;
+shipped `gzip -9n`, 29,954 bytes, SHA-256 `4461014725918252ac8e128d96f83a10b6f2a2599d264e5050e9ac92e6f375bd`). It is the names
+among the words that `normalize.py` drops (Robert, Steven, Jessica, but also places such as Paris). It is never part of
+`IsCommonWord`. The dictionary asks `IsKnownName` only to decide that a Capitalized word is already a name, so it may be
+respelled only by a single doubled letter. `IsKnownName("robert")` and `IsKnownName("ROBERT")` are false.
+Rebuild: run the `normalize.py` selection on the same `us60nac.txt`, keep the words matching `[A-Z][a-z]+` whose lowercase form is not in the word list, lowercase, sort.
+
 ## Matching rules (`Lexicon.IsCommonWord`)
 
 Case-insensitive (lowercased, typographic apostrophe folded to `'`). A word is common when it is in the list, or when it

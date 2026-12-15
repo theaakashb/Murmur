@@ -99,9 +99,9 @@ final class ProcessingCoordinator {
 
     /// `directory` holds dictionary.json, ledger.json and cues.json (MurmurDataLocations.standard layout).
     /// `isCommonWord` guards learning and dictionary respelling (the shipped English word list in the app).
-    init(directory: URL, defaults: UserDefaults = .standard, isCommonWord: ((String) -> Bool)? = nil) throws {
+    init(directory: URL, defaults: UserDefaults = .standard, isCommonWord: ((String) -> Bool)? = nil, isKnownName: ((String) -> Bool)? = nil) throws {
         self.defaults = defaults
-        dictionary = try DictionaryStore(directory: directory, isCommonWord: isCommonWord)
+        dictionary = try DictionaryStore(directory: directory, isCommonWord: isCommonWord, isKnownName: isKnownName)
         ledger = try CorrectionLedger(directory: directory, dictionary: dictionary)
         cues = VoiceCueStore(directory: directory)
         settings = ProcessingSettings.load(from: defaults)

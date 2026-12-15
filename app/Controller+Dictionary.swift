@@ -79,7 +79,7 @@ extension AppController {
 extension ProcessingCoordinator {
     /// The one place the app supplies the lexicon; it lives on the dictionary store from here on.
     static func inApp(directory: URL) throws -> ProcessingCoordinator {
-        try ProcessingCoordinator(directory: directory, isCommonWord: isCommonEnglishWord)
+        try ProcessingCoordinator(directory: directory, isCommonWord: isCommonEnglishWord, isKnownName: { EnglishLexicon.shared.isKnownName($0) })
     }
 }
 
