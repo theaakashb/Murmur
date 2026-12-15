@@ -41,7 +41,10 @@ internal sealed partial class Controller
     public void ApplyCleanupStyle(CleanupStyle style)
     {
         var routes = RouteSettings.Load(s.Settings);
-        var (route, options) = CleanupStyles.Select(style, routes.Cleanup, ProcessingSettings.Load(s.Settings).Options);
+        // As the Mac's applyGuideStyle: cleanup runs only for English dictation, so with any other speech model Natural keeps every switch off; in English it starts them from the defaults.
+        var english = (DictationLanguages.Create(s.Settings.Get(Prefs.DictationLanguages)) ?? DictationLanguages.English).LocalModel == LocalSpeechModel.ParakeetEnglish;
+        var saved = ProcessingSettings.Load(s.Settings).Options;
+        var (route, options) = CleanupStyles.Select(style, routes.Cleanup, !english ? CleanupOptions.AllOff : saved.AnyEnabled ? saved : CleanupOptions.Standard);
         s.Settings.Set(Prefs.CleanupFillers, options.Fillers);
         s.Settings.Set(Prefs.CleanupCorrections, options.Corrections);
         s.Settings.Set(Prefs.CleanupLists, options.Lists);

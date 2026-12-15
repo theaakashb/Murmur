@@ -42,7 +42,7 @@ public class RuleCleanerTests
                 "Choose blue-green. Red instead.", "Meet mid-Monday. Thursday instead.",
             }) Assert.Equal(input, Clean(input, options));
         }
-        foreach (var options in new[] { CleanupOptions.Faithful, new CleanupOptions(), new CleanupOptions(corrections: false, polish: true), new CleanupOptions(corrections: false, professional: true) })
+        foreach (var options in new[] { CleanupOptions.AllOff, new CleanupOptions(), new CleanupOptions(corrections: false, polish: true), new CleanupOptions(corrections: false, professional: true) })
             foreach (var (input, _) in alternatives) Assert.Equal(input, Clean(input, options));
     }
 

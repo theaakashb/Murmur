@@ -11,18 +11,17 @@ public class ProviderFieldGatingTests
         Assert.Equal(shown, ProviderFieldGating.ShowTranscriptionFields(route));
 
     [Fact]
-    public void CleanupFieldsShowOnlyForCustomApiAndNeverForFaithful()
+    public void CleanupFieldsShowOnlyForCustomApiAndNeverWhileEverySwitchIsOff()
     {
         foreach (var route in Enum.GetValues<CleanupChoice>())
-            foreach (var style in Enum.GetValues<CleanupStyle>())
-                Assert.Equal(route == CleanupChoice.CustomAPI && style != CleanupStyle.Faithful, ProviderFieldGating.ShowCleanupFields(route, style));
+            foreach (var anySwitchOn in new[] { false, true })
+                Assert.Equal(route == CleanupChoice.CustomAPI && anySwitchOn, ProviderFieldGating.ShowCleanupFields(route, anySwitchOn));
     }
 
     [Fact]
-    public void FaithfulHidesTheCleanupRoute()
+    public void EverySwitchOffHidesTheCleanupRoute()
     {
-        Assert.False(ProviderFieldGating.ShowCleanupRoute(CleanupStyle.Faithful));
-        foreach (var style in new[] { CleanupStyle.Natural, CleanupStyle.Polish, CleanupStyle.Professional })
-            Assert.True(ProviderFieldGating.ShowCleanupRoute(style));
+        Assert.False(ProviderFieldGating.ShowCleanupRoute(anySwitchOn: false));
+        Assert.True(ProviderFieldGating.ShowCleanupRoute(anySwitchOn: true));
     }
 }

@@ -11,10 +11,10 @@ public class CleanupTextTests
     public void OptionsDefaultsAndPresets()
     {
         Assert.Equal(new CleanupOptions(), new CleanupOptions(fillers: true, corrections: true, lists: true));
-        Assert.False(CleanupOptions.Faithful.AnyEnabled);
-        Assert.True(CleanupOptions.Standard.Spoken && !CleanupOptions.Faithful.Spoken && !new CleanupOptions().Spoken);
+        Assert.False(CleanupOptions.AllOff.AnyEnabled);
+        Assert.True(CleanupOptions.Standard.Spoken && !CleanupOptions.AllOff.Spoken && !new CleanupOptions().Spoken);
         Assert.True(new CleanupOptions(fillers: false, corrections: false, lists: false, spoken: true).AnyEnabled);
-        Assert.True(CleanupOptions.Standard.Punctuation && !CleanupOptions.Faithful.Punctuation);
+        Assert.True(CleanupOptions.Standard.Punctuation && !CleanupOptions.AllOff.Punctuation);
         Assert.True(new CleanupOptions(professional: true).Polish);
         Assert.False(CleanupOptions.Standard.TrustModel || new CleanupOptions().TrustModel);
     }

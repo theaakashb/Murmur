@@ -19,7 +19,7 @@ internal static class CleanupGolden
 
     public static readonly IReadOnlyList<(string Name, CleanupOptions Options)> OptionSets =
     [
-        ("standard", CleanupOptions.Standard), ("faithful", CleanupOptions.Faithful), ("default", new CleanupOptions()),
+        ("standard", CleanupOptions.Standard), ("faithful", CleanupOptions.AllOff), ("default", new CleanupOptions()),
         ("fillers", new CleanupOptions(fillers: true, corrections: false, lists: false)),
         ("corrections", new CleanupOptions(fillers: false, corrections: true, lists: false)),
         ("lists", new CleanupOptions(fillers: false, corrections: false, lists: true)),

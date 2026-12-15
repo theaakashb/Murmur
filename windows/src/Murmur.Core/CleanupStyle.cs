@@ -1,7 +1,7 @@
 // Port of app/SettingsView.swift and app/Controller+Settings.swift.
 namespace Murmur.Core;
 
-public enum CleanupStyle { Faithful, Natural, Polish, Professional }
+public enum CleanupStyle { Natural, Polish, Professional }
 
 public static class CleanupStyles
 {
@@ -23,15 +23,15 @@ public static class CleanupStyles
     public static CleanupStyle Current(CleanupChoice route, CleanupOptions saved)
     {
         var options = route.EffectiveOptions(saved);
-        return !options.AnyEnabled ? CleanupStyle.Faithful
+        return !options.AnyEnabled ? CleanupStyle.Natural
             : options.Professional ? CleanupStyle.Professional
             : options.Polish ? CleanupStyle.Polish : CleanupStyle.Natural;
     }
 
     public static (CleanupChoice Route, CleanupOptions Options) Select(CleanupStyle style, CleanupChoice route, CleanupOptions saved)
     {
-        if (style == CleanupStyle.Faithful) return (route, CleanupOptions.Faithful);
-        if (!saved.AnyEnabled) saved = CleanupOptions.Standard;
+        // Natural keeps the switches as they are (all off keeps the words as dictated); Polish and Professional over all-off switches start from the defaults.
+        if (style.NeedsModel() && !saved.AnyEnabled) saved = CleanupOptions.Standard;
         // Polish and Professional need a model route: from Local rules they move to the Local model when it runs them, else to the Custom Provider.
         if (style.NeedsModel() && !route.RunsModelLevels()) route = LocalCleanupModels.Current.RunsModelLevels ? CleanupChoice.LocalModel : CleanupChoice.CustomAPI;
         return (route, saved with { Polish = style.NeedsModel(), Professional = style == CleanupStyle.Professional });

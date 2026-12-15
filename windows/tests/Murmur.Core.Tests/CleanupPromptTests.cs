@@ -28,11 +28,11 @@ public class CleanupPromptTests
         var polishPrompt = System(Polish);
         Assert.True(polishPrompt.Contains("we need to, we have to go") && polishPrompt.Contains("grammar slips") && !polishPrompt.Contains("respell words") && !polishPrompt.Contains("professional English"), "polish prompt");
         Assert.DoesNotContain("false starts", System(CleanupOptions.Standard));
-        Assert.Contains("Return the transcript exactly as given", System(CleanupOptions.Faithful));
+        Assert.Contains("Return the transcript exactly as given", System(CleanupOptions.AllOff));
         // check_processing.swift.
         var on = new CleanupOptions(fillers: false, corrections: false, lists: false, punctuation: true);
         Assert.Contains("punctuation and capitalization", CleanupPrompt.Build("x", on).System);
-        Assert.DoesNotContain("punctuation", CleanupPrompt.Build("x", CleanupOptions.Faithful).System);
+        Assert.DoesNotContain("punctuation", CleanupPrompt.Build("x", CleanupOptions.AllOff).System);
     }
 
     [Fact]

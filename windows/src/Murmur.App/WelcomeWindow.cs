@@ -739,7 +739,7 @@ internal sealed class WelcomeWindow : Window
         var list = new StackPanel { Spacing = 8 };
         foreach (var st in styles)
         {
-            var text = useSample ? u.Sample[(int)st] : previews.GetValueOrDefault(st);
+            var text = useSample ? u.Sample[(int)st + 1] : previews.GetValueOrDefault(st);
             if (text is null && !useSample) Preview(st);
             var who = new StackPanel { Width = 150, Children = { T(GuideText.StyleName(st), 15, true) } };
             if (guide.Details) who.Children.Add(T(GuideText.Tone(st), 12, false, "MurmurCaption"));

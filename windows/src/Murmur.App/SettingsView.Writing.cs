@@ -210,12 +210,12 @@ internal sealed partial class SettingsView
         var route = Routes.Cleanup;
         var cloud = route.RunsModelLevels();
         var style = mode.Options is { } saved ? 1 + (int)CleanupStyles.Current(route, saved) : 0;
-        var cleanup = new Segmented("Mode cleanup", ["Same as Cleanup", "Faithful", "Natural", "Polish", "Professional"], style,
-            i => ChangeMode(id, x => x with { Options = ModeOptions(x, i) }, true), cloud: cloud ? null : [3, 4], fontSize: 13);
+        var cleanup = new Segmented("Mode cleanup", ["Same as Cleanup", "Natural", "Polish", "Professional"], style,
+            i => ChangeMode(id, x => x with { Options = ModeOptions(x, i) }, true), cloud: cloud ? null : [2, 3], fontSize: 13);
+        cleanup.SetEnabled(2, cloud);
         cleanup.SetEnabled(3, cloud);
-        cleanup.SetEnabled(4, cloud);
         panel.Children.Add(cleanup);
-        if (mode.Options is { } options && route.EffectiveOptions(options) is { AnyEnabled: true } opts)
+        if (mode.Options is { } options && route.EffectiveOptions(options) is var opts)
         {
             (string, string, Func<CleanupOptions, bool>, Func<CleanupOptions, bool, CleanupOptions>)[] flags =
             [
@@ -253,15 +253,14 @@ internal sealed partial class SettingsView
         return panel;
     }
 
-    // As the Mac's modeStyle: Faithful is every rule off; a model style starts from the global rules (or the defaults when those are all off).
+    // As the Mac's modeStyle: Natural keeps the rules as they are (all off keeps the words); a model style starts from the global rules (or the defaults when those are all off).
     CleanupOptions? ModeOptions(WritingMode mode, int index)
     {
         if (index == 0) return null;
-        if (index == 1) return CleanupOptions.Faithful;
-        var current = mode.Options is { AnyEnabled: true } c ? c
+        var current = mode.Options is { } c ? c
             : new CleanupOptions(s.Settings.Get(Prefs.CleanupFillers), s.Settings.Get(Prefs.CleanupCorrections), s.Settings.Get(Prefs.CleanupLists), s.Settings.Get(Prefs.CleanupPunctuation), spoken: s.Settings.Get(Prefs.CleanupSpoken));
-        if (!current.AnyEnabled) current = CleanupOptions.Standard;
-        return current with { Polish = index >= 3, Professional = index == 4 };
+        if (index >= 2 && !current.AnyEnabled) current = CleanupOptions.Standard;
+        return current with { Polish = index >= 2, Professional = index == 3 };
     }
 
     // ---- Dictionary ----

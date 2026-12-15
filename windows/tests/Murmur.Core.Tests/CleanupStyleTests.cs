@@ -9,7 +9,7 @@ public class CleanupStyleTests
     public void ExplicitStyleSelectionMapsToFlagsAndRemembersTheProvider()
     {
         using var _ = LocalCleanupModels.Use(PlainModel.Profile); // a model without levels on its route
-        var polish = CleanupStyles.Select(CleanupStyle.Polish, CleanupChoice.LocalRules, CleanupOptions.Faithful);
+        var polish = CleanupStyles.Select(CleanupStyle.Polish, CleanupChoice.LocalRules, CleanupOptions.AllOff);
         Assert.Equal(CleanupChoice.CustomAPI, polish.Route);
         Assert.Equal(CleanupOptions.Standard with { Polish = true }, polish.Options);
 
@@ -21,9 +21,11 @@ public class CleanupStyleTests
         Assert.Equal(CleanupChoice.CustomAPI, professional.Route);
         Assert.True(professional.Options.Polish && professional.Options.Professional);
 
-        var faithful = CleanupStyles.Select(CleanupStyle.Faithful, professional.Route, professional.Options);
-        Assert.Equal(CleanupOptions.Faithful, faithful.Options);
-        Assert.Equal(CleanupStyle.Faithful, CleanupStyles.Current(faithful.Route, faithful.Options));
+        // Natural keeps the switches it finds, and every switch off reads back as Natural, whatever it was called when saved.
+        var off = CleanupStyles.Select(CleanupStyle.Natural, professional.Route, CleanupOptions.AllOff);
+        Assert.Equal(CleanupOptions.AllOff, off.Options);
+        Assert.Equal(CleanupStyle.Natural, CleanupStyles.Current(off.Route, off.Options));
+        Assert.Equal(CleanupStyle.Natural, CleanupStyles.Current(off.Route, CleanupOptions.AllOff with { Polish = true }));
     }
 
     [Theory]

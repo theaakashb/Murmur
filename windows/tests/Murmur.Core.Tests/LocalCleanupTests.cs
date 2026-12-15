@@ -75,9 +75,9 @@ public class LocalCleanupTests
         // 4,000 grapheme clusters of two UTF-16 units each is within the limit; one more is not.
         var rec = new Recorder();
         var emoji = "\U0001F600";
-        await Provider(rec).CleanupAsync(CleanupPrompt.Build(string.Concat(Enumerable.Repeat(emoji, 4_000)), CleanupOptions.Faithful));
+        await Provider(rec).CleanupAsync(CleanupPrompt.Build(string.Concat(Enumerable.Repeat(emoji, 4_000)), CleanupOptions.AllOff));
         Assert.Single(rec.Requests);
-        Assert.Equal(ProviderError.PayloadTooLarge(ProviderID.LocalModel, null), await Failure(() => Provider(rec).CleanupAsync(CleanupPrompt.Build(string.Concat(Enumerable.Repeat(emoji, 4_001)), CleanupOptions.Faithful))));
+        Assert.Equal(ProviderError.PayloadTooLarge(ProviderID.LocalModel, null), await Failure(() => Provider(rec).CleanupAsync(CleanupPrompt.Build(string.Concat(Enumerable.Repeat(emoji, 4_001)), CleanupOptions.AllOff))));
     }
 
     [Fact]
@@ -401,7 +401,7 @@ public class LocalCleanupTests
         Assert.True(dropped.Fallback is not null && dropped.CleanupPath != CleanupPath.ModelAccepted, "dropped deadline is recorded as a rejection");
         p.CloudCleaner = Provider(rec, reply: _ => "Can you send me the report by 5, the quarterly one, not the monthly one?");
         var ok = await p.ProcessAsync(deadlineRaw);
-        Assert.True(ok.Fallback is null && ok.PromptHash == "local-fixed", "a faithful output is accepted and the fixed prompt is recorded");
+        Assert.True(ok.Fallback is null && ok.PromptHash == "local-fixed", "an all-off output is accepted and the fixed prompt is recorded");
 
         // Polish and Professional are trusted (TrustedLikeCloud): a rewrite only the full guard rejects is accepted.
         p.Update(p.Settings with { Options = CleanupOptions.Standard with { Polish = true, Professional = true, TrustModel = true } }, persist: false);
