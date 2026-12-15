@@ -9,8 +9,11 @@
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <!-- Users install no runtime (PLAN.md): ship .NET with the app, as the helpers already do. -->
     <SelfContained>true</SelfContained>
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <Platforms>x64</Platforms>
+    <!-- x64 by default; -p:Platform=ARM64 or -r win-arm64 gives a native Windows on ARM build. -->
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' AND '$(Platform)' == 'ARM64'">win-arm64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <Platforms>x64;ARM64</Platforms>
     <InvariantGlobalization>false</InvariantGlobalization>
     <RootNamespace>Murmur.App</RootNamespace>
     <AssemblyName>Murmur</AssemblyName>
@@ -61,8 +64,8 @@
   </ItemGroup>
   <Target Name="PublishHelpers" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
     <!-- Keep old NuGet imports out of MSBuild's XML cache until restore has refreshed them. -->
-    <MSBuild Projects="@(Helper)" Targets="Restore" Properties="Configuration=$(Configuration);Platform=AnyCPU;RuntimeIdentifier=win-x64;SelfContained=true;MSBuildIsRestoring=true" BuildInParallel="false" />
-    <MSBuild Projects="@(Helper)" Targets="Publish" Properties="Configuration=$(Configuration);Platform=AnyCPU;RuntimeIdentifier=win-x64;SelfContained=true;PublishDir=$([System.IO.Path]::GetFullPath('$(OutDir)', '$(MSBuildProjectDirectory)'))%(Helper.Folder)\" BuildInParallel="false" />
+    <MSBuild Projects="@(Helper)" Targets="Restore" Properties="Configuration=$(Configuration);Platform=AnyCPU;RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=true;MSBuildIsRestoring=true" BuildInParallel="false" />
+    <MSBuild Projects="@(Helper)" Targets="Publish" Properties="Configuration=$(Configuration);Platform=AnyCPU;RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=true;PublishDir=$([System.IO.Path]::GetFullPath('$(OutDir)', '$(MSBuildProjectDirectory)'))%(Helper.Folder)\" BuildInParallel="false" />
   </Target>
   <Target Name="CopyHelpersToPublish" AfterTargets="Publish">
     <ItemGroup>
@@ -74,7 +77,8 @@
     <Copy SourceFiles="@(XamlResource)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(SpeechFile)" DestinationFiles="@(SpeechFile->'$(PublishDir)Speech\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(CleanupFile)" DestinationFiles="@(CleanupFile->'$(PublishDir)Cleanup\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
-    <Error Condition="!Exists('$(PublishDir)Cleanup\runtimes\win-x64\native\vulkan\ggml-vulkan.dll')"
+    <!-- LLamaSharp ships the Vulkan backend for win-x64 only; win-arm64 cleanup runs on CPU. -->
+    <Error Condition="'$(RuntimeIdentifier)' == 'win-x64' and !Exists('$(PublishDir)Cleanup\runtimes\win-x64\native\vulkan\ggml-vulkan.dll')"
            Text="Publish did not contain the Cleanup Vulkan backend (ggml-vulkan.dll)." />
   </Target>
 </Project>

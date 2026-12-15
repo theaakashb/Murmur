@@ -16,7 +16,7 @@ Never paste dictated text into issues, chats or the results file. Describe what 
 ## 1. Get the build
 
 The build is unsigned until M6. Either:
-- Download the `Murmur-windows-x64-unsigned` artifact from the latest green "Windows port" run on the `windows` branch: `gh run download --repo theaakashb/Murmur -n Murmur-windows-x64-unsigned`.
+- Download the `Murmur-windows-x64-unsigned` artifact (or `Murmur-windows-arm64-unsigned` on Windows on ARM) from the latest green "Windows port" run on the `windows` branch: `gh run download --repo theaakashb/Murmur -n Murmur-windows-x64-unsigned`.
 - Or let the coordinator copy it over SSH.
 
 It's a folder of about 360 MB with `Murmur.exe`, `Speech\MurmurSpeech.exe` and `Cleanup\Murmur.Cleanup.exe`.
