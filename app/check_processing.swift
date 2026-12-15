@@ -291,9 +291,8 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
 
     #if canImport(AppKit)
     @MainActor static func nativeRespellingChecks(_ root: URL, _ defaults: UserDefaults) throws {
-        let common: (String) -> Bool = { word in
-            NSSpellChecker.shared.checkSpelling(of: word, startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound
-        }
+        EnglishLexicon.location = URL(fileURLWithPath: "windows/shared/lexicon/english-scowl-60.txt.gz")
+        let common: (String) -> Bool = { EnglishLexicon.shared.isCommonWord($0) }
         try preferredOnlyChecks(ProcessingCoordinator(directory: root.appendingPathComponent("preferred-only"), defaults: defaults, isCommonWord: common))
         let p = try ProcessingCoordinator(directory: root, defaults: defaults, isCommonWord: common)
         try p.dictionary.add(preferred: "Aakash", variants: [], source: .learned)
