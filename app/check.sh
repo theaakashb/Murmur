@@ -20,8 +20,9 @@ meeting_reload|Log PrivateFiles Capture CleanupTypes History ModelFiles ModelTex
 delivery|Delivery
 diagnostics|Diagnostics
 dictionary|$text
+lexicon|EnglishLexicon
 voice_cues|CleanupTypes CleanupText CleanupLexicon CleanupGuard RuleCleaner PrivateFiles Dictionary Learning VoiceCues
-processing|$pipeline Observation
+processing|$pipeline Observation EnglishLexicon
 modes|$pipeline
 apple_cleanup|$pipeline Routes DictationLanguages UploadAudio AppleCleanup LocalCleanup
 routes|$pipeline Routes DictationLanguages UploadAudio KeyCheck AppleCleanup LocalCleanup AIEngine

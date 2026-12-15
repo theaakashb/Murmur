@@ -533,7 +533,9 @@ import AVFoundation
         controller.removeKey(.customTranscription)
         precondition(controller.savedKeys.contains(.customCleanup) && !controller.savedKeys.contains(.customTranscription), "removing transcription key keeps cleanup key")
         controller.removeKey(.customCleanup)
-        // The learning lexicon uses the real English spell checker.
+        // The learning lexicon is the shipped word list; a check runs outside the bundle, so point it at the file.
+        EnglishLexicon.location = URL(fileURLWithPath: "windows/shared/lexicon/english-scowl-60.txt.gz")
+        EnglishLexicon.namesLocation = URL(fileURLWithPath: "windows/shared/lexicon/english-names-60.txt.gz")
         precondition(isCommonEnglishWord("lunch") && isCommonEnglishWord("launch") && !isCommonEnglishWord("akmeq"))
         // With the real lexicon: one History edit learns the replacement, the notice's Undo
         // removes and tombstones it, and an ordinary-word swap is never learned.
