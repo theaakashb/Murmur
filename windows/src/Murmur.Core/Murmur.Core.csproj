@@ -9,5 +9,6 @@
   <ItemGroup>
     <EmbeddedResource Include="..\..\shared\*.json" LogicalName="shared/%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\..\shared\lexicon\english-scowl-60.txt.gz" LogicalName="shared/lexicon/english-scowl-60.txt.gz" />
+    <EmbeddedResource Include="..\..\shared\lexicon\english-names-60.txt.gz" LogicalName="shared/lexicon/english-names-60.txt.gz" />
   </ItemGroup>
 </Project>

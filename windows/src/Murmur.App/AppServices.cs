@@ -99,7 +99,7 @@ internal sealed class AppServices
         PrivateFiles.PrepareDirectory(Locations.Dictionary);
         store = new HistoryStore(Locations.History);
         History = new HistoryRouter<HistoryEntry>(new HistoryDisk<HistoryEntry>(store.Save, () => store.Entries(), store.Delete), Settings.Get(Prefs.HistoryMode).PersistsTranscripts());
-        try { Processing = new ProcessingCoordinator(Locations.Dictionary, Settings, Lexicon.English.IsCommonWord); DataProblem = null; }
+        try { Processing = new ProcessingCoordinator(Locations.Dictionary, Settings, Lexicon.English.IsCommonWord, Lexicon.English.IsKnownName); DataProblem = null; }
         catch (Exception) { Processing = null; DataProblem = "The dictionary could not be read. Dictations are held in History until it is repaired."; }
         DataReopened?.Invoke();
     }

@@ -64,6 +64,7 @@ FluidAudio's package includes these targets, which are linked into the FluidAudi
 
 - `windows/shared/lexicon/english-scowl-60.txt.gz`: 88,210 lowercase American English words from SCOWL (Spell Checker Oriented Word Lists) by Kevin Atkinson, https://github.com/en-wl/wordlist, release `rel-2026.02.25`, size 60. It stands in for the spell checker the Mac uses to tell ordinary words from names.
 - License: the SCOWL notice in `windows/shared/lexicon/LICENSE` (permission to use, copy, modify, distribute and sell, provided the copyright notice and permission notice appear in all copies and supporting documentation; provided "as is"). The AU, UKACD and WordNet terms in the upstream `Copyright` file do not apply to this list, which is American, size 60 and drawn from none of those parts. Checked November 19, 2026.
+- `windows/shared/lexicon/english-names-60.txt.gz`: 8,995 lowercased words from the same release and selection that SCOWL lists only with a capital letter (names), used only to recognise a name; same licence.
 - **Modified:** words with capital letters, abbreviations and special categories removed, then sorted and gzipped (`windows/tools/lexicon/`). Provenance, SHA-256 and measurements: `windows/shared/lexicon/README.md`.
 - Release duty: ship `windows/shared/lexicon/LICENSE` with the Windows app.
 

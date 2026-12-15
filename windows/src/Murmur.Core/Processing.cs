@@ -128,10 +128,10 @@ public sealed class ProcessingCoordinator
 
     /// <summary><paramref name="directory"/> holds dictionary.json, ledger.json and cues.json. <paramref name="isCommonWord"/> guards learning and
     /// dictionary respelling (the bundled English word list in the app); it may be called from any thread.</summary>
-    public ProcessingCoordinator(string directory, ISettingsStore defaults, Func<string, bool>? isCommonWord = null)
+    public ProcessingCoordinator(string directory, ISettingsStore defaults, Func<string, bool>? isCommonWord = null, Func<string, bool>? isKnownName = null)
     {
         this.defaults = defaults;
-        Dictionary = new DictionaryStore(directory, isCommonWord);
+        Dictionary = new DictionaryStore(directory, isCommonWord, isKnownName);
         Ledger = new CorrectionLedger(directory, Dictionary);
         Cues = new VoiceCueStore(directory);
         Settings = ProcessingSettings.Load(defaults);
