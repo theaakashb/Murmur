@@ -106,7 +106,7 @@ jobs:
           if ($files.Count -eq 0) { throw 'no PE files found in out/Murmur-arm64' }
           $bad = @()
           foreach ($f in $files) {
-              $pe = [System.Reflection.PortableExecutable.PEReader]::new($f.FullName)
+              $pe = [System.Reflection.PortableExecutable.PEReader]::new([IO.File]::OpenRead($f.FullName))
               try {
                   $h = $pe.PEHeaders
                   $flags = if ($h.CorHeader) { $h.CorHeader.Flags } else { 0 }
