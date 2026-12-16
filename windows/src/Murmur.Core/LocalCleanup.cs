@@ -127,7 +127,7 @@ public sealed record LocalModelCleanupProvider : ICleanupProvider
     public OnDeviceModelUnavailable? Status() => StatusSource();
     public string? ModelID => LocalCleanupIdentity.ModelID;
     /// <summary>One fixed prompt: a model that takes screen context and presets (<see cref="LocalCleanupModel.TakesContextAndPresets"/>) gets them as header lines; style notes are never followed. Otherwise rewrite presets fall back to local rules.</summary>
-    public CleanupShape Shape => new() { TakesContext = LocalCleanupModels.Current.TakesContextAndPresets, SectionTarget = 150, KeepsCorrectionsAttached = true, TakesPresets = LocalCleanupModels.Current.TakesContextAndPresets };
+    public CleanupShape Shape => new() { TakesContext = LocalCleanupModels.Current.TakesContextAndPresets, SectionTarget = 150, KeepsCorrectionsAttached = true, ChecksProfessional = true, TakesPresets = LocalCleanupModels.Current.TakesContextAndPresets };
     public ICleanupProvider ForMeetingNotes() => this;
     // The wording is the Mac's: windows/golden/data/routes.json holds this text and the route tests compare it.
     public DataDisclosure Disclosure => new(Id, ProcessingStage.Cleanup, $"{LocalCleanupIdentity.ModelName}, downloaded to this Mac", [], ["the transcript"], "");

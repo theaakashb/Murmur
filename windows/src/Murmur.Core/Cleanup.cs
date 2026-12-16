@@ -170,7 +170,7 @@ public static class CleanupPipeline
     static readonly Regex HardBreak = new(@"[ \t]+\n", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
     public static CleanupOutcome Judge(string raw, string cleaned, CleanupOptions options, IReadOnlyList<string> allowedTerms,
-                                       Func<string, string, bool>? soundsLike = null)
+                                       Func<string, string, bool>? soundsLike = null, bool checksProfessional = false)
     {
         // A lone layout command ("new paragraph") is only whitespace, which trimming would drop.
         if (options.Spoken && cleaned.Length > 0 && !SwiftText.Characters(cleaned).Any(c => SwiftText.IsLetter(c) || SwiftText.IsNumber(c))
@@ -188,7 +188,8 @@ public static class CleanupPipeline
             CleanupFailureReason? reason = CleanupGuard.Words(output).Count == 0 ? CleanupFailureReason.EmptyOutput
                 : CleanupGuard.Answers(raw, output) ? CleanupFailureReason.AnswerPattern
                 : SwiftText.Count(output) > SwiftText.Count(raw) * 2.0 + 10 ? CleanupFailureReason.LengthRatio
-                : CleanupGuard.Truncated(CleanupGuard.ApplyExplicitRepairs(raw), output) ? CleanupFailureReason.UnexplainedDeletion : null;
+                : CleanupGuard.Truncated(CleanupGuard.ApplyExplicitRepairs(raw), output) ? CleanupFailureReason.UnexplainedDeletion
+                : checksProfessional && options.Professional ? CleanupGuard.ProfessionalDrift(raw, output, allowedTerms) : null;
             return reason is { } r ? new CleanupOutcome.HeldForRecovery(raw, r) : new CleanupOutcome.Cleaned(output);
         }
         var verdict = CleanupGuard.Check(raw, output, options, allowedTerms, soundsLike);

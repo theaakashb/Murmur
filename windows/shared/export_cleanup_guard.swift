@@ -10,6 +10,7 @@ struct Export: Encodable {
     var droppableGrammarWords: [String], modals: [String], persons: [[String]]
     var correctionCues: [[String]], looseCorrectionCues: [[String]], commaRequiredCues: [[String]]
     var declarativeAfterCue: [String], noQuantified: [String], explicitRepairCues: [[String]], sentenceRepairCues: [[String]]
+    var professionalDroppable: [String], professionalAcknowledgements: [String]
 }
 
 @main struct Gen { static func main() throws {
@@ -23,7 +24,8 @@ struct Export: Encodable {
         correctionCues: CleanupGuard.correctionCues, looseCorrectionCues: CleanupGuard.looseCorrectionCues,
         commaRequiredCues: pairs(CleanupGuard.commaRequiredCues),
         declarativeAfterCue: CleanupGuard.declarativeAfterCue.sorted(), noQuantified: CleanupGuard.noQuantified.sorted(),
-        explicitRepairCues: CleanupGuard.explicitRepairCues, sentenceRepairCues: CleanupGuard.sentenceRepairCues)
+        explicitRepairCues: CleanupGuard.explicitRepairCues, sentenceRepairCues: CleanupGuard.sentenceRepairCues,
+        professionalDroppable: CleanupGuard.professionalDroppable.sorted(), professionalAcknowledgements: CleanupGuard.professionalAcknowledgements.sorted())
     let enc = JSONEncoder()
     enc.outputFormatting = [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]
     print(String(decoding: try enc.encode(e), as: UTF8.self))

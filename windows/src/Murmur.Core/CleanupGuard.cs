@@ -23,6 +23,7 @@ public static partial class CleanupGuard
         public bool CommaBefore;
         public bool CommaAfter;
         public bool EndAfter;
+        public bool QuestionAfter;
         public bool Capitalized => Strings.FirstIsUppercase(Text);
         // Speech recognition capitalizes a stray "Uh" mid-sentence; a hesitation is never a name.
         public bool IsName => Capitalized && !SentenceStart && Lower != "i" && !Strings.HasPrefix(Lower, "i'") && !CleanupText.Hesitations.Contains(Lower);
@@ -50,6 +51,8 @@ public static partial class CleanupGuard
         public string[] NoQuantified { get; set; } = [];
         public string[][] ExplicitRepairCues { get; set; } = [];
         public string[][] SentenceRepairCues { get; set; } = [];
+        public string[] ProfessionalDroppable { get; set; } = [];
+        public string[] ProfessionalAcknowledgements { get; set; } = [];
     }
 
     static readonly GuardData Data = SharedData.Load<GuardData>("cleanup_guard");
@@ -163,7 +166,7 @@ public static partial class CleanupGuard
                     commaPending = true;
                 }
                 else commaPending = false;
-                if (t.IsTerminal && @out.Count > 0) @out[^1].EndAfter = true;
+                if (t.IsTerminal && @out.Count > 0) { @out[^1].EndAfter = true; if (t.Text == "?") @out[^1].QuestionAfter = true; }
                 if (t.IsTerminal || t.Text == ":") start = true;
                 if (t.Text == "\n") lineStart = true;
             }
@@ -537,6 +540,93 @@ public static partial class CleanupGuard
             if (!window.Contains(i) && Restrictions.Contains(a[i]) && !b.Contains(a[i])) return true;
         int rawNeg = Enumerable.Range(0, a.Count).Count(i => CleanupText.IsNegation(a[i]) && !cued.Contains(i));
         return rawNeg > 0 && !b.Any(w => CleanupText.IsNegation(w) || w == "without");
+    }
+
+    /// <summary>The Local model's Professional output, beyond the trusted malfunction checks: a spoken word expanded into a
+    /// longer word the speaker did not say ("repos" -> "repositories", "docs" -> "doctors", "prod" -> "production"), or a
+    /// spoken sentence with no word left. Rewording, grammar, fillers (including "so"), discourse openers ("Okay,"),
+    /// self-corrections, restatements, lists and punctuation pass. Judged against the transcript and its
+    /// rule-repaired forms, so a correction that removes the words passes.</summary>
+    public static CleanupFailureReason? ProfessionalDrift(string raw, string cleaned, IReadOnlyList<string>? terms = null)
+    {
+        terms ??= [];
+        string[] variants = [raw, RuleCleaner.ApplyInsteadCorrections(raw), ApplyExplicitRepairs(raw), ApplyCuedSentenceRepairs(raw), ApplyCommaFreeCorrections(raw)];
+        CleanupFailureReason? first = null;
+        foreach (var v in variants)
+        {
+            if (DriftReason(v, cleaned, terms) is not { } reason) return null;
+            first ??= reason;
+        }
+        return first;
+    }
+
+    /// <summary>Words Professional may drop: hesitations, its prompt's fillers, polish fillers, intensifiers and discourse openers.</summary>
+    public static readonly FrozenSet<string> ProfessionalDroppable = Data.ProfessionalDroppable.ToFrozenSet();
+
+    /// <summary>Acknowledgements Professional may drop when they stand alone as a sentence. Not "yes", "no", "sure" or "right":
+    /// a dropped answer or retraction changes meaning.</summary>
+    public static readonly FrozenSet<string> ProfessionalAcknowledgements = Data.ProfessionalAcknowledgements.ToFrozenSet();
+
+    // Inflections and derivations of the spoken word are grammar ("put" -> "putting", "help" -> "helpful"), not expansions.
+    static readonly FrozenSet<string> DriftSuffixes = new[] { "s", "es", "ed", "d", "ing", "er", "ers", "est", "ly", "'s", "n't", "ment", "ments", "ful", "fully", "ness", "al", "ally", "ion", "ation", "itional", "able", "ity", "thing", "one" }.ToFrozenSet();
+
+    static bool Derived(string n, string @base)
+    {
+        if (!Strings.HasPrefix(n, @base)) return false;
+        var rest = string.Concat(SwiftText.Characters(n).Skip(SwiftText.Count(@base)));
+        // A short abbreviation spelled out ("loc" -> "location", "util" -> "utility") is drift, not derivation.
+        if (SwiftText.Count(@base) < 5 && new[] { "ion", "ation", "ity" }.Any(x => Strings.HasSuffix(rest, x))) return false;
+        var rc = SwiftText.Characters(rest); var bc = SwiftText.Characters(@base);
+        return DriftSuffixes.Contains(rest) || (rc.Count > 0 && bc.Count > 0 && rc[0] == bc[^1] && DriftSuffixes.Contains(SwiftText.DropFirst(rest)));
+    }
+
+    static CleanupFailureReason? DriftReason(string raw, string cleaned, IReadOnlyList<string> terms)
+    {
+        raw = RuleCleaner.MergeSplitCues(raw);
+        var r = Words(raw); var o = Words(cleaned);
+        var a = r.Select(w => w.Key).ToList(); var b = o.Select(w => w.Key).ToList();
+        var replaced = ReplacedSentences(r);
+        var window = CorrectionWindow(raw, loose: true); window.UnionWith(replaced.Cued); window.UnionWith(replaced.Restated);
+        var rawSet = a.ToHashSet(); var outSet = b.ToHashSet();
+        var termWords = terms.SelectMany(t => Words(t).Select(w => w.Key)).ToHashSet();
+        // Expansion: the spoken word is gone and a longer word built on it took its place. Names (a respelled
+        // misheard name) and compounds ("sub tasks" -> "subtasks", "project" -> "project-related") are left to the trusted path.
+        for (int i = 0; i < a.Count; i++)
+        {
+            var w = a[i];
+            if (window.Contains(i) || r[i].IsName || outSet.Contains(w) || termWords.Contains(w) || SwiftText.Count(w) < 3 || !SwiftText.Characters(w).All(SwiftText.IsLetter)) continue;
+            var stem = Strings.HasSuffix(w, "s") && SwiftText.Count(w) > 3 ? string.Concat(SwiftText.Characters(w).SkipLast(1)) : w;
+            if (b.Any(n => !rawSet.Contains(n) && !termWords.Contains(n) && Strings.HasPrefix(n, stem) && SwiftText.Count(n) >= SwiftText.Count(stem) + 3
+                && !n.Contains('-') && (i + 1 == a.Count || n != w + a[i + 1]) && !Derived(n, stem) && !Derived(n, w))) return CleanupFailureReason.InsertedWords;
+        }
+        var matched = Align(a, b).Raw;
+        // A whole spoken sentence with nothing left of it.
+        var starts = Enumerable.Range(0, r.Count).Where(i => i == 0 || r[i].SentenceStart).Append(r.Count).ToList();
+        // A sentence that is only a repair cue ("Scratch that.", "Let me start again.") cancels itself and the sentence before it.
+        // Partial cues ("Let me start.", "I mean.") are not enough.
+        for (int k = 0; k < starts.Count - 1; k++)
+        {
+            var content = a.Skip(starts[k]).Take(starts[k + 1] - starts[k]).Where(x => !CleanupText.Hesitations.Contains(x)).ToList();
+            if (ExplicitRepairCues.Any(c => c.SequenceEqual(content)))
+                for (int j = starts[Math.Max(0, k - 1)]; j < starts[k + 1]; j++) window.Add(j);
+        }
+        for (int k = 0; k < starts.Count - 1; k++)
+        {
+            int lo = starts[k], hi = starts[k + 1], count = hi - lo;
+            var sentence = a.Skip(lo).Take(count).ToList();
+            var content = sentence.Where(x => !ProfessionalDroppable.Contains(x)).ToList();
+            // A stand-alone acknowledgement of at most 3 words ("Sweet.", "Okay, good.") carries no instruction, unless it answers a question.
+            if (count <= 3 && (k == 0 || !r[lo - 1].QuestionAfter) && ProfessionalAcknowledgements.Contains(string.Join(" ", content))) continue;
+            // An echo of the sentence before ("Ship the build. Build.") repeats it; the words it repeats must survive.
+            // Not after a negated sentence: "Don't deploy it. Deploy." reverses it.
+            if (k > 0 && count <= 2 && content.Count > 0)
+            {
+                var before = a.Skip(starts[k - 1]).Take(lo - starts[k - 1]).ToList();
+                if (!before.Any(CleanupText.IsNegation) && content.All(x => before.Contains(x) && outSet.Contains(x))) continue;
+            }
+            if (Enumerable.Range(lo, count).All(j => !matched.Contains(j) && !window.Contains(j)) && content.Count > 0) return CleanupFailureReason.UnexplainedDeletion;
+        }
+        return null;
     }
 
     /// <summary>LCS alignment of two word lists: the matched indices on each side. On ties, the later raw copy matches.</summary>

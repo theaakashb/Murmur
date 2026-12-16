@@ -245,6 +245,8 @@ struct CleanupShape: Sendable, Equatable {
     var sectionTarget: Int? = nil
     /// With sections: a sentence opening with a correction cue stays with the one it repairs.
     var keepsCorrectionsAttached = false
+    /// Trusted Professional output is also held to `CleanupGuard.professionalDrift` (the Local model).
+    var checksProfessional = false
 
     struct ContextCaps: Sendable, Equatable { var selected: Int, clipboard: Int, window: Int }
 }

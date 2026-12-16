@@ -35,13 +35,13 @@
       "csharp": [
         "windows/src/Murmur.Core/Cleanup.cs"
       ],
-      "sha256": "817472f9888df6f8b3e957e6ca781c9ac1648cda38e759918eabfed8067b29bd"
+      "sha256": "81ceba95d33bbb9ca37dd84c96ce6435ee0c322c7e81850160031052df4e00fc"
     },
     "app/CleanupGuard.swift": {
       "csharp": [
         "windows/src/Murmur.Core/CleanupGuard.cs"
       ],
-      "sha256": "6a819bf233a58c531022c3d2738eb2d55933ceeb376a1993ba7196b6f873eab4"
+      "sha256": "2a9185ce2ef031869c0519a4350c9fa3e3c95708bc058618730ca7dcbca970d9"
     },
     "app/CleanupPrompt.swift": {
       "csharp": [
@@ -165,7 +165,7 @@
       "csharp": [
         "windows/src/Murmur.Core/LocalCleanup.cs"
       ],
-      "sha256": "9d44fae687e807cdd8a1f08d8456d6f974889975259d0e2cbe768652cdcd27da"
+      "sha256": "eb2957032c56133e5b12b779ba6267383b3f02f30927eb5f61a4cf87d9d0e939"
     },
     "app/LocalCleanupFacts.swift": {
       "csharp": [
@@ -272,7 +272,7 @@
       "csharp": [
         "windows/src/Murmur.Core/Processing.cs"
       ],
-      "sha256": "90009d0ca8908edab97fbe5fa59e75cfaa18260af0c1e99f5e76c63b71781904"
+      "sha256": "934f0cbc00e202dbc82c11fed9a8843d672bb3a187aea6fefa822e314e9bd19e"
     },
     "app/ProfessionalHint.swift": {
       "csharp": [
@@ -290,7 +290,7 @@
       "csharp": [
         "windows/src/Murmur.Core/ProviderTypes.cs"
       ],
-      "sha256": "0876f2b0dc7a003590e0ca54e9ba449424c3b287a0dfd12ccdbf4894783104e0"
+      "sha256": "beb3f21556f7d68100468f2efb7f2c66f81015305f66ce8735a323002583a198"
     },
     "app/Retention.swift": {
       "csharp": [
@@ -309,7 +309,7 @@
         "windows/src/Murmur.Core/RuleCleaner.cs",
         "windows/src/Murmur.Core/RuleCleaner.Commands.cs"
       ],
-      "sha256": "3e51b3237f87fa2f3de56f5706c35c22c95bb3ae93372cefacb740c34b13c7fe"
+      "sha256": "d8dc0377af9efd38822c0f5c275a04b4f7de040e195914195e0db8835529fbcf"
     },
     "app/Session.swift": {
       "csharp": [
@@ -409,7 +409,7 @@
         "windows/tests/Murmur.Core.Tests/CleanupPipelineTests.cs",
         "windows/golden/cleanup_cases.swift"
       ],
-      "sha256": "5388a8ec8523321975594ef359927f19bd1e2fd05a3df51bd4bedad05a0aea13"
+      "sha256": "f89df7c8204d24ba00ddb727dc12dedca918d216b91d2bac7b12347b66ec4a07"
     },
     "app/check_delivery.swift": {
       "csharp": [
@@ -460,7 +460,7 @@
       "csharp": [
         "windows/tests/Murmur.Core.Tests/LocalCleanupTests.cs"
       ],
-      "sha256": "da6a5df2a6d139c8d425550ab1594857ce406a62468aab54d45add01506ccc32"
+      "sha256": "71505a6558e0dcd0366180d1f21cd2135070c332f7b84faf7042347ae0269dbf"
     },
     "app/check_meetings.swift": {
       "csharp": [
@@ -508,7 +508,7 @@
       "csharp": [
         "windows/tests/Murmur.Core.Tests/RoutesTests.cs"
       ],
-      "sha256": "e8f1e16e79032b6ac8549ea47c1e85703d3c1f18023d2fc6f30291be47a3afbf"
+      "sha256": "a38fa4178b94d1a4251e40b7bdedc49c599a743baff9b6492995d3ca7bf1c770"
     },
     "app/check_speakers.swift": {
       "csharp": [

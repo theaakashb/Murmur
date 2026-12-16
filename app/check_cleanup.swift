@@ -736,6 +736,98 @@ struct ThrowingCleaner: Cleaner {
         }
         let trustedProfessional = CleanupOptions(professional: true, trustModel: true)
         expect(CleanupPipeline.judge(raw: "We need three hundred chairs for the event.", cleaned: "We need 250 chairs for the event.", options: trustedProfessional, allowedTerms: []) == .cleaned("We need 250 chairs for the event."), "Professional permits trusted edits")
+        // The Local model's Professional output is also held to `professionalDrift`; other trusted routes are not.
+        let localPro = CleanupOptions(fillers: true, corrections: true, lists: true, punctuation: true, polish: true, professional: true, trustModel: true)
+        for (raw, out, reason) in [("We merged the PRs into the two repos.", "We merged the PRs into the two repositories.", CleanupFailureReason.insertedWords),
+                                   ("Both docs use the same configs.", "Both doctors use the same configurations.", .insertedWords),
+                                   ("Check prod before noon.", "Check production before noon.", .insertedWords),
+                                   ("Update the docs.", "Update the documents.", .insertedWords),
+                                   ("Pass the args.", "Pass the arguments.", .insertedWords),
+                                   ("Check the loc.", "Check the location.", .insertedWords),
+                                   ("Fix the util.", "Fix the utility.", .insertedWords),
+                                   ("Call Bob. Let me start. Call Ann.", "Call Ann.", .unexplainedDeletion),
+                                   ("The invoice from the vendor is late again this week. I checked the folder. Please send it to finance today.", "The invoice from the vendor is late again this week. Please send it to finance today.", .unexplainedDeletion)] {
+            expect(CleanupPipeline.judge(raw: raw, cleaned: out, options: localPro, checksProfessional: true, allowedTerms: []) == .heldForRecovery(raw: raw, reason: reason), "Local Professional drift is held: \(out)")
+            expect(CleanupPipeline.judge(raw: raw, cleaned: out, options: localPro, allowedTerms: []) == .cleaned(out), "other trusted routes skip the drift check: \(out)")
+            var polish = localPro; polish.professional = false
+            expect(CleanupPipeline.judge(raw: raw, cleaned: out, options: polish, checksProfessional: true, allowedTerms: []) == .cleaned(out), "Polish skips the drift check: \(out)")
+        }
+        for (raw, out) in [("send it to Ana I mean Maria", "Send it to Maria."),
+                           ("lunch is at noon. lunch is at noon in the big room", "Lunch is at noon in the big room."),
+                           ("so um the build is like really slow today", "The build is slow today."),
+                           ("Okay, cool. The tests pass.", "The tests pass."),
+                           ("we need to first fix the login bug second update the docs", "We need to:\n1. Fix the login bug\n2. Update the docs"),
+                           ("me and John was testing it and it go fast", "John and I were testing it, and it goes fast."),
+                           ("I put the files in and shipped it", "I am putting the files in and have shipped it."),
+                           ("start two sub tasks", "Start two subtasks."),
+                           ("the client kinda rocked the demo", "The client did an excellent job on the demo."),
+                           ("email acme about the order", "Email Akme about the order."),
+                           ("Call Bob. Scratch that. Call Ann.", "Call Ann."),
+                           ("Call Bob. Let me start again. Call Ann.", "Call Ann."),
+                           ("Book the train. Scratch that. Fly to Rome.", "Fly to Rome."),
+                           ("we need to discuss the budget", "The budget needs discussion."),
+                           ("add two more chairs", "Two additional chairs."),
+                           ("is there any left", "Is there anything left?"),
+                           ("this things are broken", "These things are broken."),
+                           ("we need an addition", "An additional one is needed."),
+                           ("Okay, the tests pass. Well, ship it.", "The tests pass. Ship it."),
+                           ("So the build is slow. Um, ok, call Ann.", "The build is slow. Call Ann."),
+                           ("Call Bob. No, I mean. Call Ann.", "Call Ann."),
+                           ("Call Bob. I mean. Call Ann.", "Call Ann."),
+                           ("Send the report to finance. I mean. Then we can close the books.", "Send the report to finance. Then we can close the books.")] {
+            expect(CleanupGuard.professionalDrift(raw: raw, cleaned: out, terms: ["Akme"]) == nil, "Professional edit passes the drift check: \(out)")
+        }
+        // A cue spoken as its own sentence resolves to the restarted sentence; other sentences stay as spoken.
+        for (raw, out) in [("Call Bob. I mean. Call Ann.", "Call Ann."), ("Call Bob. Sorry. Call Ann.", "Call Bob. Sorry. Call Ann."), ("Call Bob. No. Call Ann.", "Call Bob. No. Call Ann."),
+                           ("Hi. Call Bob. I mean. Call Ann. Thanks.", "Hi. Call Ann. Thanks."), ("Meet at noon. I mean. Meet at one.", "Meet at one."),
+                           ("Book it for Tuesday. I mean. Wednesday.", "Book it for Wednesday."), ("Call Bob. I mean. Ann.", "Call Ann."), ("Call Bob, I mean Ann.", "Call Ann."),
+                           ("Send the report to finance. I mean. Then we can close the books.", "Send the report to finance. I mean. Then we can close the books."),
+                           ("Call Bob. Sorry. Ask Ann.", "Call Bob. Sorry. Ask Ann."),
+                           ("I'm late. Sorry. I'm here now.", "I'm late. Sorry. I'm here now."), ("I need help. Sorry. I need it now.", "I need help. Sorry. I need it now."),
+                           ("We shipped it. No. We tested it.", "We shipped it. No. We tested it."), ("Is it ready. No. Is it close?", "Is it ready. No. Is it close?"),
+                           ("I finished the report. I mean. I still need to proofread it.", "I finished the report. I mean. I still need to proofread it."),
+                           ("We should go. I mean. We have time though.", "We should go. I mean. We have time though."),
+                           ("Meet on Tuesday. No. On Wednesday.", "Meet on Wednesday."), ("Meet on Tuesday. I mean. On Wednesday.", "Meet on Wednesday."),
+                           ("Send it to Bob. I mean. To Ann.", "Send it to Ann."), ("Use the old file. I mean. The new file.", "Use the new file."),
+                           ("Book the room at 3. I mean. At 4 pm.", "Book the room at 4 pm."), ("Ship the red one. Sorry. The blue one.", "Ship the blue one."),
+                           // A decimal point is not a sentence end: the restart keeps the whole number.
+                           ("Pay 5.50 now. I mean. 75 now.", "Pay 75 now."), ("Meet at 2.30 pm. I mean. 3.30 pm.", "Meet at 3.30 pm."),
+                           ("Version 2.1 ships. I mean. Version 2.2 ships.", "Version 2.2 ships."),
+                           // "Dr." ends a sentence to the restart regex, as it did before this change; the cue is left as spoken.
+                           ("Call Dr. Patel. I mean. Call Dr. Smith.", "Call Dr. Patel. I mean. Call Dr. Smith.")] {
+            expect(RuleCleaner.applyCorrections(raw) == out, "stand-alone cue: \(raw) -> \(RuleCleaner.applyCorrections(raw))")
+        }
+        for raw in ["I'm late. Sorry. I'm here now.", "We shipped it. No. We tested it.", "I finished the report. I mean. I still need to proofread it."] {
+            let kept = String(raw[raw.range(of: ". ", options: .backwards)!.upperBound...])
+            expect(CleanupGuard.professionalDrift(raw: raw, cleaned: kept) == .unexplainedDeletion, "a dropped sentence before a bare cue is held: \(raw)")
+        }
+        expect(CleanupGuard.professionalDrift(raw: "Send the report to finance. I mean. Then we can close the books.", cleaned: "Then we can close the books.") == .unexplainedDeletion, "a dropped sentence before a stand-alone I mean is held")
+        // A leading discourse word may go; a sentence with content may not.
+        for raw in ["Okay, the tests pass. Well, I checked the folder. Ship it.", "Okay, the tests pass. I checked the folder, well. Ship it."] {
+            expect(CleanupGuard.professionalDrift(raw: raw, cleaned: "The tests pass. Ship it.", terms: []) == .unexplainedDeletion, "dropped sentence is held: \(raw)")
+        }
+        // A stand-alone acknowledgement (at most 3 words) or an echo of the sentence before may go.
+        for (raw, out) in [("The tests pass. Sweet. Ship it.", "The tests pass. Ship it."),
+                           ("Okay, good. The tests pass.", "The tests pass."),
+                           ("The tests pass. Thank you.", "The tests pass."),
+                           ("The tests pass. Sounds good.", "The tests pass."),
+                           ("Ship the build. Build.", "Ship the build.")] {
+            expect(CleanupGuard.professionalDrift(raw: raw, cleaned: out, terms: []) == nil, "acknowledgement or echo may go: \(raw)")
+        }
+        // Short content is not an acknowledgement, a dropped "Yes." answer is held, and an echo needs the sentence before.
+        for raw in ["The tests pass. Resume.", "The tests pass. Call Ann.", "Did the tests pass? Yes.", "The tests pass. Okay, last one.",
+                    "The tests pass. Good luck there.", "Resume. The tests pass."] {
+            expect(CleanupGuard.professionalDrift(raw: raw, cleaned: "The tests pass.", terms: []) == .unexplainedDeletion, "dropped short sentence is held: \(raw)")
+        }
+        // A retraction, an answer to a question, and an echo that reverses a negation are held.
+        for (raw, out) in [("Ship it today. No. Don't wait for QA.", "Ship it today. Don't wait for QA."),
+                           ("Is the build broken? No. Don't touch it though.", "Is the build broken? Don't touch it though."),
+                           ("Can you take the Friday shift? Sure. Send me the details.", "Can you take the Friday shift? Send me the details."),
+                           ("So the deadline is Friday? Right. Book the room.", "So the deadline is Friday? Book the room."),
+                           ("Did the demo go well? Good. Send the deck.", "Did the demo go well? Send the deck."),
+                           ("Don't deploy it. Deploy.", "Don't deploy it.")] {
+            expect(CleanupGuard.professionalDrift(raw: raw, cleaned: out, terms: []) == .unexplainedDeletion, "dropped sentence is held: \(raw)")
+        }
         let ask = "Can you summarize this email for me?"
         let held: [(String, String, CleanupFailureReason)] = [
             ("Ship the release today.", "  \n", .emptyOutput),

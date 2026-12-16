@@ -408,6 +408,14 @@ public class LocalCleanupTests
         p.CloudCleaner = Provider(rec, reply: _ => "Are you free later?");
         var trusted = await p.ProcessAsync("um hi are you free later");
         Assert.True(trusted.Text == "Are you free later?" && trusted.CleanupPath == CleanupPath.ModelAccepted, "Professional on the Local model is trusted");
+        // Professional on the Local model is still held to the drift check: an expansion falls back to the spoken words with the model's punctuation.
+        p.CloudCleaner = Provider(rec, reply: _ => "We merged the PRs into the two repositories.");
+        var drift = await p.ProcessAsync("we merged the PRs into the two repos");
+        Assert.True(drift.Text == "We merged the PRs into the two repos" && drift.Fallback == CleanupFailureReason.InsertedWords && drift.CleanupPath != CleanupPath.ModelAccepted,
+                    $"a rejected Professional expansion falls back to the spoken words: {drift.Text}");
+        p.CloudCleaner = Provider(rec, reply: _ => "Call Ann.");
+        var repair = await p.ProcessAsync("Call Bob. Scratch that. Call Ann.");
+        Assert.True(repair.Text == "Call Ann." && repair.Fallback is null, $"a stand-alone repair cue is accepted: {repair.Text}");
         // Polish: trusted, so the dropped negation below is held only by the truncation check.
         p.Update(p.Settings with { Options = CleanupOptions.Standard with { Polish = true, TrustModel = true } }, persist: false);
 

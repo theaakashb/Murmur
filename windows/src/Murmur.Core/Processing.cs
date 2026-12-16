@@ -428,7 +428,7 @@ public sealed class ProcessingCoordinator
         try
         {
             probe?.Invoke("judge");
-            switch (CleanupPipeline.Judge(section, output, judged, terms, DictionaryStore.SoundsLike))
+            switch (CleanupPipeline.Judge(section, output, judged, terms, DictionaryStore.SoundsLike, provider.Shape.ChecksProfessional))
             {
                 case CleanupOutcome.Cleaned c: return new CloudAttempt(c.Text, null, null) { Accepted = output, Verdict = GuardVerdict.Cleaned, PromptHash = hash };
                 case CleanupOutcome.Unchanged u: return new CloudAttempt(u.Text, null, null) { Accepted = output, Verdict = GuardVerdict.Unchanged, PromptHash = hash };
