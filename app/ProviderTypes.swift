@@ -245,7 +245,7 @@ struct CleanupShape: Sendable, Equatable {
     var runsProfessional = true
     /// The provider's prompt is fixed on its side: no prompt hash, and it rewrites writing-mode presets itself.
     var fixedPrompt = false
-    /// Trusted Professional output is also held to `CleanupGuard.professionalDrift` (the Local model, #18).
+    /// Trusted Professional output is also held to `CleanupGuard.professionalDrift` (the Local model).
     var checksProfessional = false
     /// Natural is one model pass (Polish) under the full guard and takes screen context; otherwise Natural never reaches the model.
     var naturalIsModelPass = false

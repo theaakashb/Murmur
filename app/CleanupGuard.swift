@@ -393,7 +393,7 @@ enum CleanupGuard {
         return rawNeg > 0 && !b.contains(where: { CleanupText.isNegation($0) || $0 == "without" })
     }
 
-    /// The Local model's Professional output, beyond the trusted malfunction checks (#18): a spoken word expanded into a
+    /// The Local model's Professional output, beyond the trusted malfunction checks: a spoken word expanded into a
     /// longer word the speaker did not say ("repos" -> "repositories", "docs" -> "doctors", "prod" -> "production"), or a
     /// spoken sentence with no word left. Rewording, grammar, fillers (including "so"), discourse openers ("Okay,"),
     /// self-corrections, restatements, lists and punctuation pass. Judged against the transcript and its
@@ -409,7 +409,7 @@ enum CleanupGuard {
     }
 
     /// Words Professional may drop: hesitations, its prompt's fillers, polish fillers, intensifiers and discourse openers.
-    static let professionalDroppable: Set<String> = CleanupText.hesitations.union(polishFillers).union(["so", "like", "you", "know", "i", "mean", "really", "just", "very", "actually", "totally", "pretty", "kind", "of", "sort", "okay", "ok", "alright", "well", "anyway", "oh", "yes", "yeah", "right", "hey", "cool", "perfect", "great", "nice", "sure", "absolutely", "what"])
+    static let professionalDroppable: Set<String> = CleanupText.hesitations.union(polishFillers).union(["so", "like", "you", "know", "i", "mean", "really", "just", "very", "actually", "totally", "pretty", "kind", "of", "sort", "okay", "ok", "alright", "well", "anyway", "oh", "yeah", "hey", "cool", "perfect", "absolutely", "what"])
 
     private static func driftReason(raw: String, cleaned: String, terms: [String]) -> CleanupFailureReason? {
         let raw = RuleCleaner.mergeSplitCues(raw)

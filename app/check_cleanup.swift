@@ -733,7 +733,7 @@ struct ThrowingCleaner: Cleaner {
         }
         let trustedProfessional = CleanupOptions(professional: true)
         expect(CleanupPipeline.judge(raw: "We need three hundred chairs for the event.", cleaned: "We need 250 chairs for the event.", options: trustedProfessional, trusted: true, allowedTerms: []) == .cleaned("We need 250 chairs for the event."), "Professional permits trusted edits")
-        // #18: the Local model's Professional output is also held to `professionalDrift`; other trusted routes are not.
+        // The Local model's Professional output is also held to `professionalDrift`; other trusted routes are not.
         let localPro = CleanupOptions(fillers: true, corrections: true, lists: true, punctuation: true, polish: true, professional: true)
         for (raw, out, reason) in [("We merged the PRs into the two repos.", "We merged the PRs into the two repositories.", CleanupFailureReason.insertedWords),
                                    ("Both docs use the same configs.", "Both doctors use the same configurations.", .insertedWords),
