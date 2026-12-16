@@ -291,11 +291,12 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
 
     #if canImport(AppKit)
     @MainActor static func nativeRespellingChecks(_ root: URL, _ defaults: UserDefaults) throws {
-        let common: (String) -> Bool = { word in
-            NSSpellChecker.shared.checkSpelling(of: word, startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound
-        }
-        try preferredOnlyChecks(ProcessingCoordinator(directory: root.appendingPathComponent("preferred-only"), defaults: defaults, isCommonWord: common))
-        let p = try ProcessingCoordinator(directory: root, defaults: defaults, isCommonWord: common)
+        EnglishLexicon.location = URL(fileURLWithPath: "windows/shared/lexicon/english-scowl-60.txt.gz")
+        EnglishLexicon.namesLocation = URL(fileURLWithPath: "windows/shared/lexicon/english-names-60.txt.gz")
+        let common: (String) -> Bool = { EnglishLexicon.shared.isCommonWord($0) }
+        let known: (String) -> Bool = { EnglishLexicon.shared.isKnownName($0) }
+        try preferredOnlyChecks(ProcessingCoordinator(directory: root.appendingPathComponent("preferred-only"), defaults: defaults, isCommonWord: common, isKnownName: known))
+        let p = try ProcessingCoordinator(directory: root, defaults: defaults, isCommonWord: common, isKnownName: known)
         try p.dictionary.add(preferred: "Aakash", variants: [], source: .learned)
         try p.dictionary.add(preferred: "spaceyboi", variants: [], source: .learned)
         for term in ["Shelfmate", "Notion", "Gemini", "Sean", "Jean", "Rupert", "Tyler", "OpenRouter", "Supabase", "Clouddev", "kubectl", "Kubernetes", "Tailscale", "Postgres", "Figma", "GitHub", "OpenAI", "API", "JSON", "allison", "michelle", "dinner", "dessert", "Roberto", "Stephen", "Aaron"] {

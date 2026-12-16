@@ -98,10 +98,10 @@ final class ProcessingCoordinator {
     static let punctuationOnly = CleanupOptions(fillers: false, corrections: false, lists: false, punctuation: true)
 
     /// `directory` holds dictionary.json, ledger.json and cues.json (MurmurDataLocations.standard layout).
-    /// `isCommonWord` guards learning and dictionary respelling (NSSpellChecker in the app).
-    init(directory: URL, defaults: UserDefaults = .standard, isCommonWord: ((String) -> Bool)? = nil) throws {
+    /// `isCommonWord` guards learning and dictionary respelling (the shipped English word list in the app).
+    init(directory: URL, defaults: UserDefaults = .standard, isCommonWord: ((String) -> Bool)? = nil, isKnownName: ((String) -> Bool)? = nil) throws {
         self.defaults = defaults
-        dictionary = try DictionaryStore(directory: directory, isCommonWord: isCommonWord)
+        dictionary = try DictionaryStore(directory: directory, isCommonWord: isCommonWord, isKnownName: isKnownName)
         ledger = try CorrectionLedger(directory: directory, dictionary: dictionary)
         cues = VoiceCueStore(directory: directory)
         settings = ProcessingSettings.load(from: defaults)
@@ -207,7 +207,6 @@ final class ProcessingCoordinator {
         return evidence
     }
 
-    // The app's lexicon is NSSpellChecker, which is main-thread only.
     @MainActor private func processSegmentAsync(_ raw: String, style: DictationStyle?, providers: CleanupProviders) async -> ProcessingResult {
         var evidence = ProcessingResult(outcome: .insert(raw))
         let style = style ?? DictationStyle(mode: nil, settings: settings)
