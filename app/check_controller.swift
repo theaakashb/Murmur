@@ -183,7 +183,7 @@ import AVFoundation
         let before = Set(try manager.contentsOfDirectory(atPath: temp.path))
         let controller = AppController(environment: .fixture())
         defer { controller.shutdown() }
-        controller.useFaithfulTranscription()
+        controller.turnCleanupSwitchesOff()
         controller.cleanupChoice = .localRules
         controller.cleanupStyle = .polish
         precondition(controller.cleanupChoice == .localModel && controller.cleanupPolish && !controller.cleanupProfessional,
@@ -398,23 +398,33 @@ import AVFoundation
         // The user's own cleanup route: local rules offer two styles until the model is ready; a Custom Provider never previews
         // without a configured provider, so the sentence goes nowhere.
         controller.cleanupChoice = .localRules
-        precondition(controller.guideStyles == [.faithful, .strict] && !controller.localSlot.row.isReady, "the default route offers two styles")
+        precondition(controller.guideStyles == [.strict] && !controller.localSlot.row.isReady, "the default route offers Natural")
         precondition(ran { await controller.guidePreview("um hello there", style: .polish) } == nil, "the local model styles need the local model")
-        precondition(ran { await controller.guidePreview("hello there", style: .faithful) } == "hello there", "Faithful is the raw words")
+        let naturalPreview = ran { await controller.guidePreview("um hello there", style: .strict) }
+        precondition(naturalPreview != nil && naturalPreview?.lowercased().contains("um") == false, "Natural previews the rule-cleaned sentence")
+        // Without English dictation nothing is cleaned: Natural is the only offer, previews the words as spoken, and the guide leaves every switch off.
+        let keptLanguages = controller.dictationLanguages
+        controller.dictationLanguages = ["hi"]
+        precondition(controller.guideStyles == [.strict] && ran { await controller.guidePreview("um hello there", style: .strict) } == "um hello there", "other languages preview Natural as spoken")
+        controller.applyGuideStyle(.strict)
+        precondition(controller.cleanupStyle == .strict && !controller.cleanupOptions.anyEnabled, "the guide's Natural keeps every switch off without English dictation")
+        controller.dictationLanguages = keptLanguages
+        controller.applyGuideStyle(.strict)
+        precondition(controller.cleanupOptions.anyEnabled, "the guide's Natural over all-off switches starts the standard edits in English")
         controller.cleanupChoice = .localModel
-        precondition(!controller.cleanupModelUsable || controller.guideStyles.count == 2, "the local model route waits for its model")
-        // Local model route with its model ready offers all four styles (where the build has the manifest); Apple is not a cleanup route on Mac,
+        precondition(!controller.cleanupModelUsable || controller.guideStyles.count == 1, "the local model route waits for its model")
+        // Local model route with its model ready offers all three styles (where the build has the manifest); Apple is not a cleanup route on Mac,
         // and a configured Custom Provider cannot be previewed here without sending text over the network, so no seam is used for it.
         if controller.localSlot.downloader != nil {
             controller.cleanupChoice = .localModel
             let keptStatus = controller.localSlot.status
             controller.localSlot.status = .ready
-            precondition(controller.guideStyles.count == 4 && controller.guideBytes(speechPending: false, cleanupPending: false) == nil, "the local model route offers all four styles once ready, with nothing left to download")
+            precondition(controller.guideStyles.count == 3 && controller.guideBytes(speechPending: false, cleanupPending: false) == nil, "the local model route offers all three styles once ready, with nothing left to download")
             controller.localSlot.status = keptStatus
         }
         controller.cleanupChoice = .customAPI
         precondition(!controller.cleanupModelUsable, "no local cleanup model download on a Custom Provider route")
-        precondition(controller.guideStyles.count == 4, "a Custom Provider offers its own styles")
+        precondition(controller.guideStyles.count == 3, "a Custom Provider offers its own styles")
         precondition(ran { await controller.guidePreview("um hello there", style: .polish) } == nil, "an unconfigured Custom Provider produces no preview and sends nothing")
         // The size line: the manifests' real sizes, only for what this route will download.
         controller.cleanupChoice = .localRules
@@ -580,6 +590,14 @@ import AVFoundation
         defer { invalidRetention.removePersistentDomain(forName: invalidRetentionSuite) }
         invalidRetention.set("invalid", forKey: Prefs.retention.key)
         precondition(invalidRetention[Prefs.retention] == .thirtyDays, "an unknown stored retention reads as 30 days")
+        // Settings saved with every cleanup switch off, under the old four-style list, open as Natural with every switch off, and the words stay as dictated.
+        let savedOffSuite = "murmur-check-saved-off-\(UUID())"
+        let savedOff = UserDefaults(suiteName: savedOffSuite)!
+        defer { savedOff.removePersistentDomain(forName: savedOffSuite) }
+        for flag in CleanupOptions.Flag.toggles { savedOff.set(false, forKey: flag.setting.key) }
+        controller.loadSettings(from: savedOff)
+        precondition(controller.cleanupStyle == .strict && controller.cleanupOptions == .allOff, "saved settings with every switch off open as Natural with every switch off")
+        precondition(CleanupPipeline.process(raw: "Um, call acme, no, I mean Bob.", options: controller.cleanupOptions, cleaner: RuleCleaner()) == .unchanged("Um, call acme, no, I mean Bob."), "Natural with every switch off returns the dictated words")
         precondition(controller.history.isEmpty && !controller.hasRecoveryAudio && !manager.fileExists(atPath: recovery.path), "wipe refreshes empty storage")
         precondition(!manager.fileExists(atPath: chunk.path), "wipe removes abandoned chunk audio")
         controller.pasteLastDictation()

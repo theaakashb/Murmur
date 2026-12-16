@@ -82,7 +82,7 @@ enum SettingsSearch {
         .init("Model folder", .transcription, "advanced storage location directory", target: SettingsAnchor.modelFolder),
         .init("AI model", .cleanup, "cleanup runs with location local model polish professional", target: "Cleanup runs on"),
         .init("Custom cleanup provider", .cleanup, "advanced openai compatible api endpoint base url model key reasoning effort", target: SettingsAnchor.cleanupAdvanced),
-        .init("Cleanup style", .cleanup, "faithful strict polish professional tone rewrite"),
+        .init("Cleanup style", .cleanup, "natural switches off polish professional tone rewrite"),
         .init("Remove filler words", .cleanup, "um uh cleanup"),
         .init("Apply spoken corrections", .cleanup, "backtrack no wait cleanup"),
         .init("Format spoken lists", .cleanup, "numbered bullets cleanup"),

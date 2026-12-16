@@ -3,7 +3,7 @@ import Foundation
 // Text processing between transcription and insertion: dictionary, then optional cleanup, then
 // the bound check. Foundation only, so app/check_processing.swift runs on Linux.
 //
-// Order: DictionaryStore.apply runs first and in every mode (faithful included), so its
+// Order: DictionaryStore.apply runs first and in every mode (Natural with every switch off included), so its
 // preferred spellings are already in the text the cleanup guard compares against. Relevant
 // entries are also passed as allowed terms, and as prompt terms on the Custom Provider route.
 //

@@ -4,7 +4,7 @@ import Foundation
 enum GuideText {
     struct Use {
         let key: String, name: String, pain: String, sub: String, to: String, secs: Double, apps: [String]
-        /// One synthetic sentence in Faithful, Natural, Polish and Professional: the sample the guide offers when nothing was dictated.
+        /// The raw sentence the guide plays as dictated when nothing was, then the same sentence as each `CleanupStyle` writes it.
         let samples: [String]
     }
     static let uses = [
@@ -60,8 +60,8 @@ enum GuideText {
 
     static let steps = ["Your writing", "First words", "Your voice", "Everywhere"]
     static let phases = ["Welcome", "First words", "Your voice", "Everywhere"]
-    /// In the order of `CleanupStyle.allCases`, like each use's samples.
-    static let tone = ["Word for word", "You, minus the ums", "You, tidied up", "Rewritten for work"]
+    /// In the order of `CleanupStyle.allCases`, like each use's samples after the raw one.
+    static let tone = ["You, minus the ums", "You, tidied up", "Rewritten for work"]
     static let anyApp = "Another app"
     static let settings = "Turn on Murmur in System Settings, then come back. Not listed? Press + and add it."
 

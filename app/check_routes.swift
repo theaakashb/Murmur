@@ -389,7 +389,7 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         try p.dictionary.add(preferred: "spaceyboi", variants: ["spacey boy"], source: .learned)
         try p.dictionary.add(preferred: "Shelfmate", variants: [], source: .learned)
         var settings = p.settings
-        settings.options = .faithful
+        settings.options = .allOff
         try p.update(settings)
         var provider = try OpenAICompatibleTranscriptionProvider(baseURL: "https://stt.example.test", model: "whisper-1", apiKey: testKey)
         let speech = WAVAudio.encodePCM16(tone(seconds: 1, amplitude: 0.3), sampleRate: 48_000)
@@ -402,7 +402,7 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         check(text == raw, "raw provider text remains available for history")
         check((p.process(text)).outcome == .insert("Call Aakash and spaceyboi."), "manual and learned variants correct without ASR hints or cleanup")
         check(!transport.lastBody.contains("name=\"prompt\"") && !transport.lastBody.contains("Shelfmate"), "whole dictionary stays out of custom ASR")
-        check((p.process("Send a shelf made report.")).outcome == .insert("Send a shelf made report."), "preferred-only learned entry does not make faithful correction fuzzy")
+        check((p.process("Send a shelf made report.")).outcome == .insert("Send a shelf made report."), "preferred-only learned entry does not make all-off correction fuzzy")
         var providers = CleanupProviders(route: .custom)
         settings.options = .standard; settings.options.polish = true
         try p.update(settings)
