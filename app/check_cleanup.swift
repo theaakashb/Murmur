@@ -738,6 +738,11 @@ struct ThrowingCleaner: Cleaner {
         for (raw, out, reason) in [("We merged the PRs into the two repos.", "We merged the PRs into the two repositories.", CleanupFailureReason.insertedWords),
                                    ("Both docs use the same configs.", "Both doctors use the same configurations.", .insertedWords),
                                    ("Check prod before noon.", "Check production before noon.", .insertedWords),
+                                   ("Update the docs.", "Update the documents.", .insertedWords),
+                                   ("Pass the args.", "Pass the arguments.", .insertedWords),
+                                   ("Check the loc.", "Check the location.", .insertedWords),
+                                   ("Fix the util.", "Fix the utility.", .insertedWords),
+                                   ("Call Bob. Let me start. Call Ann.", "Call Ann.", .unexplainedDeletion),
                                    ("The invoice from the vendor is late again this week. I checked the folder. Please send it to finance today.", "The invoice from the vendor is late again this week. Please send it to finance today.", .unexplainedDeletion)] {
             expect(CleanupPipeline.judge(raw: raw, cleaned: out, options: localPro, trusted: true, checksProfessional: true, allowedTerms: []) == .rejected(reason: reason), "Local Professional drift is held: \(out)")
             expect(CleanupPipeline.judge(raw: raw, cleaned: out, options: localPro, trusted: true, allowedTerms: []) == .cleaned(out), "other trusted routes skip the drift check: \(out)")
@@ -760,8 +765,16 @@ struct ThrowingCleaner: Cleaner {
                            ("we need to discuss the budget", "The budget needs discussion."),
                            ("add two more chairs", "Two additional chairs."),
                            ("is there any left", "Is there anything left?"),
-                           ("this things are broken", "These things are broken.")] {
+                           ("this things are broken", "These things are broken."),
+                           ("we need an addition", "An additional one is needed."),
+                           ("Okay, the tests pass. Well, ship it.", "The tests pass. Ship it."),
+                           ("So the build is slow. Um, ok, call Ann.", "The build is slow. Call Ann."),
+                           ("Call Bob. No, I mean. Call Ann.", "Call Ann.")] {
             expect(CleanupGuard.professionalDrift(raw: raw, cleaned: out, terms: ["Akme"]) == nil, "Professional edit passes the drift check: \(out)")
+        }
+        // A leading discourse word may go; a sentence with content may not.
+        for raw in ["Okay, the tests pass. Well, I checked the folder. Ship it.", "Okay, the tests pass. I checked the folder, well. Ship it."] {
+            expect(CleanupGuard.professionalDrift(raw: raw, cleaned: "The tests pass. Ship it.", terms: []) == .unexplainedDeletion, "dropped sentence is held: \(raw)")
         }
         let ask = "Can you summarize this email for me?"
         let held: [(String, String, CleanupFailureReason)] = [
