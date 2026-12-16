@@ -215,6 +215,16 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
             check(!DictionaryStore.skipLearnedVariant("cloud", entry: acronym, isCommonWord: cd), "uppercase acronym remains eligible")
             check(CorrectionFilter.evaluate(source: "cloud", target: "CLOUDDEV", isCommonWord: cd) != .rejected(.ordinaryWords), "acronym learning agrees with application")
         }
+        do {
+            // A heard-as variant that is a real first name is a word in its own right (#14 pattern, synthetic entry).
+            let names: (String) -> Bool = { ["Robert", "Marta"].contains($0) }
+            let d = try DictionaryStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("murmur-dict-name-\(UUID())"), isKnownName: names)
+            try d.add(preferred: "Zorvix", variants: ["Robert", "zorvicks"], source: .manual)
+            try d.add(preferred: "Marta", variants: ["Martha"], source: .manual)
+            check(d.apply(to: "Robert asked about zorvicks") == "Robert asked about Zorvix", "name variant kept, misheard non-name replaced")
+            let helper = d.helperVocabulary.map { ($0["text"] as! String) + "=" + (($0["aliases"] as? [String]) ?? []).joined(separator: "|") }
+            check(helper == ["Zorvix=zorvicks", "Marta=Martha", "Robert="], "name variant sent as its own term: \(helper)")
+        }
         // With a lexicon: case, spacing, acronym and short-name fixes (user decision, October 4, 2026).
         let words: Set<String> = lexicon.union(["notion", "git", "hub", "every", "one", "everyone", "api", "son", "call"])
         let ordinary: (String) -> Bool = { words.contains($0) }

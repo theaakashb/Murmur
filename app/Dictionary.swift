@@ -214,7 +214,7 @@ final class DictionaryStore {
         for entry in ordered {
             for variant in entry.variants {
                 guard let key = TermText.phraseKey(variant), table[key] == nil else { continue }
-                if Self.skipLearnedVariant(variant, entry: entry, isCommonWord: isCommonWord) { continue }
+                if Self.skipLearnedVariant(variant, entry: entry, isCommonWord: isCommonWord) || isNameVariant(variant, of: entry) { continue }
                 table[key] = entry
             }
         }
@@ -228,6 +228,14 @@ final class DictionaryStore {
         let targetWords = TermText.tokens(entry.preferred)
         let acronym = targetWords.allSatisfy { $0.text.count >= 2 && $0.text.allSatisfy { !$0.isLetter || $0.isUppercase } }
         return !acronym && CorrectionFilter.embedsOrdinary(key, TermText.fold(entry.preferred))
+    }
+
+    /// A one-word variant that is a known name spelled differently from the entry ("Claude" for "Clodex") is a
+    /// word in its own right: the model hears the name correctly, so neither apply nor the boost rewrites it.
+    func isNameVariant(_ variant: String, of entry: DictionaryEntry) -> Bool {
+        guard let isKnownName, let key = TermText.phraseKey(variant), !key.contains(" "),
+              CorrectionFilter.letters(key) != CorrectionFilter.letters(entry.preferred) else { return false }
+        return isKnownName(key.capitalized)
     }
 
     /// Replaces whole-word variant phrases with preferred spellings. Explicit variants match
@@ -291,12 +299,17 @@ final class DictionaryStore {
     static let maxNearMatches = 10
 
     /// The helper's vocabulary: every enabled, non-command-target entry, each with its
-    /// "heard as" aliases minus learned variants that are ordinary words.
+    /// "heard as" aliases minus learned variants that are ordinary words. A name variant goes as its own
+    /// term instead, so rescoring keeps the name rather than swapping it for the entry.
     var helperVocabulary: [[String: Any]] {
-        entries.filter { $0.enabled && !Self.isCommandTarget($0) }.map { entry in
-            let variants = entry.variants.filter { !Self.skipLearnedVariant($0, entry: entry, isCommonWord: isCommonWord) }
+        let shown = entries.filter { $0.enabled && !Self.isCommandTarget($0) }
+        var terms: [[String: Any]] = shown.map { entry in
+            let variants = entry.variants.filter { !Self.skipLearnedVariant($0, entry: entry, isCommonWord: isCommonWord) && !isNameVariant($0, of: entry) }
             return variants.isEmpty ? ["text": entry.preferred] : ["text": entry.preferred, "aliases": variants]
         }
+        var seen = Set(shown.map { TermText.fold($0.preferred) })
+        for entry in shown { for variant in entry.variants where isNameVariant(variant, of: entry) && seen.insert(TermText.fold(variant)).inserted { terms.append(["text": variant]) } }
+        return terms
     }
 
     /// Entries a cloud stage may receive for this text: enabled entries whose preferred spelling
