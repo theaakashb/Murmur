@@ -803,6 +803,28 @@ struct ThrowingCleaner: Cleaner {
         for raw in ["Okay, the tests pass. Well, I checked the folder. Ship it.", "Okay, the tests pass. I checked the folder, well. Ship it."] {
             expect(CleanupGuard.professionalDrift(raw: raw, cleaned: "The tests pass. Ship it.", terms: []) == .unexplainedDeletion, "dropped sentence is held: \(raw)")
         }
+        // A stand-alone acknowledgement (at most 3 words) or an echo of the sentence before may go.
+        for (raw, out) in [("The tests pass. Sweet. Ship it.", "The tests pass. Ship it."),
+                           ("Okay, good. The tests pass.", "The tests pass."),
+                           ("The tests pass. Thank you.", "The tests pass."),
+                           ("The tests pass. Sounds good.", "The tests pass."),
+                           ("Ship the build. Build.", "Ship the build.")] {
+            expect(CleanupGuard.professionalDrift(raw: raw, cleaned: out, terms: []) == nil, "acknowledgement or echo may go: \(raw)")
+        }
+        // Short content is not an acknowledgement, a dropped "Yes." answer is held, and an echo needs the sentence before.
+        for raw in ["The tests pass. Resume.", "The tests pass. Call Ann.", "Did the tests pass? Yes.", "The tests pass. Okay, last one.",
+                    "The tests pass. Good luck there.", "Resume. The tests pass."] {
+            expect(CleanupGuard.professionalDrift(raw: raw, cleaned: "The tests pass.", terms: []) == .unexplainedDeletion, "dropped short sentence is held: \(raw)")
+        }
+        // A retraction, an answer to a question, and an echo that reverses a negation are held.
+        for (raw, out) in [("Ship it today. No. Don't wait for QA.", "Ship it today. Don't wait for QA."),
+                           ("Is the build broken? No. Don't touch it though.", "Is the build broken? Don't touch it though."),
+                           ("Can you take the Friday shift? Sure. Send me the details.", "Can you take the Friday shift? Send me the details."),
+                           ("So the deadline is Friday? Right. Book the room.", "So the deadline is Friday? Book the room."),
+                           ("Did the demo go well? Good. Send the deck.", "Did the demo go well? Send the deck."),
+                           ("Don't deploy it. Deploy.", "Don't deploy it.")] {
+            expect(CleanupGuard.professionalDrift(raw: raw, cleaned: out, terms: []) == .unexplainedDeletion, "dropped sentence is held: \(raw)")
+        }
         let ask = "Can you summarize this email for me?"
         let held: [(String, String, CleanupFailureReason)] = [
             ("Ship the release today.", "  \n", .emptyOutput),
