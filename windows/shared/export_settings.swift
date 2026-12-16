@@ -41,6 +41,7 @@ func row(_ s: Setting<[Double]>) -> Row { Row(key: s.key, type: "doubleList", ma
             // Windows has no notch: top/bottom and top/tray (spec/settings.md); the open default is bottom, tray.
             row(Prefs.dictationIndicator, windows: "bottom"), row(Prefs.meetingIndicator, windows: "tray"),
             row(Prefs.meetingPanelTopRight), row(Prefs.openAtLoginDefaulted), row(Prefs.dismissedSuggestions),
+            row(Prefs.modelUpdateNoticeBuild),
             // Controller+Settings.swift: ShortcutBinding.defaultID, EditTrigger.sameKey, and the computed model folder ("" here: Windows computes its own).
             Row(key: "shortcut", type: "string", mac: .string(ShortcutBinding.defaultID), windows: .string("right-ctrl")),
             Row(key: "dictationLanguages", type: "stringList", mac: .list(["en"]), windows: nil),
