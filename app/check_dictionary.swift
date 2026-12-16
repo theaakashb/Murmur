@@ -136,6 +136,13 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
         check(DictionarySuggestions.find(said, entries: [], dismissed: ["serbrass", "serebrass", "serobrass"], isCommonWord: isCommon).allSatisfy { !$0.heard.contains("Serbrass") }, "dismissed spellings stay away")
         check(DictionarySuggestions.find(said + Array(repeating: ("ask Proxmox", "Ask Proxmox."), count: 3), entries: [], dismissed: [], isCommonWord: isCommon)
               .contains { $0.heard == ["Proxmox"] && $0.dictations == 4 }, "one spelling recurring in four dictations is suggested")
+
+        // Decided by the shipped word list, as in the app: ordinary words recurring in every dictation never qualify.
+        EnglishLexicon.location = URL(fileURLWithPath: "windows/shared/lexicon/english-scowl-60.txt.gz")
+        EnglishLexicon.namesLocation = URL(fileURLWithPath: "windows/shared/lexicon/english-names-60.txt.gz")
+        let daily = Array(repeating: ("schedule the meeting with Kubernetes about the deployment budget", "Schedule the meeting with Kubernetes about the deployment budget."), count: 6)
+        let offered = DictionarySuggestions.find(daily, entries: [], dismissed: [], isCommonWord: EnglishLexicon.shared.isCommonWord)
+        check(offered.map { $0.preferred } == ["Kubernetes"], "a recurring uncommon word is suggested; recurring ordinary words never are")
     }
 
     static func filterChecks() throws {
