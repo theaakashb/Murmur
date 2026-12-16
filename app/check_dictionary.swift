@@ -224,6 +224,8 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
             check(d.apply(to: "Robert asked about zorvicks") == "Robert asked about Zorvix", "name variant kept, misheard non-name replaced")
             let helper = d.helperVocabulary.map { ($0["text"] as! String) + "=" + (($0["aliases"] as? [String]) ?? []).joined(separator: "|") }
             check(helper == ["Zorvix=zorvicks", "Marta=Martha", "Robert="], "name variant sent as its own term: \(helper)")
+            check(d.relevantEntries(for: "Robert called").isEmpty, "a name variant alone does not send the entry to cleanup")
+            check(d.relevantEntries(for: "zorvicks called").map(\.preferred) == ["Zorvix"], "a misheard variant still does")
         }
         // With a lexicon: case, spacing, acronym and short-name fixes (user decision, October 4, 2026).
         let words: Set<String> = lexicon.union(["notion", "git", "hub", "every", "one", "everyone", "api", "son", "call"])

@@ -366,7 +366,8 @@ final class DictionaryStore {
             }
         }
         return entries.filter { entry in
-            entry.enabled && ([entry.preferred] + entry.variants).contains { phrase in
+            // A name variant is the name itself, not a sighting of the entry, so it does not pull the entry into cleanup.
+            entry.enabled && ([entry.preferred] + entry.variants.filter { !isNameVariant($0, of: entry) }).contains { phrase in
                 guard let key = TermText.phraseKey(phrase) ?? Self.wordKey(phrase) else { return false }
                 return present.contains(key)
             }
