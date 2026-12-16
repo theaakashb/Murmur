@@ -1,18 +1,21 @@
-// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner PrivateFiles Dictionary Learning VoiceCues Retention
+// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner PrivateFiles Dictionary Learning VoiceCues Retention EnglishLexicon
 import Foundation
 
 // Golden outputs of DictionaryStore (apply, relevantEntries, vocabularyTerms, helperVocabulary, entry(forVariant), skipLearnedVariant,
 // soundsLike, validation and persistence sequences) and DictionarySuggestions over synthetic dictionaries and the cleanup corpus inputs.
-// Lexicons: "none" (nil), "file" (windows/golden/lexicon.txt, exact-word lookup) or "list" (the case's own words). One case per line.
+// Lexicons: "none" (nil), "file" (the shipped word list, `EnglishLexicon`) or "list" (the case's own words). One case per line.
 // Run from the repository root.
-let lexiconWords: Set<String> = Set(try! String(contentsOfFile: "windows/golden/lexicon.txt", encoding: .utf8).split(separator: "\n").map(String.init))
+// The real shipped lists, not a stub: the same files the apps read (windows/shared/lexicon/README.md).
+let realLexicon = try! EnglishLexicon(gzipFile: URL(fileURLWithPath: "windows/shared/lexicon/english-scowl-60.txt.gz"), namesFile: URL(fileURLWithPath: "windows/shared/lexicon/english-names-60.txt.gz"))
 func lexicon(_ mode: String, _ words: [String]) -> ((String) -> Bool)? {
     switch mode {
-    case "file": return { lexiconWords.contains($0) }
+    case "file": return { realLexicon.isCommonWord($0) }
     case "list": let set = Set(words); return { set.contains($0) }
     default: return nil
     }
 }
+/// The shipped names list backs the unfamiliar-word test in "file" mode, as in the app.
+func knownName(_ mode: String) -> ((String) -> Bool)? { mode == "file" ? { realLexicon.isKnownName($0) } : nil }
 
 struct Ent: Encodable { var preferred: String, variants: [String], source: String, enabled: Bool }
 struct Dict: Encodable { var name: String, entries: [Ent] }
@@ -93,6 +96,7 @@ func describe(_ store: DictionaryStore) -> String {
         ]
         var applies: [ApplyCase] = []
         func apply(_ di: Int, _ lex: String, _ words: [String], _ input: String) {
+            dictionaryStores[di].isKnownName = knownName(lex)
             applies.append(ApplyCase(dict: di, lex: lex, words: words, input: input, output: dictionaryStores[di].apply(to: input, isCommonWord: lexicon(lex, words))))
         }
         for e in corpus { apply(0, "none", [], e.input); apply(0, "file", [], e.input) }

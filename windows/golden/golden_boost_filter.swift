@@ -1,9 +1,10 @@
-// deps: ../module-one/models/Runner/Sources/ModelBench/BoostFilter
+// deps: EnglishLexicon ../module-one/models/Runner/Sources/ModelBench/BoostFilter
 import Foundation
 
 // Golden outputs of BoostFilter (filter, replacements with UTF-16 ranges, words, withoutUnknown, similarity) over synthetic transcripts.
-// Lexicons: "file" (windows/golden/lexicon.txt, exact-word lookup) or "list" (the case's own words). One case per line. Run from the repository root.
-let lexiconWords: Set<String> = Set(try! String(contentsOfFile: "windows/golden/lexicon.txt", encoding: .utf8).split(separator: "\n").map(String.init))
+// Lexicons: "file" (the shipped word list, `EnglishLexicon`) or "list" (the case's own words). One case per line. Run from the repository root.
+// The real shipped lists, not a stub: the same files the apps read (windows/shared/lexicon/README.md).
+let realLexicon = try! EnglishLexicon(gzipFile: URL(fileURLWithPath: "windows/shared/lexicon/english-scowl-60.txt.gz"), namesFile: URL(fileURLWithPath: "windows/shared/lexicon/english-names-60.txt.gz"))
 
 struct Rep: Encodable { var start: Int, end: Int, from: String, to: String }
 struct FilterCase: Encodable { var raw: String, rescored: String, aliases: [String], lex: String, words: [String], output: String, reps: [Rep] }
@@ -20,8 +21,8 @@ func lines<T: Encodable>(_ name: String, _ items: [T]) -> String {
     static func main() {
         var filters: [FilterCase] = []
         func f(_ raw: String, _ rescored: String, aliases: [String] = [], lex: String = "file", words: [String] = []) {
-            let set = lex == "file" ? lexiconWords : Set(words)
-            let common: (String) -> Bool = { set.contains($0) }
+            let set = Set(words)
+            let common: (String) -> Bool = lex == "file" ? { realLexicon.isCommonWord($0) } : { set.contains($0) }
             let reps = BoostFilter.replacements(raw: raw, rescored: rescored, aliases: Set(aliases), isCommonWord: common).map {
                 Rep(start: $0.range.lowerBound.utf16Offset(in: raw), end: $0.range.upperBound.utf16Offset(in: raw), from: $0.from, to: $0.to)
             }
@@ -37,7 +38,8 @@ func lines<T: Encodable>(_ name: String, _ items: [T]) -> String {
             ("Store the Rosin Supa Basin root calls through open router.", "Store the Rosin Supabase root calls through OpenRouter", []), ("Push the change to CloudEv now.", "Push the change to Clouddev now.", []),
             ("run cube cuddle now", "run kubectl now", ["cube cuddle"]), ("run cube cuddle now", "run kubectl now", []), ("Run cubectal, I mean nothing else.", "Run kubectl, I Sean Notion else.", []),
             ("Unchanged text.", "Unchanged text.", []), ("Ask Priya about it.", "Ask Notion it.", []), ("Nor does it support offline mode.", "Nor does it support offline mode", []),
-            ("Bring it, I mean, if you can.", "Bring it, I Sean if you can.", []), ("", "", []),
+            ("Bring it, I mean, if you can.", "Bring it, I Sean if you can.", []),
+            ("Wallace's laptop needs an update.", "Wallace laptop needs an update.", []), ("Chiang\u{2019}s notes were clear.", "Chiang notes were clear.", []), ("", "", []),
         ]
         for (raw, rescored, aliases) in checks { f(raw, rescored, aliases: aliases, lex: "list", words: common); f(raw, rescored, aliases: aliases) }
         // More synthetic cases (file lexicon, then a small list).

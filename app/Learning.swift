@@ -37,7 +37,7 @@ enum CandidateVerdict: Equatable {
 ///    affect/effect, accept/except ...) because those corrections depend on context; an
 ///    inflection-only change (report/reports, walk/walked) or a vowel-only change in a short word
 ///    (ran/run, sing/sang). Optional lexicon guard: when an `isCommonWord` lookup is supplied
-///    (e.g. NSSpellChecker on macOS), reject when every word on both sides is an ordinary word,
+///    (the app supplies the shipped English word list), reject when every word on both sides is an ordinary word,
 ///    since swapping one real word for another (casual/causal, lunch/launch) is usually a
 ///    meaning edit, not a transcription respelling. Acme -> Akme passes because "Akme" is not.
 /// 3. Respelling: both sides have at least 4 letters, and either the normalized edit similarity
@@ -263,7 +263,7 @@ enum CorrectionFilter {
                 return false
             }
         }
-        // The spell checker is slow, so it only sees readings that pass every other rule.
+        // The lexicon only sees readings that pass every other rule.
         var passing: [(cost: Int, reading: String, changes: [Change])] = []
         let a = Array(original)
         for candidate in Set(candidates) where candidate != original {

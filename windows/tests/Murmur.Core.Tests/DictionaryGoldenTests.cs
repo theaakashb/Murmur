@@ -36,6 +36,7 @@ public class DictionaryGoldenTests
     {
         Assert.NotNull(label);
         var c = Case("apply", i);
+        Stores.Value[c.GetProperty("dict").GetInt32()].IsKnownName = GoldenFiles.KnownName(c);
         Assert.Equal(c.GetProperty("output").GetString(), Stores.Value[c.GetProperty("dict").GetInt32()].Apply(c.GetProperty("input").GetString()!, GoldenFiles.Lex(c)));
     }
 

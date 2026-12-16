@@ -10,21 +10,21 @@ internal static class GoldenFiles
 {
     static readonly string Folder = Path.Combine(AppContext.BaseDirectory, "golden");
 
-    /// <summary>windows/golden/lexicon.txt: the lexicon both sides use for golden runs (exact-word lookup).</summary>
-    public static readonly HashSet<string> Lexicon = File.ReadAllLines(Path.Combine(Folder, "lexicon.txt")).Where(l => l.Length > 0).ToHashSet();
-
     public static JsonElement Load(string name) => JsonDocument.Parse(File.ReadAllText(Path.Combine(Folder, name + ".json"))).RootElement;
 
-    /// <summary>"none" is no lexicon (null), "file" the shared lexicon, "list" the case's own words.</summary>
+    /// <summary>"none" is no lexicon (null), "file" the shipped word list (`Lexicon.English`), "list" the case's own words.</summary>
     public static Func<string, bool>? Lex(JsonElement c)
     {
         switch (c.GetProperty("lex").GetString())
         {
-            case "file": return Lexicon.Contains;
+            case "file": return Murmur.Core.Lexicon.English.IsCommonWord;
             case "list": var set = c.GetProperty("words").EnumerateArray().Select(w => w.GetString()!).ToHashSet(); return set.Contains;
             default: return null;
         }
     }
+
+    /// <summary>The names list behind the unfamiliar-word test: only "file" mode has one, as in the app.</summary>
+    public static Func<string, bool>? KnownName(JsonElement c) => c.GetProperty("lex").GetString() == "file" ? Murmur.Core.Lexicon.English.IsKnownName : null;
 
     public static string[] Strings(JsonElement array) => array.EnumerateArray().Select(x => x.GetString()!).ToArray();
 
@@ -178,8 +178,8 @@ sealed class LedgerEnv
         switch (op[0])
         {
             case "lex":
-                lex = a[0] switch { "file" => GoldenFiles.Lexicon.Contains, "list" => a.Skip(1).ToHashSet().Contains, _ => null };
-                ledger.IsCommonWord = lex; return "ok";
+                lex = a[0] switch { "file" => Murmur.Core.Lexicon.English.IsCommonWord, "list" => a.Skip(1).ToHashSet().Contains, _ => null };
+                ledger.IsCommonWord = lex; dict.IsKnownName = a[0] == "file" ? Murmur.Core.Lexicon.English.IsKnownName : null; return "ok";
             case "record": return Outcome(ledger.Record(new ObservedCorrection { SessionId = Sid(a[0]), Source = a[1], Target = a[2], ObservedAt = At(a[3]) }));
             case "settle": return string.Join(",", ledger.Settle(Sid(a[0])).Select(e => e.Preferred));
             case "revert": ledger.Revert(Sid(a[0])); return "ok";
@@ -197,7 +197,7 @@ sealed class LedgerEnv
             case "addLearned": dict.Add(a[0], Variants(a[1]), EntrySource.Learned); return "ok";
             case "apply": return dict.Apply(a[0]);
             case "reopen":
-                dict = new DictionaryStore(dir, lex); ledger = new CorrectionLedger(dir, dict); return "ok";
+                dict = new DictionaryStore(dir, lex, dict.IsKnownName); ledger = new CorrectionLedger(dir, dict); return "ok";
             case "legacy":
                 var json = a[0].Replace("{ID}", Learned[0].Id.ToString().ToUpperInvariant()).Replace("{OLD}", "11111111-1111-1111-1111-111111111111");
                 PrivateFiles.Write(Encoding.UTF8.GetBytes(json), Path.Combine(dir, CorrectionLedger.FileName));

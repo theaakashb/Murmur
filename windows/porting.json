@@ -99,7 +99,7 @@
       "csharp": [
         "windows/src/Murmur.Core/Dictionary.cs"
       ],
-      "sha256": "ef84aa04a788e15172609b0df4d334a9acc04c90765fee0c3059e218e714d241"
+      "sha256": "86ef60e1df04861c0f142a231cdcbb6a6ec63ced7070951bfc007811302d28d8"
     },
     "app/Digests.swift": {
       "csharp": [
@@ -153,7 +153,7 @@
       "csharp": [
         "windows/src/Murmur.Core/Learning.cs"
       ],
-      "sha256": "7bfb7525872b010748a490e9ec2b253aecf9a706cffad5928fd3a7f710aa9b26"
+      "sha256": "baa038c82ec1fe6f845600085d17757ac828ce994e6d210e9fc6d9bdbb748fbb"
     },
     "app/LocalCleanup.swift": {
       "csharp": [
@@ -266,7 +266,7 @@
       "csharp": [
         "windows/src/Murmur.Core/Processing.cs"
       ],
-      "sha256": "9c50798c53aab7d2750f71e31fe1e9d6073332a1ee859ef37c91dc645897dcca"
+      "sha256": "90009d0ca8908edab97fbe5fa59e75cfaa18260af0c1e99f5e76c63b71781904"
     },
     "app/ProfessionalHint.swift": {
       "csharp": [
@@ -388,7 +388,7 @@
       "csharp": [
         "windows/tests/Murmur.Core.Tests/BoostFilterTests.cs"
       ],
-      "sha256": "7e4c4b69e47788366a752d05f6bfec190e5ff8a1fa0042d47764e5c69468ed56"
+      "sha256": "53209ac69aaacbe2ee8d435a0fb4b87eb27f14a2a583e6599dfda2b86c197965"
     },
     "app/check_call_detection.swift": {
       "csharp": [
@@ -477,7 +477,7 @@
         "windows/tests/Murmur.Core.Tests/ProcessingTests.cs",
         "windows/tests/Murmur.Core.Tests/ObservationTests.cs"
       ],
-      "sha256": "dfa3b16dc82d3897988a8bf3f90c700cef23608917ea498fc1c9a856a3350921"
+      "sha256": "b2375526bd8b74d3152654e4d74ae63e5558b3d5eaa02bb312c917850eeccb14"
     },
     "app/check_professional_hint.swift": {
       "csharp": [
@@ -547,7 +547,7 @@
       "csharp": [
         "windows/src/Murmur.Core/BoostFilter.cs"
       ],
-      "sha256": "b4ddac5da74930a7beb9b8e4a9db60319803ac9c977fa1fdf3c8bbf584445c25"
+      "sha256": "66935402fba266a436d49119beb76ceb4d23cc8c3f32887582116559d1a5681e"
     },
     "module-one/models/Runner/Sources/ModelBench/ModelBench.swift": {
       "csharp": [
