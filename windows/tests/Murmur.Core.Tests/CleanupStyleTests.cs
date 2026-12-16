@@ -6,10 +6,27 @@ namespace Murmur.Core.Tests;
 public class CleanupStyleTests
 {
     [Fact]
+    public void GuideStartsFromTheSameSwitchesForPreviewAndApply()
+    {
+        var partial = CleanupOptions.AllOff with { Fillers = true };
+        Assert.Equal(CleanupOptions.Standard, CleanupStyles.GuideBase(true, CleanupOptions.AllOff));
+        Assert.Equal(CleanupOptions.AllOff, CleanupStyles.GuideBase(false, CleanupOptions.Standard));
+        Assert.Equal(partial, CleanupStyles.GuideBase(true, partial));
+
+        // A setting saved as Faithful (every switch off) loads from the store and previews Natural with the standard edits, which is what Use style applies.
+        var store = new InMemorySettingsStore();
+        new ProcessingSettings { Options = CleanupOptions.AllOff }.Save(store);
+        var saved = ProcessingSettings.Load(store).Options;
+        Assert.False(saved.AnyEnabled);
+        var natural = CleanupStyles.Select(CleanupStyle.Natural, CleanupChoice.LocalRules, CleanupStyles.GuideBase(true, saved));
+        Assert.Equal(CleanupOptions.Standard, natural.Options);
+    }
+
+    [Fact]
     public void ExplicitStyleSelectionMapsToFlagsAndRemembersTheProvider()
     {
         using var _ = LocalCleanupModels.Use(PlainModel.Profile); // a model without levels on its route
-        var polish = CleanupStyles.Select(CleanupStyle.Polish, CleanupChoice.LocalRules, CleanupOptions.Faithful);
+        var polish = CleanupStyles.Select(CleanupStyle.Polish, CleanupChoice.LocalRules, CleanupOptions.AllOff);
         Assert.Equal(CleanupChoice.CustomAPI, polish.Route);
         Assert.Equal(CleanupOptions.Standard with { Polish = true }, polish.Options);
 
@@ -21,9 +38,11 @@ public class CleanupStyleTests
         Assert.Equal(CleanupChoice.CustomAPI, professional.Route);
         Assert.True(professional.Options.Polish && professional.Options.Professional);
 
-        var faithful = CleanupStyles.Select(CleanupStyle.Faithful, professional.Route, professional.Options);
-        Assert.Equal(CleanupOptions.Faithful, faithful.Options);
-        Assert.Equal(CleanupStyle.Faithful, CleanupStyles.Current(faithful.Route, faithful.Options));
+        // Natural keeps the switches it finds, and every switch off reads back as Natural, whatever it was called when saved.
+        var off = CleanupStyles.Select(CleanupStyle.Natural, professional.Route, CleanupOptions.AllOff);
+        Assert.Equal(CleanupOptions.AllOff, off.Options);
+        Assert.Equal(CleanupStyle.Natural, CleanupStyles.Current(off.Route, off.Options));
+        Assert.Equal(CleanupStyle.Natural, CleanupStyles.Current(off.Route, CleanupOptions.AllOff with { Polish = true }));
     }
 
     [Theory]

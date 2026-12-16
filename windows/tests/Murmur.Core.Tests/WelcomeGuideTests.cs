@@ -94,10 +94,10 @@ public class WelcomeGuideTests
     [Fact]
     public void OnlyUsableStylesAreOffered()
     {
-        Assert.Equal([CleanupStyle.Faithful, CleanupStyle.Natural], WelcomeGuide.UsableStyles(CleanupChoice.LocalRules, false));
-        Assert.Equal([CleanupStyle.Faithful, CleanupStyle.Natural, CleanupStyle.Polish, CleanupStyle.Professional], WelcomeGuide.UsableStyles(CleanupChoice.LocalRules, true));
-        Assert.Equal(4, WelcomeGuide.UsableStyles(CleanupChoice.CustomAPI, false).Count);
-        Assert.Equal(2, WelcomeGuide.UsableStyles(CleanupChoice.LocalModel, false).Count);
+        Assert.Equal([CleanupStyle.Natural], WelcomeGuide.UsableStyles(CleanupChoice.LocalRules, false));
+        Assert.Equal([CleanupStyle.Natural, CleanupStyle.Polish, CleanupStyle.Professional], WelcomeGuide.UsableStyles(CleanupChoice.LocalRules, true));
+        Assert.Equal(3, WelcomeGuide.UsableStyles(CleanupChoice.CustomAPI, false).Count);
+        Assert.Single(WelcomeGuide.UsableStyles(CleanupChoice.LocalModel, false));
     }
 
     [Fact]
@@ -135,6 +135,10 @@ public class WelcomeGuideTests
         again.Pick([GuideUse.Notes]);
         Assert.Equal(GuideUse.Notes, again.First); // the first use follows the picks
         Assert.Null(again.Style);
+        store.Set(WelcomeGuide.StyleKey, 3L);
+        Assert.Equal(CleanupStyle.Professional, again.Style); // a style saved in the four-style numbering keeps its meaning
+        store.Set(WelcomeGuide.StyleKey, 0L);
+        Assert.Null(again.Style); // and the dropped style's number is cleared
         store.Set(WelcomeGuide.UsesKey, "Notes,Bogus,Notes,99");
         Assert.Equal([GuideUse.Notes], again.Uses);
         store.Set(WelcomeGuide.WpmKey, 4000.0);
@@ -304,10 +308,10 @@ public class WelcomeGuideTests
         Assert.False(WelcomeGuide.PreviewsThroughOwnProvider(CleanupChoice.LocalRules));
         Assert.False(WelcomeGuide.PreviewsThroughOwnProvider(CleanupChoice.LocalModel));
         Assert.True(WelcomeGuide.PreviewsThroughOwnProvider(CleanupChoice.CustomAPI));
-        // Only the styles the route offers: a Custom Provider offers all four at once; the local routes only after the model is ready.
-        Assert.Equal(4, WelcomeGuide.UsableStyles(CleanupChoice.CustomAPI, localModelReady: false).Count);
-        Assert.Equal(2, WelcomeGuide.UsableStyles(CleanupChoice.LocalRules, localModelReady: false).Count);
-        Assert.Equal(2, WelcomeGuide.UsableStyles(CleanupChoice.LocalModel, localModelReady: false).Count);
+        // Only the styles the route offers: a Custom Provider offers all three at once; the local routes only after the model is ready.
+        Assert.Equal(3, WelcomeGuide.UsableStyles(CleanupChoice.CustomAPI, localModelReady: false).Count);
+        Assert.Single(WelcomeGuide.UsableStyles(CleanupChoice.LocalRules, localModelReady: false));
+        Assert.Single(WelcomeGuide.UsableStyles(CleanupChoice.LocalModel, localModelReady: false));
     }
 
     [Fact]
@@ -336,7 +340,6 @@ public class GuidePreviewTests
     public void ACustomProviderFailsOnlyForTheStylesThatNeedIt()
     {
         var none = new PreviewRun("hello there", HadCleaner: false, Held: false, FellBack: false);
-        Assert.Equal("hello there", GuidePreview.Resolve(CleanupChoice.CustomAPI, CleanupStyle.Faithful, none, "raw"));
         Assert.Equal("hello there", GuidePreview.Resolve(CleanupChoice.CustomAPI, CleanupStyle.Natural, none, "raw"));
         Assert.Null(GuidePreview.Resolve(CleanupChoice.CustomAPI, CleanupStyle.Polish, none, "raw"));
         Assert.Null(GuidePreview.Resolve(CleanupChoice.CustomAPI, CleanupStyle.Professional, new PreviewRun("x", true, Held: true, false), "raw"));

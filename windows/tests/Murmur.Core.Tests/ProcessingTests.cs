@@ -55,7 +55,7 @@ internal sealed class MockProvider(Func<CleanupMessages, string>? reply = null, 
 
 public class ProcessingTests
 {
-    static readonly CleanupOptions Standard = CleanupOptions.Standard, Faithful = CleanupOptions.Faithful;
+    static readonly CleanupOptions Standard = CleanupOptions.Standard, AllOff = CleanupOptions.AllOff;
     static readonly CleanupOptions Polished = CleanupOptions.Standard with { Polish = true };
 
     static ProcessingCoordinator Make(ISettingsStore? store = null, Func<string, bool>? isCommonWord = null) =>
@@ -133,14 +133,14 @@ public class ProcessingTests
         c.Check(p.Settings.Route == CleanupRoute.Local, "local route by default");
 
         // All options off: dictionary-applied raw text, no cleaner call.
-        With(p, s => s with { Options = Faithful });
+        With(p, s => s with { Options = AllOff });
         var spy = new SpyCleaner(SpyCleaner.Mode.Fixed, "should not be used"); p.LocalCleaner = spy;
-        c.Check(p.Process("Um, I called acme today.").Text == "Um, I called Akme today.", "faithful applies dictionary only");
+        c.Check(p.Process("Um, I called acme today.").Text == "Um, I called Akme today.", "all-off applies dictionary only");
         var result2 = p.Process("so, um, ack me and the like");
-        c.Check(result2.Text == "so, um, Akme and the like", "faithful multiword variant");
-        c.Check(spy.Calls == 0, "faithful never calls the cleaner");
-        c.Check(result2.CleanupPath == CleanupPath.Off, "faithful outcome is off");
-        c.Check(p.Process("No terms here, um.").Text == "No terms here, um.", "faithful without terms is raw");
+        c.Check(result2.Text == "so, um, Akme and the like", "all-off multiword variant");
+        c.Check(spy.Calls == 0, "all-off never calls the cleaner");
+        c.Check(result2.CleanupPath == CleanupPath.Off, "all-off outcome is off");
+        c.Check(p.Process("No terms here, um.").Text == "No terms here, um.", "all-off without terms is raw");
 
         var firstEvidence = p.Process("Call acme.");
         var secondEvidence = p.Process("No dictionary terms.");
@@ -185,7 +185,7 @@ public class ProcessingTests
         With(p, s => s with { Route = CleanupRoute.Cloud });
         c.Check(p.Process("Um, hello acme.").Text == "Um, hello Akme.", "sync cloud route uses local rules");
         c.Check(local.Calls == 1, "sync cloud route ran local rules once");
-        With(p, s => s with { Options = Faithful });
+        With(p, s => s with { Options = AllOff });
         c.Check(p.Process("Um, hello acme.").Text == "Um, hello Akme.", "cloud route with options off needs no provider");
         c.Done();
     }
@@ -202,11 +202,11 @@ public class ProcessingTests
         p.Dictionary.Add("spaceyboi", ["spacey boy"], EntrySource.Learned);
         var shelfmate = p.Dictionary.Add("Shelfmate", [], EntrySource.Learned);
         foreach (var term in new[] { "Rupert", "Notion", "Network", "Postgres" }) p.Dictionary.Add(term, []);
-        With(p, s => s with { Options = Faithful }, persist: false);
+        With(p, s => s with { Options = AllOff }, persist: false);
         var bare = new DictionaryStore(p.Dictionary.Directory); // same entries, no lexicon
         foreach (var raw in new[] { "Send the shelfmate report to Akash and Spassyboy.", "Send the Shelfmed report to Akash and Spasiboy.", "Send the Shelfmet report to Akash and spacey boy." })
         {
-            c.Check(p.Process(raw).Text == "Send the Shelfmate report to Aakash and spaceyboi.", $"Faithful repairs measured single-word ASR misspellings: {raw}");
+            c.Check(p.Process(raw).Text == "Send the Shelfmate report to Aakash and spaceyboi.", $"All-off repairs measured single-word ASR misspellings: {raw}");
             c.Check(bare.Apply(raw) == raw.Replace("Akash", "Aakash").Replace("spacey boy", "spaceyboi"), "without a lexicon only explicit variants apply");
         }
         foreach (var raw in new[] { "Ask Robert about the report.", "Ask robert about the report.", "Nothing else.", "the network", "PostgreSQL", "Send a shelf made report.", "Spassyboy's Shelfmet-based report", "Shelfmet2" })
@@ -250,7 +250,7 @@ public class ProcessingTests
         var p = Make(isCommonWord: recognized.Contains);
         var name = p.Dictionary.Add("aakash", [], EntrySource.Learned);
         foreach (var term in new[] { "allison", "michelle", "Rupert", "Roberto", "Stephen", "dinner", "dessert", "Aaron", "spaceyboi" }) p.Dictionary.Add(term, [], EntrySource.Learned);
-        With(p, s => s with { Options = Faithful }, persist: false);
+        With(p, s => s with { Options = AllOff }, persist: false);
         var cleaner = new SpyCleaner(SpyCleaner.Mode.Fail); p.LocalCleaner = cleaner;
         c.Check(new DictionaryStore(p.Dictionary.Directory).Apply("Call Akash.") == "Call Akash.", "preferred-only correction requires a lexicon");
         foreach (var (raw, expected) in new[] {
@@ -348,7 +348,7 @@ public class ProcessingTests
         await Expect(c, p, "Um, call acme.", "Um, call Akme.", "network failure uses local rules");
         c.Check(local.Calls == localBefore + 2, "local rules ran for each failure");
 
-        // Strict and Faithful stay on this PC even when an AI route is stored.
+        // Natural with every switch off stays on this PC even when an AI route is stored.
         var unused = MockProvider.Fixed("Call Akme.");
         p.CloudCleaner = unused;
         p.Update(settings with { Options = Standard }, persist: false);
@@ -442,10 +442,10 @@ public class ProcessingTests
         // Options off: no provider call, dictionary still applied.
         var idle = MockProvider.Fixed("unused");
         p.CloudCleaner = idle;
-        With(p, s => s with { Options = Faithful });
-        var result58 = await Expect(c, p, "Um, call acme.", "Um, call Akme.", "cloud faithful applies dictionary only");
-        c.Check(idle.Messages.Count == 0, "faithful never calls the provider");
-        c.Check(result58.CleanupPath == CleanupPath.Off, "cloud faithful outcome is off");
+        With(p, s => s with { Options = AllOff });
+        var result58 = await Expect(c, p, "Um, call acme.", "Um, call Akme.", "cloud all-off applies dictionary only");
+        c.Check(idle.Messages.Count == 0, "all-off never calls the provider");
+        c.Check(result58.CleanupPath == CleanupPath.Off, "cloud all-off outcome is off");
 
         // Local route through the async entry point uses the local cleaner.
         With(p, s => s with { Route = CleanupRoute.Local, Options = Standard });
@@ -693,7 +693,7 @@ public class ProcessingTests
         p.Cues.Add("my profile", text);
         var local = new SpyCleaner(SpyCleaner.Mode.Echo); p.LocalCleaner = local;
         var settings = With(p, s => s with { Route = CleanupRoute.Local }, persist: false).Settings;
-        foreach (var (name, style) in new[] { ("Faithful", new DictationStyle(Faithful)), ("Strict", new DictationStyle(Standard)), ("Strict with excited tone", new DictationStyle(Standard, Tone.Excited)) })
+        foreach (var (name, style) in new[] { ("All off", new DictationStyle(AllOff)), ("Natural", new DictationStyle(Standard)), ("Natural with excited tone", new DictationStyle(Standard, Tone.Excited)) })
         {
             local.Inputs.Clear(); local.Calls = 0;
             var wholeCue = p.Process("My profile.", style);
@@ -787,26 +787,26 @@ public class ProcessingTests
         c.Check(email == "Hi Sarah,\n\nThe report is ready.\n\nBest regards,\nKartik", $"email layout keeps its punctuation: {email}");
 
         // A mode can turn cleanup on while the settings have it off.
-        var faithful = With(p, s => s with { Options = Faithful }).Settings;
+        var allOffSettings = With(p, s => s with { Options = AllOff }).Settings;
         p.CloudCleaner = MockProvider.OnBody(_ => "We ship it on Friday."); p.EngineCleaner = p.CloudCleaner;
         var modeOn = (await p.ProcessAsync("we ship it on friday", p.Settings.Style(new WritingMode { Options = Polished }))).Text;
-        c.Check(modeOn == "We ship it on Friday.", $"a mode's cleanup options apply over faithful settings: {modeOn}");
+        c.Check(modeOn == "We ship it on Friday.", $"a mode's cleanup options apply over all-off settings: {modeOn}");
 
-        var faithfulSpy = MockProvider.OnBody(_ => "Changed.");
-        p.CloudCleaner = faithfulSpy; p.EngineCleaner = faithfulSpy;
+        var allOffSpy = MockProvider.OnBody(_ => "Changed.");
+        p.CloudCleaner = allOffSpy; p.EngineCleaner = allOffSpy;
         foreach (var route in new[] { CleanupRoute.Local, CleanupRoute.Cloud })
         {
-            faithful = faithful with { Route = route };
-            p.Update(faithful);
+            allOffSettings = allOffSettings with { Route = route };
+            p.Update(allOffSettings);
             foreach (var tone in Enum.GetValues<Tone>())
             {
-                var output = (await p.ProcessAsync("Hello Sam, we ship Friday.", p.Settings.Style(new WritingMode { Options = Faithful, Tone = tone }))).Text;
-                c.Check(output == "Hello Sam, we ship Friday.", $"Faithful preserves wording and punctuation with {tone} on {route}");
-                var direct = p.Process("Hello Sam, we ship Friday.", new DictationStyle(Faithful, tone)).Text;
-                c.Check(direct == "Hello Sam, we ship Friday.", $"direct Faithful style ignores {tone} on {route}");
+                var output = (await p.ProcessAsync("Hello Sam, we ship Friday.", p.Settings.Style(new WritingMode { Options = AllOff, Tone = tone }))).Text;
+                c.Check(output == "Hello Sam, we ship Friday.", $"All-off preserves wording and punctuation with {tone} on {route}");
+                var direct = p.Process("Hello Sam, we ship Friday.", new DictationStyle(AllOff, tone)).Text;
+                c.Check(direct == "Hello Sam, we ship Friday.", $"direct All-off style ignores {tone} on {route}");
             }
         }
-        c.Check(faithfulSpy.Messages.Count == 0, "Faithful never invokes AI cleanup");
+        c.Check(allOffSpy.Messages.Count == 0, "All-off never invokes AI cleanup");
 
         // A saved email mode's style notes reach the provider with the email contract.
         p.CloudCleaner = spy; p.EngineCleaner = spy;
@@ -814,7 +814,7 @@ public class ProcessingTests
         c.Check(spy.Messages[^1].System.Contains("Write ready-to-paste email text.") && spy.Messages[^1].System.Contains("Use a warm tone."), "persisted style notes reach the provider with the email contract");
 
         // The AI Prompt preset: its own contract; a rejected rewrite falls back to ordinary cleanup.
-        p.Update(faithful with { Route = CleanupRoute.Cloud, Options = Standard });
+        p.Update(allOffSettings with { Route = CleanupRoute.Cloud, Options = Standard });
         var presetSpy = MockProvider.OnBody(_ => "Investigate why login fails after the update.\n\nVerify: run the login tests.");
         p.CloudCleaner = presetSpy; p.EngineCleaner = presetSpy;
         var styled = p.Settings.Style(WritingMode.Presets[0]);

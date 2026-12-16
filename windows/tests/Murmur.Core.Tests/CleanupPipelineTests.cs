@@ -19,7 +19,7 @@ public class CleanupPipelineTests
                             bool professional = false, bool spoken = false, bool trustModel = false) =>
         new(fillers, corrections, lists, punctuation, polish, professional, spoken, trustModel);
 
-    static readonly CleanupOptions Standard = CleanupOptions.Standard, Faithful = CleanupOptions.Faithful;
+    static readonly CleanupOptions Standard = CleanupOptions.Standard, AllOff = CleanupOptions.AllOff;
     static CleanupOutcome Process(string raw, CleanupOptions o, ICleaner? c = null) => CleanupPipeline.Process(raw, o, c ?? new RuleCleaner());
     static CleanupOutcome Judge(string raw, string cleaned, CleanupOptions o) => CleanupPipeline.Judge(raw, cleaned, o, []);
     static CleanupOutcome Cleaned(string t) => new CleanupOutcome.Cleaned(t);
@@ -29,9 +29,9 @@ public class CleanupPipelineTests
     public void OptionsAndBasicOutcomes()
     {
         Assert.Equal(O(fillers: true, corrections: true, lists: true), new CleanupOptions());
-        Assert.False(Faithful.AnyEnabled);
+        Assert.False(AllOff.AnyEnabled);
         const string raw = "Um, meet Tuesday, sorry, Thursday.";
-        Assert.Equal(new CleanupOutcome.Unchanged(raw), Process(raw, Faithful));
+        Assert.Equal(new CleanupOutcome.Unchanged(raw), Process(raw, AllOff));
         Assert.Equal(Held(raw, CleanupFailureReason.CleanerFailed), Process(raw, Standard, new ThrowingCleaner()));
         Assert.Equal(Cleaned("Meet Thursday."), Process(raw, Standard));
         Assert.Equal(new CleanupOutcome.Unchanged("   "), Process("   ", Standard, new ThrowingCleaner()));
@@ -54,7 +54,7 @@ public class CleanupPipelineTests
         }) Assert.Equal(Cleaned(want), Process(split, Standard));
         const string fragment = "Move the appointment to Monday. Actually, Thursday. Send the agenda afterward.";
         Assert.Equal(Cleaned("Move the appointment to Thursday. Send the agenda afterward."), Process(fragment, Standard));
-        Assert.Equal(new CleanupOutcome.Unchanged(fragment), Process(fragment, Faithful));
+        Assert.Equal(new CleanupOutcome.Unchanged(fragment), Process(fragment, AllOff));
         Assert.Equal(Cleaned(fragment), Process(fragment, O(fillers: false, corrections: false, lists: false, punctuation: true)));
         Assert.Equal(Cleaned("She said \"Monday. Actually, Thursday. Bring notes\"."), Process("Um, she said \"Monday. Actually, Thursday. Bring notes\".", Standard));
         foreach (var keep in new[] { "I'm late. Sorry, traffic was bad.", "We shipped it. No problems so far.", "Call me tomorrow. Actually, tonight is busy." })
@@ -237,7 +237,7 @@ public class CleanupPipelineTests
     public void SpokenCommandsThroughThePipeline()
     {
         var on = Standard;
-        Assert.True(on.Spoken && !Faithful.Spoken && !new CleanupOptions().Spoken);
+        Assert.True(on.Spoken && !AllOff.Spoken && !new CleanupOptions().Spoken);
         Assert.True(O(fillers: false, corrections: false, lists: false, spoken: true).AnyEnabled, "spoken alone counts as enabled");
         foreach (var (raw, want) in Converted) Assert.Equal(Cleaned(want), Process(raw, on));
         foreach (var raw in Kept) Assert.Equal(Cleaned(raw), Process(raw, on));

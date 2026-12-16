@@ -9,7 +9,7 @@ public static class GuideText
     public static readonly string[] Phases = ["Welcome", "First words", "Your voice", "Everywhere"];
     public const string AnyApp = "Another app";
 
-    // One sample per use, in the order Faithful, Natural, Polish, Professional. Synthetic text.
+    // One sample per use, in the order raw (as dictated), Natural, Polish, Professional. Synthetic text.
     public static GuideUseText For(GuideUse use) => use switch
     {
         GuideUse.Messages => new("Messages", "Messages I answer all day", "Slack, Teams, WhatsApp", "Message to Sam", ["Slack", "Teams", "WhatsApp"],
@@ -45,7 +45,6 @@ public static class GuideText
     public static string StyleName(CleanupStyle style) => style.ToString();
     public static string Tone(CleanupStyle style) => style switch
     {
-        CleanupStyle.Faithful => "Word for word",
         CleanupStyle.Natural => "You, minus the ums",
         CleanupStyle.Polish => "You, tidied up",
         _ => "Rewritten for work",

@@ -42,8 +42,8 @@ public sealed class WelcomeGuide(ISettingsStore settings)
 
     public CleanupStyle? Style
     {
-        get => settings.Get(StyleKey) is { } raw && new Setting<int>(StyleKey, -1).Read(raw) is var n && Enum.IsDefined((CleanupStyle)n) ? (CleanupStyle)n : null;
-        set { if (value is { } v) settings.Set(StyleKey, (long)v); else settings.Remove(StyleKey); }
+        get => settings.Get(StyleKey) is { } raw && new Setting<int>(StyleKey, -1).Read(raw) is var n && Enum.IsDefined((CleanupStyle)(n - 1)) ? (CleanupStyle)(n - 1) : null; // stored as in the four-style numbering, where 0 was a style since dropped and Natural is 1
+        set { if (value is { } v) settings.Set(StyleKey, (long)v + 1); else settings.Remove(StyleKey); }
     }
 
     /// <summary>The user's own typing speed, or null for the average.</summary>

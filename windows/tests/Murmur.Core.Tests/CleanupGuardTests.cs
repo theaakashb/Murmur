@@ -10,7 +10,7 @@ public class CleanupGuardTests
                             bool professional = false, bool spoken = false, bool trustModel = false) =>
         new(fillers, corrections, lists, punctuation, polish, professional, spoken, trustModel);
 
-    static readonly CleanupOptions Standard = CleanupOptions.Standard, Faithful = CleanupOptions.Faithful;
+    static readonly CleanupOptions Standard = CleanupOptions.Standard, AllOff = CleanupOptions.AllOff;
     static readonly CleanupOptions Polish = O(punctuation: true, polish: true);
     static readonly CleanupOptions Professional = O(punctuation: true, professional: true);
     static readonly CleanupOptions SpokenProfessional = O(punctuation: true, professional: true, spoken: true);
@@ -60,7 +60,7 @@ public class CleanupGuardTests
             Passes("Meet on Monday period Thursday instead period", "Meet on Thursday.", options, "spoken punctuation and instead repairs compose in AI guard");
             Refuses("Meet on Monday period Thursday instead period", "Meet on Thursday. Add 9.", options, "combined repair still rejects invented numbers");
         }
-        foreach (var options in new[] { Faithful, O(), O(corrections: false, polish: true), O(corrections: false, professional: true) })
+        foreach (var options in new[] { AllOff, O(), O(corrections: false, polish: true), O(corrections: false, professional: true) })
             foreach (var (input, output) in Alternatives) Refuses(input, output, options, "instead guard permission is mode gated");
     }
 
@@ -195,7 +195,7 @@ public class CleanupGuardTests
                 Passes(raw, @out, o, "short grammar fix passes");
                 Passes(Long(raw), Long(@out), o, "long grammar fix passes");
             }
-            foreach (var o in new[] { Lean, Standard, Faithful }) Refuses(raw, @out, o, "short grammar fix refused without polish");
+            foreach (var o in new[] { Lean, Standard, AllOff }) Refuses(raw, @out, o, "short grammar fix refused without polish");
         }
         foreach (var (raw, @out, label) in new[]
         {
@@ -218,7 +218,7 @@ public class CleanupGuardTests
         const string restart = "Shaker settlements were organized. Shaker settlements were built to be self-sufficient communities.";
         const string restated = "Shaker settlements were built to be self-sufficient communities.";
         foreach (var o in new[] { PolishAll, ProfessionalAll }) Passes(restart, restated, o, "restarted sentence drops in polish modes");
-        foreach (var o in new[] { Standard, Faithful }) Refuses(restart, restated, o, "restarted sentence kept without polish");
+        foreach (var o in new[] { Standard, AllOff }) Refuses(restart, restated, o, "restarted sentence kept without polish");
         foreach (var (raw, @out, label) in new[]
         {
             ("Meet at 5 today. Meet at the office later this afternoon.", "Meet at the office later this afternoon.", "number in the restart"),
@@ -488,7 +488,7 @@ public class CleanupGuardTests
             new("drops name", "Invite Priya and Tom to the review.", "Invite Tom to the review.", all),
             new("sorry treated as correction", "I'm sorry, I can't make it Tuesday.", "I can't make it Tuesday.", all),
             new("prose turned into list (lists off)", "First we went home, second we ate.", "1. We went home\n2. We ate", f),
-            new("faithful preset edited", "Um, please send the report.", "Please send the report.", Faithful),
+            new("faithful preset edited", "Um, please send the report.", "Please send the report.", AllOff),
             new("filler removal with fillers off", "It was, like, huge.", "It was huge.", O(fillers: false, corrections: true, lists: true)),
             new("correction with corrections off", "Meet Tuesday, sorry, Thursday.", "Meet Thursday.", O(fillers: true, corrections: false, lists: true)),
             new("long utterance antonym swap", "So for the vendor review next week I think we should accept the revised offer from the Lisbon team and send the signed copy back by Friday.", "So for the vendor review next week I think we should decline the revised offer from the Lisbon team and send the signed copy back by Friday.", all),

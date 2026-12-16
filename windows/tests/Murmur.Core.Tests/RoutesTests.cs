@@ -432,7 +432,7 @@ public class RoutesTests
         p.Dictionary.Add("Aakash", ["Akash"]);
         p.Dictionary.Add("spaceyboi", ["spacey boy"], EntrySource.Learned);
         p.Dictionary.Add("Shelfmate", [], EntrySource.Learned);
-        p.Update(p.Settings with { Options = CleanupOptions.Faithful });
+        p.Update(p.Settings with { Options = CleanupOptions.AllOff });
         const string raw = "Call Akash and spacey boy.";
         var transport = new CannedTransport(200, JsonSerializer.Serialize(new { text = raw }));
         var provider = new OpenAICompatibleTranscriptionProvider("https://stt.example.test", "whisper-1", TestKey) { Transport = transport };
@@ -442,7 +442,7 @@ public class RoutesTests
         Assert.True(p.Process(text).Text == "Call Aakash and spaceyboi.", "manual and learned variants correct without ASR hints or cleanup");
         var body = Encoding.UTF8.GetString(transport.Requests[^1].Body ?? []);
         Assert.True(!body.Contains("name=\"prompt\"") && !body.Contains("Shelfmate"), "whole dictionary stays out of custom ASR");
-        Assert.True(p.Process("Send a shelf made report.").Text == "Send a shelf made report.", "preferred-only learned entry does not make faithful correction fuzzy");
+        Assert.True(p.Process("Send a shelf made report.").Text == "Send a shelf made report.", "preferred-only learned entry does not make all-off correction fuzzy");
         p.Update(p.Settings with { Route = CleanupRoute.Cloud, Options = CleanupOptions.Standard with { Polish = true } });
         p.CloudCleaner = new MockCleaner(text: "Send a Shelfmate report.");
         Assert.True((await p.ProcessAsync("Send a shelf made report.")).Text == "Send a Shelfmate report.", "preferred-only learned spelling still corrected by guarded cleanup");

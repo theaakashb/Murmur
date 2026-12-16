@@ -48,8 +48,8 @@ public sealed record CleanupOptions
 
     /// <summary>Approved default: every comfort on. A new instance each call (the type is immutable, but keep Swift's value semantics obvious).</summary>
     public static CleanupOptions Standard => new(punctuation: true, spoken: true);
-    /// <summary>Plainly labeled faithful-transcription preset: every cleanup operation off.</summary>
-    public static CleanupOptions Faithful => new(fillers: false, corrections: false, lists: false);
+    /// <summary>Every cleanup operation off: the words stay as dictated, apart from dictionary spellings.</summary>
+    public static CleanupOptions AllOff => new(fillers: false, corrections: false, lists: false);
 
     [JsonIgnore] public bool AnyEnabled => Fillers || Corrections || Lists || Punctuation || Spoken;
 }

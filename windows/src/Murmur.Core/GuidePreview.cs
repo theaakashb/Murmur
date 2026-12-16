@@ -7,7 +7,7 @@ public readonly record struct PreviewRun(string Final, bool HadCleaner, bool Hel
 public static class GuidePreview
 {
     /// <summary>The text to show for one style, or null when the preview failed (Retry). Only a style that needs the user's Custom Provider can fail:
-    /// Faithful and Natural need no cleaner, so on that route they preview as the processed text, never as a failure. On local routes a held or fallen-back run shows the transcript as before.</summary>
+    /// Natural needs no cleaner, so on that route it previews as the processed text, never as a failure. On local routes a held or fallen-back run shows the transcript as before.</summary>
     public static string? Resolve(CleanupChoice selectedRoute, CleanupStyle style, PreviewRun run, string transcript)
     {
         if (selectedRoute == CleanupChoice.CustomAPI && style.NeedsModel() && (!run.HadCleaner || run.Held || run.FellBack)) return null;

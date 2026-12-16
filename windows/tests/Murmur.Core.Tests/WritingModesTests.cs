@@ -79,7 +79,7 @@ public class WritingModesTests
     {
         var c = new Checker();
         var store = new InMemorySettingsStore();
-        var saved = new WritingMode { Name = "A", Apps = ["a"], Websites = ["b.com/c"], Triggers = ["d"], Options = CleanupOptions.Faithful, Tone = Tone.VeryCasual, ScreenContext = false, Instructions = "Short." };
+        var saved = new WritingMode { Name = "A", Apps = ["a"], Websites = ["b.com/c"], Triggers = ["d"], Options = CleanupOptions.AllOff, Tone = Tone.VeryCasual, ScreenContext = false, Instructions = "Short." };
         WritingModes.Save([saved], store);
         store.Set(WritingModes.PresetsSeededKey, false);
         c.Check(WritingModes.Load(store).SequenceEqual([saved, .. WritingMode.Presets]), "modes round-trip through the store, presets seeded after them");
@@ -121,7 +121,7 @@ public class WritingModesTests
         var standard = CleanupOptions.Standard;
         bool Captures(WritingMode? mode, CleanupOptions options, bool global, params WritingMode[] modes) => DictationStyle.NeedsScreenContext(mode, modes, options, global);
         c.Check(!Captures(null, standard, true), "Strict does not read screen context with a stored AI provider");
-        c.Check(!Captures(null, CleanupOptions.Faithful, true), "Faithful does not read screen context");
+        c.Check(!Captures(null, CleanupOptions.AllOff, true), "AllOff does not read screen context");
         c.Check(DictationStyle.NeedsScreenContext(null, [], standard, true, localModel: true), "Natural on the Local model reads opted-in context");
         c.Check(!DictationStyle.NeedsScreenContext(null, [], standard, false, localModel: true), "Natural on the Local model respects the context setting");
         c.Check(!DictationStyle.NeedsScreenContext(new WritingMode { Options = standard, Triggers = ["note"] }, [], standard, true, localModel: true), "a Natural writing mode runs on the AI engine, so the Local model reads nothing for it");
@@ -139,14 +139,14 @@ public class WritingModesTests
         var ctx = new ScreenContext { Selected = "Ayesha" };
         var inherit = DictationStyle.ForMode(new WritingMode { Name = "Inherit" }, options, true, ctx);
         c.Check(inherit.Options == options && inherit.Tone == Tone.Formal && inherit.Context == ctx && inherit.Instructions.Length == 0, "unset overrides inherit the settings");
-        var over = DictationStyle.ForMode(new WritingMode { Options = CleanupOptions.Faithful, Tone = Tone.Casual, ScreenContext = false, Instructions = new string('x', 2_500) }, options, true, ctx);
-        c.Check(over.Options == CleanupOptions.Faithful && over.Tone == Tone.Casual && over.Context is null, "set overrides replace the settings, and context off drops it");
+        var over = DictationStyle.ForMode(new WritingMode { Options = CleanupOptions.AllOff, Tone = Tone.Casual, ScreenContext = false, Instructions = new string('x', 2_500) }, options, true, ctx);
+        c.Check(over.Options == CleanupOptions.AllOff && over.Tone == Tone.Casual && over.Context is null, "set overrides replace the settings, and context off drops it");
         c.Check(SwiftText.Count(over.Instructions) == WritingModeLimits.Instructions, "instructions are capped at 2,000 characters");
         var trusting = options with { TrustModel = true };
-        c.Check(DictationStyle.ForMode(new WritingMode { Options = CleanupOptions.Faithful }, trusting, false).Options.TrustModel, "trusting AI rewrites carries into a mode's options");
+        c.Check(DictationStyle.ForMode(new WritingMode { Options = CleanupOptions.AllOff }, trusting, false).Options.TrustModel, "trusting AI rewrites carries into a mode's options");
         c.Check(DictationStyle.ForMode(null, options, false, ctx).Context is null, "global context off and no mode: no context");
         c.Check(DictationStyle.ForMode(new WritingMode { ScreenContext = true, Options = options }, options, false, ctx).Context == ctx, "a mode turns context on over the global setting");
-        c.Check(DictationStyle.ForMode(new WritingMode { ScreenContext = true }, CleanupOptions.Faithful, false, ctx).Context is null, "context never goes to a mode with every option off");
+        c.Check(DictationStyle.ForMode(new WritingMode { ScreenContext = true }, CleanupOptions.AllOff, false, ctx).Context is null, "context never goes to a mode with every option off");
         c.Check(DictationStyle.ForMode(new WritingMode { ScreenContext = true }, standard, false, ctx).Context == ctx, "Natural keeps its context: the Local model cleans Natural with it");
         c.Check(DictationStyle.ForMode(WritingMode.Presets[0], standard, true, ctx) is { UsesEngine: true, UsesModel: true, Transform: ModeTransform.AiPrompt }, "a preset runs on the AI engine");
         c.Check(DictationStyle.ForMode(null, standard, true).Transform is null, "bypass style has no transform");

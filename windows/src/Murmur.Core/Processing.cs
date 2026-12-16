@@ -1,7 +1,7 @@
 // Port of app/Processing.swift.
 // Text processing between transcription and insertion: dictionary, then optional cleanup, then the bound check.
 //
-// Order: DictionaryStore.Apply runs first and in every mode (faithful included), so its preferred spellings are already in the
+// Order: DictionaryStore.Apply runs first and in every mode (every switch off included), so its preferred spellings are already in the
 // text the cleanup guard compares against. Relevant entries are also passed as allowed terms, and as prompt terms on the cloud route.
 // Cues (VoiceCues.cs) are matched on the raw transcript before any of this: every stretch of spoken words takes the path below on
 // its own, and cue text bypasses it.

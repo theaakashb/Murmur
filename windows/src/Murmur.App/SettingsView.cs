@@ -445,7 +445,6 @@ internal sealed partial class SettingsView
 
     string StyleHelp(CleanupStyle style) => style switch
     {
-        CleanupStyle.Faithful => "Keeps the words as dictated, apart from dictionary spellings: “Um, let’s meet Tuesday, no, I mean, Thursday, at the cafe.”",
         CleanupStyle.Natural => "Removes fillers and applies clear spoken corrections, otherwise keeping your wording: “Let’s meet Thursday at the cafe.”",
         CleanupStyle.Polish => "Also resolves backtracks and false starts, and fixes small grammar slips, keeping your voice: “Let’s meet Thursday at the cafe.”",
         _ => "Rewrites into clear, professional writing of what you meant: “Let’s meet on Thursday at the café.”"
@@ -454,7 +453,7 @@ internal sealed partial class SettingsView
     void BuildCleanup()
     {
         // Polish and Professional run on the Local model too, so the style tabs carry no gating or cloud icon.
-        styleTabs = SegmentedRow("Cleanup style", null, ["Faithful", "Natural", "Polish", "Professional"], (int)CleanupStyleNow,
+        styleTabs = SegmentedRow("Cleanup style", null, ["Natural", "Polish", "Professional"], (int)CleanupStyleNow,
             i =>
             {
                 SetCleanupStyle((CleanupStyle)i);
@@ -502,8 +501,8 @@ internal sealed partial class SettingsView
         {
             var route = Routes.Cleanup;
             var style = CleanupStyleNow;
-            routeSection.Visibility = advanced.Visibility = ProviderFieldGating.ShowCleanupRoute(style) ? Visibility.Visible : Visibility.Collapsed;
-            providerSection.Visibility = ProviderFieldGating.ShowCleanupFields(route, style) ? Visibility.Visible : Visibility.Collapsed;
+            routeSection.Visibility = advanced.Visibility = ProviderFieldGating.ShowCleanupRoute(SavedCleanupOptions.AnyEnabled) ? Visibility.Visible : Visibility.Collapsed;
+            providerSection.Visibility = ProviderFieldGating.ShowCleanupFields(route, SavedCleanupOptions.AnyEnabled) ? Visibility.Visible : Visibility.Collapsed;
             if (providerSection.Visibility == Visibility.Visible) advanced.IsExpanded = true;
             custom.IsOn = route == CleanupChoice.CustomAPI;
             runsOn.Select(route == CleanupChoice.CustomAPI ? -1 : Math.Max(0, Array.FindIndex(CleanupChoices, c => c.Choice == route)));
@@ -511,7 +510,7 @@ internal sealed partial class SettingsView
             // Screen context reaches Polish and Professional, and Natural on the Local model.
             screenContext.IsEnabled = style.NeedsModel() || (style == CleanupStyle.Natural && route == CleanupChoice.LocalModel);
             naturalHelp.Visibility = style == CleanupStyle.Natural ? Visibility.Visible : Visibility.Collapsed;
-            naturalHelp.Text = route switch
+            naturalHelp.Text = !SavedCleanupOptions.AnyEnabled ? "Every switch is off: your words stay as dictated, apart from dictionary spellings." : route switch
             {
                 CleanupChoice.LocalRules => "Natural uses built-in rules on this PC.",
                 CleanupChoice.LocalModel => "Natural runs the Local model’s one cleanup under Murmur’s guard.",
