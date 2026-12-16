@@ -1035,10 +1035,11 @@ enum ScreenRequest: Equatable {
         requestStage = .transcription; requestDone = done
         let heldWAV = held.map { WAVAudio.encodePCM16($0, sampleRate: AudioFormat.sampleRate) }
         let languages = dictation.languages
+        let vocabulary = processing?.dictionary.transcriptionTerms ?? []
         providerRequest.start({
-            if let heldWAV { return await ProviderTranscription.runDetailed(provider: provider, audioData: heldWAV, languages: languages) }
-            guard let audio else { return await ProviderTranscription.runDetailed(provider: provider, audioData: Data(), languages: languages) }
-            return await ProviderTranscription.runDetailed(provider: provider, audioFile: audio, languages: languages)
+            if let heldWAV { return await ProviderTranscription.runDetailed(provider: provider, audioData: heldWAV, languages: languages, vocabulary: vocabulary) }
+            guard let audio else { return await ProviderTranscription.runDetailed(provider: provider, audioData: Data(), languages: languages, vocabulary: vocabulary) }
+            return await ProviderTranscription.runDetailed(provider: provider, audioFile: audio, languages: languages, vocabulary: vocabulary)
         }) { [weak self] (result: (outcome: ProviderTranscriptionOutcome, detail: ProviderTranscriptionDetail)) in
             guard let self, self.generation == token else { return }
             let outcome = result.outcome
