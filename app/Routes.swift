@@ -253,16 +253,18 @@ enum ProviderTranscription {
         await runDetailed(provider: provider, audioFile: audioFile).outcome
     }
 
-    static func runDetailed(provider: TranscriptionProvider, audioFile: URL, languages: DictationLanguages = .english) async -> (outcome: ProviderTranscriptionOutcome, detail: ProviderTranscriptionDetail) {
+    static func runDetailed(provider: TranscriptionProvider, audioFile: URL, languages: DictationLanguages = .english, vocabulary: [String] = []) async -> (outcome: ProviderTranscriptionOutcome, detail: ProviderTranscriptionDetail) {
         guard let data = try? Data(contentsOf: audioFile) else { return (.failed(message: unreadableAudio, keepAudio: true), ProviderTranscriptionDetail()) }
-        return await runDetailed(provider: provider, audioData: data, languages: languages)
+        return await runDetailed(provider: provider, audioData: data, languages: languages, vocabulary: vocabulary)
     }
 
     /// One provider call at most: silence pre-check, then one request, no retry, no fallback.
-    /// No dictionary-derived prompt is ever attached (VOCABULARY.md).
+    /// No free-form prompt is ever attached; `vocabulary` (preferred spellings) reaches only a provider with a
+    /// documented vocabulary field (VOCABULARY.md).
     /// The detail (clip loudness, pre-check, segments) is for History; it never changes the outcome.
-    static func runDetailed(provider: TranscriptionProvider, audioData: Data, languages: DictationLanguages = .english) async -> (outcome: ProviderTranscriptionOutcome, detail: ProviderTranscriptionDetail) {
-        let prepared = UploadAudio.prepare(audioData, language: languages.uploadLanguage)
+    static func runDetailed(provider: TranscriptionProvider, audioData: Data, languages: DictationLanguages = .english, vocabulary: [String] = []) async -> (outcome: ProviderTranscriptionOutcome, detail: ProviderTranscriptionDetail) {
+        var prepared = UploadAudio.prepare(audioData, language: languages.uploadLanguage)
+        prepared.payload.vocabulary = vocabulary
         var detail = ProviderTranscriptionDetail(clipSeconds: prepared.duration, silencePeak: prepared.peak)
         if let peaks = prepared.payload.levels.flatMap(OpenAITranscriptionFormat.peakPercentiles) { detail.peakP50 = peaks.p50; detail.peakP90 = peaks.p90 }
         if let peak = prepared.peak {

@@ -299,6 +299,12 @@ final class DictionaryStore {
         }
     }
 
+    /// Preferred spellings only, never variants, of enabled entries that are not command targets: the
+    /// words a cloud transcriber with a documented vocabulary field may receive with the audio.
+    var transcriptionTerms: [String] {
+        entries.filter { $0.enabled && !Self.isCommandTarget($0) }.map(\.preferred)
+    }
+
     /// Entries a cloud stage may receive for this text: enabled entries whose preferred spelling
     /// or a variant occurs in the text as whole words, then up to `maxNearMatches` entries whose
     /// preferred spelling sounds like a 1–3 word span of the text (the learning filter's

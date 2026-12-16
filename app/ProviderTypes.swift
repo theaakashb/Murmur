@@ -18,6 +18,8 @@ struct AudioPayload: Sendable {
     /// Peak level of each 100 ms window of the audio sent, so a transcript segment can be checked
     /// against the sound under it. Nil when the audio was not decoded. Never sent.
     var levels: [Float]? = nil
+    /// Enabled dictionary preferred spellings. Only a transcription format that documents a vocabulary field sends them.
+    var vocabulary: [String] = []
 
     init(data: Data, filename: String = "audio.wav", mimeType: String = "audio/wav", language: String? = "en") {
         self.data = data; self.filename = filename; self.mimeType = mimeType
@@ -254,6 +256,8 @@ struct CleanupShape: Sendable, Equatable {
 protocol TranscriptionProvider: Sendable {
     var id: ProviderID { get }
     var disclosure: DataDisclosure { get }
+    /// The disclosure for meetings, which send no dictionary terms. Defaults to `disclosure`.
+    var meetingDisclosure: DataDisclosure { get }
     /// The model's identifier for History; nil where there is none.
     var modelID: String? { get }
     /// One request, no retry. Throws `ProviderError`; `.cancelled` if the calling Task is cancelled.
@@ -270,6 +274,7 @@ extension TranscriptionProvider {
     var modelID: String? { nil }
     func transcribeDetailed(_ audio: AudioPayload) async throws -> TranscriptionResult { TranscriptionResult(text: try await transcribe(audio)) }
     func shouldSkip(peakLevel: Float, durationSeconds: Double?) -> Bool { false }
+    var meetingDisclosure: DataDisclosure { disclosure }
 }
 
 protocol CleanupProvider: Sendable {
