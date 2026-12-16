@@ -142,6 +142,9 @@ public class DictionaryTests
         c.Check(DictionarySuggestions.Find(said, [], new HashSet<string> { "serbrass", "serebrass", "serobrass" }, isCommon).All(f => !f.Heard.Contains("Serbrass")), "dismissed spellings stay away");
         var more = said.Concat(Enumerable.Repeat(("ask Proxmox", "Ask Proxmox."), 3)).ToList();
         c.Check(DictionarySuggestions.Find(more, [], new HashSet<string>(), isCommon).Any(f => f.Heard.SequenceEqual(["Proxmox"]) && f.Dictations == 4), "one spelling recurring in four dictations is suggested");
+        // Decided by the shipped word list, as in the app: ordinary words recurring in every dictation never qualify.
+        var daily = Enumerable.Repeat(("schedule the meeting with Kubernetes about the deployment budget", "Schedule the meeting with Kubernetes about the deployment budget."), 6).ToList();
+        c.Check(DictionarySuggestions.Find(daily, [], new HashSet<string>(), Murmur.Core.Lexicon.English.IsCommonWord).Select(f => f.Preferred).SequenceEqual(["Kubernetes"]), "a recurring uncommon word is suggested; recurring ordinary words never are");
         c.Done();
     }
 
