@@ -219,6 +219,8 @@ struct RuleCleaner: Cleaner {
     // introduce a new fact. "Scratch that" already accepts a preceding period.
     static let splitCue = try! NSRegularExpression(pattern: #"(?<=[\p{L}\p{N}])\. (?:(Oh|Ah),? )?("# + CleanupLexicon.splitCueAlternation + #")[.,] +(\p{L}+|\p{N}+)"#, options: .caseInsensitive)
 
+    static let sentenceEnd = try! NSRegularExpression(pattern: #"[.!?]\s+|\n\s*"#)
+
     static func mergeSplitCues(_ text: String) -> String {
         let ns = text as NSString
         var out = text
@@ -233,7 +235,8 @@ struct RuleCleaner: Cleaner {
             if ns.substring(with: NSRange(location: NSMaxRange(m.range(at: 2)), length: 1)) == ".",
                next.prefix(while: { !$0.isTerminal }).filter({ $0.kind == .word }).count >= 2 {
                 let before = ns.substring(to: m.range.location)
-                let start = before.range(of: #"[.!?]\s+|\n\s*"#, options: [.regularExpression, .backwards]).map { before[..<$0.upperBound].utf16.count } ?? 0
+                // The last sentence end: Foundation ignores .backwards for regex searches and returns the first match.
+                let start = sentenceEnd.matches(in: before, range: NSRange(location: 0, length: (before as NSString).length)).last.map { NSMaxRange($0.range) } ?? 0
                 let old = CleanupText.tokenize((before as NSString).substring(from: start)).filter { $0.kind == .word }.map(\.lower)
                 let new = next.prefix(while: { !$0.isTerminal }).filter { $0.kind == .word }.map(\.lower)
                 let cueWords = ns.substring(with: m.range(at: 2)).lowercased().split(separator: " ").map(String.init)
