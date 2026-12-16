@@ -7,9 +7,10 @@ Dictionary entries support preferred spellings and explicit misheard variants. P
 | Route | Vocabulary input |
 |---|---|
 | Local Parakeet | Enabled preferred spellings and variants, supplied to the verified optional CTC model; `BoostFilter` limits replacements. |
-| Custom OpenAI-compatible | No dictionary-derived prompt or invented vocabulary field, including for Whisper models. |
+| Custom OpenAI-compatible, OpenAI host (`api.openai.com`) with model `gpt-transcribe` | Enabled preferred spellings, one `keywords[]` multipart field each, as OpenAI documents. Variants are never sent. Up to 100 terms of up to 50 characters, one line, no `<` or `>` (OpenAI rejects the whole request on those). OpenAI states no count or length limit; the caps are Murmur's own. An empty dictionary sends no field. |
+| Custom OpenAI-compatible, any other server or model | No dictionary-derived prompt or invented vocabulary field, including for Whisper models. Groq documents only a `prompt` field, so it is unchanged. xAI and ElevenLabs document vocabulary fields on their own endpoints (ElevenLabs `keyterms`), which the OpenAI-compatible route does not reach. |
 
-Whisper prompts can be continued as prior speech, producing unspoken dictionary text. Removing such text afterward can also erase deliberately spoken names or lists. Keep prompt omission and literal-output preservation together. Silence checks and trailing-silence trimming are separate safeguards.
+Sending terms to OpenAI is a data flow the user opts into by choosing that provider, and the disclosure names it. Whisper prompts can be continued as prior speech, producing unspoken dictionary text. Removing such text afterward can also erase deliberately spoken names or lists. Keep prompt omission, the documented-field-only rule and literal-output preservation together. Silence checks and trailing-silence trimming are separate safeguards.
 
 ## Post-transcription correction
 
