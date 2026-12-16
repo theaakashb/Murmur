@@ -11,8 +11,9 @@ private func check(_ condition: Bool, _ label: String, line: Int = #line) {
 private let common: Set<String> = ["i", "mean", "it", "is", "not", "a", "big", "deal", "nothing", "else", "option", "works", "for", "me",
     "remind", "to", "call", "dad", "getting", "the", "build", "green", "open", "router", "through", "calls", "basin", "store", "rows", "in",
     "coming", "like", "that", "run", "get", "pods", "send", "report", "cube", "cuddle", "have", "seen", "neither", "she", "said", "i'm"]
+private let names: Set<String> = ["Steven", "Stephen", "Martha", "Marta"]
 private func f(_ raw: String, _ rescored: String, aliases: Set<String> = []) -> String {
-    BoostFilter.filter(raw: raw, rescored: rescored, aliases: aliases, isCommonWord: { common.contains($0) })
+    BoostFilter.filter(raw: raw, rescored: rescored, aliases: aliases, isCommonWord: { common.contains($0) }, isKnownName: { names.contains($0) })
 }
 
 @main struct BoostFilterChecks {
@@ -41,6 +42,10 @@ private func f(_ raw: String, _ rescored: String, aliases: Set<String> = []) -> 
         check(f("Wallace's laptop needs an update.", "Wallace laptop needs an update.") == "Wallace's laptop needs an update.", "possessive kept")
         check(f("Chiang\u{2019}s notes were clear.", "Chiang notes were clear.") == "Chiang\u{2019}s notes were clear.", "curly possessive kept")
         check(f("", "") == "", "empty")
+        // A known name is replaced only when the user listed that exact word as heard-as.
+        check(f("Call Steven today.", "Call Stephen today.", aliases: ["steven"]) == "Call Stephen today.", "typed known-name variant still boosted")
+        check(f("Call Steven today.", "Call Stephen today.") == "Call Steven today.", "correctly heard known name not swapped")
+        check(f("Ask Martha now.", "Ask Marta now.", aliases: ["steven"]) == "Ask Martha now.", "another entry's variant does not unlock a name")
         // The model's unknown piece never reaches dictation or meeting text.
         for (heard, written) in [("El Ni<unk>o", "El Nio"), ("<unk> hi", "hi"), ("hi <unk>", "hi"), ("a <unk> b", "a b"), ("hi <unk>.", "hi."),
                                  ("<unk><unk>", ""), ("<unk>", ""), ("No unknown here.", "No unknown here.")] {

@@ -337,7 +337,7 @@ internal sealed partial class SettingsView
                     if (word.Length == 0) return;
                     try
                     {
-                        var heardForms = it.Heard.Where(h => TermText.Fold(h) != TermText.Fold(word)).ToList();
+                        var heardForms = DictionarySuggestions.StoredHeard(it.Heard.Where(h => TermText.Fold(h) != TermText.Fold(word)), word, Lexicon.English.IsKnownName);
                         if (processing.Dictionary.Entries.FirstOrDefault(e => TermText.Fold(e.Preferred) == TermText.Fold(word)) is { } existing)
                             processing.UpdateEntry(existing.Id, existing.Preferred, string.Join(", ", existing.Variants.Concat(heardForms.Where(h => !existing.Variants.Any(v => TermText.Fold(v) == TermText.Fold(h))))), existing.Enabled);
                         else processing.AddEntry(word, string.Join(", ", heardForms));

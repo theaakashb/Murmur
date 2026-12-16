@@ -145,6 +145,13 @@ public class DictionaryTests
         // Decided by the shipped word list, as in the app: ordinary words recurring in every dictation never qualify.
         var daily = Enumerable.Repeat(("schedule the meeting with Kubernetes about the deployment budget", "Schedule the meeting with Kubernetes about the deployment budget."), 6).ToList();
         c.Check(DictionarySuggestions.Find(daily, [], new HashSet<string>(), Murmur.Core.Lexicon.English.IsCommonWord).Select(f => f.Preferred).SequenceEqual(["Kubernetes"]), "a recurring uncommon word is suggested; recurring ordinary words never are");
+        // Accepting a suggestion drops a known-name heard-as spelled unlike the entry (synthetic entry); typed variants are untouched.
+        Func<string, bool> names = Murmur.Core.Lexicon.English.IsKnownName;
+        c.Check(DictionarySuggestions.StoredHeard(["Robert", "zorvicks"], "Zorvix", names).SequenceEqual(["zorvicks"]), "accepted suggestion drops a known-name heard-as");
+        c.Check(DictionarySuggestions.StoredHeard(["Kubernetis"], "Kubernetes", names).SequenceEqual(["Kubernetis"]), "a misheard non-name is kept");
+        var typed = new DictionaryStore(TempDirs.New("dict-typed"), Murmur.Core.Lexicon.English.IsCommonWord, names);
+        typed.Add("Stephen", ["Steven"], EntrySource.Manual);
+        c.Check(names("Stephen") && names("Steven") && typed.Apply("Steven called") == "Stephen called", "a typed name variant still corrects");
         c.Done();
     }
 

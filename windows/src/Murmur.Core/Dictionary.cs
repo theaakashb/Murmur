@@ -566,6 +566,16 @@ public sealed record DictionarySuggestion(string Preferred, IReadOnlyList<string
 /// </summary>
 public static class DictionarySuggestions
 {
+    /// <summary>The heard-as words an accepted suggestion stores: a known name spelled unlike the entry ("Robert" for
+    /// "Zorvix") is dropped, since the model already hears that name right and a variant would rewrite it.
+    /// Only the accept path calls this; variants the user types are never filtered.</summary>
+    public static List<string> StoredHeard(IEnumerable<string> heard, string preferred, Func<string, bool> isKnownName) =>
+        heard.Where(word =>
+        {
+            var key = TermText.Fold(word);
+            return key.Contains(' ') || CorrectionFilter.Letters(key) == CorrectionFilter.Letters(preferred) || !isKnownName(TermText.Capitalized(key));
+        }).ToList();
+
     // shortcut: greedy grouping of single words by spelling; two-word forms ("True Naz") are not found.
     public static IReadOnlyList<DictionarySuggestion> Find(IReadOnlyList<(string Raw, string Final)> dictations, IEnumerable<DictionaryEntry> entries, IReadOnlySet<string> dismissed,
         Func<string, bool> isCommonWord, int minDictations = 2, int minSingle = 4, int limit = 12)

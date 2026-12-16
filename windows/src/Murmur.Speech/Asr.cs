@@ -97,7 +97,7 @@ sealed class Asr : IDisposable
     {
         if (Boosted(samples) is not { } boosted || boosted == rawResult.Text) return rawResult.Text;
         if (Unfiltered) return boosted;
-        return BoostFilter.Filter(rawResult.Text, boosted, aliases, isCommonWord);
+        return BoostFilter.Filter(rawResult.Text, boosted, aliases, isCommonWord, Lexicon.English.IsKnownName);
     }
 
     /// <summary>The text plus one [start, end] per word of the raw transcript; words are left out when the dictionary changed the word count.</summary>
@@ -126,7 +126,7 @@ sealed class Asr : IDisposable
         if (hot is null) return [];
         var rawText = DecodeRaw(samples).Text; var boosted = Decode(hot, samples).Text;
         if (boosted == rawText) return [];
-        return BoostFilter.Replacements(rawText, boosted, aliases, isCommonWord).Select(r => (r.From, r.To)).ToArray();
+        return BoostFilter.Replacements(rawText, boosted, aliases, isCommonWord, Lexicon.English.IsKnownName).Select(r => (r.From, r.To)).ToArray();
     }
 
     public void Dispose() { raw.Dispose(); hot?.Dispose(); }
