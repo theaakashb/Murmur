@@ -769,9 +769,36 @@ struct ThrowingCleaner: Cleaner {
                            ("we need an addition", "An additional one is needed."),
                            ("Okay, the tests pass. Well, ship it.", "The tests pass. Ship it."),
                            ("So the build is slow. Um, ok, call Ann.", "The build is slow. Call Ann."),
-                           ("Call Bob. No, I mean. Call Ann.", "Call Ann.")] {
+                           ("Call Bob. No, I mean. Call Ann.", "Call Ann."),
+                           ("Call Bob. I mean. Call Ann.", "Call Ann."),
+                           ("Send the report to finance. I mean. Then we can close the books.", "Send the report to finance. Then we can close the books.")] {
             expect(CleanupGuard.professionalDrift(raw: raw, cleaned: out, terms: ["Akme"]) == nil, "Professional edit passes the drift check: \(out)")
         }
+        // A cue spoken as its own sentence resolves to the restarted sentence; other sentences stay as spoken.
+        for (raw, out) in [("Call Bob. I mean. Call Ann.", "Call Ann."), ("Call Bob. Sorry. Call Ann.", "Call Bob. Sorry. Call Ann."), ("Call Bob. No. Call Ann.", "Call Bob. No. Call Ann."),
+                           ("Hi. Call Bob. I mean. Call Ann. Thanks.", "Hi. Call Ann. Thanks."), ("Meet at noon. I mean. Meet at one.", "Meet at one."),
+                           ("Book it for Tuesday. I mean. Wednesday.", "Book it for Wednesday."), ("Call Bob. I mean. Ann.", "Call Ann."), ("Call Bob, I mean Ann.", "Call Ann."),
+                           ("Send the report to finance. I mean. Then we can close the books.", "Send the report to finance. I mean. Then we can close the books."),
+                           ("Call Bob. Sorry. Ask Ann.", "Call Bob. Sorry. Ask Ann."),
+                           ("I'm late. Sorry. I'm here now.", "I'm late. Sorry. I'm here now."), ("I need help. Sorry. I need it now.", "I need help. Sorry. I need it now."),
+                           ("We shipped it. No. We tested it.", "We shipped it. No. We tested it."), ("Is it ready. No. Is it close?", "Is it ready. No. Is it close?"),
+                           ("I finished the report. I mean. I still need to proofread it.", "I finished the report. I mean. I still need to proofread it."),
+                           ("We should go. I mean. We have time though.", "We should go. I mean. We have time though."),
+                           ("Meet on Tuesday. No. On Wednesday.", "Meet on Wednesday."), ("Meet on Tuesday. I mean. On Wednesday.", "Meet on Wednesday."),
+                           ("Send it to Bob. I mean. To Ann.", "Send it to Ann."), ("Use the old file. I mean. The new file.", "Use the new file."),
+                           ("Book the room at 3. I mean. At 4 pm.", "Book the room at 4 pm."), ("Ship the red one. Sorry. The blue one.", "Ship the blue one."),
+                           // A decimal point is not a sentence end: the restart keeps the whole number.
+                           ("Pay 5.50 now. I mean. 75 now.", "Pay 75 now."), ("Meet at 2.30 pm. I mean. 3.30 pm.", "Meet at 3.30 pm."),
+                           ("Version 2.1 ships. I mean. Version 2.2 ships.", "Version 2.2 ships."),
+                           // "Dr." ends a sentence to the restart regex, as it did before this change; the cue is left as spoken.
+                           ("Call Dr. Patel. I mean. Call Dr. Smith.", "Call Dr. Patel. I mean. Call Dr. Smith.")] {
+            expect(RuleCleaner.applyCorrections(raw) == out, "stand-alone cue: \(raw) -> \(RuleCleaner.applyCorrections(raw))")
+        }
+        for raw in ["I'm late. Sorry. I'm here now.", "We shipped it. No. We tested it.", "I finished the report. I mean. I still need to proofread it."] {
+            let kept = String(raw[raw.range(of: ". ", options: .backwards)!.upperBound...])
+            expect(CleanupGuard.professionalDrift(raw: raw, cleaned: kept) == .unexplainedDeletion, "a dropped sentence before a bare cue is held: \(raw)")
+        }
+        expect(CleanupGuard.professionalDrift(raw: "Send the report to finance. I mean. Then we can close the books.", cleaned: "Then we can close the books.") == .unexplainedDeletion, "a dropped sentence before a stand-alone I mean is held")
         // A leading discourse word may go; a sentence with content may not.
         for raw in ["Okay, the tests pass. Well, I checked the folder. Ship it.", "Okay, the tests pass. I checked the folder, well. Ship it."] {
             expect(CleanupGuard.professionalDrift(raw: raw, cleaned: "The tests pass. Ship it.", terms: []) == .unexplainedDeletion, "dropped sentence is held: \(raw)")

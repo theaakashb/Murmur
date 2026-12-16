@@ -209,7 +209,8 @@ struct RuleCleaner: Cleaner {
         let merged = mergeSplitCues(text)
         if merged != text {
             let corrected = applyCommaCorrections(merged)
-            if corrected != merged { return corrected }
+            // A restarted sentence is already resolved: fewer words than spoken.
+            if corrected != merged || CleanupText.tokenize(merged).count < CleanupText.tokenize(text).count { return corrected }
         }
         return applyCommaCorrections(text)
     }
@@ -221,7 +222,36 @@ struct RuleCleaner: Cleaner {
     static func mergeSplitCues(_ text: String) -> String {
         let ns = text as NSString
         var out = text
+        var limit = ns.length
         for m in splitCue.matches(in: text, range: NSRange(location: 0, length: ns.length)).reversed() {
+            guard NSMaxRange(m.range) <= limit else { continue }
+            // A cue spoken as its own sentence ("Call Bob. I mean. Call Ann.") before a whole sentence: the rejoin would
+            // read that sentence's capital as a name ("Call Call Ann."). A restart that swaps exactly one word of the
+            // sentence before the cue replaces it. Bare "No." and "Sorry." are often an answer or an apology, so they never
+            // restart; any other sentence that does not open with a word the rejoin lowercases stays as spoken.
+            let next = CleanupText.tokenize(ns.substring(from: m.range(at: 3).location))
+            if ns.substring(with: NSRange(location: NSMaxRange(m.range(at: 2)), length: 1)) == ".",
+               next.prefix(while: { !$0.isTerminal }).filter({ $0.kind == .word }).count >= 2 {
+                let before = ns.substring(to: m.range.location)
+                let start = before.range(of: #"[.!?]\s+|\n\s*"#, options: [.regularExpression, .backwards]).map { before[..<$0.upperBound].utf16.count } ?? 0
+                let old = CleanupText.tokenize((before as NSString).substring(from: start)).filter { $0.kind == .word }.map(\.lower)
+                let new = next.prefix(while: { !$0.isTerminal }).filter { $0.kind == .word }.map(\.lower)
+                let cueWords = ns.substring(with: m.range(at: 2)).lowercased().split(separator: " ").map(String.init)
+                // Same length, one slot swapped: "Call Bob / Call Ann", not "I finished it / I still need to check it".
+                let restart = old.count == new.count && zip(old, new).filter { $0 != $1 }.count == 1
+                    && !CleanupLexicon.commaRequiredCues.contains(cueWords)
+                    && CleanupText.quotedMask(CleanupText.tokenize(before)).last != true
+                let w = ns.substring(with: m.range(at: 3)).lowercased()
+                let lowers = CleanupLexicon.relativeTimes.contains(w) || CleanupLexicon.colors.contains(w) || anchors.contains(w)
+                    || CleanupText.ordinals[w] != nil || CleanupText.numberValue(w) != nil
+                if !restart && !lowers && category(next, 0) == nil { continue }
+                if restart {
+                    let cut = NSRange(location: start, length: m.range(at: 3).location - start)
+                    out = (out as NSString).replacingCharacters(in: cut, with: "")
+                    limit = cut.location
+                    continue
+                }
+            }
             // A leading interjection stays as a word ("sentence. Oh, no, I mean" -> "sentence, oh, no, I mean").
             let lead = m.range(at: 1).location == NSNotFound ? "" : ns.substring(with: m.range(at: 1)).lowercased() + ", "
             let cue = ns.substring(with: m.range(at: 2)).lowercased().replacingOccurrences(of: ",", with: "")
@@ -238,6 +268,7 @@ struct RuleCleaner: Cleaner {
                 guard applyCommaCorrections(fragment) != fragment else { continue }
             }
             out = (out as NSString).replacingCharacters(in: m.range, with: replacement)
+            limit = m.range.location
         }
         return out
     }
