@@ -6,7 +6,7 @@ Dictionary entries support preferred spellings and explicit misheard variants. P
 
 | Route | Vocabulary input |
 |---|---|
-| Local Parakeet | Enabled preferred spellings and variants, supplied to the verified optional CTC model; `BoostFilter` limits replacements. |
+| Local Parakeet | Enabled preferred spellings and variants, supplied to the verified optional CTC model; `BoostFilter` limits replacements, and swaps a known name only when it is a listed variant. |
 | Custom OpenAI-compatible, OpenAI host (`api.openai.com`) with model `gpt-transcribe` | Enabled preferred spellings, one `keywords[]` multipart field each, as OpenAI documents. The dictation language goes as one `languages[]` field (OpenAI documents the array for this model) instead of `language`. Variants are never sent. Up to 100 terms of up to 50 characters, one line, no `<` or `>` (OpenAI rejects the whole request on those). OpenAI states no count or length limit; the caps are Murmur's own. An empty dictionary sends no field. |
 | Custom OpenAI-compatible, any other server or model | No dictionary-derived prompt or invented vocabulary field, including for Whisper models. Groq documents only a `prompt` field, so it is unchanged. xAI and ElevenLabs document vocabulary fields on their own endpoints (ElevenLabs `keyterms`), which the OpenAI-compatible route does not reach. |
 

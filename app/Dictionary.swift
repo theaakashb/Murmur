@@ -416,6 +416,15 @@ struct DictionarySuggestion: Equatable, Identifiable {
 /// and Whisper spelled it more than one way, or when one spelling spans `minSingle` dictations.
 /// `preferred` is the spelling cleanup wrote most often in the final text, else the most heard one.
 enum DictionarySuggestions {
+    /// The heard-as words an accepted suggestion stores: a known name spelled unlike the entry ("Robert" for
+    /// "Zorvix") is dropped, since the model already hears that name right and a variant would rewrite it.
+    /// Only the accept path calls this; variants the user types are never filtered.
+    static func storedHeard(_ heard: [String], preferred: String, isKnownName: (String) -> Bool) -> [String] {
+        heard.filter { word in
+            let key = TermText.fold(word)
+            return key.contains(" ") || CorrectionFilter.letters(key) == CorrectionFilter.letters(preferred) || !isKnownName(key.capitalized)
+        }
+    }
     // ponytail: greedy grouping of single words by spelling; two-word forms ("True Naz") are not found.
     static func find(_ dictations: [(raw: String, final: String)], entries: [DictionaryEntry], dismissed: Set<String>,
                      isCommonWord: (String) -> Bool, minDictations: Int = 2, minSingle: Int = 4, limit: Int = 12) -> [DictionarySuggestion] {
