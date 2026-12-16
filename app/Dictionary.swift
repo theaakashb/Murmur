@@ -214,7 +214,7 @@ final class DictionaryStore {
         for entry in ordered {
             for variant in entry.variants {
                 guard let key = TermText.phraseKey(variant), table[key] == nil else { continue }
-                if Self.skipLearnedVariant(variant, entry: entry, isCommonWord: isCommonWord) || isNameVariant(variant, of: entry) { continue }
+                if Self.skipLearnedVariant(variant, entry: entry, isCommonWord: isCommonWord) { continue }
                 table[key] = entry
             }
         }
@@ -228,14 +228,6 @@ final class DictionaryStore {
         let targetWords = TermText.tokens(entry.preferred)
         let acronym = targetWords.allSatisfy { $0.text.count >= 2 && $0.text.allSatisfy { !$0.isLetter || $0.isUppercase } }
         return !acronym && CorrectionFilter.embedsOrdinary(key, TermText.fold(entry.preferred))
-    }
-
-    /// A one-word variant that is a known name spelled differently from the entry ("Claude" for "Clodex") is a
-    /// word in its own right: the model hears the name correctly, so neither apply nor the boost rewrites it.
-    func isNameVariant(_ variant: String, of entry: DictionaryEntry) -> Bool {
-        guard let isKnownName, let key = TermText.phraseKey(variant), !key.contains(" "),
-              CorrectionFilter.letters(key) != CorrectionFilter.letters(entry.preferred) else { return false }
-        return isKnownName(key.capitalized)
     }
 
     /// Replaces whole-word variant phrases with preferred spellings. Explicit variants match
@@ -299,17 +291,12 @@ final class DictionaryStore {
     static let maxNearMatches = 10
 
     /// The helper's vocabulary: every enabled, non-command-target entry, each with its
-    /// "heard as" aliases minus learned variants that are ordinary words. A name variant goes as its own
-    /// term instead, so rescoring keeps the name rather than swapping it for the entry.
+    /// "heard as" aliases minus learned variants that are ordinary words.
     var helperVocabulary: [[String: Any]] {
-        let shown = entries.filter { $0.enabled && !Self.isCommandTarget($0) }
-        var terms: [[String: Any]] = shown.map { entry in
-            let variants = entry.variants.filter { !Self.skipLearnedVariant($0, entry: entry, isCommonWord: isCommonWord) && !isNameVariant($0, of: entry) }
+        entries.filter { $0.enabled && !Self.isCommandTarget($0) }.map { entry in
+            let variants = entry.variants.filter { !Self.skipLearnedVariant($0, entry: entry, isCommonWord: isCommonWord) }
             return variants.isEmpty ? ["text": entry.preferred] : ["text": entry.preferred, "aliases": variants]
         }
-        var seen = Set(shown.map { TermText.fold($0.preferred) })
-        for entry in shown { for variant in entry.variants where isNameVariant(variant, of: entry) && seen.insert(TermText.fold(variant)).inserted { terms.append(["text": variant]) } }
-        return terms
     }
 
     /// Entries a cloud stage may receive for this text: enabled entries whose preferred spelling
@@ -366,8 +353,7 @@ final class DictionaryStore {
             }
         }
         return entries.filter { entry in
-            // A name variant is the name itself, not a sighting of the entry, so it does not pull the entry into cleanup.
-            entry.enabled && ([entry.preferred] + entry.variants.filter { !isNameVariant($0, of: entry) }).contains { phrase in
+            entry.enabled && ([entry.preferred] + entry.variants).contains { phrase in
                 guard let key = TermText.phraseKey(phrase) ?? Self.wordKey(phrase) else { return false }
                 return present.contains(key)
             }
@@ -424,6 +410,15 @@ struct DictionarySuggestion: Equatable, Identifiable {
 /// and Whisper spelled it more than one way, or when one spelling spans `minSingle` dictations.
 /// `preferred` is the spelling cleanup wrote most often in the final text, else the most heard one.
 enum DictionarySuggestions {
+    /// The heard-as words an accepted suggestion stores: a known name spelled unlike the entry ("Robert" for
+    /// "Zorvix") is dropped, since the model already hears that name right and a variant would rewrite it.
+    /// Only the accept path calls this; variants the user types are never filtered.
+    static func storedHeard(_ heard: [String], preferred: String, isKnownName: (String) -> Bool) -> [String] {
+        heard.filter { word in
+            let key = TermText.fold(word)
+            return key.contains(" ") || CorrectionFilter.letters(key) == CorrectionFilter.letters(preferred) || !isKnownName(key.capitalized)
+        }
+    }
     // ponytail: greedy grouping of single words by spelling; two-word forms ("True Naz") are not found.
     static func find(_ dictations: [(raw: String, final: String)], entries: [DictionaryEntry], dismissed: Set<String>,
                      isCommonWord: (String) -> Bool, minDictations: Int = 2, minSingle: Int = 4, limit: Int = 12) -> [DictionarySuggestion] {
