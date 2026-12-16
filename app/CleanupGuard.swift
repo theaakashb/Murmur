@@ -13,6 +13,7 @@ enum CleanupGuard {
         var commaBefore = false
         var commaAfter = false
         var endAfter = false
+        var questionAfter = false
         var capitalized: Bool { text.first?.isUppercase ?? false }
         // Speech recognition capitalizes a stray "Uh" mid-sentence; a hesitation is never a name.
         var isName: Bool { capitalized && !sentenceStart && lower != "i" && !lower.hasPrefix("i'") && !CleanupText.hesitations.contains(lower) }
@@ -81,7 +82,7 @@ enum CleanupGuard {
                     if !out.isEmpty { out[out.count - 1].commaAfter = true }
                     commaPending = true
                 } else { commaPending = false }
-                if t.isTerminal, !out.isEmpty { out[out.count - 1].endAfter = true }
+                if t.isTerminal, !out.isEmpty { out[out.count - 1].endAfter = true; if t.text == "?" { out[out.count - 1].questionAfter = true } }
                 if t.isTerminal || t.text == ":" { start = true }
                 if t.text == "\n" { lineStart = true }
             }
@@ -411,8 +412,9 @@ enum CleanupGuard {
     /// Words Professional may drop: hesitations, its prompt's fillers, polish fillers, intensifiers and discourse openers.
     static let professionalDroppable: Set<String> = CleanupText.hesitations.union(polishFillers).union(["so", "like", "you", "know", "i", "mean", "really", "just", "very", "actually", "totally", "pretty", "kind", "of", "sort", "okay", "ok", "alright", "well", "anyway", "oh", "yeah", "hey", "cool", "perfect", "absolutely", "what"])
 
-    /// Acknowledgements Professional may drop when they stand alone as a sentence. Not "yes": a dropped answer changes meaning.
-    static let professionalAcknowledgements: Set<String> = ["sweet", "good", "great", "nice", "fine", "sure", "right", "thanks", "thank", "got it", "sounds good", "no"]
+    /// Acknowledgements Professional may drop when they stand alone as a sentence. Not "yes", "no", "sure" or "right":
+    /// a dropped answer or retraction changes meaning.
+    static let professionalAcknowledgements: Set<String> = ["sweet", "good", "great", "nice", "thanks", "thank", "got it", "sounds good"]
 
     private static func driftReason(raw: String, cleaned: String, terms: [String]) -> CleanupFailureReason? {
         let raw = RuleCleaner.mergeSplitCues(raw)
@@ -449,10 +451,11 @@ enum CleanupGuard {
         for k in starts.indices.dropLast() {
             let s = starts[k]..<starts[k + 1]
             let content = a[s].filter { !professionalDroppable.contains($0) }
-            // A stand-alone acknowledgement of at most 3 words ("Sweet.", "Okay, good.") carries no instruction.
-            if s.count <= 3, professionalAcknowledgements.contains(content.joined(separator: " ")) { continue }
-            // An echo of the sentence before ("... the real forest. Forest.") repeats it; the words it repeats must survive.
-            if k > 0, s.count <= 2, !content.isEmpty, content.allSatisfy({ w in a[starts[k - 1]..<s.lowerBound].contains(w) && outSet.contains(w) }) { continue }
+            // A stand-alone acknowledgement of at most 3 words ("Sweet.", "Okay, good.") carries no instruction, unless it answers a question.
+            if s.count <= 3, k == 0 || !r[s.lowerBound - 1].questionAfter, professionalAcknowledgements.contains(content.joined(separator: " ")) { continue }
+            // An echo of the sentence before ("Ship the build. Build.") repeats it; the words it repeats must survive.
+            // Not after a negated sentence: "Don't deploy it. Deploy." reverses it.
+            if k > 0, s.count <= 2, !content.isEmpty, !a[starts[k - 1]..<s.lowerBound].contains(where: CleanupText.isNegation), content.allSatisfy({ w in a[starts[k - 1]..<s.lowerBound].contains(w) && outSet.contains(w) }) { continue }
             if s.allSatisfy({ !matched.contains($0) && !window.contains($0) }), !content.isEmpty { return .unexplainedDeletion }
         }
         return nil
