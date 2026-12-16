@@ -350,7 +350,7 @@ final class ProcessingCoordinator {
         // the Local model or a Custom Provider are trusted: on a held-out set the Local model failed less than the cloud model in every mode (#108).
         var judged = options
         if provider.id == .appleIntelligence { judged.trustModel = false }
-        var verdict = CleanupPipeline.judge(raw: section, cleaned: output, options: judged, allowedTerms: terms, soundsLike: DictionaryStore.soundsLike)
+        var verdict = CleanupPipeline.judge(raw: section, cleaned: output, options: judged, checksProfessional: provider.shape.checksProfessional, allowedTerms: terms, soundsLike: DictionaryStore.soundsLike)
         switch verdict {
         case .cleaned(let text): return CloudAttempt(text: text, reason: nil, error: nil, accepted: output, verdict: .cleaned, promptHash: hash)
         case .unchanged(let text): return CloudAttempt(text: text, reason: nil, error: nil, accepted: output, verdict: .unchanged, promptHash: hash)

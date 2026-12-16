@@ -294,7 +294,8 @@ public sealed partial class RuleCleaner : ICleaner
         if (merged != text)
         {
             var corrected = ApplyCommaCorrections(merged);
-            if (corrected != merged) return corrected;
+            // A restarted sentence is already resolved: fewer words than spoken.
+            if (corrected != merged || CleanupText.Tokenize(merged).Count < CleanupText.Tokenize(text).Count) return corrected;
         }
         return ApplyCommaCorrections(text);
     }
@@ -305,8 +306,39 @@ public sealed partial class RuleCleaner : ICleaner
     public static string MergeSplitCues(string text)
     {
         var @out = text;
+        var limit = text.Length;
         foreach (var m in SplitCue.Matches(text).Reverse())
         {
+            if (m.Index + m.Length > limit) continue;
+            // A cue spoken as its own sentence ("Call Bob. I mean. Call Ann.") before a whole sentence: the rejoin would
+            // read that sentence's capital as a name ("Call Call Ann."). A restart that swaps exactly one word of the
+            // sentence before the cue replaces it. Bare "No." and "Sorry." are often an answer or an apology, so they never
+            // restart; any other sentence that does not open with a word the rejoin lowercases stays as spoken.
+            var next = CleanupText.Tokenize(text[m.Groups[3].Index..]);
+            var newWords = next.TakeWhile(x => !x.IsTerminal).Where(x => x.Kind == TokenKind.Word).Select(x => x.Lower).ToList();
+            if (text[m.Groups[2].Index + m.Groups[2].Length] == '.' && newWords.Count >= 2)
+            {
+                var before = text[..m.Index];
+                var stops = SentenceStop.Matches(before);
+                var start = stops.Count > 0 ? stops[^1].Index + stops[^1].Length : 0;
+                var oldWords = CleanupText.Tokenize(before[start..]).Where(x => x.Kind == TokenKind.Word).Select(x => x.Lower).ToList();
+                var cueWords = SwiftText.Lowercased(m.Groups[2].Value).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                var beforeMask = CleanupText.QuotedMask(CleanupText.Tokenize(before));
+                // Same length, one slot swapped: "Call Bob / Call Ann", not "I finished it / I still need to check it".
+                bool restart = oldWords.Count == newWords.Count && oldWords.Zip(newWords).Count(z => z.First != z.Second) == 1
+                    && !CleanupGuard.CommaRequiredCues.Any(c => c.SequenceEqual(cueWords))
+                    && (beforeMask.Length == 0 || !beforeMask[^1]);
+                var w = SwiftText.Lowercased(m.Groups[3].Value);
+                bool lowers = RelativeTimes.Contains(w) || Colors.Contains(w) || Anchors.Contains(w)
+                    || CleanupText.Ordinals.ContainsKey(w) || CleanupText.NumberValue(w) is not null;
+                if (!restart && !lowers && Category(next, 0) is null) continue;
+                if (restart)
+                {
+                    @out = @out[..start] + @out[m.Groups[3].Index..];
+                    limit = start;
+                    continue;
+                }
+            }
             // A leading interjection stays as a word ("sentence. Oh, no, I mean" -> "sentence, oh, no, I mean").
             var lead = m.Groups[1].Success ? SwiftText.Lowercased(m.Groups[1].Value) + ", " : "";
             var cue = SwiftText.Lowercased(m.Groups[2].Value).Replace(",", "");
@@ -324,9 +356,13 @@ public sealed partial class RuleCleaner : ICleaner
                 if (ApplyCommaCorrections(fragment) == fragment) continue;
             }
             @out = @out[..m.Index] + replacement + @out[(m.Index + m.Length)..];
+            limit = m.Index;
         }
         return @out;
     }
+
+    // Swift's RuleCleaner.sentenceEnd: the end of the last match is where the sentence before the cue starts.
+    static readonly Regex SentenceStop = new(@"[.!?]\s+|\n\s*", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
     static readonly FrozenSet<string> ParentheticalBlockers = new[] { "and", "but", "or", "so", "then", "number", "step", "item" }.ToFrozenSet();
 
