@@ -201,6 +201,15 @@ private func alive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
         let ok = await p.processAsync(deadlineRaw, providers: providers)
         check(ok.fallback == nil && ok.promptHash == "local-fixed", "an all-off output is accepted and the fixed prompt is recorded")
 
+        // Professional on the Local model is still held to the drift check: an expansion falls back to the spoken words with the model's punctuation.
+        providers.custom = provider(rec) { _ in "We merged the PRs into the two repositories." }
+        let drift = await p.processAsync("we merged the PRs into the two repos", providers: providers)
+        check(drift.outcome == .insert("We merged the PRs into the two repos") && drift.fallback == .insertedWords && drift.cleanupPath != .modelAccepted,
+              "a rejected Professional expansion falls back to the spoken words: \(drift.outcome)")
+        providers.custom = provider(rec) { _ in "Call Ann." }
+        let repair = await p.processAsync("Call Bob. Scratch that. Call Ann.", providers: providers)
+        check(repair.outcome == .insert("Call Ann.") && repair.fallback == nil, "a stand-alone repair cue is accepted: \(repair.outcome)")
+
         // Polish: trusted, so the dropped negation below is held only by the truncation check.
         settings.options.professional = false; try p.update(settings, persist: false)
         let fridayRaw = "Priya and I were thinking we could ship on Friday, actually no, on Monday"

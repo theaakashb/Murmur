@@ -416,10 +416,10 @@ enum CleanupGuard {
         let r = words(raw), o = words(cleaned)
         let a = r.map(\.lower), b = o.map(\.lower)
         let replaced = replacedSentences(r)
-        let window = correctionWindow(raw, loose: true).union(replaced.cued).union(replaced.restated)
+        var window = correctionWindow(raw, loose: true).union(replaced.cued).union(replaced.restated)
         let rawSet = Set(a), outSet = Set(b), termWords = Set(terms.flatMap { words($0).map(\.lower) })
         // Inflections and derivations of the spoken word are grammar ("put" -> "putting", "help" -> "helpful"), not expansions.
-        let suffixes: Set<String> = ["s", "es", "ed", "d", "ing", "er", "ers", "est", "ly", "'s", "n't", "ment", "ments", "ful", "fully", "ness", "al", "ally"]
+        let suffixes: Set<String> = ["s", "es", "ed", "d", "ing", "er", "ers", "est", "ly", "'s", "n't", "ment", "ments", "ful", "fully", "ness", "al", "ally", "ion", "ation", "itional", "able", "ity", "thing", "one"]
         func derived(_ n: String, _ base: String) -> Bool {
             let rest = String(n.dropFirst(base.count))
             return suffixes.contains(rest) || (rest.first == base.last && suffixes.contains(String(rest.dropFirst())))
@@ -434,6 +434,11 @@ enum CleanupGuard {
         let matched = align(a, b).0
         // A whole spoken sentence with nothing left of it.
         let starts = r.indices.filter { $0 == 0 || r[$0].sentenceStart } + [r.count]
+        // A sentence that is only a repair cue ("Scratch that.", "Let me start again.") cancels itself and the sentence before it.
+        let cueOnly = Set(CleanupLexicon.explicitRepairCues + CleanupLexicon.sentenceRepairCues.filter { $0.count > 1 })
+        for k in starts.indices.dropLast() where cueOnly.contains(a[starts[k]..<starts[k + 1]].filter { !CleanupText.hesitations.contains($0) }) {
+            window.formUnion(starts[max(0, k - 1)]..<starts[k + 1])
+        }
         for k in starts.indices.dropLast() {
             let s = starts[k]..<starts[k + 1]
             if s.allSatisfy({ !matched.contains($0) && !window.contains($0) }),

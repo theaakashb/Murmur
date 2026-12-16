@@ -753,7 +753,14 @@ struct ThrowingCleaner: Cleaner {
                            ("I put the files in and shipped it", "I am putting the files in and have shipped it."),
                            ("start two sub tasks", "Start two subtasks."),
                            ("the client kinda rocked the demo", "The client did an excellent job on the demo."),
-                           ("email acme about the order", "Email Akme about the order.")] {
+                           ("email acme about the order", "Email Akme about the order."),
+                           ("Call Bob. Scratch that. Call Ann.", "Call Ann."),
+                           ("Call Bob. Let me start again. Call Ann.", "Call Ann."),
+                           ("Book the train. Scratch that. Fly to Rome.", "Fly to Rome."),
+                           ("we need to discuss the budget", "The budget needs discussion."),
+                           ("add two more chairs", "Two additional chairs."),
+                           ("is there any left", "Is there anything left?"),
+                           ("this things are broken", "These things are broken.")] {
             expect(CleanupGuard.professionalDrift(raw: raw, cleaned: out, terms: ["Akme"]) == nil, "Professional edit passes the drift check: \(out)")
         }
         let ask = "Can you summarize this email for me?"
