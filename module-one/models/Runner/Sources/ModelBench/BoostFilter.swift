@@ -11,7 +11,9 @@ import Foundation
 /// - at least one replaced word is not an ordinary dictionary word ("cubectal" -> "kubectl"), and
 ///   the span is spelled more than half like the term, so a name is never swallowed with its
 ///   neighbours ("Priya about" -> "Notion"), and no replaced word is a known name: a correctly heard
-///   "Steven" stays unless the user listed it as heard-as for "Stephen". Exactly half is not enough:
+///   "Steven" stays unless the user listed it as heard-as for "Stephen". A span of several words that becomes one
+///   term may still hold a name when another of its words is neither ordinary nor a name: "Cuba netties" ->
+///   "Kubernetes" ("Cuba" is a known place, "netties" no word). Exactly half is not enough:
 ///   a correctly heard 5-letter word the lexicon lacks would otherwise yield to a 6-letter term.
 /// The output is the raw transcript with only the kept replacements applied, so punctuation the
 /// rescorer drops around a replacement ("I mean," -> "I Sean") is never lost.
@@ -89,7 +91,8 @@ enum BoostFilter {
             let rawWords = a[i0..<i].map(\.folded)
             let keep = letters(rawSpan) == letters(newSpan) || aliases.contains(rawWords.joined(separator: " "))
                 || (rawWords.contains { !isCommonWord($0) } && similarity(letters(rawSpan), letters(newSpan)) > 0.5
-                    && !a[i0..<i].contains { isKnownName(String(raw[$0.start..<$0.end])) })
+                    && (!a[i0..<i].contains { isKnownName(String(raw[$0.start..<$0.end])) }
+                        || (j - j0 == 1 && a[i0..<i].contains { !isCommonWord($0.folded) && !isKnownName(String(raw[$0.start..<$0.end])) })))
             // The rescorer's vocabulary has no apostrophe, so "Wallace's" comes back "Wallace": keep the possessive.
             if keep, let last = rawWords.last, last.hasSuffix("'s"), !b[j - 1].folded.hasSuffix("'s") { newSpan += String(rawSpan.suffix(2)) }
             if keep { kept.append(Replacement(range: a[i0].start..<a[i - 1].end, from: rawSpan, to: newSpan)) }

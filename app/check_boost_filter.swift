@@ -10,8 +10,8 @@ private func check(_ condition: Bool, _ label: String, line: Int = #line) {
 // A tiny stand-in for the spell checker's lexicon.
 private let common: Set<String> = ["i", "mean", "it", "is", "not", "a", "big", "deal", "nothing", "else", "option", "works", "for", "me",
     "remind", "to", "call", "dad", "getting", "the", "build", "green", "open", "router", "through", "calls", "basin", "store", "rows", "in",
-    "coming", "like", "that", "run", "get", "pods", "send", "report", "cube", "cuddle", "have", "seen", "neither", "she", "said", "i'm"]
-private let names: Set<String> = ["Steven", "Stephen", "Martha", "Marta"]
+    "coming", "like", "that", "run", "get", "pods", "send", "report", "cube", "cuddle", "have", "seen", "lambda", "ford", "son", "deploy", "neither", "she", "said", "i'm"]
+private let names: Set<String> = ["Steven", "Stephen", "Martha", "Marta", "Cuba", "Paris", "Sean"]
 private func f(_ raw: String, _ rescored: String, aliases: Set<String> = []) -> String {
     BoostFilter.filter(raw: raw, rescored: rescored, aliases: aliases, isCommonWord: { common.contains($0) }, isKnownName: { names.contains($0) })
 }
@@ -49,6 +49,12 @@ private func f(_ raw: String, _ rescored: String, aliases: Set<String> = []) -> 
         check(f("Call Steven today.", "Call Stephen today.", aliases: ["steven"]) == "Call Stephen today.", "typed known-name variant still boosted")
         check(f("Call Steven today.", "Call Stephen today.") == "Call Steven today.", "correctly heard known name not swapped")
         check(f("Ask Martha now.", "Ask Marta now.", aliases: ["steven"]) == "Ask Martha now.", "another entry's variant does not unlock a name")
+        // A misheard place or name inside a multi-word span that becomes one term is kept only with a word that is no word at all.
+        check(f("Deploy Cuba netties now.", "Deploy Kubernetes now.") == "Deploy Kubernetes now.", "place word in a joined mishearing kept")
+        check(f("Lambda Paris runs.", "LambdaParse runs.") == "Lambda Paris runs.", "name next to an ordinary word not swapped")
+        check(f("Call Steven cubectal.", "Call Stephen kubectl.") == "Call Steven cubectal.", "name in a multi-word to multi-word span not swapped")
+        check(f("Ask Sean Ford.", "Ask Shaunford.") == "Ask Sean Ford.", "two-name span not swapped")
+        check(f("Call Steven today.", "Call Stephen today.", aliases: ["cuba netties"]) == "Call Steven today.", "a joined variant does not unlock a name")
         // The model's unknown piece never reaches dictation or meeting text.
         for (heard, written) in [("El Ni<unk>o", "El Nio"), ("<unk> hi", "hi"), ("hi <unk>", "hi"), ("a <unk> b", "a b"), ("hi <unk>.", "hi."),
                                  ("<unk><unk>", ""), ("<unk>", ""), ("No unknown here.", "No unknown here.")] {
