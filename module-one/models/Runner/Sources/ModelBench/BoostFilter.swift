@@ -9,9 +9,10 @@ import Foundation
 /// - its letters equal the term's ("open router" -> "OpenRouter", a joined or recased spelling),
 /// - it is a "heard as" alias the user listed for that term,
 /// - at least one replaced word is not an ordinary dictionary word ("cubectal" -> "kubectl"), and
-///   the span is spelled at least half like the term, so a name is never swallowed with its
+///   the span is spelled more than half like the term, so a name is never swallowed with its
 ///   neighbours ("Priya about" -> "Notion"), and no replaced word is a known name: a correctly heard
-///   "Steven" stays unless the user listed it as heard-as for "Stephen".
+///   "Steven" stays unless the user listed it as heard-as for "Stephen". Exactly half is not enough:
+///   a correctly heard 5-letter word the lexicon lacks would otherwise yield to a 6-letter term.
 /// The output is the raw transcript with only the kept replacements applied, so punctuation the
 /// rescorer drops around a replacement ("I mean," -> "I Sean") is never lost.
 enum BoostFilter {
@@ -87,7 +88,7 @@ enum BoostFilter {
             let rawSpan = String(raw[a[i0].start..<a[i - 1].end]); var newSpan = String(rescored[b[j0].start..<b[j - 1].end])
             let rawWords = a[i0..<i].map(\.folded)
             let keep = letters(rawSpan) == letters(newSpan) || aliases.contains(rawWords.joined(separator: " "))
-                || (rawWords.contains { !isCommonWord($0) } && similarity(letters(rawSpan), letters(newSpan)) >= 0.5
+                || (rawWords.contains { !isCommonWord($0) } && similarity(letters(rawSpan), letters(newSpan)) > 0.5
                     && !a[i0..<i].contains { isKnownName(String(raw[$0.start..<$0.end])) })
             // The rescorer's vocabulary has no apostrophe, so "Wallace's" comes back "Wallace": keep the possessive.
             if keep, let last = rawWords.last, last.hasSuffix("'s"), !b[j - 1].folded.hasSuffix("'s") { newSpan += String(rawSpan.suffix(2)) }

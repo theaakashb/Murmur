@@ -10,8 +10,9 @@ namespace Murmur.Core;
 /// turns ordinary speech into terms ("nothing" -> "Notion", "remind" -> "Gemini"). A replaced span
 /// is kept only when one of these holds: its letters equal the term's ("open router" -> "OpenRouter"),
 /// it is a "heard as" alias the user listed for that term, or at least one replaced word is not an ordinary
-/// dictionary word and the span is spelled at least half like the term, so a name is never swallowed with its neighbours,
+/// dictionary word and the span is spelled more than half like the term, so a name is never swallowed with its neighbours,
 /// and no replaced word is a known name: a correctly heard "Steven" stays unless the user listed it as heard-as for "Stephen".
+/// Exactly half is not enough: a correctly heard 5-letter word the lexicon lacks would otherwise yield to a 6-letter term.
 /// The output is the raw transcript with only the kept replacements applied, so punctuation the
 /// rescorer drops around a replacement ("I mean," -> "I Sean") is never lost.
 /// </summary>
@@ -112,7 +113,7 @@ public static class BoostFilter
             var rawSpan = raw[a[i0].Start..a[i - 1].End]; var newSpan = rescored[b[j0].Start..b[j - 1].End];
             var rawWords = a.GetRange(i0, i - i0).Select(w => w.Folded).ToList();
             bool keep = Letters(rawSpan) == Letters(newSpan) || aliases.Contains(string.Join(" ", rawWords))
-                || (rawWords.Any(w => !isCommonWord(w)) && Similarity(Letters(rawSpan), Letters(newSpan)) >= 0.5
+                || (rawWords.Any(w => !isCommonWord(w)) && Similarity(Letters(rawSpan), Letters(newSpan)) > 0.5
                     && !a.GetRange(i0, i - i0).Any(w => isKnownName(raw[w.Start..w.End])));
             // The rescorer's vocabulary has no apostrophe, so "Wallace's" comes back "Wallace": keep the possessive.
             if (keep && rawWords.Count > 0 && rawWords[^1].EndsWith("'s", StringComparison.Ordinal) && !b[j - 1].Folded.EndsWith("'s", StringComparison.Ordinal)) newSpan += rawSpan[^2..];

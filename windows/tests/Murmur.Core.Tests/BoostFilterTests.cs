@@ -35,6 +35,9 @@ public class BoostFilterTests
         // Mixed: one kept, one reverted, in the same text.
         c.Check(F("Run cubectal, I mean nothing else.", "Run kubectl, I Sean Notion else.") == "Run kubectl, I mean nothing else.", "per-span decisions");
         c.Check(F("Unchanged text.", "Unchanged text.") == "Unchanged text.", "identical text");
+        // Exactly half alike is not enough: a correctly heard uncommon word stays unless listed as heard-as.
+        c.Check(F("Open the Vexon page.", "Open the VexPat page.") == "Open the Vexon page.", "half-alike uncommon word not swapped");
+        c.Check(F("Open the Vexon page.", "Open the VexPat page.", "vexon") == "Open the VexPat page.", "half-alike listed heard-as kept");
         c.Check(F("Ask Priya about it.", "Ask Notion it.") == "Ask Priya about it.", "a name is not swallowed with its neighbours");
         c.Check(BoostFilter.Similarity("akash", "aakash") > 0.8 && BoostFilter.Similarity("", "") == 1, "similarity");
         c.Check(F("Nor does it support offline mode.", "Nor does it support offline mode") == "Nor does it support offline mode.", "punctuation the rescorer dropped is kept");
