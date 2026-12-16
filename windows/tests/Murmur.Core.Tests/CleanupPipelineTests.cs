@@ -201,7 +201,15 @@ public class CleanupPipelineTests
                            ("Pay 5.50 now. I mean. 75 now.", "Pay 75 now."), ("Meet at 2.30 pm. I mean. 3.30 pm.", "Meet at 3.30 pm."),
                            ("Version 2.1 ships. I mean. Version 2.2 ships.", "Version 2.2 ships."),
 
-                           ("Call Dr. Patel. I mean. Call Dr. Smith.", "Call Dr. Patel. I mean. Call Dr. Smith.") })
+                           ("Call Dr. Patel. I mean. Call Dr. Smith.", "Call Dr. Patel. I mean. Call Dr. Smith."),
+                           // Earlier sentences stay; only the sentence right before the cue is compared and replaced.
+                           ("Hi. Yes. Call Bob. I mean. Call Ann.", "Hi. Yes. Call Ann."), ("Hi! Really? Call Bob. I mean. Call Ann.", "Hi! Really? Call Ann."),
+                           ("Thanks. Ok. Meet at noon. I mean. Meet at one.", "Thanks. Ok. Meet at one."),
+                           ("Hi. Go. Bob. I mean. Go Ann.", "Hi. Go. Bob. I mean. Go Ann."),
+                           ("Hi. Yes. Pay 5.50 now. I mean. Pay 7.50 now.", "Hi. Yes. Pay 7.50 now."),
+                           ("We met today. The plan is fine. Call Bob. I mean. Call Ann.", "We met today. The plan is fine. Call Ann."),
+                           ("Call Bob. I mean. Call Ann. I mean. Call Sue.", "Call Bob. I mean. Call Sue."),
+                           ("Hi there. Call Dr. Patel. I mean. Call Dr. Smith.", "Hi there. Call Dr. Patel. I mean. Call Dr. Smith.") })
             Assert.Equal(@out, RuleCleaner.ApplyCorrections(raw));
         foreach (var raw in new[] { "I'm late. Sorry. I'm here now.", "We shipped it. No. We tested it.", "I finished the report. I mean. I still need to proofread it." })
         {
@@ -209,6 +217,9 @@ public class CleanupPipelineTests
             Assert.Equal(CleanupFailureReason.UnexplainedDeletion, CleanupGuard.ProfessionalDrift(raw, kept));
         }
         Assert.Equal(CleanupFailureReason.UnexplainedDeletion, CleanupGuard.ProfessionalDrift("Send the report to finance. I mean. Then we can close the books.", "Then we can close the books."));
+        Assert.Null(CleanupGuard.ProfessionalDrift("Hi. Yes. Call Bob. I mean. Call Ann.", "Hi. Yes. Call Ann."));
+        Assert.Null(CleanupGuard.ProfessionalDrift("We met today. The plan is fine. Call Bob. I mean. Call Ann.", "We met today. The plan is fine. Call Ann."));
+        Assert.Equal(CleanupFailureReason.UnexplainedDeletion, CleanupGuard.ProfessionalDrift("Hi. Yes. Send the report to finance. I mean. Then we can close the books.", "Hi. Yes. Then we can close the books."));
         // A leading discourse word may go; a sentence with content may not.
         foreach (var raw in new[] { "Okay, the tests pass. Well, I checked the folder. Ship it.", "Okay, the tests pass. I checked the folder, well. Ship it." })
             Assert.Equal(CleanupFailureReason.UnexplainedDeletion, CleanupGuard.ProfessionalDrift(raw, "The tests pass. Ship it."));

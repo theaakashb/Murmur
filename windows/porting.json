@@ -309,7 +309,7 @@
         "windows/src/Murmur.Core/RuleCleaner.cs",
         "windows/src/Murmur.Core/RuleCleaner.Commands.cs"
       ],
-      "sha256": "d8dc0377af9efd38822c0f5c275a04b4f7de040e195914195e0db8835529fbcf"
+      "sha256": "188eb26f136033eb9c8b1c01eb1d71ecc1f494ab50224b54d785900abdda0ec5"
     },
     "app/Session.swift": {
       "csharp": [
@@ -409,7 +409,7 @@
         "windows/tests/Murmur.Core.Tests/CleanupPipelineTests.cs",
         "windows/golden/cleanup_cases.swift"
       ],
-      "sha256": "f89df7c8204d24ba00ddb727dc12dedca918d216b91d2bac7b12347b66ec4a07"
+      "sha256": "12c4428415ed470732c8b41fdba1c2bc5c328f3734460f33fa71da3b28ffb120"
     },
     "app/check_delivery.swift": {
       "csharp": [

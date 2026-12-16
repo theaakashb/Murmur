@@ -361,7 +361,7 @@ public sealed partial class RuleCleaner : ICleaner
         return @out;
     }
 
-    // Swift searches `[.!?]\s+|\n\s*` backwards; the end of the last match is where the sentence before the cue starts.
+    // Swift's RuleCleaner.sentenceEnd: the end of the last match is where the sentence before the cue starts.
     static readonly Regex SentenceStop = new(@"[.!?]\s+|\n\s*", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
     static readonly FrozenSet<string> ParentheticalBlockers = new[] { "and", "but", "or", "so", "then", "number", "step", "item" }.ToFrozenSet();
