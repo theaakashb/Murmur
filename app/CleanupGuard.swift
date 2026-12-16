@@ -411,6 +411,9 @@ enum CleanupGuard {
     /// Words Professional may drop: hesitations, its prompt's fillers, polish fillers, intensifiers and discourse openers.
     static let professionalDroppable: Set<String> = CleanupText.hesitations.union(polishFillers).union(["so", "like", "you", "know", "i", "mean", "really", "just", "very", "actually", "totally", "pretty", "kind", "of", "sort", "okay", "ok", "alright", "well", "anyway", "oh", "yeah", "hey", "cool", "perfect", "absolutely", "what"])
 
+    /// Acknowledgements Professional may drop when they stand alone as a sentence. Not "yes": a dropped answer changes meaning.
+    static let professionalAcknowledgements: Set<String> = ["sweet", "good", "great", "nice", "fine", "sure", "right", "thanks", "thank", "got it", "sounds good", "no"]
+
     private static func driftReason(raw: String, cleaned: String, terms: [String]) -> CleanupFailureReason? {
         let raw = RuleCleaner.mergeSplitCues(raw)
         let r = words(raw), o = words(cleaned)
@@ -445,8 +448,12 @@ enum CleanupGuard {
         }
         for k in starts.indices.dropLast() {
             let s = starts[k]..<starts[k + 1]
-            if s.allSatisfy({ !matched.contains($0) && !window.contains($0) }),
-               s.contains(where: { !professionalDroppable.contains(a[$0]) }) { return .unexplainedDeletion }
+            let content = a[s].filter { !professionalDroppable.contains($0) }
+            // A stand-alone acknowledgement of at most 3 words ("Sweet.", "Okay, good.") carries no instruction.
+            if s.count <= 3, professionalAcknowledgements.contains(content.joined(separator: " ")) { continue }
+            // An echo of the sentence before ("... the real forest. Forest.") repeats it; the words it repeats must survive.
+            if k > 0, s.count <= 2, !content.isEmpty, content.allSatisfy({ w in a[starts[k - 1]..<s.lowerBound].contains(w) && outSet.contains(w) }) { continue }
+            if s.allSatisfy({ !matched.contains($0) && !window.contains($0) }), !content.isEmpty { return .unexplainedDeletion }
         }
         return nil
     }

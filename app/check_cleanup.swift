@@ -776,6 +776,19 @@ struct ThrowingCleaner: Cleaner {
         for raw in ["Okay, the tests pass. Well, I checked the folder. Ship it.", "Okay, the tests pass. I checked the folder, well. Ship it."] {
             expect(CleanupGuard.professionalDrift(raw: raw, cleaned: "The tests pass. Ship it.", terms: []) == .unexplainedDeletion, "dropped sentence is held: \(raw)")
         }
+        // A stand-alone acknowledgement (at most 3 words) or an echo of the sentence before may go.
+        for (raw, out) in [("The tests pass. Sweet. Ship it.", "The tests pass. Ship it."),
+                           ("Okay, good. The tests pass.", "The tests pass."),
+                           ("The tests pass. Thank you.", "The tests pass."),
+                           ("The tests pass. Sounds good.", "The tests pass."),
+                           ("It happens daily here. Daily.", "It happens daily here.")] {
+            expect(CleanupGuard.professionalDrift(raw: raw, cleaned: out, terms: []) == nil, "acknowledgement or echo may go: \(raw)")
+        }
+        // Short content is not an acknowledgement, a dropped "Yes." answer is held, and an echo needs the sentence before.
+        for raw in ["The tests pass. Resume.", "The tests pass. Call Ann.", "Did the tests pass? Yes.", "The tests pass. Okay, last one.",
+                    "The tests pass. Good luck there.", "Resume. The tests pass."] {
+            expect(CleanupGuard.professionalDrift(raw: raw, cleaned: "The tests pass.", terms: []) == .unexplainedDeletion, "dropped short sentence is held: \(raw)")
+        }
         let ask = "Can you summarize this email for me?"
         let held: [(String, String, CleanupFailureReason)] = [
             ("Ship the release today.", "  \n", .emptyOutput),
