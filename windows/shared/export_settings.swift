@@ -41,13 +41,12 @@ func row(_ s: Setting<[Double]>) -> Row { Row(key: s.key, type: "doubleList", ma
             // Windows has no notch: top/bottom and top/tray (spec/settings.md); the open default is bottom, tray.
             row(Prefs.dictationIndicator, windows: "bottom"), row(Prefs.meetingIndicator, windows: "tray"),
             row(Prefs.meetingPanelTopRight), row(Prefs.openAtLoginDefaulted), row(Prefs.dismissedSuggestions),
+            row(Prefs.modelUpdateNoticeBuild),
             // Controller+Settings.swift: ShortcutBinding.defaultID, EditTrigger.sameKey, and the computed model folder ("" here: Windows computes its own).
             Row(key: "shortcut", type: "string", mac: .string(ShortcutBinding.defaultID), windows: .string("right-ctrl")),
             Row(key: "dictationLanguages", type: "stringList", mac: .list(["en"]), windows: nil),
             Row(key: "voiceEditShortcut", type: "string", mac: .string("same"), windows: nil),
             Row(key: "modelDirectory", type: "string", mac: .string(""), windows: nil),
-            // Windows-written key (Settings.cs) with no Prefs entry: exported with its committed default, "".
-            Row(key: "modelUpdateNoticeBuild", type: "string", mac: .string(""), windows: nil),
             // New on Windows: the Mac's paste-last chord is fixed (Shortcut.swift:245).
             Row(key: "pasteLastShortcut", type: "string", mac: .string(""), windows: .string("ctrl-win-shift-v")),
             Row(key: "useGpuWhenAvailable", type: "bool", mac: .bool(false), windows: .bool(true)),
