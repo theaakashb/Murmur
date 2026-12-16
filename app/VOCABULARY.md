@@ -6,7 +6,7 @@ Dictionary entries support preferred spellings and explicit misheard variants. P
 
 | Route | Vocabulary input |
 |---|---|
-| Local Parakeet | Enabled preferred spellings and variants, supplied to the verified optional CTC model; `BoostFilter` limits replacements. |
+| Local Parakeet | Enabled preferred spellings and variants, supplied to the verified optional CTC model; `BoostFilter` limits replacements, and swaps a known name only when it is a listed variant. |
 | Custom OpenAI-compatible | No dictionary-derived prompt or invented vocabulary field, including for Whisper models. |
 
 Whisper prompts can be continued as prior speech, producing unspoken dictionary text. Removing such text afterward can also erase deliberately spoken names or lists. Keep prompt omission and literal-output preservation together. Silence checks and trailing-silence trimming are separate safeguards.

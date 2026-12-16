@@ -43,7 +43,8 @@ extension AppController {
     }
     func acceptDictionarySuggestion(_ suggestion: DictionarySuggestion, preferred: String) {
         let spelling = preferred.trimmingCharacters(in: .whitespaces)
-        let heard = suggestion.heard.filter { TermText.fold($0) != TermText.fold(spelling) }
+        let heard = DictionarySuggestions.storedHeard(suggestion.heard.filter { TermText.fold($0) != TermText.fold(spelling) }, preferred: spelling,
+                                                       isKnownName: { EnglishLexicon.shared.isKnownName($0) })
         if let entry = dictionaryEntries.first(where: { TermText.fold($0.preferred) == TermText.fold(spelling) }) {
             let variants = entry.variants + heard.filter { word in !entry.variants.contains { TermText.fold($0) == TermText.fold(word) } }
             updateDictionaryEntry(entry, preferred: entry.preferred, variants: variants.joined(separator: ", "), enabled: entry.enabled)

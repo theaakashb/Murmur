@@ -99,7 +99,7 @@
       "csharp": [
         "windows/src/Murmur.Core/Dictionary.cs"
       ],
-      "sha256": "86ef60e1df04861c0f142a231cdcbb6a6ec63ced7070951bfc007811302d28d8"
+      "sha256": "54f6286eeb52afc14125fe2af1aa885598500103c5a36894171cb003051d8435"
     },
     "app/Digests.swift": {
       "csharp": [
@@ -124,6 +124,12 @@
         "windows/src/Murmur.Core/EditTrigger.cs"
       ],
       "sha256": "74756972502593db0caf9e20b04afd3f26b379851a379263044dc5fa99689827"
+    },
+    "app/EnglishLexicon.swift": {
+      "csharp": [
+        "windows/src/Murmur.Core/Lexicon.cs"
+      ],
+      "sha256": "e0ec76c626a1624809f46c85c6453fab4b04c16d36bf7e976533ab339acd7caf"
     },
     "app/History.swift": {
       "csharp": [
@@ -388,7 +394,7 @@
       "csharp": [
         "windows/tests/Murmur.Core.Tests/BoostFilterTests.cs"
       ],
-      "sha256": "53209ac69aaacbe2ee8d435a0fb4b87eb27f14a2a583e6599dfda2b86c197965"
+      "sha256": "49089443b4105fe16a88d94a6642860fdc5f7d3ec421b209739f87e80f94908d"
     },
     "app/check_call_detection.swift": {
       "csharp": [
@@ -417,7 +423,7 @@
         "windows/tests/Murmur.Core.Tests/LearningTests.cs",
         "windows/tests/Murmur.Core.Tests/PrivateFilesTests.cs"
       ],
-      "sha256": "24482da84a56a1741ea5a823477eb826c8abcafc600cd86c20acd9c39578074b"
+      "sha256": "b89827e573e2e332c0817d188c57513cdba48d9aeb16b5c25a8907d15eb42b85"
     },
     "app/check_history.swift": {
       "csharp": [
@@ -443,6 +449,12 @@
         "windows/tests/Murmur.Core.Tests/InsightsGoldenTests.cs"
       ],
       "sha256": "35d7fec4119a85c4cb791ea4ec65d0d7176d70f057ca244c56e7e721579a70f2"
+    },
+    "app/check_lexicon.swift": {
+      "csharp": [
+        "windows/tests/Murmur.Core.Tests/LexiconTests.cs"
+      ],
+      "sha256": "ab7c99ff7505a2f78ffe987c062358d56d3140dc7689028f1e3faf66667c320f"
     },
     "app/check_local_cleanup.swift": {
       "csharp": [
@@ -547,13 +559,13 @@
       "csharp": [
         "windows/src/Murmur.Core/BoostFilter.cs"
       ],
-      "sha256": "66935402fba266a436d49119beb76ceb4d23cc8c3f32887582116559d1a5681e"
+      "sha256": "5903c8cdb2dda5e62a88fa98fd6f17b96f3c400abbe3a4bc84a1f8ab8a4c1400"
     },
     "module-one/models/Runner/Sources/ModelBench/ModelBench.swift": {
       "csharp": [
         "windows/src/Murmur.Speech/Program.cs"
       ],
-      "sha256": "69d1c35b36b81f5ec97853aebab9dff422b86895f0adeaa0fb99fc09b61519ff"
+      "sha256": "520814bdd9d5b786900ca5225704c895d304d834e17c94d04cfee727e83bd6e4"
     }
   }
 }

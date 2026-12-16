@@ -10,7 +10,8 @@ namespace Murmur.Core;
 /// turns ordinary speech into terms ("nothing" -> "Notion", "remind" -> "Gemini"). A replaced span
 /// is kept only when one of these holds: its letters equal the term's ("open router" -> "OpenRouter"),
 /// it is a "heard as" alias the user listed for that term, or at least one replaced word is not an ordinary
-/// dictionary word and the span is spelled at least half like the term, so a name is never swallowed with its neighbours.
+/// dictionary word and the span is spelled at least half like the term, so a name is never swallowed with its neighbours,
+/// and no replaced word is a known name: a correctly heard "Steven" stays unless the user listed it as heard-as for "Stephen".
 /// The output is the raw transcript with only the kept replacements applied, so punctuation the
 /// rescorer drops around a replacement ("I mean," -> "I Sean") is never lost.
 /// </summary>
@@ -76,17 +77,19 @@ public static class BoostFilter
 
     /// <param name="aliases">Folded alias phrases ("cube cuddle").</param>
     /// <param name="isCommonWord">Receives one folded word.</param>
-    public static string Filter(string raw, string rescored, IReadOnlySet<string> aliases, Func<string, bool> isCommonWord)
+    public static string Filter(string raw, string rescored, IReadOnlySet<string> aliases, Func<string, bool> isCommonWord, Func<string, bool>? isKnownName = null)
     {
         var output = raw;
-        foreach (var kept in Replacements(raw, rescored, aliases, isCommonWord).AsEnumerable().Reverse())
+        foreach (var kept in Replacements(raw, rescored, aliases, isCommonWord, isKnownName).AsEnumerable().Reverse())
             output = output[..kept.Start] + kept.To + output[kept.End..];
         return output;
     }
 
     /// <summary>The kept replacements, in order: range and <c>From</c> in <c>raw</c>, <c>To</c> from <c>rescored</c>.</summary>
-    public static List<Replacement> Replacements(string raw, string rescored, IReadOnlySet<string> aliases, Func<string, bool> isCommonWord)
+    /// <param name="isKnownName">Receives one word as written ("Steven").</param>
+    public static List<Replacement> Replacements(string raw, string rescored, IReadOnlySet<string> aliases, Func<string, bool> isCommonWord, Func<string, bool>? isKnownName = null)
     {
+        isKnownName ??= _ => false;
         var kept = new List<Replacement>();
         if (raw == rescored) return kept;
         var a = Words(raw); var b = Words(rescored);
@@ -109,7 +112,8 @@ public static class BoostFilter
             var rawSpan = raw[a[i0].Start..a[i - 1].End]; var newSpan = rescored[b[j0].Start..b[j - 1].End];
             var rawWords = a.GetRange(i0, i - i0).Select(w => w.Folded).ToList();
             bool keep = Letters(rawSpan) == Letters(newSpan) || aliases.Contains(string.Join(" ", rawWords))
-                || (rawWords.Any(w => !isCommonWord(w)) && Similarity(Letters(rawSpan), Letters(newSpan)) >= 0.5);
+                || (rawWords.Any(w => !isCommonWord(w)) && Similarity(Letters(rawSpan), Letters(newSpan)) >= 0.5
+                    && !a.GetRange(i0, i - i0).Any(w => isKnownName(raw[w.Start..w.End])));
             // The rescorer's vocabulary has no apostrophe, so "Wallace's" comes back "Wallace": keep the possessive.
             if (keep && rawWords.Count > 0 && rawWords[^1].EndsWith("'s", StringComparison.Ordinal) && !b[j - 1].Folded.EndsWith("'s", StringComparison.Ordinal)) newSpan += rawSpan[^2..];
             if (keep) kept.Add(new Replacement(a[i0].Start, a[i - 1].End, rawSpan, newSpan));

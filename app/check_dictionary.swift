@@ -17,7 +17,7 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
         defer { try? FileManager.default.removeItem(at: root) }
         try dictionaryChecks(root.appendingPathComponent("dict"))
         try filterChecks()
-        suggestionChecks()
+        try suggestionChecks()
         try learningChecks(root.appendingPathComponent("learn"))
         try retentionChecks(root.appendingPathComponent("retention"))
         print("\(passes) checks passed, \(failures) failed")
@@ -121,7 +121,7 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
         check(removed.count == 1 && store.entries.allSatisfy { $0.source == .manual } && store.entries.count == manualCount, "resetLearned removes only learned")
     }
 
-    static func suggestionChecks() {
+    static func suggestionChecks() throws {
         // Real misheard forms from History: Whisper spells the same name several ways; cleanup wrote it right.
         let common: Set<String> = ["we", "use", "for", "the", "tokens", "ask", "about", "send", "to", "today", "call", "and", "fast", "is", "very"]
         let isCommon = { (w: String) in common.contains(w.lowercased()) }
@@ -138,6 +138,15 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
         check(DictionarySuggestions.find(said, entries: [], dismissed: ["serbrass", "serebrass", "serobrass"], isCommonWord: isCommon).allSatisfy { !$0.heard.contains("Serbrass") }, "dismissed spellings stay away")
         check(DictionarySuggestions.find(said + Array(repeating: ("ask Proxmox", "Ask Proxmox."), count: 3), entries: [], dismissed: [], isCommonWord: isCommon)
               .contains { $0.heard == ["Proxmox"] && $0.dictations == 4 }, "one spelling recurring in four dictations is suggested")
+        // Accepting a suggestion drops a known-name heard-as spelled unlike the entry (synthetic entry); typed variants are untouched.
+        EnglishLexicon.location = URL(fileURLWithPath: "windows/shared/lexicon/english-scowl-60.txt.gz")
+        EnglishLexicon.namesLocation = URL(fileURLWithPath: "windows/shared/lexicon/english-names-60.txt.gz")
+        let names = EnglishLexicon.shared.isKnownName
+        check(DictionarySuggestions.storedHeard(["Robert", "zorvicks"], preferred: "Zorvix", isKnownName: names) == ["zorvicks"], "accepted suggestion drops a known-name heard-as")
+        check(DictionarySuggestions.storedHeard(["Kubernetis"], preferred: "Kubernetes", isKnownName: names) == ["Kubernetis"], "a misheard non-name is kept")
+        let typed = try DictionaryStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("murmur-dict-typed-\(UUID())"), isCommonWord: EnglishLexicon.shared.isCommonWord, isKnownName: names)
+        try typed.add(preferred: "Stephen", variants: ["Steven"], source: .manual)
+        check(names("Stephen") && names("Steven") && typed.apply(to: "Steven called") == "Stephen called", "a typed name variant still corrects")
     }
 
     static func filterChecks() throws {

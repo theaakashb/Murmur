@@ -19,7 +19,7 @@ deps() {
     speaker_flow) echo "Capture CleanupTypes History ModelFiles ModelText DictationLanguages ModelFlow $models $meetings MeetingCapture MeetingRecorder SpeakerModelSettings" ;;
     delivery) echo "Delivery" ;;
     diagnostics) echo "Diagnostics" ;;
-    dictionary) echo "$text" ;;
+    dictionary) echo "$text EnglishLexicon" ;;
     lexicon) echo "EnglishLexicon" ;;
     voice_cues) echo "CleanupTypes CleanupText CleanupGuard RuleCleaner PrivateFiles Dictionary Learning VoiceCues" ;;
     processing) echo "$cloud Observation EnglishLexicon" ;;

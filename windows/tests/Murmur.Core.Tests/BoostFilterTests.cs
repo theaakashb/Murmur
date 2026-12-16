@@ -10,7 +10,9 @@ public class BoostFilterTests
         "remind", "to", "call", "dad", "getting", "the", "build", "green", "open", "router", "through", "calls", "basin", "store", "rows", "in",
         "coming", "like", "that", "run", "get", "pods", "send", "report", "cube", "cuddle", "have", "seen", "neither", "she", "said", "i'm"];
 
-    static string F(string raw, string rescored, params string[] aliases) => BoostFilter.Filter(raw, rescored, aliases.ToHashSet(), Common.Contains);
+    static readonly HashSet<string> Names = ["Steven", "Stephen", "Martha", "Marta"];
+
+    static string F(string raw, string rescored, params string[] aliases) => BoostFilter.Filter(raw, rescored, aliases.ToHashSet(), Common.Contains, Names.Contains);
 
     [Fact]
     public void FilterChecks()
@@ -40,6 +42,10 @@ public class BoostFilterTests
         c.Check(F("Wallace's laptop needs an update.", "Wallace laptop needs an update.") == "Wallace's laptop needs an update.", "possessive kept");
         c.Check(F("Chiang\u2019s notes were clear.", "Chiang notes were clear.") == "Chiang\u2019s notes were clear.", "curly possessive kept");
         c.Check(F("", "") == "", "empty");
+        // A known name is replaced only when the user listed that exact word as heard-as.
+        c.Check(F("Call Steven today.", "Call Stephen today.", "steven") == "Call Stephen today.", "typed known-name variant still boosted");
+        c.Check(F("Call Steven today.", "Call Stephen today.") == "Call Steven today.", "correctly heard known name not swapped");
+        c.Check(F("Ask Martha now.", "Ask Marta now.", "steven") == "Ask Martha now.", "another entry's variant does not unlock a name");
         c.Done();
     }
 
