@@ -129,16 +129,16 @@ let fixtureNow = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, 
         let styleView = SettingsView(controller: controller)
         let savedChoice = controller.cleanupChoice
         controller.cleanupChoice = .localRules
-        styleView.cleanupStyle.wrappedValue = .faithful
-        precondition(styleView.cleanupStyle.wrappedValue == .faithful)
-        precondition(!controller.cleanupFillers && !controller.cleanupCorrections && !controller.cleanupLists && !controller.cleanupPunctuation && !controller.cleanupSpoken)
+        // Settings saved with every switch off (a style the app no longer lists) open as Natural, and choosing Natural leaves the switches alone.
+        controller.turnCleanupSwitchesOff()
+        precondition(styleView.cleanupStyle.wrappedValue == .strict)
         styleView.cleanupStyle.wrappedValue = .strict
-        precondition(styleView.cleanupStyle.wrappedValue == .strict && controller.cleanupFillers && controller.cleanupPunctuation)
+        precondition(styleView.cleanupStyle.wrappedValue == .strict && !controller.cleanupFillers && !controller.cleanupCorrections && !controller.cleanupLists && !controller.cleanupPunctuation && !controller.cleanupSpoken)
         controller.cleanupChoice = .customAPI
         styleView.cleanupStyle.wrappedValue = .professional
-        precondition(styleView.cleanupStyle.wrappedValue == .professional && controller.cleanupPolish && controller.cleanupProfessional)
-        styleView.cleanupStyle.wrappedValue = .faithful
-        precondition(styleView.cleanupStyle.wrappedValue == .faithful)
+        precondition(styleView.cleanupStyle.wrappedValue == .professional && controller.cleanupPolish && controller.cleanupProfessional && controller.cleanupFillers && controller.cleanupPunctuation)
+        controller.turnCleanupSwitchesOff()
+        precondition(styleView.cleanupStyle.wrappedValue == .strict)
         styleView.cleanupStyle.wrappedValue = .polish
         precondition(styleView.cleanupStyle.wrappedValue == .polish && controller.cleanupPolish && !controller.cleanupProfessional && controller.cleanupSpoken)
         styleView.cleanupStyle.wrappedValue = .strict
@@ -237,10 +237,10 @@ let fixtureNow = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, 
             if args.contains("--cleanup-pane") { controller.screenRequest = .settingsPane(.cleanup, anchor: scrollTarget) }
             if args.contains("--modes-pane") { controller.screenRequest = .settingsPane(.modes, anchor: scrollTarget) }
             if args.contains("--transcription-pane") { controller.screenRequest = .settingsPane(.transcription, anchor: scrollTarget) }
-            // --cleanup-style -1|0|1|2: Faithful, Strict, Polish or Professional, with an AI model stored.
+            // --cleanup-style -1|0|1|2: Natural with every switch off, Natural, Polish or Professional, with an AI model stored.
             if let flag = args.firstIndex(of: "--cleanup-style"), args.indices.contains(flag + 1), let style = Int(args[flag + 1]) {
                 controller.cleanupChoice = args.contains("--custom-cleanup") ? .customAPI : .localModel; controller.cleanupPolish = style >= 1; controller.cleanupProfessional = style == 2
-                if style == -1 { controller.useFaithfulTranscription() }
+                if style == -1 { controller.turnCleanupSwitchesOff() }
             }
             // --local-model ready|downloading|failed|notice|update: the managed local cleanup row in its states (no download runs).
             if let flag = args.firstIndex(of: "--local-model"), args.indices.contains(flag + 1) {
@@ -487,7 +487,7 @@ let fixtureFlags: [(flag: String, meaning: String)] = [
     ("--dictionary", "seed three dictionary entries and open the Dictionary pane"),
     ("--cues", "seed two voice cues and open the Cues pane"),
     ("--mode-editor", "seed the writing-mode presets and open the Prompt Mode editor"),
-    ("--cleanup-style N", "cleanup choice -1 Faithful, 0 Strict, 1 Polish, 2 Professional, with a model stored"),
+    ("--cleanup-style N", "cleanup choice -1 Natural with every switch off, 0 Natural, 1 Polish, 2 Professional, with a model stored"),
     ("--custom-cleanup", "with --cleanup-style: custom provider instead of the local model"),
     ("--local-model STATE", "local cleanup model row: ready, downloading, failed, notice, update"),
     ("--local-transcription", "transcription route Local"),
@@ -545,7 +545,7 @@ let fixtureFlags: [(flag: String, meaning: String)] = [
 /// Synthetic states of the welcome guide, named as in the design mock. No dictation, download or permission is involved.
 extension GuideState {
     static func fixture(_ name: String) -> GuideState? {
-        let sample = GuideText.use("messages"), at = Dictionary(uniqueKeysWithValues: zip(CleanupStyle.allCases, sample.samples))
+        let sample = GuideText.use("messages"), at = Dictionary(uniqueKeysWithValues: zip(CleanupStyle.allCases, sample.samples.dropFirst()))
         var s = GuideState(); s.progress.uses = ["messages", "notes"]; s.progress.first = "messages"
         s.model = .ready; s.cleanup = .ready; s.micDenied = false; s.ax = .idle; s.im = .idle; s.detected = ["Slack", "Messages", "Notes", "Notion"]
         func said() { s.heard = true; s.cheer = true; s.text = sample.samples[0]; s.seconds = sample.secs; s.tries = 1; s.previews = at }
@@ -578,10 +578,10 @@ extension GuideState {
         case "2k": s.model = .failed(64)
         case "3a": said()
         case "3b": said(); s.style = .polish
-        case "3c": said(); s.styles = [.faithful, .strict]; s.cleanup = .downloading(60)
-        case "3d": said(); s.styles = [.faithful, .strict]; s.cleanup = .failed(60)
+        case "3c": said(); s.styles = [.strict]; s.cleanup = .downloading(60)
+        case "3d": said(); s.styles = [.strict]; s.cleanup = .failed(60)
         case "3e": said(); s.previews = [:]; s.previewFailed = true; s.cleanup = nil
-        case "3f": said(); s.styles = [.faithful, .strict]; s.cleanup = .idle
+        case "3f": said(); s.styles = [.strict]; s.cleanup = .idle
         case "4i": said(); s.style = .polish; s.detected = ["Mail"]
         case "4a": said(); s.style = .polish
         case "4b": said(); s.style = .polish; s.app = "Notion"

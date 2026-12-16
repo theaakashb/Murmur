@@ -66,8 +66,8 @@ struct CleanupOptions: Codable, Equatable, Hashable, Sendable {
 
     /// Approved default: every comfort on.
     static let standard = CleanupOptions(punctuation: true, spoken: true)
-    /// Plainly labeled faithful-transcription preset: every cleanup operation off.
-    static let faithful = CleanupOptions(fillers: false, corrections: false, lists: false)
+    /// Every cleanup operation off: the words stay as dictated, apart from dictionary spellings.
+    static let allOff = CleanupOptions(fillers: false, corrections: false, lists: false)
 
     var anyEnabled: Bool { fillers || corrections || lists || punctuation || spoken }
 }

@@ -58,16 +58,15 @@ extension AppController {
         set { for flag in CleanupOptions.Flag.allCases { self[keyPath: flag.global] = newValue[keyPath: flag.path] } }
     }
 
-    /// Faithful disables the edit toggles; choosing another style restores the standard edits. The one place the style maps to the cleanup flags and route.
+    /// Natural with every switch off keeps the words as dictated; choosing Polish or Professional over that restores the standard edits. The one place the style maps to the cleanup flags and route.
     var cleanupStyle: CleanupStyle {
         get {
-            guard cleanupOptions.anyEnabled else { return .faithful }
+            guard cleanupOptions.anyEnabled else { return .strict }
             // Local rules has no model levels: its one cleanup is Natural. A stored level is kept for when a model route is chosen again.
             return !cleanupChoice.runsModelLevels ? .strict : cleanupProfessional ? .professional : cleanupPolish ? .polish : .strict
         }
         set {
-            if newValue == .faithful { useFaithfulTranscription(); return }
-            if cleanupStyle == .faithful { for flag in CleanupOptions.Flag.toggles { self[keyPath: flag.global] = true } }
+            if newValue.needsModel, !cleanupOptions.anyEnabled { for flag in CleanupOptions.Flag.toggles { self[keyPath: flag.global] = true } }
             cleanupPolish = newValue.needsModel; cleanupProfessional = newValue == .professional
             // Polish and Professional need a model route; from Local rules they move to the Local model.
             if newValue.needsModel, !cleanupChoice.runsModelLevels { cleanupChoice = .localModel }

@@ -30,22 +30,29 @@ extension AppController {
         if requiredSpeechSlot.row.isWorking { requiredSpeechSlot.downloader?.cancel() }
         if localSlot.row.isWorking { localSlot.downloader?.cancel() }
     }
-    /// Cleanup beyond Faithful and Natural exists only for English dictation, and only where a model can run.
+    /// Cleanup beyond Natural's rules exists only for English dictation, and only where a model can run.
     var cleanupModelUsable: Bool { chosenSpeechModel == .parakeetEnglish && cleanupChoice != .customAPI && localSlot.downloader != nil }
 
     /// The styles page 3 can show now, on the user's own cleanup route. Local rules and the local model offer Polish and Professional once
     /// the model is ready; a Custom Provider offers all four and says so when it cannot preview them. Apple's model is a writing-mode
     /// engine here, not a cleanup route, so it adds none.
     var guideStyles: [CleanupStyle] {
-        guard chosenSpeechModel == .parakeetEnglish else { return [.faithful] }
-        return localSlot.row.isReady || cleanupChoice == .customAPI ? CleanupStyle.allCases : [.faithful, .strict]
+        guard chosenSpeechModel == .parakeetEnglish else { return [.strict] }
+        return localSlot.row.isReady || cleanupChoice == .customAPI ? CleanupStyle.allCases : [.strict]
+    }
+
+    /// Page 3's choice. Cleanup runs only for English dictation, so with any other speech model Natural keeps every switch off; in English it starts them from the standard edits.
+    func applyGuideStyle(_ style: CleanupStyle) {
+        if chosenSpeechModel != .parakeetEnglish { turnCleanupSwitchesOff() }
+        else if !cleanupOptions.anyEnabled { for flag in CleanupOptions.Flag.toggles { self[keyPath: flag.global] = true } }
+        cleanupStyle = style
     }
 
     /// `raw` as `style` writes it, through the same processing and guard as a dictation, on the user's own route; nil when that route
     /// cannot produce it (no key, offline, model missing). The sentence goes only to a Custom Provider the user has set up and chosen,
     /// never to any other. Never changes a setting.
     func guidePreview(_ raw: String, style: CleanupStyle) async -> String? {
-        guard let processing, style != .faithful else { return raw }
+        guard let processing, chosenSpeechModel == .parakeetEnglish else { return raw }
         let options = CleanupOptions(fillers: true, corrections: true, lists: true, punctuation: true, polish: style.needsModel, professional: style == .professional, spoken: true)
         var providers = CleanupProviders()
         if style.needsModel {
