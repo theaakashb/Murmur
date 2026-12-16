@@ -38,6 +38,8 @@ private func f(_ raw: String, _ rescored: String, aliases: Set<String> = []) -> 
         check(BoostFilter.similarity("akash", "aakash") > 0.8 && BoostFilter.similarity("", "") == 1, "similarity")
         check(f("Nor does it support offline mode.", "Nor does it support offline mode") == "Nor does it support offline mode.", "punctuation the rescorer dropped is kept")
         check(f("Bring it, I mean, if you can.", "Bring it, I Sean if you can.") == "Bring it, I mean, if you can.", "punctuation around a reverted span is kept")
+        check(f("Wallace's laptop needs an update.", "Wallace laptop needs an update.") == "Wallace's laptop needs an update.", "possessive kept")
+        check(f("Chiang\u{2019}s notes were clear.", "Chiang notes were clear.") == "Chiang\u{2019}s notes were clear.", "curly possessive kept")
         check(f("", "") == "", "empty")
         // The model's unknown piece never reaches dictation or meeting text.
         for (heard, written) in [("El Ni<unk>o", "El Nio"), ("<unk> hi", "hi"), ("hi <unk>", "hi"), ("a <unk> b", "a b"), ("hi <unk>.", "hi."),
