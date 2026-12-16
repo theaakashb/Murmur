@@ -37,6 +37,8 @@ public class BoostFilterTests
         c.Check(BoostFilter.Similarity("akash", "aakash") > 0.8 && BoostFilter.Similarity("", "") == 1, "similarity");
         c.Check(F("Nor does it support offline mode.", "Nor does it support offline mode") == "Nor does it support offline mode.", "punctuation the rescorer dropped is kept");
         c.Check(F("Bring it, I mean, if you can.", "Bring it, I Sean if you can.") == "Bring it, I mean, if you can.", "punctuation around a reverted span is kept");
+        c.Check(F("Wallace's laptop needs an update.", "Wallace laptop needs an update.") == "Wallace's laptop needs an update.", "possessive kept");
+        c.Check(F("Chiang\u2019s notes were clear.", "Chiang notes were clear.") == "Chiang\u2019s notes were clear.", "curly possessive kept");
         c.Check(F("", "") == "", "empty");
         c.Done();
     }

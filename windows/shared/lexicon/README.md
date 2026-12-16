@@ -1,8 +1,8 @@
-# English lexicon (Windows)
+# English lexicon (Mac and Windows)
 
-`english-scowl-60.txt.gz` is the word list behind `Lexicon.English.IsCommonWord` in `Murmur.Core`. It stands in for the
-Mac's `NSSpellChecker` check (`isCommonEnglishWord`), so dictionary respelling, learning and BoostFilter give the same
-answers on every PC and in CI. It is pinned like a model: change it only by repeating the steps below.
+`english-scowl-60.txt.gz` is the word list behind `Lexicon.English.IsCommonWord` in `Murmur.Core`. It replaced the
+Mac's `NSSpellChecker` check (`isCommonEnglishWord`); the Mac (`app/EnglishLexicon.swift`) and Windows (`Lexicon.cs`) read this one file with
+the same rules, so dictionary respelling and learning give the same answers on every machine and in CI. It is pinned like a model: change it only by repeating the steps below.
 
 | | |
 |---|---|
@@ -14,9 +14,9 @@ answers on every PC and in CI. It is pinned like a model: change it only by repe
 | Shipped file | `english-scowl-60.txt.gz` (`gzip -9n`), 234,209 bytes, SHA-256 `ffc9f45f19a9fde10fedbc6a3a34c099e4bcd99d9414f04b196040e47b59f682` |
 | License | `LICENSE` here: the SCOWL copyright notice, verbatim up to the `===` line. Size 60 American has no AU or UKACD part (UKACD applies only above size 80, AU only to the `D`/`AU` lists), so nothing more applies. |
 
-Rebuild: `make` in the unpacked archive (needs Python 3, SQLite), then `windows/tools/lexicon/extract.sh <archive-dir> <out-dir>`,
+Rebuild: `make` in the unpacked archive (needs Python 3, SQLite), then `extract.sh <archive-dir> <out-dir>` (the scripts are on the `windows` branch, in `windows/tools/lexicon/`),
 which also writes the shipped list (the SHA-256 it prints must match the table); then `gzip -9n`. Measure with
-`make_sample.py`, `probe.swift`, `agreement.py` and `fixture.py` in the same folder.
+`make_sample.py`, `probe.swift`, `agreement.py` and `fixture.py` from that folder.
 
 ## Choices, measured against NSSpellChecker on this Mac
 
@@ -51,7 +51,7 @@ costly one: a name or term the dictionary should respell would be protected. Siz
 where names, brands and misspellings fall, agree 96.85% with zero false "common"; the 3% disagreements are words
 the Mac knows that SCOWL does not (api, roadmap, standup, e-mail, user-style names).
 
-With the rules below, on the committed fixture (`windows/tests/Murmur.Core.Tests/LexiconNSSpellChecker.tsv`, 4,756
+With the rules below, on the committed fixture (`NSSpellChecker-sample.tsv` in this folder, 4,756
 lowercased words with the Mac's verdicts: 2,500 drawn from the SCOWL superset plus every sampled word outside it): 4,065
 agree (85.47%), 15 false "common", 676 false "not common". On the whole sample: 13,364 / 17,289 (77.30%), 87 false "common".
 

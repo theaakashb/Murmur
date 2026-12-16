@@ -101,9 +101,13 @@ final class DictionaryStore {
     /// The lexicon for lexicon-gated respelling and learned-variant skipping; nil disables both. Set once where the store is built (VOCABULARY.md).
     var isCommonWord: ((String) -> Bool)?
 
-    init(directory: URL, isCommonWord: ((String) -> Bool)? = nil) throws {
+    /// Says a Capitalized word is already a known name, so only a doubled letter may respell it. Without it, the lexicon is asked about the capitalized word.
+    var isKnownName: ((String) -> Bool)?
+
+    init(directory: URL, isCommonWord: ((String) -> Bool)? = nil, isKnownName: ((String) -> Bool)? = nil) throws {
         self.directory = directory
         self.isCommonWord = isCommonWord
+        self.isKnownName = isKnownName
         try reload()
     }
 
@@ -263,7 +267,7 @@ final class DictionaryStore {
                 if let entry = table[key] { return (length, entry) }
                 guard length == 1, key.count >= 5, key.allSatisfy(\.isLetter), let common = isCommonWord, !common(key) else { return nil }
                 // Recognized names allow only one doubled letter, not broader phonetic swaps.
-                let unfamiliar = key.count >= 6 && !common(key.capitalized)
+                let unfamiliar = key.count >= 6 && !(isKnownName ?? common)(key.capitalized)
                 let exact = terms.filter { TermText.fold($0.preferred) == key }
                 let candidates = exact.isEmpty ? terms.filter { term in
                     (unfamiliar || Self.addsDoubledLetter(to: key, spelling: TermText.fold(term.preferred))) &&

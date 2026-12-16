@@ -35,14 +35,11 @@ extension AppController {
         do { try processing.updateEntry(id: entry.id, preferred: preferred, variants: variants, enabled: enabled); dictionaryMessage = ""; return true }
         catch { dictionaryMessage = (error as? StoreError)?.description ?? "Could not save the dictionary."; return false }
     }
-    /// Recomputed when the Dictionary page opens and after each answer; spell checks are cached for the launch.
+    /// Recomputed when the Dictionary page opens and after each answer.
     func refreshDictionarySuggestions() {
         let dismissed = Set(UserDefaults.standard[Prefs.dismissedSuggestions])
         dictionarySuggestions = DictionarySuggestions.find(history.filter { $0.editOriginal == nil }.map { (raw: $0.rawText, final: $0.finalText) }, entries: dictionaryEntries,
-                                                           dismissed: dismissed, isCommonWord: { [self] word in
-            if let known = spellingCache[word] { return known }
-            let common = isCommonEnglishWord(word); spellingCache[word] = common; return common
-        })
+                                                           dismissed: dismissed, isCommonWord: isCommonEnglishWord)
     }
     func acceptDictionarySuggestion(_ suggestion: DictionarySuggestion, preferred: String) {
         let spelling = preferred.trimmingCharacters(in: .whitespaces)
@@ -77,18 +74,13 @@ extension AppController {
     }
 }
 
-/// The learning lexicon: a word is common when the English spell checker
-/// finds no misspelling in it, so ordinary-word swaps (lunch→launch) are never learned.
-/// CorrectionLedger calls it on the main thread only.
+/// The learning and respelling lexicon: a word is common when the shipped English word list (the one
+/// Windows uses too) has it, so ordinary-word swaps (lunch→launch) are never learned.
 extension ProcessingCoordinator {
     /// The one place the app supplies the lexicon; it lives on the dictionary store from here on.
     static func inApp(directory: URL) throws -> ProcessingCoordinator {
-        try ProcessingCoordinator(directory: directory, isCommonWord: isCommonEnglishWord)
+        try ProcessingCoordinator(directory: directory, isCommonWord: isCommonEnglishWord, isKnownName: { EnglishLexicon.shared.isKnownName($0) })
     }
 }
 
-func isCommonEnglishWord(_ word: String) -> Bool {
-    MainActor.assumeIsolated {
-        NSSpellChecker.shared.checkSpelling(of: word, startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound
-    }
-}
+func isCommonEnglishWord(_ word: String) -> Bool { EnglishLexicon.shared.isCommonWord(word) }

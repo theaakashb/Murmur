@@ -107,7 +107,6 @@ enum ScreenRequest: Equatable {
     @Published var cues: [VoiceCue] = []
     @Published var cueMessage = ""
     @Published var dictionarySuggestions: [DictionarySuggestion] = []
-    var spellingCache: [String: Bool] = [:]
     // Model downloads. Each slot's message reports the last download action, never interrupting dictation.
     @Published var modelSlot: ModelSlot
     @Published var tdtSlot: ModelSlot

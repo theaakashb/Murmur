@@ -60,13 +60,13 @@ FluidAudio's package includes these targets, which are linked into the FluidAudi
 - The dictation language picker shows flag images from **lipis/flag-icons** v7.6.0 (MIT, Copyright (c) 2013 Panayiotis Lipiridis, https://github.com/lipis/flag-icons), commit `0d8909b00aa8418802a5abf2afa82356b129a7ef`. Licence checked at that commit: MIT, the repository's only licence file (https://github.com/lipis/flag-icons/blob/0d8909b00aa8418802a5abf2afa82356b129a7ef/LICENSE). 33 unmodified `flags/4x3` SVGs (158,740 bytes) are in `windows/src/Murmur.App/Assets/Flags/`, with the upstream LICENSE (SHA-256 `fc0231cc…0336`) and the per-file SHA-256 list in that folder's README. Windows has no emoji flag glyphs, so the Mac's emoji flags are not used there.
 - Release duty: ship `Assets/Flags/LICENSE` with the Windows app (the project copies it beside the SVGs).
 
-### SCOWL English word list (bundled in the Windows app)
+### SCOWL English word list (bundled in the Mac and Windows apps)
 
-- `windows/shared/lexicon/english-scowl-60.txt.gz`: 88,210 lowercase American English words from SCOWL (Spell Checker Oriented Word Lists) by Kevin Atkinson, https://github.com/en-wl/wordlist, release `rel-2026.02.25`, size 60. It stands in for the spell checker the Mac uses to tell ordinary words from names.
+- `windows/shared/lexicon/english-scowl-60.txt.gz`: 88,210 lowercase American English words from SCOWL (Spell Checker Oriented Word Lists) by Kevin Atkinson, https://github.com/en-wl/wordlist, release `rel-2026.02.25`, size 60. Both apps use it to tell ordinary words from names.
 - License: the SCOWL notice in `windows/shared/lexicon/LICENSE` (permission to use, copy, modify, distribute and sell, provided the copyright notice and permission notice appear in all copies and supporting documentation; provided "as is"). The AU, UKACD and WordNet terms in the upstream `Copyright` file do not apply to this list, which is American, size 60 and drawn from none of those parts. Checked November 19, 2026.
 - `windows/shared/lexicon/english-names-60.txt.gz`: 8,995 lowercased words from the same release and selection that SCOWL lists only with a capital letter (names), used only to recognise a name; same licence.
 - **Modified:** words with capital letters, abbreviations and special categories removed, then sorted and gzipped (`windows/tools/lexicon/`). Provenance, SHA-256 and measurements: `windows/shared/lexicon/README.md`.
-- Release duty: ship `windows/shared/lexicon/LICENSE` with the Windows app.
+- Release duty: ship `windows/shared/lexicon/LICENSE` with each app (the Mac build copies it as `SCOWL-LICENSE`).
 
 ### Murmur Cleanup 1.2B, GGUF (downloaded at run time on Windows)
 

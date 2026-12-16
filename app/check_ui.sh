@@ -10,6 +10,7 @@ swiftc -swift-version 5 -target "$swift_target" \
 mkdir -p "$fixture_path/Contents/Resources"
 cp -R "$project_root/app/Fonts" "$fixture_path/Contents/Resources/"
 cp -R "$project_root/app/Images" "$fixture_path/Contents/Resources/"
+cp "$project_root/windows/shared/lexicon/english-scowl-60.txt.gz" "$project_root/windows/shared/lexicon/english-names-60.txt.gz" "$fixture_path/Contents/Resources/"
 cp "$project_root/module-one/models/artifact-pins.json" "$fixture_path/Contents/Resources/artifact-pins.json"
 cp "$project_root/app/Info.plist" "$fixture_path/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable UIQA' "$fixture_path/Contents/Info.plist"

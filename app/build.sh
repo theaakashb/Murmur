@@ -27,6 +27,8 @@ swiftc -O -swift-version 5 -target "$swift_target" \
 cp -R "$project_root/app/Fonts" "$app_path/Contents/Resources/"
 cp -R "$project_root/app/Images" "$app_path/Contents/Resources/"
 cp -R "$project_root/app/Licenses" "$app_path/Contents/Resources/"
+cp "$project_root/windows/shared/lexicon/english-scowl-60.txt.gz" "$project_root/windows/shared/lexicon/english-names-60.txt.gz" "$app_path/Contents/Resources/"
+cp "$project_root/windows/shared/lexicon/LICENSE" "$app_path/Contents/Resources/SCOWL-LICENSE"
 cp "$project_root/LICENSE" "$project_root/THIRD_PARTY_NOTICES.md" "$app_path/Contents/Resources/"
 cp "$project_root/app/Info.plist" "$app_path/Contents/Info.plist"
 mkdir -p "$app_path/Contents/Frameworks"

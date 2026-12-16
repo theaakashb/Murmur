@@ -1,18 +1,21 @@
-// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner PrivateFiles Dictionary Learning VoiceCues Retention
+// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner PrivateFiles Dictionary Learning VoiceCues Retention EnglishLexicon
 import Foundation
 
 // Golden outputs of CorrectionFilter (evaluate, replacements, plausibleEdit, phoneticKey, letters, embedsOrdinary) and CorrectionLedger
-// over synthetic text. Lexicons: "none" (nil), "file" (windows/golden/lexicon.txt, exact-word lookup) or "list" (the case's own words).
+// over synthetic text. Lexicons: "none" (nil), "file" (the shipped word list, `EnglishLexicon`) or "list" (the case's own words).
 // Ledger cases are op sequences replayed against temp-folder stores; entry ids and session ids are random, so ops name sessions and
 // refer to entries by index. One case per line. Run from the repository root.
-let lexiconWords: Set<String> = Set(try! String(contentsOfFile: "windows/golden/lexicon.txt", encoding: .utf8).split(separator: "\n").map(String.init))
+// The real shipped lists, not a stub: the same files the apps read (windows/shared/lexicon/README.md).
+let realLexicon = try! EnglishLexicon(gzipFile: URL(fileURLWithPath: "windows/shared/lexicon/english-scowl-60.txt.gz"), namesFile: URL(fileURLWithPath: "windows/shared/lexicon/english-names-60.txt.gz"))
 func lexicon(_ mode: String, _ words: [String]) -> ((String) -> Bool)? {
     switch mode {
-    case "file": return { lexiconWords.contains($0) }
+    case "file": return { realLexicon.isCommonWord($0) }
     case "list": let set = Set(words); return { set.contains($0) }
     default: return nil
     }
 }
+/// The shipped names list backs the unfamiliar-word test in "file" mode, as in the app.
+func knownName(_ mode: String) -> ((String) -> Bool)? { mode == "file" ? { realLexicon.isKnownName($0) } : nil }
 
 struct FilterCase: Encodable { var source: String, target: String, manual: [String], lex: String, words: [String], kind: String, a: String, b: String }
 struct ReplCase: Encodable { var original: String, current: String, failure: String?, changes: [[String]]? }
@@ -38,6 +41,7 @@ final class Env {
     var ledger: CorrectionLedger
     var sessions: [String: UUID] = [:]
     var lex: ((String) -> Bool)?
+    var known: ((String) -> Bool)?
     var counter = 0
     init(_ dir: URL) throws {
         self.dir = dir
@@ -67,7 +71,7 @@ final class Env {
     func run(_ op: [String]) throws -> String {
         let a = Array(op.dropFirst())
         switch op[0] {
-        case "lex": lex = lexicon(a[0], Array(a.dropFirst())); ledger.isCommonWord = lex; return "ok"
+        case "lex": lex = lexicon(a[0], Array(a.dropFirst())); known = knownName(a[0]); ledger.isCommonWord = lex; dict.isKnownName = known; return "ok"
         case "record": return outcome(try ledger.record(ObservedCorrection(sessionID: sid(a[0]), source: a[1], target: a[2], observedAt: at(a[3]))))
         case "settle": return try ledger.settle(sessionID: sid(a[0])).map(\.preferred).joined(separator: ",")
         case "revert": try ledger.revert(sessionID: sid(a[0])); return "ok"
@@ -85,7 +89,7 @@ final class Env {
         case "addLearned": try dict.add(preferred: a[0], variants: a[1].split(separator: "|").map(String.init), source: .learned); return "ok"
         case "apply": return dict.apply(to: a[0])
         case "reopen":
-            dict = try DictionaryStore(directory: dir, isCommonWord: lex); ledger = try CorrectionLedger(directory: dir, dictionary: dict); return "ok"
+            dict = try DictionaryStore(directory: dir, isCommonWord: lex, isKnownName: known); ledger = try CorrectionLedger(directory: dir, dictionary: dict); return "ok"
         case "legacy":
             // a[0] is the ledger file with {ID} (first learned entry) and {OLD} (a fixed session id) filled in.
             let json = a[0].replacingOccurrences(of: "{ID}", with: learned[0].id.uuidString).replacingOccurrences(of: "{OLD}", with: "11111111-1111-1111-1111-111111111111")
@@ -195,7 +199,7 @@ func lines<T: Encodable>(_ name: String, _ items: [T]) -> String {
 
         var keys: [KeyCase] = []
         var keyInputs = ["Acme", "Akme", "Kubernetes", "Coopernetties", "phone", "Philip", "photo graph", "Zoë", "e-mail", "O\u{2019}Brien", "don't", "a.b c", "  spaced   out ", "", " ", "x", "ChatGPT", "ChadJuT", "123 abc", "日本語", "😀", "Node.js", "New York City", "Mr. Smith's", "AI-based, yes", "\ta\tb\n", "tab\u{00A0}nbsp", "CRLF\r\nnext", "a\u{2028}b"]
-        keyInputs += lexiconWords.sorted().prefix(40)
+        keyInputs += realLexicon.words.sorted().prefix(40)
         for s in keyInputs {
             keys.append(KeyCase(input: s, letters: CorrectionFilter.letters(s), phonetic: CorrectionFilter.phoneticKey(s),
                                 tokens: TermText.tokens(s).map { "\($0.start),\($0.end),\($0.text)" }, phraseKey: TermText.phraseKey(s),

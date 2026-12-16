@@ -110,6 +110,8 @@ public static class BoostFilter
             var rawWords = a.GetRange(i0, i - i0).Select(w => w.Folded).ToList();
             bool keep = Letters(rawSpan) == Letters(newSpan) || aliases.Contains(string.Join(" ", rawWords))
                 || (rawWords.Any(w => !isCommonWord(w)) && Similarity(Letters(rawSpan), Letters(newSpan)) >= 0.5);
+            // The rescorer's vocabulary has no apostrophe, so "Wallace's" comes back "Wallace": keep the possessive.
+            if (keep && rawWords.Count > 0 && rawWords[^1].EndsWith("'s", StringComparison.Ordinal) && !b[j - 1].Folded.EndsWith("'s", StringComparison.Ordinal)) newSpan += rawSpan[^2..];
             if (keep) kept.Add(new Replacement(a[i0].Start, a[i - 1].End, rawSpan, newSpan));
         }
         return kept;
