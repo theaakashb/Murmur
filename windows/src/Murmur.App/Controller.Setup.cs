@@ -29,7 +29,7 @@ internal sealed partial class Controller
 
     async Task<string?> PreviewCore(string raw, CleanupStyle style, CancellationToken ct)
     {
-        var (route, options) = CleanupStyles.Select(style, RouteSettings.Load(s.Settings).Cleanup, ProcessingSettings.Load(s.Settings).Options);
+        var (route, options) = CleanupStyles.Select(style, RouteSettings.Load(s.Settings).Cleanup, GuideBase());
         var routes = RouteSettings.Load(s.Settings) with { Cleanup = route };
         var effective = route.EffectiveOptions(options with { TrustModel = false });
         var plan = RoutePlan.Make(routes, effective.AnyEnabled, s.Key);
@@ -37,14 +37,15 @@ internal sealed partial class Controller
         return GuidePreview.Resolve(route, style, new PreviewRun(result.FinalText, plan.Cleaner is not null, result.Held, result.Fallback is not null), raw);
     }
 
+    CleanupOptions GuideBase() => CleanupStyles.GuideBase(
+        (DictationLanguages.Create(s.Settings.Get(Prefs.DictationLanguages)) ?? DictationLanguages.English).LocalModel == LocalSpeechModel.ParakeetEnglish,
+        ProcessingSettings.Load(s.Settings).Options);
+
     /// <summary>The guide's "Use style" button: the same settings Settings > Cleanup writes.</summary>
     public void ApplyCleanupStyle(CleanupStyle style)
     {
         var routes = RouteSettings.Load(s.Settings);
-        // As the Mac's applyGuideStyle: cleanup runs only for English dictation, so with any other speech model Natural keeps every switch off; in English it starts them from the defaults.
-        var english = (DictationLanguages.Create(s.Settings.Get(Prefs.DictationLanguages)) ?? DictationLanguages.English).LocalModel == LocalSpeechModel.ParakeetEnglish;
-        var saved = ProcessingSettings.Load(s.Settings).Options;
-        var (route, options) = CleanupStyles.Select(style, routes.Cleanup, !english ? CleanupOptions.AllOff : saved.AnyEnabled ? saved : CleanupOptions.Standard);
+        var (route, options) = CleanupStyles.Select(style, routes.Cleanup, GuideBase());
         s.Settings.Set(Prefs.CleanupFillers, options.Fillers);
         s.Settings.Set(Prefs.CleanupCorrections, options.Corrections);
         s.Settings.Set(Prefs.CleanupLists, options.Lists);

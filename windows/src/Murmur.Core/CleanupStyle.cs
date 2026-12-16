@@ -28,6 +28,10 @@ public static class CleanupStyles
             : options.Polish ? CleanupStyle.Polish : CleanupStyle.Natural;
     }
 
+    /// <summary>The switches the welcome guide starts a style from, shared by its preview and by Use style so they cannot disagree: cleanup runs only for English dictation, so other speech models start all off; in English, all-off switches start from the defaults.</summary>
+    public static CleanupOptions GuideBase(bool english, CleanupOptions saved) =>
+        !english ? CleanupOptions.AllOff : saved.AnyEnabled ? saved : CleanupOptions.Standard;
+
     public static (CleanupChoice Route, CleanupOptions Options) Select(CleanupStyle style, CleanupChoice route, CleanupOptions saved)
     {
         // Natural keeps the switches as they are (all off keeps the words as dictated); Polish and Professional over all-off switches start from the defaults.

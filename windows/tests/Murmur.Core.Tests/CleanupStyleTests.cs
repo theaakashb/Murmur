@@ -6,6 +6,23 @@ namespace Murmur.Core.Tests;
 public class CleanupStyleTests
 {
     [Fact]
+    public void GuideStartsFromTheSameSwitchesForPreviewAndApply()
+    {
+        var partial = CleanupOptions.AllOff with { Fillers = true };
+        Assert.Equal(CleanupOptions.Standard, CleanupStyles.GuideBase(true, CleanupOptions.AllOff));
+        Assert.Equal(CleanupOptions.AllOff, CleanupStyles.GuideBase(false, CleanupOptions.Standard));
+        Assert.Equal(partial, CleanupStyles.GuideBase(true, partial));
+
+        // A setting saved as Faithful (every switch off) loads from the store and previews Natural with the standard edits, which is what Use style applies.
+        var store = new InMemorySettingsStore();
+        new ProcessingSettings { Options = CleanupOptions.AllOff }.Save(store);
+        var saved = ProcessingSettings.Load(store).Options;
+        Assert.False(saved.AnyEnabled);
+        var natural = CleanupStyles.Select(CleanupStyle.Natural, CleanupChoice.LocalRules, CleanupStyles.GuideBase(true, saved));
+        Assert.Equal(CleanupOptions.Standard, natural.Options);
+    }
+
+    [Fact]
     public void ExplicitStyleSelectionMapsToFlagsAndRemembersTheProvider()
     {
         using var _ = LocalCleanupModels.Use(PlainModel.Profile); // a model without levels on its route
