@@ -791,7 +791,14 @@ struct ThrowingCleaner: Cleaner {
                            ("Pay 5.50 now. I mean. 75 now.", "Pay 75 now."), ("Meet at 2.30 pm. I mean. 3.30 pm.", "Meet at 3.30 pm."),
                            ("Version 2.1 ships. I mean. Version 2.2 ships.", "Version 2.2 ships."),
                            // "Dr." ends a sentence to the restart regex, as it did before this change; the cue is left as spoken.
-                           ("Call Dr. Patel. I mean. Call Dr. Smith.", "Call Dr. Patel. I mean. Call Dr. Smith.")] {
+                           ("Call Dr. Patel. I mean. Call Dr. Smith.", "Call Dr. Patel. I mean. Call Dr. Smith."),
+                           // Earlier sentences stay; only the sentence right before the cue is compared and replaced.
+                           ("Hi. Yes. Call Bob. I mean. Call Ann.", "Hi. Yes. Call Ann."), ("Hi! Really? Call Bob. I mean. Call Ann.", "Hi! Really? Call Ann."),
+                           ("Thanks. Ok. Meet at noon. I mean. Meet at one.", "Thanks. Ok. Meet at one."),
+                           // "Bob" alone against "Go Ann" is no one-word swap; "Go. Bob." is two sentences, not one.
+                           ("Hi. Go. Bob. I mean. Go Ann.", "Hi. Go. Bob. I mean. Go Ann."),
+                           ("Hi. Yes. Pay 5.50 now. I mean. Pay 7.50 now.", "Hi. Yes. Pay 7.50 now."),
+                           ("Hi there. Call Dr. Patel. I mean. Call Dr. Smith.", "Hi there. Call Dr. Patel. I mean. Call Dr. Smith.")] {
             expect(RuleCleaner.applyCorrections(raw) == out, "stand-alone cue: \(raw) -> \(RuleCleaner.applyCorrections(raw))")
         }
         for raw in ["I'm late. Sorry. I'm here now.", "We shipped it. No. We tested it.", "I finished the report. I mean. I still need to proofread it."] {
@@ -799,6 +806,8 @@ struct ThrowingCleaner: Cleaner {
             expect(CleanupGuard.professionalDrift(raw: raw, cleaned: kept) == .unexplainedDeletion, "a dropped sentence before a bare cue is held: \(raw)")
         }
         expect(CleanupGuard.professionalDrift(raw: "Send the report to finance. I mean. Then we can close the books.", cleaned: "Then we can close the books.") == .unexplainedDeletion, "a dropped sentence before a stand-alone I mean is held")
+        expect(CleanupGuard.professionalDrift(raw: "Hi. Yes. Call Bob. I mean. Call Ann.", cleaned: "Hi. Yes. Call Ann.") == nil, "a restart after two sentences passes the drift check")
+        expect(CleanupGuard.professionalDrift(raw: "Hi. Yes. Send the report to finance. I mean. Then we can close the books.", cleaned: "Hi. Yes. Then we can close the books.") == .unexplainedDeletion, "a dropped sentence after two sentences is held")
         // A leading discourse word may go; a sentence with content may not.
         for raw in ["Okay, the tests pass. Well, I checked the folder. Ship it.", "Okay, the tests pass. I checked the folder, well. Ship it."] {
             expect(CleanupGuard.professionalDrift(raw: raw, cleaned: "The tests pass. Ship it.", terms: []) == .unexplainedDeletion, "dropped sentence is held: \(raw)")
