@@ -775,12 +775,23 @@ struct ThrowingCleaner: Cleaner {
             expect(CleanupGuard.professionalDrift(raw: raw, cleaned: out, terms: ["Akme"]) == nil, "Professional edit passes the drift check: \(out)")
         }
         // A cue spoken as its own sentence resolves to the restarted sentence; other sentences stay as spoken.
-        for (raw, out) in [("Call Bob. I mean. Call Ann.", "Call Ann."), ("Call Bob. Sorry. Call Ann.", "Call Ann."), ("Call Bob. No. Call Ann.", "Call Ann."),
+        for (raw, out) in [("Call Bob. I mean. Call Ann.", "Call Ann."), ("Call Bob. Sorry. Call Ann.", "Call Bob. Sorry. Call Ann."), ("Call Bob. No. Call Ann.", "Call Bob. No. Call Ann."),
                            ("Hi. Call Bob. I mean. Call Ann. Thanks.", "Hi. Call Ann. Thanks."), ("Meet at noon. I mean. Meet at one.", "Meet at one."),
                            ("Book it for Tuesday. I mean. Wednesday.", "Book it for Wednesday."), ("Call Bob. I mean. Ann.", "Call Ann."), ("Call Bob, I mean Ann.", "Call Ann."),
                            ("Send the report to finance. I mean. Then we can close the books.", "Send the report to finance. I mean. Then we can close the books."),
-                           ("Call Bob. Sorry. Ask Ann.", "Call Bob. Sorry. Ask Ann.")] {
+                           ("Call Bob. Sorry. Ask Ann.", "Call Bob. Sorry. Ask Ann."),
+                           ("I'm late. Sorry. I'm here now.", "I'm late. Sorry. I'm here now."), ("I need help. Sorry. I need it now.", "I need help. Sorry. I need it now."),
+                           ("We shipped it. No. We tested it.", "We shipped it. No. We tested it."), ("Is it ready. No. Is it close?", "Is it ready. No. Is it close?"),
+                           ("I finished the report. I mean. I still need to proofread it.", "I finished the report. I mean. I still need to proofread it."),
+                           ("We should go. I mean. We have time though.", "We should go. I mean. We have time though."),
+                           ("Meet on Tuesday. No. On Wednesday.", "Meet on Wednesday."), ("Meet on Tuesday. I mean. On Wednesday.", "Meet on Wednesday."),
+                           ("Send it to Bob. I mean. To Ann.", "Send it to Ann."), ("Use the old file. I mean. The new file.", "Use the new file."),
+                           ("Book the room at 3. I mean. At 4 pm.", "Book the room at 4 pm."), ("Ship the red one. Sorry. The blue one.", "Ship the blue one.")] {
             expect(RuleCleaner.applyCorrections(raw) == out, "stand-alone cue: \(raw) -> \(RuleCleaner.applyCorrections(raw))")
+        }
+        for raw in ["I'm late. Sorry. I'm here now.", "We shipped it. No. We tested it.", "I finished the report. I mean. I still need to proofread it."] {
+            let kept = String(raw[raw.range(of: ". ", options: .backwards)!.upperBound...])
+            expect(CleanupGuard.professionalDrift(raw: raw, cleaned: kept) == .unexplainedDeletion, "a dropped sentence before a bare cue is held: \(raw)")
         }
         expect(CleanupGuard.professionalDrift(raw: "Send the report to finance. I mean. Then we can close the books.", cleaned: "Then we can close the books.") == .unexplainedDeletion, "a dropped sentence before a stand-alone I mean is held")
         // A leading discourse word may go; a sentence with content may not.

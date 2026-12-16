@@ -226,18 +226,25 @@ struct RuleCleaner: Cleaner {
         for m in splitCue.matches(in: text, range: NSRange(location: 0, length: ns.length)).reversed() {
             guard NSMaxRange(m.range) <= limit else { continue }
             // A cue spoken as its own sentence ("Call Bob. I mean. Call Ann.") before a whole sentence: the rejoin would
-            // read that sentence's capital as a name ("Call Call Ann."). A restart with the same first word replaces the
-            // sentence before the
-            // cue; any other sentence that does not open with a swappable word is not a correction and stays as spoken.
+            // read that sentence's capital as a name ("Call Call Ann."). A restart that swaps exactly one word of the
+            // sentence before the cue replaces it. Bare "No." and "Sorry." are often an answer or an apology, so they never
+            // restart; any other sentence that does not open with a word the rejoin lowercases stays as spoken.
             let next = CleanupText.tokenize(ns.substring(from: m.range(at: 3).location))
             if ns.substring(with: NSRange(location: NSMaxRange(m.range(at: 2)), length: 1)) == ".",
                next.prefix(while: { !$0.isTerminal }).filter({ $0.kind == .word }).count >= 2 {
                 let before = ns.substring(to: m.range.location)
                 let start = before.range(of: #"[.!?\n]\s*"#, options: [.regularExpression, .backwards]).map { before[..<$0.upperBound].utf16.count } ?? 0
-                let first = CleanupText.tokenize((before as NSString).substring(from: start)).first { $0.kind == .word }
-                let restart = first != nil && first?.lower == next.first(where: { $0.kind == .word })?.lower
+                let old = CleanupText.tokenize((before as NSString).substring(from: start)).filter { $0.kind == .word }.map(\.lower)
+                let new = next.prefix(while: { !$0.isTerminal }).filter { $0.kind == .word }.map(\.lower)
+                let cueWords = ns.substring(with: m.range(at: 2)).lowercased().split(separator: " ").map(String.init)
+                // Same length, one slot swapped: "Call Bob / Call Ann", not "I finished it / I still need to check it".
+                let restart = old.count == new.count && zip(old, new).filter { $0 != $1 }.count == 1
+                    && !CleanupLexicon.commaRequiredCues.contains(cueWords)
                     && CleanupText.quotedMask(CleanupText.tokenize(before)).last != true
-                if !restart && category(next, 0) == nil { continue }
+                let w = ns.substring(with: m.range(at: 3)).lowercased()
+                let lowers = CleanupLexicon.relativeTimes.contains(w) || CleanupLexicon.colors.contains(w) || anchors.contains(w)
+                    || CleanupText.ordinals[w] != nil || CleanupText.numberValue(w) != nil
+                if !restart && !lowers && category(next, 0) == nil { continue }
                 if restart {
                     let cut = NSRange(location: start, length: m.range(at: 3).location - start)
                     out = (out as NSString).replacingCharacters(in: cut, with: "")
