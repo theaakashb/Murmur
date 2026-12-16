@@ -549,7 +549,7 @@ struct WelcomeGuideView: View {
         }
     }
     private func preview(_ style: CleanupStyle) -> String {
-        if s.sample { return use.samples[CleanupStyle.allCases.firstIndex(of: style) ?? 0] }
+        if s.sample { return use.samples[(CleanupStyle.allCases.firstIndex(of: style) ?? 0) + 1] }
         return s.previews[style] ?? "…"
     }
     private func loadPreviews() async {
@@ -647,7 +647,7 @@ struct WelcomeGuideView: View {
         switch s.page {
         case .uses: WelcomeGuide.acceptTerms(); controller.startGuideDownloads(); go(.firstWords)
         case .firstWords: go(.voice)
-        case .voice: if let style = s.style { s.progress.style = style.label; controller.cleanupStyle = style }; go(.everywhere)
+        case .voice: if let style = s.style { s.progress.style = style.label; controller.applyGuideStyle(style) }; go(.everywhere)
         case .everywhere: guard WelcomeGuide.termsAccepted() else { go(.uses); return }; WelcomeGuide.complete(); close()
         }
     }

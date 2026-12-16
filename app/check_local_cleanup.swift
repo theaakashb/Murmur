@@ -199,7 +199,7 @@ private func alive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
         check(trusted.outcome == .insert("Are you free later?") && trusted.cleanupPath == .modelAccepted, "Professional on the Local model is trusted")
         providers.custom = provider(rec) { _ in "Can you send me the report by 5, the quarterly one, not the monthly one?" }
         let ok = await p.processAsync(deadlineRaw, providers: providers)
-        check(ok.fallback == nil && ok.promptHash == "local-fixed", "a faithful output is accepted and the fixed prompt is recorded")
+        check(ok.fallback == nil && ok.promptHash == "local-fixed", "an all-off output is accepted and the fixed prompt is recorded")
 
         // Polish: trusted, so the dropped negation below is held only by the truncation check.
         settings.options.professional = false; try p.update(settings, persist: false)

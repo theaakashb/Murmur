@@ -466,7 +466,7 @@ enum ScreenRequest: Equatable {
         if panel.runModal() == .OK, let url = panel.url { modelDirectory = url.path }
     }
     /// Settings apply as soon as they change; there is no Apply button. Changes made in the same
-    /// moment (Faithful Transcription flips three toggles) apply once. Confirmations still appear,
+    /// moment (turning every cleanup switch off flips several toggles) apply once. Confirmations still appear,
     /// and Cancel puts the control back.
     func settingsChanged() {
         guard !applyScheduled else { return }
@@ -1287,7 +1287,7 @@ enum ScreenRequest: Equatable {
         guard let retry else { hasRecoveryAudio = false; return }
         hasRecoveryAudio = ((try? FileManager.default.contentsOfDirectory(at: retry.directory, includingPropertiesForKeys: nil)) ?? []).contains { $0.pathExtension == "wav" }
     }
-    func useFaithfulTranscription() { for flag in CleanupOptions.Flag.toggles { self[keyPath: flag.global] = false } }
+    func turnCleanupSwitchesOff() { for flag in CleanupOptions.Flag.toggles { self[keyPath: flag.global] = false } }
     /// Starts (or restarts, when what it loads changed) the warm helper in the background, so the
     /// next dictation does not wait for a model load.
     func prewarm() {

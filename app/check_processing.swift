@@ -153,15 +153,15 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
 
         // All options off: dictionary-applied raw text, no cleaner call.
         var settings = p.settings
-        settings.options = .faithful
+        settings.options = .allOff
         try p.update(settings)
         let spy = SpyCleaner(.fixed("should not be used")); p.localCleaner = spy
-        check((p.process("Um, I called acme today.")).outcome == .insert("Um, I called Akme today."), "faithful applies dictionary only")
+        check((p.process("Um, I called acme today.")).outcome == .insert("Um, I called Akme today."), "all-off applies dictionary only")
         let result2 = p.process("so, um, ack me and the like")
-        check(result2.outcome == .insert("so, um, Akme and the like"), "faithful multiword variant")
-        check(spy.calls == 0, "faithful never calls the cleaner")
-        check(result2.cleanupPath == .off, "faithful outcome is off")
-        check((p.process("No terms here, um.")).outcome == .insert("No terms here, um."), "faithful without terms is raw")
+        check(result2.outcome == .insert("so, um, Akme and the like"), "all-off multiword variant")
+        check(spy.calls == 0, "all-off never calls the cleaner")
+        check(result2.cleanupPath == .off, "all-off outcome is off")
+        check((p.process("No terms here, um.")).outcome == .insert("No terms here, um."), "all-off without terms is raw")
 
         let firstEvidence = p.process("Call acme.")
         let secondEvidence = p.process("No dictionary terms.")
@@ -212,7 +212,7 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         let custom = CleanupProviders(route: .custom)
         check((p.process("Um, hello acme.", providers: custom)).outcome == .insert("Um, hello Akme."), "sync cloud route uses local rules")
         check(local.calls == 1, "sync cloud route ran local rules once")
-        settings.options = .faithful
+        settings.options = .allOff
         try p.update(settings)
         check((p.process("Um, hello acme.", providers: custom)).outcome == .insert("Um, hello Akme."), "cloud route with options off needs no provider")
         settings.options = .standard
@@ -229,11 +229,11 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         try p.dictionary.add(preferred: "Notion", variants: [])
         try p.dictionary.add(preferred: "Network", variants: [])
         try p.dictionary.add(preferred: "Postgres", variants: [])
-        var settings = p.settings; settings.options = .faithful
+        var settings = p.settings; settings.options = .allOff
         try p.update(settings, persist: false)
         let bare = try DictionaryStore(directory: p.dictionary.directory)  // same entries, no lexicon
         for raw in ["Send the shelfmate report to Akash and Spassyboy.", "Send the Shelfmed report to Akash and Spasiboy.", "Send the Shelfmet report to Akash and spacey boy."] {
-            check((p.process(raw)).outcome == .insert("Send the Shelfmate report to Aakash and spaceyboi."), "Faithful repairs measured single-word ASR misspellings: \(raw)")
+            check((p.process(raw)).outcome == .insert("Send the Shelfmate report to Aakash and spaceyboi."), "All-off repairs measured single-word ASR misspellings: \(raw)")
             check(bare.apply(to: raw) == raw.replacingOccurrences(of: "Akash", with: "Aakash").replacingOccurrences(of: "spacey boy", with: "spaceyboi"), "without a lexicon only explicit variants apply")
         }
         for raw in ["Ask Robert about the report.", "Ask robert about the report.", "Nothing else.", "the network", "PostgreSQL", "Send a shelf made report.", "Spassyboy's Shelfmet-based report", "Shelfmet2"] {
@@ -261,7 +261,7 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         for term in ["allison", "michelle", "Rupert", "Roberto", "Stephen", "dinner", "dessert", "Aaron", "spaceyboi"] {
             try p.dictionary.add(preferred: term, variants: [], source: .learned)
         }
-        var settings = p.settings; settings.options = .faithful; try p.update(settings, persist: false)
+        var settings = p.settings; settings.options = .allOff; try p.update(settings, persist: false)
         let cleaner = SpyCleaner(.fail); p.localCleaner = cleaner
         try check(DictionaryStore(directory: p.dictionary.directory).apply(to: "Call Akash.") == "Call Akash.", "preferred-only correction requires a lexicon")
         for (raw, expected) in [
@@ -301,7 +301,7 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         for term in ["Shelfmate", "Notion", "Gemini", "Sean", "Jean", "Rupert", "Tyler", "OpenRouter", "Supabase", "Clouddev", "kubectl", "Kubernetes", "Tailscale", "Postgres", "Figma", "GitHub", "OpenAI", "API", "JSON", "allison", "michelle", "dinner", "dessert", "Roberto", "Stephen", "Aaron"] {
             try p.dictionary.add(preferred: term, variants: [], source: .learned)
         }
-        var settings = p.settings; settings.options = .faithful; try p.update(settings, persist: false)
+        var settings = p.settings; settings.options = .allOff; try p.update(settings, persist: false)
         for (raw, expected) in [
             ("Send the shelfmate report to Akash and Spassyboy.", "Send the Shelfmate report to Aakash and spaceyboi."),
             ("Please ask Akash to call Spasiboy about Shelfmet.", "Please ask Aakash to call spaceyboi about Shelfmate."),
@@ -347,14 +347,14 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         var providers = CleanupProviders(route: .custom)
         var base = p.settings; base.screenContext = true
         for kind in PolicyProvider.allCases {
-            for (name, polish, professional) in [("faithful", false, false), ("natural", false, false), ("polish", true, false), ("professional", true, true)] {
+            for (name, polish, professional) in [("alloff", false, false), ("natural", false, false), ("polish", true, false), ("professional", true, true)] {
                 let mock = policyMock(kind, "Are you free later?"); providers.custom = mock
                 var settings = base
-                settings.options = name == "faithful" ? CleanupOptions(fillers: false, corrections: false, lists: false) : options(polish: polish, professional: professional)
+                settings.options = name == "alloff" ? CleanupOptions(fillers: false, corrections: false, lists: false) : options(polish: polish, professional: professional)
                 try p.update(settings, persist: false)
                 let result = await p.processAsync(raw, style: DictationStyle(mode: nil, settings: settings, context: screen), providers: providers)
                 let label = "\(kind) \(name)"
-                let models = name != "faithful" && (polish || kind == .local)
+                let models = name != "alloff" && (polish || kind == .local)
                 check(mock.messages.isEmpty == !models, "\(label): model runs only for \(kind == .local ? "every enabled style" : "Polish and Professional")")
                 guard models, let sent = mock.messages.last else { check(!result.contextUsed, "\(label): no context without a model"); continue }
                 check(result.contextUsed && sent.input?.context == screen, "\(label): opted-in context is sent")
@@ -456,7 +456,7 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         await expect(p, providers, "Um, call acme.", .insert("Um, call Akme."), "network failure uses local rules")
         check(local.calls == localBefore + 2, "local rules ran for each failure")
 
-        // Strict and Faithful stay on this Mac even when an AI route is stored.
+        // Natural with every switch off stay on this Mac even when an AI route is stored.
         let unused = MockCloudCleaner(.success("Call Akme."))
         providers.custom = unused
         var strictSettings = settings; strictSettings.options = .standard; try p.update(strictSettings, persist: false)
@@ -580,11 +580,11 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         // Options off: no provider call, dictionary still applied.
         let idle = MockCloudCleaner(.success("unused"))
         providers.custom = idle
-        settings.options = .faithful
+        settings.options = .allOff
         try p.update(settings)
-        let result58 = await expect(p, providers, "Um, call acme.", .insert("Um, call Akme."), "cloud faithful applies dictionary only")
-        check(idle.messages.isEmpty, "faithful never calls the provider")
-        check(result58.cleanupPath == .off, "cloud faithful outcome is off")
+        let result58 = await expect(p, providers, "Um, call acme.", .insert("Um, call Akme."), "cloud all-off applies dictionary only")
+        check(idle.messages.isEmpty, "all-off never calls the provider")
+        check(result58.cleanupPath == .off, "cloud all-off outcome is off")
 
         // Local route through the async entry point uses the local cleaner.
         providers.route = .local; settings.options = .standard
@@ -609,10 +609,10 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         check(CleanupGuard.check(raw: "is that right", cleaned: "Is that right?", options: CleanupOptions(fillers: false, corrections: false, lists: false)) != .pass, "an added ? needs the option")
         check(CleanupGuard.check(raw: "hello we are here", cleaned: "Hello, we are not here.", options: on) != .pass, "punctuation never covers word changes")
         check(CleanupPrompt.build(transcript: "x", options: on).system.contains("punctuation and capitalization"), "prompt names the operation")
-        check(!CleanupPrompt.build(transcript: "x", options: .faithful).system.contains("punctuation"), "faithful omits it")
+        check(!CleanupPrompt.build(transcript: "x", options: .allOff).system.contains("punctuation"), "all-off omits it")
         let old = try JSONDecoder().decode(CleanupOptions.self, from: Data(#"{"fillers":true,"corrections":true,"lists":true}"#.utf8))
-        check(!old.punctuation && CleanupOptions.standard.punctuation && !CleanupOptions.faithful.punctuation, "defaults and old saved options")
-        check(!old.spoken && CleanupOptions.standard.spoken && !CleanupOptions.faithful.spoken, "spoken commands: defaults and old saved options")
+        check(!old.punctuation && CleanupOptions.standard.punctuation && !CleanupOptions.allOff.punctuation, "defaults and old saved options")
+        check(!old.spoken && CleanupOptions.standard.spoken && !CleanupOptions.allOff.spoken, "spoken commands: defaults and old saved options")
         let suite = UserDefaults(suiteName: "murmur-spoken-\(UUID().uuidString)")!
         var saved = ProcessingSettings.load(from: suite); saved.options.spoken = false; saved.save(to: suite)
         check(!ProcessingSettings.load(from: suite).options.spoken, "spoken commands off round-trips")
@@ -843,7 +843,7 @@ extension ProcessingChecks {
         let local = SpyCleaner(.echo); p.localCleaner = local
         var providers = CleanupProviders()
         var settings = p.settings
-        let styles: [(String, DictationStyle)] = [("Faithful", DictationStyle(options: .faithful)), ("Strict", DictationStyle(options: .standard)),
+        let styles: [(String, DictationStyle)] = [("All off", DictationStyle(options: .allOff)), ("Natural", DictationStyle(options: .standard)),
                                                   ("Strict with excited tone", DictationStyle(options: .standard, tone: .excited))]
         for (name, style) in styles {
             local.inputs = []; local.calls = 0

@@ -337,7 +337,7 @@ func checkWelcomeGuide() {
     check(!pace.isWin(sample: true) && pace.isWin(sample: false), "a sample sentence never makes a time-saved claim")
     check(GuideText.licencesList.contains { $0.contains("pyannote") } && GuideText.licencesList.contains { $0.contains("WeSpeaker") } && GuideText.licencesList.contains { $0.contains("Silero") } && GuideText.licencesList.contains { $0.contains("Parakeet") }, "the licence list names every model")
     check(GuideText.backMore(wpm: 52, daily: GuidePace.dailyWords).contains("estimate") && GuideText.backMore(wpm: 52, daily: GuidePace.dailyWords).contains(Int(GuidePace.dailyWords).formatted()), "the daily figure is called an estimate and comes from the constant")
-    check(GuideText.restoredStyle("Polish", offered: ["Faithful", "Natural"]) == nil && GuideText.restoredStyle("Natural", offered: ["Faithful", "Natural"]) == "Natural" && GuideText.restoredStyle(nil, offered: ["Faithful"]) == nil, "a restored style that is not offered is cleared")
+    check(GuideText.restoredStyle("Professional", offered: ["Natural", "Polish"]) == nil && GuideText.restoredStyle("Natural", offered: ["Natural", "Polish"]) == "Natural" && GuideText.restoredStyle(nil, offered: ["Natural"]) == nil, "a restored style that is not offered is cleared")
     check(GuideText.openLabel(app: "Notion", opens: true) == "Open Notion" && GuideText.openLabel(app: "Gmail", opens: false) == "Ready in Gmail" && GuideText.openLabel(app: GuideText.anyApp, opens: false, another: true) == "Go to My App" && GuideText.openLabel(app: nil, opens: false) == "Go to My App", "Open <app> only when it launches the app")
     check(GuideText.sizeLine("2.54 GB") == "2.54 GB to download" && GuideText.modelLine(percent: 40, ready: false, failed: false, cancelled: true) == "Speech model cancelled" && GuideText.cleanupLine(percent: 40, ready: false, cancelled: true) == "Cleanup model cancelled", "size and cancelled lines")
     check(GuideText.licencesList.contains { $0.contains("Silero") && $0.contains("MIT") }, "the Silero licence is named")
@@ -345,7 +345,7 @@ func checkWelcomeGuide() {
     check(GuideText.cleanupLine(percent: 60, ready: false, failed: true) == "Cleanup model stopped at 60%" && GuideText.cleanupLine(percent: 60, ready: false) == "Cleanup model, 60%", "the cleanup meter says when it stopped")
     check(!GuideText.sayInShort(app: "Notion").before.contains("Open") && (GuideText.sayInShort(app: "Notion").before + " Right Option " + GuideText.sayInShort(app: "Notion").after).count < 60, "page 4's one line stays short enough for one line")
     check(!GuideText.termsBody.contains { $0.1.contains("Settings > About") } && GuideText.termsBody.contains { $0.1.contains("murmurdictation.com/terms") }, "terms point to the website, not an About pane")
-    check(GuideText.uses.allSatisfy { $0.samples.count == GuideText.tone.count }, "every use has a sample in every style")
+    check(GuideText.uses.allSatisfy { $0.samples.count == GuideText.tone.count + 1 }, "every use has the raw sample and one in every style")
 }
 
 func checkSettingsSearch() {
