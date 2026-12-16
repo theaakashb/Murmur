@@ -733,6 +733,36 @@ struct ThrowingCleaner: Cleaner {
         }
         let trustedProfessional = CleanupOptions(professional: true)
         expect(CleanupPipeline.judge(raw: "We need three hundred chairs for the event.", cleaned: "We need 250 chairs for the event.", options: trustedProfessional, trusted: true, allowedTerms: []) == .cleaned("We need 250 chairs for the event."), "Professional permits trusted edits")
+        // The Local model's Professional output is also held to `professionalDrift`; other trusted routes are not.
+        let localPro = CleanupOptions(fillers: true, corrections: true, lists: true, punctuation: true, polish: true, professional: true)
+        for (raw, out, reason) in [("We merged the PRs into the two repos.", "We merged the PRs into the two repositories.", CleanupFailureReason.insertedWords),
+                                   ("Both docs use the same configs.", "Both doctors use the same configurations.", .insertedWords),
+                                   ("Check prod before noon.", "Check production before noon.", .insertedWords),
+                                   ("The invoice from the vendor is late again this week. I checked the folder. Please send it to finance today.", "The invoice from the vendor is late again this week. Please send it to finance today.", .unexplainedDeletion)] {
+            expect(CleanupPipeline.judge(raw: raw, cleaned: out, options: localPro, trusted: true, checksProfessional: true, allowedTerms: []) == .rejected(reason: reason), "Local Professional drift is held: \(out)")
+            expect(CleanupPipeline.judge(raw: raw, cleaned: out, options: localPro, trusted: true, allowedTerms: []) == .cleaned(out), "other trusted routes skip the drift check: \(out)")
+            var polish = localPro; polish.professional = false
+            expect(CleanupPipeline.judge(raw: raw, cleaned: out, options: polish, trusted: true, checksProfessional: true, allowedTerms: []) == .cleaned(out), "Polish skips the drift check: \(out)")
+        }
+        for (raw, out) in [("send it to Ana I mean Maria", "Send it to Maria."),
+                           ("lunch is at noon. lunch is at noon in the big room", "Lunch is at noon in the big room."),
+                           ("so um the build is like really slow today", "The build is slow today."),
+                           ("Okay, cool. The tests pass.", "The tests pass."),
+                           ("we need to first fix the login bug second update the docs", "We need to:\n1. Fix the login bug\n2. Update the docs"),
+                           ("me and John was testing it and it go fast", "John and I were testing it, and it goes fast."),
+                           ("I put the files in and shipped it", "I am putting the files in and have shipped it."),
+                           ("start two sub tasks", "Start two subtasks."),
+                           ("the client kinda rocked the demo", "The client did an excellent job on the demo."),
+                           ("email acme about the order", "Email Akme about the order."),
+                           ("Call Bob. Scratch that. Call Ann.", "Call Ann."),
+                           ("Call Bob. Let me start again. Call Ann.", "Call Ann."),
+                           ("Book the train. Scratch that. Fly to Rome.", "Fly to Rome."),
+                           ("we need to discuss the budget", "The budget needs discussion."),
+                           ("add two more chairs", "Two additional chairs."),
+                           ("is there any left", "Is there anything left?"),
+                           ("this things are broken", "These things are broken.")] {
+            expect(CleanupGuard.professionalDrift(raw: raw, cleaned: out, terms: ["Akme"]) == nil, "Professional edit passes the drift check: \(out)")
+        }
         let ask = "Can you summarize this email for me?"
         let held: [(String, String, CleanupFailureReason)] = [
             ("Ship the release today.", "  \n", .emptyOutput),

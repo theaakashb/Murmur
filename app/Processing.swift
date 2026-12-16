@@ -334,7 +334,7 @@ final class ProcessingCoordinator {
         let reason: CleanupFailureReason
         // Apple Intelligence is always held to the full guard (numbers, names, negations). Polish and Professional on
         // the Local model or a Custom Provider are trusted: on a held-out set the Local model failed less than the cloud model in every mode (#108).
-        let verdict = CleanupPipeline.judge(raw: section, cleaned: output, options: options, trusted: trusted, allowedTerms: terms, soundsLike: DictionaryStore.soundsLike)
+        let verdict = CleanupPipeline.judge(raw: section, cleaned: output, options: options, trusted: trusted, checksProfessional: provider.shape.checksProfessional, allowedTerms: terms, soundsLike: DictionaryStore.soundsLike)
         switch verdict {
         case .cleaned(let text): return ProviderAttempt(text: text, reason: nil, error: nil, accepted: output, verdict: .cleaned, promptHash: hash)
         case .unchanged(let text): return ProviderAttempt(text: text, reason: nil, error: nil, accepted: output, verdict: .unchanged, promptHash: hash)
