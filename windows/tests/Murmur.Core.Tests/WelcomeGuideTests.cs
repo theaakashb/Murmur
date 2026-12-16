@@ -308,9 +308,9 @@ public class WelcomeGuideTests
         Assert.False(WelcomeGuide.PreviewsThroughOwnProvider(CleanupChoice.LocalRules));
         Assert.False(WelcomeGuide.PreviewsThroughOwnProvider(CleanupChoice.LocalModel));
         Assert.True(WelcomeGuide.PreviewsThroughOwnProvider(CleanupChoice.CustomAPI));
-        // Only the styles the route offers: a Custom Provider offers all four at once; the local routes only after the model is ready.
+        // Only the styles the route offers: a Custom Provider offers all three at once; the local routes only after the model is ready.
         Assert.Equal(3, WelcomeGuide.UsableStyles(CleanupChoice.CustomAPI, localModelReady: false).Count);
-        Assert.Equal(2, WelcomeGuide.UsableStyles(CleanupChoice.LocalRules, localModelReady: false).Count);
+        Assert.Single(WelcomeGuide.UsableStyles(CleanupChoice.LocalRules, localModelReady: false));
         Assert.Single(WelcomeGuide.UsableStyles(CleanupChoice.LocalModel, localModelReady: false));
     }
 
