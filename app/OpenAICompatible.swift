@@ -12,10 +12,13 @@ enum OpenAITranscriptionFormat {
         let documented = ["api.groq.com", "api.openai.com"].contains(endpoint.host?.lowercased() ?? "")
         let format = documented && model.lowercased().contains("whisper") ? "verbose_json" : "json"
         var fields: [(name: String, value: String)] = [("model", model), ("response_format", format), ("temperature", "0")]
-        if let language = audio.language, !language.isEmpty { fields.append(("language", language)) }
+        // OpenAI documents `languages[]` (an array) for gpt-transcribe; every other model keeps `language`.
+        if let language = audio.language, !language.isEmpty {
+            fields.append(isGPTTranscribe(endpoint: endpoint, model: model) ? ("languages[]", language) : ("language", language))
+        }
         // Whisper treats prompt text as prior transcript context and can echo it, so no `prompt` is ever sent.
         // Compatible endpoints share no vocabulary field; only OpenAI's documented `keywords` goes out (below).
-        if sendsKeywords(endpoint: endpoint, model: model) { fields += keywords(audio.vocabulary).map { ("keywords[]", $0) } }
+        if isGPTTranscribe(endpoint: endpoint, model: model) { fields += keywords(audio.vocabulary).map { ("keywords[]", $0) } }
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         if let apiKey = LocalEndpoint.sendable(apiKey, to: endpoint) { request.setValue("Bearer \(apiKey.secret)", forHTTPHeaderField: "Authorization") }
@@ -25,9 +28,9 @@ enum OpenAITranscriptionFormat {
         return request
     }
 
-    /// OpenAI documents `keywords[]` (hints, not required output) for `gpt-transcribe` only.
-    /// Groq has only `prompt`, xAI and ElevenLabs use other endpoints, so no other host gets terms.
-    static func sendsKeywords(endpoint: URL, model: String) -> Bool {
+    /// OpenAI documents `languages[]` and `keywords[]` for `gpt-transcribe` only (keywords are hints, not required output).
+    /// Groq has only `prompt`, xAI and ElevenLabs use other endpoints, so no other host gets these fields.
+    static func isGPTTranscribe(endpoint: URL, model: String) -> Bool {
         endpoint.host?.lowercased() == "api.openai.com" && model.lowercased() == "gpt-transcribe"
     }
     // OpenAI states no count or length limit; these caps are Murmur's own (a dictionary can hold more).
@@ -206,17 +209,19 @@ struct OpenAICompatibleTranscriptionProvider: TranscriptionProvider {
 
     var endpoint: URL { URL(string: server.baseURL.absoluteString + "/v1/audio/transcriptions")! }
     var modelID: String? { server.model }
-    var disclosure: DataDisclosure {
+    var disclosure: DataDisclosure { disclosureSending(terms: OpenAITranscriptionFormat.isGPTTranscribe(endpoint: endpoint, model: server.model)) }
+    /// Meetings send no dictionary terms (`ProviderTranscription.run` passes none), so this drops the spellings clause.
+    var meetingDisclosure: DataDisclosure { disclosureSending(terms: false) }
+    private func disclosureSending(terms: Bool) -> DataDisclosure {
         switch server.locality {
         case .onDevice:
             return DataDisclosure(provider: id, stage: .transcription, destinationHost: server.address,
                                   leavesDevice: [], staysOnDevice: ["the recorded audio", "the dictionary", "history"],
                                   retentionNote: "Audio goes only to the server on this Mac; its logging settings apply.")
         case .leavesDevice(let host, let encrypted):
-            let keywords = OpenAITranscriptionFormat.sendsKeywords(endpoint: endpoint, model: server.model)
             return DataDisclosure(provider: id, stage: .transcription, destinationHost: host,
-                                  leavesDevice: keywords ? ["audio", "dictionary spellings"] : ["audio"],
-                                  staysOnDevice: keywords ? ["history"] : ["dictionary", "history"],
+                                  leavesDevice: terms ? ["audio", "dictionary spellings"] : ["audio"],
+                                  staysOnDevice: terms ? ["history"] : ["dictionary", "history"],
                                   retentionNote: "Server retention applies.",
                                   warning: encrypted ? nil : "Audio is sent over unencrypted http. Your API key is not sent; use https to send it.")
         }

@@ -256,6 +256,8 @@ struct CleanupShape: Sendable, Equatable {
 protocol TranscriptionProvider: Sendable {
     var id: ProviderID { get }
     var disclosure: DataDisclosure { get }
+    /// The disclosure for meetings, which send no dictionary terms. Defaults to `disclosure`.
+    var meetingDisclosure: DataDisclosure { get }
     /// The model's identifier for History; nil where there is none.
     var modelID: String? { get }
     /// One request, no retry. Throws `ProviderError`; `.cancelled` if the calling Task is cancelled.
@@ -272,6 +274,7 @@ extension TranscriptionProvider {
     var modelID: String? { nil }
     func transcribeDetailed(_ audio: AudioPayload) async throws -> TranscriptionResult { TranscriptionResult(text: try await transcribe(audio)) }
     func shouldSkip(peakLevel: Float, durationSeconds: Double?) -> Bool { false }
+    var meetingDisclosure: DataDisclosure { disclosure }
 }
 
 protocol CleanupProvider: Sendable {
