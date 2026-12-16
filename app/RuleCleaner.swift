@@ -233,7 +233,7 @@ struct RuleCleaner: Cleaner {
             if ns.substring(with: NSRange(location: NSMaxRange(m.range(at: 2)), length: 1)) == ".",
                next.prefix(while: { !$0.isTerminal }).filter({ $0.kind == .word }).count >= 2 {
                 let before = ns.substring(to: m.range.location)
-                let start = before.range(of: #"[.!?\n]\s*"#, options: [.regularExpression, .backwards]).map { before[..<$0.upperBound].utf16.count } ?? 0
+                let start = before.range(of: #"[.!?]\s+|\n\s*"#, options: [.regularExpression, .backwards]).map { before[..<$0.upperBound].utf16.count } ?? 0
                 let old = CleanupText.tokenize((before as NSString).substring(from: start)).filter { $0.kind == .word }.map(\.lower)
                 let new = next.prefix(while: { !$0.isTerminal }).filter { $0.kind == .word }.map(\.lower)
                 let cueWords = ns.substring(with: m.range(at: 2)).lowercased().split(separator: " ").map(String.init)

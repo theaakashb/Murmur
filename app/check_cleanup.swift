@@ -786,7 +786,12 @@ struct ThrowingCleaner: Cleaner {
                            ("We should go. I mean. We have time though.", "We should go. I mean. We have time though."),
                            ("Meet on Tuesday. No. On Wednesday.", "Meet on Wednesday."), ("Meet on Tuesday. I mean. On Wednesday.", "Meet on Wednesday."),
                            ("Send it to Bob. I mean. To Ann.", "Send it to Ann."), ("Use the old file. I mean. The new file.", "Use the new file."),
-                           ("Book the room at 3. I mean. At 4 pm.", "Book the room at 4 pm."), ("Ship the red one. Sorry. The blue one.", "Ship the blue one.")] {
+                           ("Book the room at 3. I mean. At 4 pm.", "Book the room at 4 pm."), ("Ship the red one. Sorry. The blue one.", "Ship the blue one."),
+                           // A decimal point is not a sentence end: the restart keeps the whole number.
+                           ("Pay 5.50 now. I mean. 75 now.", "Pay 75 now."), ("Meet at 2.30 pm. I mean. 3.30 pm.", "Meet at 3.30 pm."),
+                           ("Version 2.1 ships. I mean. Version 2.2 ships.", "Version 2.2 ships."),
+                           // "Dr." ends a sentence to the restart regex, as it did before this change; the cue is left as spoken.
+                           ("Call Dr. Patel. I mean. Call Dr. Smith.", "Call Dr. Patel. I mean. Call Dr. Smith.")] {
             expect(RuleCleaner.applyCorrections(raw) == out, "stand-alone cue: \(raw) -> \(RuleCleaner.applyCorrections(raw))")
         }
         for raw in ["I'm late. Sorry. I'm here now.", "We shipped it. No. We tested it.", "I finished the report. I mean. I still need to proofread it."] {
