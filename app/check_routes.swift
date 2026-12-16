@@ -402,6 +402,19 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         check(text == raw, "raw provider text remains available for history")
         check((p.process(text)).outcome == .insert("Call Aakash and spaceyboi."), "manual and learned variants correct without ASR hints or cleanup")
         check(!transport.lastBody.contains("name=\"prompt\"") && !transport.lastBody.contains("Shelfmate"), "whole dictionary stays out of custom ASR")
+        // OpenAI documents `keywords[]` for gpt-transcribe: only enabled preferred spellings go with the audio.
+        let terms = p.dictionary.transcriptionTerms
+        check(terms == ["Aakash", "spaceyboi", "Shelfmate"], "cloud vocabulary is the enabled preferred spellings")
+        var openAI = try OpenAICompatibleTranscriptionProvider(baseURL: "https://api.openai.com", model: "gpt-transcribe", apiKey: testKey)
+        let keyed = MockTransport(HTTPResult(status: 200, body: response))
+        openAI.transport = keyed
+        await checkA(await ProviderTranscription.runDetailed(provider: openAI, audioData: speech, vocabulary: terms).outcome == .transcript(raw), "gpt-transcribe request succeeds")
+        for term in terms { check(keyed.lastBody.contains("name=\"keywords[]\"\r\n\r\n\(term)\r\n"), "keywords[] carries \(term)") }
+        check(!keyed.lastBody.contains("Akash") && !keyed.lastBody.contains("spacey boy") && !keyed.lastBody.contains(raw) && !keyed.lastBody.contains("name=\"prompt\""), "variants, transcripts and prompts are not sent")
+        let none = MockTransport(HTTPResult(status: 200, body: response))
+        openAI.transport = none
+        _ = await ProviderTranscription.runDetailed(provider: openAI, audioData: speech)
+        check(!none.lastBody.contains("keywords"), "an empty dictionary sends no keywords field")
         check((p.process("Send a shelf made report.")).outcome == .insert("Send a shelf made report."), "preferred-only learned entry does not make all-off correction fuzzy")
         var providers = CleanupProviders(route: .custom)
         settings.options = .standard; settings.options.polish = true

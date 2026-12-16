@@ -18,6 +18,8 @@ struct AudioPayload: Sendable {
     /// Peak level of each 100 ms window of the audio sent, so a transcript segment can be checked
     /// against the sound under it. Nil when the audio was not decoded. Never sent.
     var levels: [Float]? = nil
+    /// Enabled dictionary preferred spellings. Only a transcription format that documents a vocabulary field sends them.
+    var vocabulary: [String] = []
 
     init(data: Data, filename: String = "audio.wav", mimeType: String = "audio/wav", language: String? = "en") {
         self.data = data; self.filename = filename; self.mimeType = mimeType

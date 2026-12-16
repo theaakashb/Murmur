@@ -13,8 +13,9 @@ enum OpenAITranscriptionFormat {
         let format = documented && model.lowercased().contains("whisper") ? "verbose_json" : "json"
         var fields: [(name: String, value: String)] = [("model", model), ("response_format", format), ("temperature", "0")]
         if let language = audio.language, !language.isEmpty { fields.append(("language", language)) }
-        // Whisper treats prompt text as prior transcript context and can echo it. Apply dictionary
-        // spellings after transcription; compatible endpoints have no shared structured vocabulary field.
+        // Whisper treats prompt text as prior transcript context and can echo it, so no `prompt` is ever sent.
+        // Compatible endpoints share no vocabulary field; only OpenAI's documented `keywords` goes out (below).
+        if sendsKeywords(endpoint: endpoint, model: model) { fields += keywords(audio.vocabulary).map { ("keywords[]", $0) } }
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         if let apiKey = LocalEndpoint.sendable(apiKey, to: endpoint) { request.setValue("Bearer \(apiKey.secret)", forHTTPHeaderField: "Authorization") }
@@ -22,6 +23,28 @@ enum OpenAITranscriptionFormat {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.httpBody = Multipart.body(boundary: boundary, fields: fields, fileField: "file", filename: audio.filename, mimeType: audio.mimeType, fileData: audio.data)
         return request
+    }
+
+    /// OpenAI documents `keywords[]` (hints, not required output) for `gpt-transcribe` only.
+    /// Groq has only `prompt`, xAI and ElevenLabs use other endpoints, so no other host gets terms.
+    static func sendsKeywords(endpoint: URL, model: String) -> Bool {
+        endpoint.host?.lowercased() == "api.openai.com" && model.lowercased() == "gpt-transcribe"
+    }
+    // OpenAI states no count or length limit; these caps are Murmur's own (a dictionary can hold more).
+    // shortcut: first 100 terms in dictionary order, none ranked by relevance; revisit if a limit is documented.
+    static let maxKeywords = 100
+    static let maxKeywordLength = 50
+    /// Trimmed, deduplicated terms that OpenAI accepts: one line, no `<` or `>`. The API rejects the whole
+    /// request on those characters, so a term holding one is left out rather than risking the dictation.
+    static func keywords(_ terms: [String]) -> [String] {
+        var seen = Set<String>(), kept: [String] = []
+        for raw in terms where kept.count < maxKeywords {
+            let term = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Unicode scalars: "\r\n" is one Character, so a Character test would miss a bare CR or LF.
+            let usable = !term.isEmpty && term.count <= maxKeywordLength && !term.unicodeScalars.contains { "<>\r\n".unicodeScalars.contains($0) }
+            if usable && seen.insert(term.lowercased()).inserted { kept.append(term) }
+        }
+        return kept
     }
 
     // ponytail: Whisper's own defaults (no_speech_threshold, logprob_threshold), not yet calibrated
@@ -190,9 +213,10 @@ struct OpenAICompatibleTranscriptionProvider: TranscriptionProvider {
                                   leavesDevice: [], staysOnDevice: ["the recorded audio", "the dictionary", "history"],
                                   retentionNote: "Audio goes only to the server on this Mac; its logging settings apply.")
         case .leavesDevice(let host, let encrypted):
+            let keywords = OpenAITranscriptionFormat.sendsKeywords(endpoint: endpoint, model: server.model)
             return DataDisclosure(provider: id, stage: .transcription, destinationHost: host,
-                                  leavesDevice: ["audio"],
-                                  staysOnDevice: ["dictionary", "history"],
+                                  leavesDevice: keywords ? ["audio", "dictionary spellings"] : ["audio"],
+                                  staysOnDevice: keywords ? ["history"] : ["dictionary", "history"],
                                   retentionNote: "Server retention applies.",
                                   warning: encrypted ? nil : "Audio is sent over unencrypted http. Your API key is not sent; use https to send it.")
         }
