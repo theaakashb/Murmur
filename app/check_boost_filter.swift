@@ -35,6 +35,9 @@ private func f(_ raw: String, _ rescored: String, aliases: Set<String> = []) -> 
         // Mixed: one kept, one reverted, in the same text.
         check(f("Run cubectal, I mean nothing else.", "Run kubectl, I Sean Notion else.") == "Run kubectl, I mean nothing else.", "per-span decisions")
         check(f("Unchanged text.", "Unchanged text.") == "Unchanged text.", "identical text")
+        // Exactly half alike is not enough: a correctly heard uncommon word stays unless listed as heard-as.
+        check(f("Open the Vexon page.", "Open the VexPat page.") == "Open the Vexon page.", "half-alike uncommon word not swapped")
+        check(f("Open the Vexon page.", "Open the VexPat page.", aliases: ["vexon"]) == "Open the VexPat page.", "half-alike listed heard-as kept")
         check(f("Ask Priya about it.", "Ask Notion it.") == "Ask Priya about it.", "a name is not swallowed with its neighbours")
         check(BoostFilter.similarity("akash", "aakash") > 0.8 && BoostFilter.similarity("", "") == 1, "similarity")
         check(f("Nor does it support offline mode.", "Nor does it support offline mode") == "Nor does it support offline mode.", "punctuation the rescorer dropped is kept")
