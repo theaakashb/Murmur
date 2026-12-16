@@ -19,7 +19,7 @@ speaker_flow|Log PrivateFiles Capture CleanupTypes History ModelFiles ModelText 
 meeting_reload|Log PrivateFiles Capture CleanupTypes History ModelFiles ModelText DictationLanguages ModelFlow $models $meetings MeetingCapture LiveMeter MeetingRecorder SpeakerModelSettings DesignSystem
 delivery|Delivery
 diagnostics|Diagnostics
-dictionary|$text
+dictionary|$text EnglishLexicon
 lexicon|EnglishLexicon
 voice_cues|CleanupTypes CleanupText CleanupLexicon CleanupGuard RuleCleaner PrivateFiles Dictionary Learning VoiceCues
 processing|$pipeline Observation EnglishLexicon
