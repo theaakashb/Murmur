@@ -81,10 +81,12 @@ enum BoostFilter {
             }
             // A pure insertion or deletion keeps the raw words: rescoring only replaces spans.
             guard i > i0, j > j0 else { continue }
-            let rawSpan = String(raw[a[i0].start..<a[i - 1].end]), newSpan = String(rescored[b[j0].start..<b[j - 1].end])
+            let rawSpan = String(raw[a[i0].start..<a[i - 1].end]); var newSpan = String(rescored[b[j0].start..<b[j - 1].end])
             let rawWords = a[i0..<i].map(\.folded)
             let keep = letters(rawSpan) == letters(newSpan) || aliases.contains(rawWords.joined(separator: " "))
                 || (rawWords.contains { !isCommonWord($0) } && similarity(letters(rawSpan), letters(newSpan)) >= 0.5)
+            // The rescorer's vocabulary has no apostrophe, so "Wallace's" comes back "Wallace": keep the possessive.
+            if keep, let last = rawWords.last, last.hasSuffix("'s"), !b[j - 1].folded.hasSuffix("'s") { newSpan += String(rawSpan.suffix(2)) }
             if keep { kept.append(Replacement(range: a[i0].start..<a[i - 1].end, from: rawSpan, to: newSpan)) }
         }
         return kept
