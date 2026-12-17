@@ -2,10 +2,12 @@
 namespace Murmur.Core;
 
 /// <summary>One dictation measured against typing: <see cref="Said"/> is the real recording length, <see cref="Typed"/> what typing the same words takes.</summary>
-public readonly record struct Pace(double Words, double Said, double Typed, double Wpm, double DailyWords)
+public readonly record struct Pace(double Words, double Said, double Typed, double Wpm, double DailyWords, int Spoken)
 {
     public double Ratio => Said > 0 && Words > 0 ? Typed / Said : 0;
-    public bool Win => Ratio >= OnboardingPace.WinRatio;
+    /// <summary>Too short a dictation never gets a speed comparison.</summary>
+    public bool Win => Ratio >= OnboardingPace.WinRatio && Spoken >= OnboardingPace.MinWords;
+    public bool EnoughWords => Spoken >= OnboardingPace.MinWords;
     /// <summary>The width of the Said bar against the Typed bar, 0 to 1 and more only when dictation was slower.</summary>
     public double SaidShare => Typed > 0 ? Said / Typed : 0;
     public int SaidSeconds => (int)Math.Round(Said, MidpointRounding.AwayFromZero);
@@ -22,6 +24,10 @@ public static class OnboardingPace
 {
     /// <summary>Dictation counts as faster only from this ratio.</summary>
     public const double WinRatio = 1.2;
+    /// <summary>Fewer spoken words than this is too short to compare speeds.</summary>
+    public const int MinWords = 5;
+    /// <summary>Real words in the dictated text, not Insights' five-character words.</summary>
+    public static int SpokenWords(string text) => Insights.SplitWords(text).Count(w => w.Any(char.IsLetter) || w.Any(char.IsDigit));
     /// <summary>Murmur's own estimate of a day of writing (owner, 2026-12-03). Not measured and never attributed to a study: the Sources text says so.</summary>
     public const double DailyWords = 3000;
     public const double MinOwnWpm = 10, MaxOwnWpm = 200;
@@ -34,7 +40,7 @@ public static class OnboardingPace
     {
         var words = Insights.StandardWords(text);
         var wpm = OwnWpm(ownWpm) ?? Insights.TypingWPM;
-        return new Pace(words, saidSeconds, words / wpm * 60, wpm, DailyWords);
+        return new Pace(words, saidSeconds, words / wpm * 60, wpm, DailyWords, SpokenWords(text));
     }
 
     /// <summary>"1.8×": one decimal, a trailing ".0" dropped.</summary>

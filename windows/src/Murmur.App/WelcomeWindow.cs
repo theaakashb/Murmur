@@ -134,6 +134,9 @@ internal sealed class WelcomeWindow : Window
                     case "2b": presetListening = true; break;
                     case "2c" or "2d" or "2e" or "2f": Heard(8, 1); break;
                     case "2g": Heard(26, 1); break;
+                    case "2s":
+                        dictation = new SetupDictation("Okay.", "Okay.", 1); latest = OnboardingPace.Measure("Okay.", 1, guide.OwnWpm); landed = WelcomeGuide.Receive(latest.Value, 1);
+                        heard = cheer = true; tries = 1; break;
                     case "2h": Heard(26, 2); break;
                     case "2i": presetModel = ModelState.Wait; break;
                     case "2j": presetMic = true; break;
@@ -303,7 +306,7 @@ internal sealed class WelcomeWindow : Window
     void Cheer()
     {
         cheer = true; fresh = true; wave = true;
-        burstN = landed == FirstTry.Coach ? 0 : 18;
+        burstN = landed is FirstTry.Coach or FirstTry.TooShort ? 0 : 18;
         Render();
         Announce(titleBlock?.Text ?? "");
     }
@@ -628,17 +631,19 @@ internal sealed class WelcomeWindow : Window
         var u = UseText;
         var ownSpeed = guide.OwnWpm is not null;
         var coach = cheer && !sample && landed == FirstTry.Coach;
+        var tooShort = cheer && landed == FirstTry.TooShort;
         StackPanel top;
         if (coach) top = Head(GuideText.CoachTitle, "", GuideText.AudioStayed);
+        else if (tooShort) top = Head(GuideText.TooShortTitle, GuideText.TooShortShort, null);
         else if (cheer && latest is { } p)
         {
             var win = p.Win;
             top = win ? Head(GuideText.WinTitle(p.Ratio, ownSpeed), "", GuideText.WinMore(p.WpmShown, ownSpeed) + "", sources: true)
-                : Head(GuideText.AwardTitle(p.Words is var w ? (int)Math.Round(w) : 0), "", LocalAudio ? GuideText.AudioStayed : null);
+                : Head(GuideText.AwardTitle(p.Spoken), "", LocalAudio ? GuideText.AudioStayed : null);
         }
         else if (sample) top = Head(GuideText.SayTitle, GuideText.SampleShort, null);
         else top = Head(GuideText.SayTitle, GuideText.SayShort, Model == ModelState.Ready ? (LocalAudio ? GuideText.SayMore : null) : GuideText.SayMoreModel);
-        if (cheer && !coach && (latest is { Win: true } || ownSpeedShown)) { ownSpeedShown = true; top.Children.Add(OwnSpeedRow()); }
+        if (cheer && !coach && !tooShort && (latest is { Win: true } || ownSpeedShown)) { ownSpeedShown = true; top.Children.Add(OwnSpeedRow()); }
 
         var task = new StackPanel { Spacing = 10, Margin = new Thickness(0, 20, 0, 0) };
         if (Uses.Count > 1 && !heard && !Listening)
@@ -672,7 +677,7 @@ internal sealed class WelcomeWindow : Window
                 $"Saying it took {win2.SaidSeconds} seconds. Typing it takes about {win2.TypedSeconds}."));
         task.Children.Add(SayRow(coach));
 
-        bool ready = heard && (cheer || sample);
+        bool ready = heard && (cheer || sample) && landed != FirstTry.TooShort;
         return Pg(new StackPanel { Children = { top, task } }, GuideText.Continue, ready, () => Go(GuidePage.Voice), quiet: coach);
     }
 

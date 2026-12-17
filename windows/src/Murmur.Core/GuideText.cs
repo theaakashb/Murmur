@@ -58,6 +58,7 @@ public static class GuideText
     public const string CoachTitle = "Got every word. Now try it a little faster.";
     public static string WinTitle(double ratio, bool ownSpeed) => $"That was {OnboardingPace.Times(ratio)} faster than {(ownSpeed ? "you type" : "the average person types")}.";
     public static string AwardTitle(int words) => $"You said {words} words. Murmur typed them.";
+    public const string TooShortTitle = "Say a full sentence.", TooShortShort = "At least five words, then press Try Again.";
     public static string WinMore(int wpm, bool ownSpeed) => ownSpeed ? "Using the typing speed you entered. " : $"An estimate. The average person types {wpm} words a minute. ";
     public const string OwnSpeedBefore = "I type", OwnSpeedAfter = "words a minute.";
     public const string StartWith = "Start with", Waiting = "Waiting for your voice…", Listening = "Listening…", Language = "English · Change";

@@ -31,13 +31,44 @@ public class WelcomeGuideTests
     [Fact]
     public void WinStartsAtOnePointTwo()
     {
-        var typed = Chars(260); // 52 words at 51.56 wpm
-        var seconds = 52 / Insights.TypingWPM * 60;
+        var typed = string.Join(' ', Enumerable.Repeat("words", 52)); // 52 real words
+        var seconds = OnboardingPace.Measure(typed, 10).Typed;
         Assert.True(OnboardingPace.Measure(typed, seconds / 1.2).Win);
         Assert.False(OnboardingPace.Measure(typed, seconds / 1.19).Win);
         Assert.False(OnboardingPace.Measure(typed, seconds / 1.19).Ratio >= 1.2 || OnboardingPace.Measure(typed, seconds / 1.19).Win);
         Assert.False(OnboardingPace.Measure("", 5).Win);
         Assert.False(OnboardingPace.Measure(typed, 0).Win);
+    }
+
+    [Fact]
+    public void RealSpokenWordsGateTheSpeedResultAtFive()
+    {
+        Assert.Equal(1, OnboardingPace.SpokenWords("Okay."));
+        Assert.Equal(3, OnboardingPace.SpokenWords("um, uh, okay."));
+        Assert.Equal(0, OnboardingPace.SpokenWords("  "));
+        Assert.Equal(5, OnboardingPace.SpokenWords("one two three four five"));
+        var oneWord = OnboardingPace.Measure("Okay.", 0.2);
+        var fourWords = OnboardingPace.Measure("one two three four", 0.5);
+        var fiveWords = OnboardingPace.Measure("one two three four five", 1);
+        Assert.True(oneWord.Ratio > OnboardingPace.WinRatio && !oneWord.Win && !oneWord.EnoughWords);
+        Assert.True(fourWords.Ratio > OnboardingPace.WinRatio && !fourWords.Win && !fourWords.EnoughWords);
+        Assert.True(fiveWords.Win && fiveWords.EnoughWords && fiveWords.Spoken == 5);
+        Assert.Equal(FirstTry.TooShort, WelcomeGuide.Receive(oneWord, 1));
+        Assert.Equal(FirstTry.TooShort, WelcomeGuide.Receive(oneWord, 2));
+        Assert.Equal("Say a full sentence.", GuideText.TooShortTitle);
+        Assert.Equal("At least five words, then press Try Again.", GuideText.TooShortShort);
+    }
+
+    [Fact]
+    public void EverySampleSentenceIsLongEnoughToContinue()
+    {
+        foreach (var use in Enum.GetValues<GuideUse>())
+        {
+            var t = GuideText.For(use);
+            var pace = OnboardingPace.Measure(t.Sample[0], 8);
+            Assert.True(pace.EnoughWords);
+            Assert.NotEqual(FirstTry.TooShort, WelcomeGuide.Receive(pace, 1, sample: true));
+        }
     }
 
     [Theory]
@@ -82,8 +113,9 @@ public class WelcomeGuideTests
     [Fact]
     public void ASlowFirstTryIsCoachedAndTheSecondAlwaysGetsAnAward()
     {
-        var fast = OnboardingPace.Measure(Chars(260), 5);
-        var slow = OnboardingPace.Measure(Chars(260), 60);
+        var words = string.Join(' ', Enumerable.Repeat("word", 52));
+        var fast = OnboardingPace.Measure(words, 5);
+        var slow = OnboardingPace.Measure(words, 60);
         Assert.Equal(FirstTry.Win, WelcomeGuide.Receive(fast, 1));
         Assert.Equal(FirstTry.Coach, WelcomeGuide.Receive(slow, 1));
         Assert.Equal(FirstTry.Award, WelcomeGuide.Receive(slow, 2));
