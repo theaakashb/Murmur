@@ -1,4 +1,4 @@
-// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner CleanupPrompt EditPrompt
+// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner CleanupPrompt EditPrompt ../module-one/models/Runner/Sources/ModelBench/SpokenNames
 import Foundation
 
 // Golden outputs of EditCheck.verdict over synthetic selections, instructions and model outputs: apply, unchanged or refused (with the reason).

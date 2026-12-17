@@ -1,4 +1,4 @@
-// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner PrivateFiles Dictionary Learning VoiceCues Retention History
+// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner PrivateFiles Dictionary Learning VoiceCues Retention History ../module-one/models/Runner/Sources/ModelBench/SpokenNames
 import Foundation
 
 // Golden outputs of History.swift's entry model over synthetic entries: the JSON Swift writes (so Windows files stay interchangeable),

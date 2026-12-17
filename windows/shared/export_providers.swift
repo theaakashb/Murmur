@@ -1,4 +1,4 @@
-// deps: AudioFormat CleanupTypes CleanupText CleanupGuard CleanupPrompt RuleCleaner ProviderTypes ProviderHTTP OpenAICompatible Credentials
+// deps: AudioFormat CleanupTypes CleanupText CleanupGuard CleanupPrompt RuleCleaner ProviderTypes ProviderHTTP OpenAICompatible Credentials ../module-one/models/Runner/Sources/ModelBench/SpokenNames
 import Foundation
 
 // Exports the provider constants Murmur.Core loads: audio format, limits, Whisper thresholds and timeouts.

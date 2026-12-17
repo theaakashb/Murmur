@@ -1,4 +1,4 @@
-// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner CleanupPrompt EditPrompt
+// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner CleanupPrompt EditPrompt ../module-one/models/Runner/Sources/ModelBench/SpokenNames
 import Foundation
 
 @main struct Gen {

@@ -1,4 +1,4 @@
-// deps: EnglishLexicon ../module-one/models/Runner/Sources/ModelBench/BoostFilter
+// deps: EnglishLexicon ../module-one/models/Runner/Sources/ModelBench/BoostFilter ../module-one/models/Runner/Sources/ModelBench/SpokenNames
 import Foundation
 
 // Golden outputs of BoostFilter (filter, replacements with UTF-16 ranges, words, withoutUnknown, similarity) over synthetic transcripts.

@@ -1,4 +1,4 @@
-// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner PrivateFiles Dictionary Learning Retention
+// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner PrivateFiles Dictionary Learning Retention ../module-one/models/Runner/Sources/ModelBench/SpokenNames
 import Foundation
 
 // Exports CleanupGuard's constant tables as the Swift side sees them, derived ones included (correctionCues,

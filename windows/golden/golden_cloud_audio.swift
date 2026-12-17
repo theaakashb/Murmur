@@ -1,4 +1,4 @@
-// deps: AudioFormat CleanupTypes CleanupText CleanupGuard CleanupPrompt RuleCleaner ProviderTypes ProviderHTTP OpenAICompatible Credentials CloudAudio DictationLanguages
+// deps: AudioFormat CleanupTypes CleanupText CleanupGuard CleanupPrompt RuleCleaner ProviderTypes ProviderHTTP OpenAICompatible Credentials CloudAudio DictationLanguages ../module-one/models/Runner/Sources/ModelBench/SpokenNames
 import Foundation
 import CryptoKit
 

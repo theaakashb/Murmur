@@ -1,4 +1,4 @@
-// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner Cleanup CleanupPrompt PrivateFiles Dictionary Learning VoiceCues Retention Settings Credentials ProviderTypes Processing WritingModes
+// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner Cleanup CleanupPrompt PrivateFiles Dictionary Learning VoiceCues Retention Settings Credentials ProviderTypes Processing WritingModes ../module-one/models/Runner/Sources/ModelBench/SpokenNames
 import Foundation
 
 // Golden outputs of WritingModes (website and app matching, trigger stripping, the presets, the mode JSON) and DictationStyle over

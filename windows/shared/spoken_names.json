@@ -33,6 +33,12 @@
       "npmrc"
     ]
   ],
+  "everydayEndings" : [
+    "ai",
+    "app",
+    "co",
+    "log"
+  ],
   "fileExtensions" : [
     "cfg",
     "conf",

@@ -1,4 +1,4 @@
-// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner PrivateFiles Dictionary Learning VoiceCues Retention
+// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner PrivateFiles Dictionary Learning VoiceCues Retention ../module-one/models/Runner/Sources/ModelBench/SpokenNames
 import Foundation
 
 // Golden outputs of VoiceCueText (words, split, join) and VoiceCueStore (validation and persistence sequences) over synthetic cues.

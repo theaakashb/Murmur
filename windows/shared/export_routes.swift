@@ -1,4 +1,4 @@
-// deps: AudioFormat CleanupTypes CleanupText CleanupGuard RuleCleaner PrivateFiles Dictionary Learning Retention Cleanup Settings CleanupPrompt ProviderTypes ProviderHTTP OpenAICompatible Credentials VoiceCues Processing WritingModes Routes CloudAudio KeyCheck AppleCleanup LocalCleanup AIEngine DictationLanguages
+// deps: AudioFormat CleanupTypes CleanupText CleanupGuard RuleCleaner PrivateFiles Dictionary Learning Retention Cleanup Settings CleanupPrompt ProviderTypes ProviderHTTP OpenAICompatible Credentials VoiceCues Processing WritingModes Routes CloudAudio KeyCheck AppleCleanup LocalCleanup AIEngine DictationLanguages ../module-one/models/Runner/Sources/ModelBench/SpokenNames
 import Foundation
 
 // Exports the route settings' keys and placeholders, the key-binding preference name, the key UI strings and the

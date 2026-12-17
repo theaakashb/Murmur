@@ -1,4 +1,4 @@
-// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner Cleanup PrivateFiles Dictionary Learning Retention
+// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner Cleanup PrivateFiles Dictionary Learning Retention ../module-one/models/Runner/Sources/ModelBench/SpokenNames
 import Foundation
 
 // Exports RuleCleaner's constant tables and regex patterns (markCommands and atPhrases are in rule_cleaner_commands.json),
@@ -10,7 +10,7 @@ struct Export: Encodable {
     var stutterWords: [String], commaKeepers: [String], cuePatterns: [Cue], apologyLead: [String], anchors: [String]
     var weekdays: [String], months: [String], monthsAndMay: [String], relativeTimes: [String], colors: [String]
     var strongListCues: [String], cardinalWords: [String], ordinalWords: [String]
-    var commandBlockersBefore: [String], commandBlockersAfter: [String], dashBlockersBefore: [String], domainEndings: [String]
+    var commandBlockersBefore: [String], commandBlockersAfter: [String], dashBlockersBefore: [String]
     var spokenScales: [String: Int], indianScales: [String]
     var insteadFragment: Pattern, splitCue: Pattern, emailFrame: Pattern, signOff: Pattern
     var correctionOpening: String
@@ -62,7 +62,7 @@ func scalarRanges(_ regex: String) -> String {
         relativeTimes: RuleCleaner.relativeTimes.sorted(), colors: RuleCleaner.colors.sorted(),
         strongListCues: RuleCleaner.strongListCues.sorted(), cardinalWords: RuleCleaner.cardinalWords, ordinalWords: RuleCleaner.ordinalWords,
         commandBlockersBefore: RuleCleaner.commandBlockersBefore.sorted(), commandBlockersAfter: RuleCleaner.commandBlockersAfter.sorted(),
-        dashBlockersBefore: RuleCleaner.dashBlockersBefore.sorted(), domainEndings: RuleCleaner.domainEndings.sorted(),
+        dashBlockersBefore: RuleCleaner.dashBlockersBefore.sorted(),
         spokenScales: RuleCleaner.spokenScales, indianScales: RuleCleaner.indianScales.sorted(),
         insteadFragment: pattern(RuleCleaner.insteadFragment), splitCue: pattern(RuleCleaner.splitCue),
         emailFrame: pattern(RuleCleaner.emailFrame), signOff: pattern(RuleCleaner.signOff),

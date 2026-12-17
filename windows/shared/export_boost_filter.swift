@@ -1,4 +1,4 @@
-// deps: ../module-one/models/Runner/Sources/ModelBench/BoostFilter
+// deps: ../module-one/models/Runner/Sources/ModelBench/BoostFilter ../module-one/models/Runner/Sources/ModelBench/SpokenNames
 import Foundation
 
 // Exports the transcription helper's unknown-token piece.

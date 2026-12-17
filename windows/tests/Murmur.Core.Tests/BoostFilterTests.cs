@@ -22,6 +22,9 @@ public class BoostFilterTests
         c.Check(F("Open cubectal dot sh now.", "Open kubectl dot sh now.") == "Open cubectal dot sh now.", "word before dot kept");
         c.Check(F("Open cubectal.sh now.", "Open kubectl.sh now.") == "Open cubectal.sh now.", "written name kept");
         c.Check(F("Run cubectal get pods.", "Run kubectl get pods.") == "Run kubectl get pods.", "ordinary swap still kept");
+        // The measured failure: a spoken "dot env" merged into a dictionary term, alone or next to one.
+        c.Check(F("Add a key to the dot env file.", "Add a key to the Dotenv file.") == "Add a key to the dot env file.", "dot env not merged into a term");
+        c.Check(F("Set kubectl dot env now.", "Set kubectl Doten now.") == "Set kubectl dot env now.", "dot env next to a term kept");
         // Measured false positives (synthetic speech, 20-term dictionary): restored.
         c.Check(F("Output the word approved and nothing else.", "Output the word approved and Notion else.") == "Output the word approved and nothing else.", "nothing -> Notion reverted");
         c.Check(F("Neither option works for me.", "Neither Notion works for me.") == "Neither option works for me.", "option -> Notion reverted");

@@ -13,6 +13,8 @@ enum SpokenNames {
     /// Spoken dotfiles, said as "dot" plus these words: "dot git ignore" -> ".gitignore".
     static let dotFiles: [[String]] = [["env"], ["git", "ignore"], ["gitignore"], ["zshrc"], ["bashrc"], ["npmrc"]]
     static let endings = fileExtensions.union(domainEndings)
+    /// Endings that are also everyday words ("the red dot app icon"): spoken, they need more evidence (`RuleCleaner.spokenFileNames`).
+    static let everydayEndings: Set<String> = ["app", "co", "ai", "log"]
 
     static func isNameChar(_ c: Character) -> Bool { c.isLetter || c.isNumber || c == "_" || c == "-" }
 

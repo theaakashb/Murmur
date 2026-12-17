@@ -195,6 +195,8 @@ public static class CleanupText
     {
         var chars = SwiftText.Characters(word);
         if (chars.Count == 0 || !SwiftText.IsLowercase(chars[0])) return word;
+        // A written file name or website keeps its case at a sentence start: "check.sh", not "Check.sh".
+        if (SpokenNames.IsWritten(word)) return word;
         // Leave mixed-case words such as "iPhone" or "eBay" alone.
         if (chars.Skip(1).Any(SwiftText.IsUppercase)) return word;
         return SwiftText.Uppercased(chars[0]) + string.Concat(chars.Skip(1));

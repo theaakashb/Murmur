@@ -10,6 +10,7 @@ public static class SpokenNames
     {
         public string[] FileExtensions { get; set; } = [];
         public string[] DomainEndings { get; set; } = [];
+        public string[] EverydayEndings { get; set; } = [];
         public string[][] DotFiles { get; set; } = [];
     }
 
@@ -19,6 +20,8 @@ public static class SpokenNames
     /// <summary>Spoken dotfiles, said as "dot" plus these words: "dot git ignore" -> ".gitignore".</summary>
     public static readonly IReadOnlyList<string[]> DotFiles = Data.DotFiles;
     public static readonly FrozenSet<string> Endings = Data.FileExtensions.Concat(Data.DomainEndings).ToFrozenSet();
+    /// <summary>Endings that are also everyday words ("the red dot app icon"): spoken, they need more evidence (RuleCleaner.SpokenFileNames).</summary>
+    public static readonly FrozenSet<string> EverydayEndings = Data.EverydayEndings.ToFrozenSet();
 
     public static bool IsNameChar(string c) => SwiftText.IsLetter(c) || SwiftText.IsNumber(c) || c == "_" || c == "-";
 
