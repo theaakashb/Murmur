@@ -381,9 +381,14 @@ func checkWelcomeGuide() {
     check(!WelcomeGuide.previewsMatch(["Only Natural, before the model is ready."]) && !WelcomeGuide.previewsMatch([]), "a single offered preview, or none, is never a match")
     check(!WelcomeGuide.previewsMatch(["Hi Sam.", "Hi, Sam."]), "punctuation inside the sentence still tells the styles apart")
     check(GuideText.alreadyClean.contains("already clean") && GuideText.alreadyClean.contains("sample"), "the swapped line says the sentence was already clean and a sample stands in")
-    // Permission wording: the guide says what macOS will call the permission and when the microphone is used.
-    check(GuideText.sayMore.contains("once") && GuideText.sayMore.contains("records only while you dictate"), "the microphone line says it is asked once and used only while dictating")
-    check(GuideText.axWhy.contains("never presses Return") && GuideText.axWhy.contains("Control your entire Mac and all apps"), "the Accessibility tip names the permission as macOS shows it")
+    // Permission wording: the guide says when the microphone is used and names the Accessibility caption only where macOS shows it.
+    check(GuideText.sayMore.contains("once") && GuideText.sayMore.contains("while you dictate or take meeting notes"), "the microphone line says it is asked once and covers dictation and meeting notes")
+    let ax273 = GuideText.axWhy(version: OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0))
+    let ax272 = GuideText.axWhy(version: OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 0))
+    let ax140 = GuideText.axWhy(version: OperatingSystemVersion(majorVersion: 14, minorVersion: 0, patchVersion: 0))
+    let ax280 = GuideText.axWhy(version: OperatingSystemVersion(majorVersion: 28, minorVersion: 0, patchVersion: 0))
+    check(ax273.contains("never presses Return") && ax273.contains("Control your entire Mac and all apps") && ax280.contains("Control your entire Mac and all apps"), "the Accessibility tip names the 27.3+ caption on 27.3 and later")
+    check(ax272.contains("never presses Return") && !ax272.contains("Control your entire Mac and all apps") && ax140.contains("never presses Return") && !ax140.contains("Control your entire Mac and all apps"), "earlier macOS versions do not quote a caption they do not show")
     check(GuideText.imWhy.contains("shortcut") && GuideText.imWhy.contains("Escape"), "the Input Monitoring tip says what is listened for")
     // Purpose strings are specific, active sentences about when recording happens.
     let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

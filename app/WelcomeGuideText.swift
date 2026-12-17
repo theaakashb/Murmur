@@ -70,7 +70,7 @@ enum GuideText {
     static let pickMore = "Murmur works in any app. Your picks only choose the examples."
     static let sayTitle = "Say it out loud."
     static let sayShort = "Talk the way you normally do."
-    static let sayMore = "macOS asks for the microphone once. Murmur records only while you dictate."
+    static let sayMore = "macOS asks for the microphone once. Murmur records only while you dictate or take meeting notes."
     static let sayMoreDownloading = "The speech model downloads once."
     static let sampleShort = "That’s a sample. You can dictate your own later."
     static let coachTitle = "Got every word. Now try it a little faster."
@@ -114,7 +114,13 @@ enum GuideText {
         return another || app == nil ? "Go to My App" : "Ready in \(app!)"
     }
     static let sayInMore = "Click where you type first. This window stays open while you do it."
-    static let axTitle = "Type where your cursor is", axName = "Accessibility", axWhy = "Murmur pastes your words and never presses Return. macOS calls this permission “Control your entire Mac and all apps”."
+    static let axTitle = "Type where your cursor is", axName = "Accessibility"
+    /// macOS 27.3's System Settings captions this permission “Control your entire Mac and all apps”; earlier versions do not use that phrase, so it is shown only there.
+    static func axWhy(version: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> String {
+        let base = "Murmur pastes your words and never presses Return."
+        let namesCaption = version.majorVersion > 27 || (version.majorVersion == 27 && version.minorVersion >= 3)
+        return namesCaption ? base + " macOS calls this permission “Control your entire Mac and all apps”." : base
+    }
     static let imTitle = "Use the shortcut in every app", imName = "Input Monitoring", imWhy = "Murmur listens only for the shortcut and Escape."
 
     // Terms, licences and sources.
