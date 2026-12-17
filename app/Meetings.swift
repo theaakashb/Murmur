@@ -312,6 +312,26 @@ enum MeetingLimits {
     }
 }
 
+/// Watches the call's audio tap for a denied System Audio Recording grant: the tap starts but yields
+/// silence rather than an error, so playing audio with no non-zero sample means the grant is missing.
+struct SystemAudioWatch {
+    /// Seconds of playing audio with no non-zero sample before the user is told.
+    static let silenceAfter: TimeInterval = 5
+    static let deniedMessage = "Murmur isn't getting the call's audio. Allow Murmur under System Audio Recording in System Settings → Privacy & Security, or record only your microphone."
+    static let noAudioWarning = "No call audio yet. If the call is playing, check that Murmur is allowed under System Audio Recording in System Settings → Privacy & Security."
+    /// True while the tapped apps have played with no non-zero sample for `silenceAfter` seconds.
+    private(set) var denied = false
+    private var unheardSince: TimeInterval?
+
+    /// One update per recorder tick. A heard sample or a pause clears the silence and the flag.
+    mutating func update(heardSignal: Bool, playing: Bool, now: TimeInterval) {
+        guard !heardSignal, playing else { unheardSince = nil; denied = false; return }
+        let start = unheardSince ?? now
+        unheardSince = start
+        denied = now - start >= Self.silenceAfter
+    }
+}
+
 enum MeetingConsent {
     /// Raise when the sheet's text changes, so it is shown again.
     static let version = 1

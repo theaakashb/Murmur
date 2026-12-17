@@ -105,6 +105,7 @@ struct MeetingTranscriber {
     private var meWatch = StreamWatch(now: 0), themWatch = StreamWatch(now: 0)
     private var lastPlayingCheck: TimeInterval = 0
     private var themPlaying = true
+    private var audioWatch = SystemAudioWatch()
     private var meScale = MeterScale(), themScale = MeterScale()
     /// The default output device when the tap was built; a change rebuilds the tap.
     private var outputUID: String?
@@ -207,6 +208,7 @@ struct MeetingTranscriber {
         let pump = makePump(meeting.id, custom: custom?.run, timed: meeting.speakers != nil && custom == nil, timedStream: source.speakerStream)
         started = ProcessInfo.processInfo.systemUptime; lastVoice = started; lastSave = started
         systemAudioProblem = nil; warning = nil; askEnded = false; behind = false; meter.elapsed = 0; message = nil
+        audioWatch = SystemAudioWatch()
         callApp = source.bundleID; callWasUsingMic = false
         meWatch = StreamWatch(now: started); themWatch = StreamWatch(now: started)
         meScale = MeterScale(); themScale = MeterScale(); themPlaying = true; lastPlayingCheck = 0
@@ -267,7 +269,7 @@ struct MeetingTranscriber {
     /// Continues with the microphone only after the call's audio failed.
     func continueWithMicrophoneOnly() {
         guard var meeting = live else { return }
-        meeting.source.micOnly = true; meeting.speakers = nil; live = meeting; systemAudioProblem = nil; save(force: true)
+        meeting.source.micOnly = true; meeting.speakers = nil; live = meeting; systemAudioProblem = nil; audioWatch = SystemAudioWatch(); save(force: true)
         deleteKeptAudio(meeting.id)
     }
 
@@ -284,7 +286,7 @@ struct MeetingTranscriber {
         write(meeting)
         if manual { askOnDone.insert(meeting.id) }
         if pumps[meeting.id]?.isIdle == false { finishing.insert(meeting.id) } else { pumps[meeting.id] = nil; separate(meeting.id) }
-        askEnded = false; warning = nil; meter.meLevel = 0; meter.themLevel = 0
+        askEnded = false; warning = nil; audioWatch = SystemAudioWatch(); meter.meLevel = 0; meter.themLevel = 0
         meetingLog.notice("meeting-stopped seconds=\(Int(meeting.seconds))")
         onLiveChange?(); refreshLeftovers()
         if pumps[meeting.id] == nil { transcriptDone(meeting.id) }
@@ -297,7 +299,7 @@ struct MeetingTranscriber {
         if let audioRoot { try? FileManager.default.removeItem(at: MeetingAudio.folder(audioRoot, meeting: meeting.id)) }
         deleteKeptAudio(meeting.id)
         erase(meeting.id)
-        live = nil; askEnded = false; warning = nil; systemAudioProblem = nil
+        live = nil; askEnded = false; warning = nil; systemAudioProblem = nil; audioWatch = SystemAudioWatch()
         onLiveChange?()
     }
 
@@ -534,16 +536,29 @@ struct MeetingTranscriber {
         }
         watch(.me, meWatch.update(count: capture.map { c in c.queue.sync { Int64(c.frames) } } ?? 0, now: now))
         if live == nil { return }
-        if meeting.source.micOnly == false && systemAudioProblem == nil {
+        if meeting.source.micOnly == false {
             // A tap delivers nothing while no tapped app plays (YouTube paused, a call not yet connected): idle, not a stall.
             if now - lastPlayingCheck >= 1 { lastPlayingCheck = now; themPlaying = tap?.isPlaying(AudioProcessList.all()) ?? true }
-            watch(.them, themWatch.update(count: tap.map { t in t.queue.sync { t.buffers } } ?? 0, now: now, idle: !themPlaying))
+            if systemAudioProblem == nil { watch(.them, themWatch.update(count: tap.map { t in t.queue.sync { t.buffers } } ?? 0, now: now, idle: !themPlaying)) }
+            if let tap {
+                let heard = tap.queue.sync(execute: { tap.heardSignal })
+                // A denied grant starts the tap but yields silence: playing audio with no non-zero sample means it is missing.
+                if systemAudioProblem == nil || systemAudioProblem == SystemAudioWatch.deniedMessage {
+                    audioWatch.update(heardSignal: heard, playing: themPlaying, now: now)
+                    if audioWatch.denied, systemAudioProblem == nil {
+                        systemAudioProblem = SystemAudioWatch.deniedMessage
+                        meetingLog.notice("meeting-system-audio-silent at=\(self.meter.elapsed, format: .fixed(precision: 1))")
+                    } else if heard, systemAudioProblem == SystemAudioWatch.deniedMessage {
+                        systemAudioProblem = nil
+                    }
+                }
+                // Still no call audio after a minute: say so even if nothing played yet.
+                if systemAudioProblem == nil, meter.elapsed > 60, !heard, warning == nil {
+                    warning = SystemAudioWatch.noAudioWarning
+                } else if warning == SystemAudioWatch.noAudioWarning, heard { warning = nil }
+            }
         }
         behind = (pumps[meeting.id]?.backlog ?? 0) > MeetingLimits.behind
-        // A denied tap may deliver silence rather than an error: say so after 60 s without call audio.
-        if let tap, systemAudioProblem == nil, meter.elapsed > 60, !tap.queue.sync(execute: { tap.heardSignal }), warning == nil {
-            warning = "No call audio yet. If the call is playing, check that Murmur is allowed under System Audio Recording in System Settings → Privacy & Security."
-        } else if let tap, warning?.hasPrefix("No call audio") == true, tap.queue.sync(execute: { tap.heardSignal }) { warning = nil }
         if now - lastTapRefresh >= 2 {
             lastTapRefresh = now; tap?.refreshProcesses()
             // A call can switch the output device (a headset entering call mode); the aggregate is built on it.

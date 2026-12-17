@@ -295,6 +295,29 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             check(MeetingLimits.action(elapsed: 900, silentFor: 10 * 60) == .stopSilent, "10 min of silence stops")
         }
 
+        // System audio: a denied tap yields silence while the tapped apps play; hearing it clears the notice.
+        do {
+            var watch = SystemAudioWatch()
+            watch.update(heardSignal: false, playing: true, now: 10)
+            check(!watch.denied, "playing with no signal is not yet a denial")
+            watch.update(heardSignal: false, playing: true, now: 14.9)
+            check(!watch.denied, "under 5 s of silence is not yet a denial")
+            watch.update(heardSignal: false, playing: true, now: 15)
+            check(watch.denied, "5 s of playing audio with no non-zero sample reports a denied grant")
+            watch.update(heardSignal: true, playing: true, now: 16)
+            check(!watch.denied, "hearing the call clears the notice")
+            var idle = SystemAudioWatch()
+            idle.update(heardSignal: false, playing: false, now: 0)
+            idle.update(heardSignal: false, playing: false, now: 60)
+            check(!idle.denied, "nothing playing is not a denial")
+            var paused = SystemAudioWatch()
+            paused.update(heardSignal: false, playing: true, now: 0)
+            paused.update(heardSignal: false, playing: false, now: 3)
+            paused.update(heardSignal: false, playing: true, now: 4)
+            check(!paused.denied, "a pause resets the silence")
+            check(SystemAudioWatch.deniedMessage.contains("System Audio Recording") && SystemAudioWatch.deniedMessage.contains("record only your microphone"), "the denial message says where to allow access and offers the microphone")
+        }
+
         // Consent is versioned.
         do {
             let defaultsSuite = "murmur-meetings-check-" + UUID().uuidString
