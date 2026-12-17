@@ -419,12 +419,24 @@ func checkSettingsSearch() {
     check(views.contains("toggleRow(") && missing.isEmpty, "every search target is an anchor or a label in the settings views: \(missing)")
 }
 
+/// Open at Login is opt-in: launch never registers Murmur, and the Settings toggle decides.
+func checkLoginItemOptIn() {
+    let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    let main = (try? String(contentsOf: dir.appendingPathComponent("main.swift"), encoding: .utf8)) ?? ""
+    let prefs = (try? String(contentsOf: dir.appendingPathComponent("Settings.swift"), encoding: .utf8)) ?? ""
+    let views = (try? String(contentsOf: dir.appendingPathComponent("SettingsPaneViews.swift"), encoding: .utf8)) ?? ""
+    check(!main.isEmpty && !main.contains("setOpenAtLogin") && !main.contains("openAtLoginDefaulted"), "launch does not turn on Open at Login")
+    check(!prefs.isEmpty && !prefs.contains("openAtLoginDefaulted"), "no first-launch login-item default remains")
+    check(views.contains("\"Open at login\"") && views.contains("controller.setOpenAtLogin"), "the Settings toggle still controls Open at Login")
+}
+
 @main struct AppServicesChecks {
     static func main() async throws {
         checkModelRow()
         checkLiveWordsSplit()
         checkWelcomeGuide()
         checkSettingsSearch()
+        checkLoginItemOptIn()
         try checkHistoryRouter()
         checkExpiryAndText()
         try checkWipe(); try checkBackup()
