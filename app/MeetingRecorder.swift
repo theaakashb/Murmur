@@ -266,10 +266,12 @@ struct MeetingTranscriber {
         do { try tap.start(target); self.tap = tap; return nil } catch { return error }
     }
 
-    /// Continues with the microphone only after the call's audio failed.
+    /// Continues with the microphone only after the call's audio failed or stayed silent.
     func continueWithMicrophoneOnly() {
         guard var meeting = live else { return }
-        meeting.source.micOnly = true; meeting.speakers = nil; live = meeting; systemAudioProblem = nil; audioWatch = SystemAudioWatch(); save(force: true)
+        meeting.source.micOnly = true; meeting.speakers = nil; live = meeting; systemAudioProblem = nil; audioWatch = SystemAudioWatch()
+        tap?.stop(); tap = nil
+        save(force: true)
         deleteKeptAudio(meeting.id)
     }
 
