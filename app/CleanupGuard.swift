@@ -481,6 +481,46 @@ enum CleanupGuard {
         return (ma, mb)
     }
 
+    private static let endings = SpokenNames.domainEndings.sorted().joined(separator: "|")
+    private static let sitePattern = try! NSRegularExpression(pattern: "(?i)(?<![\\w.])[\\w-]*\\.(?:\(endings))\\b")
+
+    private static func siteNames(_ s: String) -> Set<String> {
+        Set(sitePattern.matches(in: s, range: NSRange(s.startIndex..., in: s)).map { String(s[Range($0.range, in: s)!]).lowercased() })
+    }
+
+    private static func siteForms(_ spoken: String) -> [String] {
+        [spoken] + ["(?i)\\bdot (?=(?:\(endings))\\b)", "(?i) dot (?=(?:\(endings))\\b)"].map { spoken.replacingOccurrences(of: $0, with: ".", options: .regularExpression) }
+    }
+
+    /// A trusted rewrite may drop a guessed site entirely, but substituting a different site
+    /// or domain ending still counts as an insertion. Include sites the rules left as words.
+    static func introducesSite(raw: String, cleaned: String) -> Bool {
+        let sites = siteNames(cleaned)
+        return !sites.isEmpty && !sites.isSubset(of: siteForms(raw).flatMap(siteNames))
+    }
+
+    /// Compare a missing guess with the spoken words. Literal sites, led sites, files and
+    /// paths never enter this set. All ordinary guard checks still run on the result.
+    static func expandGuesses(_ raw: String, missing: Set<String>, output: [CleanupToken], trusted: Bool) -> String {
+        guard !missing.isEmpty else { return raw }
+        let words = trusted ? [] : output.filter { $0.kind == .word }.map(\.lower)
+        var input = CleanupText.tokenize(raw)
+        for i in input.indices where missing.contains(input[i].lower) {
+            let parts = input[i].text.components(separatedBy: ".")
+            guard parts.count == 2 else { continue }
+            var separator = " dot "
+            if !trusted {
+                // Require both words. In "play the io" they are independent words, as on main.
+                // An adjacent "play io" still has to account for the missing dot.
+                guard let base = words.firstIndex(of: parts[0].lowercased()),
+                      let end = words.firstIndex(of: parts[1].lowercased()) else { continue }
+                if end > base + 1 && words[end - 1] != "dot" { separator = " " }
+            }
+            input[i].text = parts.joined(separator: separator)
+        }
+        return CleanupText.render(input)
+    }
+
     /// `soundsLike(heard, term)` (lowercased letters only) lets a term replace 1–3 raw words that
     /// sound like it, beyond the built-in exact or half-similar spelling.
     /// With `spoken`, output that fails against the raw text may instead match the raw text after
@@ -499,10 +539,17 @@ enum CleanupGuard {
                 && checkWords(raw: repaired, cleaned: cleaned, options: options, allowedTerms: allowedTerms, soundsLike: soundsLike) == .pass { return .pass }
         }
         guard result != .pass, options.spoken else { return result }
+        // "dot net" or "dot com" the rules keep as words, which a model may write as ".NET" or "example.com".
         let spoken = RuleCleaner.spokenCommands(raw)
-        guard spoken != raw else { return result }
+        let forms = siteForms(spoken)
         var spokenOptions = options; spokenOptions.spoken = false
-        return check(raw: spoken, cleaned: cleaned, options: spokenOptions, allowedTerms: allowedTerms, soundsLike: soundsLike) == .pass ? .pass : result
+        // A rewritten form passes only with every name it creates in the output, in any case (".NET"):
+        // never a different site ("example.org") or a dropped "dot" ("I drew a net pattern").
+        let before = siteNames(spoken)
+        func kept(_ form: String) -> Bool {
+            siteNames(form).subtracting(before).allSatisfy { cleaned.range(of: "(?i)(?<![\\w.])" + NSRegularExpression.escapedPattern(for: $0) + "(?![\\w-])", options: .regularExpression) != nil }
+        }
+        return Set(forms).contains { $0 != raw && ($0 == spoken || kept($0)) && check(raw: $0, cleaned: cleaned, options: spokenOptions, allowedTerms: allowedTerms, soundsLike: soundsLike) == .pass } ? .pass : result
     }
 
     private static func checkWords(raw: String, cleaned: String, options: CleanupOptions, allowedTerms: [String],

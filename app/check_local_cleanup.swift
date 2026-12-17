@@ -210,6 +210,37 @@ private func alive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
         let repair = await p.processAsync("Call Bob. Scratch that. Call Ann.", providers: providers)
         check(repair.outcome == .insert("Call Ann.") && repair.fallback == nil, "a stand-alone repair cue is accepted: \(repair.outcome)")
 
+        // "dot net" / "dot com" after an ordinary word stay words in every style, and the model's ".NET" is accepted;
+        // a correction cue may take back a file name as it takes back a person's name.
+        let natural = CleanupOptions.standard, polish = { var o = CleanupOptions.standard; o.polish = true; return o }(), professional = { var o = polish; o.professional = true; return o }()
+        for (style, options) in [("Natural", natural), ("Polish", polish), ("Professional", professional)] {
+            settings.options = options; try p.update(settings, persist: false)
+            for raw in ["we use dot net core for the backend", "I love dot net", "our team uses dot net", "I adore dot net", "we are hiring dot net developers", "she is a senior dot net engineer", "I mean dot com"] {
+                guard case .insert(let text) = p.process(raw).outcome else { check(false, "\(style): inserts \(raw)"); continue }
+                check(!text.contains(".net") && !text.contains(".com"), "\(style): \(raw) stays words: \(text)")
+            }
+            for (raw, want) in [("visit cedar dot com", "cedar.com"), ("cedar dot io is live", "cedar.io")] {
+                if case .insert(let text) = p.process(raw).outcome { check(text.contains(want), "\(style): \(raw) -> \(text)") } else { check(false, "inserts") }
+            }
+            for (raw, out) in [("we use dot net core for the backend", "We use .NET Core for the backend."), ("our team uses dot net", "Our team uses .NET."), ("I adore dot net", "I adore .NET.")] {
+                providers.custom = provider(rec) { _ in out }
+                let net = await p.processAsync(raw, providers: providers)
+                check(net.outcome == .insert(out) && net.fallback == nil, "\(style): the model's .NET is accepted: \(net.outcome)")
+            }
+            // Natural keeps the full guard, which holds any rewording, as on main.
+            guard style != "Natural" else { continue }
+            for (raw, out) in [("run check dot sh, no wait, run config dot sh", "Run config.sh."), ("open check dot sh, actually open config dot sh", "Open config.sh."),
+                               ("send the report to sam, no wait, to alex", "Send the report to Alex.")] {
+                providers.custom = provider(rec) { _ in out }
+                let r = await p.processAsync(raw, providers: providers)
+                check(r.outcome == .insert(out) && r.fallback == nil, "\(style): a trusted repair of \(raw) is accepted: \(r.outcome)")
+            }
+            providers.custom = provider(rec) { _ in "Run Check.sh, no wait, run config.sh." }
+            let respelled = await p.processAsync("run check dot sh, no wait, run config dot sh", providers: providers)
+            check(respelled.fallback != nil, "\(style): a respelled name before a cue is still rejected: \(respelled.outcome)")
+        }
+        settings.options.polish = true; settings.options.professional = true; try p.update(settings, persist: false)
+
         // Polish: trusted, so the dropped negation below is held only by the truncation check.
         settings.options.professional = false; try p.update(settings, persist: false)
         let fridayRaw = "Priya and I were thinking we could ship on Friday, actually no, on Monday"

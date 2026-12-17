@@ -43,6 +43,9 @@ enum CleanupText {
                 var j = i
                 while j < chars.count, chars[j].isWhitespace, chars[j] != "\n" { j += 1 }
                 out.append(CleanupToken(kind: .space, text: String(chars[i..<j]))); i = j
+            } else if (isWordChar(c) || (c == "." && (i == 0 || chars[i - 1].isWhitespace))), let end = SpokenNames.nameEnd(chars, i) {
+                // A written file name, path or domain is one word: "app/check.sh", ".env", "example.com".
+                out.append(CleanupToken(kind: .word, text: String(chars[i..<end]))); i = end
             } else if isWordChar(c) || (c == "$" && i + 1 < chars.count && chars[i + 1].isNumber) {
                 var j = i + 1
                 while j < chars.count {
@@ -99,6 +102,9 @@ enum CleanupText {
 
     static func capitalized(_ word: String) -> String {
         guard let first = word.first, first.isLowercase else { return word }
+        // A written file name or website keeps its case at a sentence start: "check.sh", not "Check.sh".
+        // Only a leading name counts, so a whole email body that starts with prose is still capitalized.
+        if SpokenNames.nameEnd(Array(word), 0) != nil { return word }
         // Leave mixed-case words such as "iPhone" or "eBay" alone.
         if word.dropFirst().contains(where: { $0.isUppercase }) { return word }
         return first.uppercased() + word.dropFirst()

@@ -98,6 +98,7 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         try await sectionChecks(ProcessingCoordinator(directory: root.appendingPathComponent("sections"), defaults: defaults))
         try editorChecks(ProcessingCoordinator(directory: root.appendingPathComponent("editor"), defaults: defaults))
         try await cueChecks(ProcessingCoordinator(directory: root.appendingPathComponent("cues"), defaults: defaults))
+        try await fileNameChecks(ProcessingCoordinator(directory: root.appendingPathComponent("file-names"), defaults: defaults))
         try recordingChecks(root.appendingPathComponent("recordings"))
         print("\(passes) checks passed, \(failures) failed")
         if failures > 0 { exit(1) }
@@ -837,6 +838,250 @@ extension ProcessingChecks {
 
 extension ProcessingChecks {
     /// Cue text reaches the destination as stored: no cleaner, provider, guard, tone or dictionary sees it.
+    /// Spoken file names go through prepare, the cleanup guard and its fallback in every style (synthetic text only).
+    static func fileNameChecks(_ p: ProcessingCoordinator) async throws {
+        func text(_ r: ProcessingResult) -> String { if case .insert(let s) = r.outcome { return s }; return "" }
+        var settings = p.settings
+        // Natural on the local route: a name at a sentence start keeps its case and the local rules pass their own guard.
+        settings.options = CleanupOptions(fillers: true, punctuation: true, spoken: true); try p.update(settings, persist: false)
+        for (raw, name) in [("um check dot sh is broken period i'll fix it", "check.sh"), ("dot env is missing", ".env"), ("It failed. check dot sh again", "check.sh")] {
+            let r = p.process(raw)
+            check(text(r).contains(name) && !text(r).lowercased().contains("um ") && r.fallback == nil, "file name, Natural local: \(raw) -> \(text(r)) \(String(describing: r.fallback))")
+        }
+        // A multi-word name comes from a dictionary entry, applied before file names: its CamelCase spelling is kept whole.
+        let boost = try p.addEntry(preferred: "BoostFilter", variants: "boost filter")
+        settings.options = CleanupOptions(spoken: true); try p.update(settings, persist: false)
+        check(text(p.process("open boost filter dot swift")) == "open BoostFilter.swift", "file name, dictionary: \(text(p.process("open boost filter dot swift")))")
+        settings.options = CleanupOptions(fillers: true, punctuation: true, spoken: true); try p.update(settings, persist: false)
+        check(text(p.process("tap the red dot app icon")).contains("red dot app icon"), "file name: everyday ending stays words")
+        check(text(p.process("visit example dot com")).hasPrefix("Visit example.com"), "website, Natural local: \(text(p.process("visit example dot com")))")
+        // Polish with the full guard: a model that keeps the name is accepted; one that capitalizes or drops it falls back, name intact.
+        settings.options = .standard; settings.options.polish = true; try p.update(settings, persist: false)
+        var providers = CleanupProviders(route: .custom)
+        providers.custom = MockCloudCleaner(.success("Run check.sh now."))
+        await expect(p, providers, "run check dot sh now", .insert("Run check.sh now."), "file name, Polish: kept name accepted")
+        providers.custom = MockCloudCleaner(.success("Visit example.com."))
+        await expect(p, providers, "visit example dot com", .insert("Visit example.com."), "website, Polish: kept name accepted")
+        for bad in ["Check.sh is broken.", "The check script is broken."] {
+            providers.custom = MockCloudCleaner(.success(bad))
+            let r = await p.processAsync("check dot sh is broken", providers: providers)
+            check(text(r).hasPrefix("check.sh") && r.fallback == .unexplainedDeletion, "file name, Polish: \(bad) rejected -> \(text(r))")
+        }
+        // Professional on the trusted Local model: still no recased or dropped name.
+        settings.options = CleanupOptions(punctuation: true, professional: true); try p.update(settings, persist: false)
+        let trusted = MockCloudCleaner(.success("Please run check.sh now.")); trusted.id = .localModel; trusted.shape = Self.shape(.local); providers.custom = trusted
+        await expect(p, providers, "please run check dot sh now", .insert("Please run check.sh now."), "file name, Professional: kept name accepted")
+        let site = MockCloudCleaner(.success("Please visit example.com.")); site.id = .localModel; site.shape = Self.shape(.local); providers.custom = site
+        await expect(p, providers, "please visit example dot com", .insert("Please visit example.com."), "website, Professional: kept name accepted")
+        for options in [{ var o = CleanupOptions.standard; o.polish = true; return o }(), CleanupOptions(punctuation: true, professional: true)] {
+            settings.options = options; try p.update(settings, persist: false)
+            for (raw, out) in [("run check dot sh, no wait, run config dot sh", "Run config.sh."), ("open check dot sh, actually open config dot sh", "Open config.sh."),
+                               ("Run check dot sh. No wait, run config dot sh.", "Run config.sh.")] {
+                let repair = MockCloudCleaner(.success(out)); repair.id = .localModel; repair.shape = Self.shape(.local); providers.custom = repair
+                await expect(p, providers, raw, .insert(out), "file name, trusted \(options.professional ? "Professional" : "Polish"): a repaired name may go")
+            }
+        }
+        settings.options = CleanupOptions(punctuation: true, professional: true); try p.update(settings, persist: false)
+        let recased = MockCloudCleaner(.success("Please run Check.sh now.")); recased.id = .localModel; recased.shape = Self.shape(.local); providers.custom = recased
+        let r = await p.processAsync("please run check dot sh now", providers: providers)
+        check(text(r).contains("check.sh") && !text(r).contains("Check.sh") && r.fallback == .unexplainedDeletion, "file name, Professional: recased name rejected -> \(text(r))")
+        // A model's ".NET" for "dot net" is accepted in Natural on the Local model and in full-guard Polish and Professional, as on main;
+        // the fallback never splits the sentence ("We use. Dot net").
+        var polish = CleanupOptions.standard; polish.polish = true
+        var professional = polish; professional.professional = true
+        for (style, options, local) in [("Natural", CleanupOptions.standard, true), ("Polish", polish, false), ("Professional", professional, false)] {
+            settings.options = options; try p.update(settings, persist: false)
+            for (raw, out) in [("we use dot net core for the backend", "We use .NET Core for the backend."), ("we are hiring dot net developers", "We are hiring .NET developers."),
+                               ("I love dot net", "I love .NET."), ("our team uses dot net", "Our team uses .NET."),
+                               ("the domain example dot com is taken", "The domain example.com is taken."), ("my favorite site is example dot com", "My favorite site is example.com.")] {
+                let net = MockCloudCleaner(.success(out))
+                if local { net.id = .localModel; net.shape = Self.shape(.local) }
+                providers.custom = net
+                let r = await p.processAsync(raw, providers: providers)
+                check(r.outcome == .insert(out) && r.fallback == nil, "\(style): the model's .NET for \(raw) is accepted -> \(text(r)) \(String(describing: r.fallback))")
+                providers.custom = MockCloudCleaner(.success("Something else entirely here."))
+                let f = await p.processAsync(raw, providers: providers)
+                check(!text(f).contains(". Dot") && !text(f).contains(".net") && !text(f).contains(". Com"), "\(style): the fallback for \(raw) stays words -> \(text(f))")
+            }
+            // A rejected .NET output (an inserted word) falls back to words, not "use. Dot net".
+            let extra = MockCloudCleaner(.success("We use .NET Core for the whole backend."))
+            if local { extra.id = .localModel; extra.shape = Self.shape(.local) }
+            providers.custom = extra
+            let held = await p.processAsync("we use dot net core for the backend", providers: providers)
+            check(held.fallback != nil && !text(held).contains("use. Dot") && !text(held).contains("use.net"), "\(style): a held .NET output falls back to words -> \(text(held))")
+            // A later "no" or "sorry" that corrects nothing never excuses a dropped name.
+            guard style != "Professional" else { continue }
+            for (raw, out) in [("edit config dot json and make sure there are no errors", "Edit the config and make sure there are no errors."),
+                               ("upload report dot pdf and sorry for the delay", "Upload the report, and sorry for the delay.")] {
+                let drop = MockCloudCleaner(.success(out))
+                if local { drop.id = .localModel; drop.shape = Self.shape(.local) }
+                providers.custom = drop
+                let r = await p.processAsync(raw, providers: providers)
+                check(r.fallback != nil && (text(r).contains("config.json") || text(r).contains("report.pdf")), "\(style): a dropped name before an unrelated cue is rejected -> \(text(r))")
+            }
+        }
+        // Sites kept as words, on the Local model and the full guard in every style: the model may write the site as said,
+        // never a different site or a dropped "dot", and a verb before "dot" never becomes the name.
+        for (style, options) in [("Natural", CleanupOptions.standard), ("Polish", polish), ("Professional", professional)] {
+            settings.options = options; try p.update(settings, persist: false)
+            for local in [true, false] where local || style != "Natural" {
+                // The trusted Local model in Polish and Professional is held only for a malfunction, as on main.
+                let guarded = !local || style == "Natural"
+                func model(_ out: String) -> MockCloudCleaner {
+                    let m = MockCloudCleaner(.success(out)); if local { m.id = .localModel; m.shape = Self.shape(.local) }; return m
+                }
+                let label = "\(style) \(local ? "Local" : "full guard")"
+                for (raw, out) in !guarded ? [] : [("the domain example dot com is taken", "The domain example.org is taken."), ("the domain example dot com is taken", "The domain example.io is taken."),
+                                   ("the domain example dot com is taken", "The domain exemplar.net is taken."),
+                                   ("I drew a dot net pattern", "I drew a net pattern."), ("put a dot com at the end", "Put a com at the end.")] {
+                    providers.custom = model(out)
+                    let r = await p.processAsync(raw, providers: providers)
+                    check(r.fallback != nil && r.outcome != .insert(out), "\(label): a changed site or dropped dot is rejected: \(raw) -> \(text(r))")
+                }
+                for (raw, out) in [("I'll go install dot net on the server", "I'll go install .NET on the server."), ("let's go build dot net apps", "Let's go build .NET apps."),
+                                   ("the conference is called dot dev", "The conference is called .dev."), ("we use dot net core for the backend", "We use .NET Core for the backend.")] {
+                    providers.custom = model(out)
+                    let r = await p.processAsync(raw, providers: providers)
+                    check(r.outcome == .insert(out) && r.fallback == nil, "\(label): the model's site for \(raw) is accepted -> \(text(r)) \(String(describing: r.fallback))")
+                    let rules = text(p.process(raw))
+                    check(!["install.net", "build.net", "called.dev"].contains(where: rules.contains), "\(label): no verb as a site name: \(rules)")
+                }
+                providers.custom = model("Visit cedar.com.")
+                await expect(p, providers, "visit cedar dot com", .insert("Visit cedar.com."), "\(label): a site after visit is written")
+            }
+        }
+        check(text(p.process("visit cedar dot com")).contains("cedar.com"), "website: visit cedar dot com -> \(text(p.process("visit cedar dot com")))")
+        // Match main's decisions for reworded endings. Natural uses the model only on Local.
+        let reworded = [("my kids love dot io games", "My children enjoy .io games.", false),
+                        ("my kids love dot io games", "My children enjoy \".io\" games.", false),
+                        ("my kids love dot io games", "My children enjoy (.io) games.", false),
+                        ("my kids love dot io games", "My kids love `.io` games.", false),
+                        ("my kids love dot io games", "My children enjoy .io-style games.", false),
+                        ("my kids love dot io games", "My children enjoy IO games.", false),
+                        ("my kids love dot io games", "My children enjoy io games.", false),
+                        ("my kids love dot io games", "My kids love games.", false),
+                        ("they all play dot io games", "They all play the io games.", true),
+                        ("they all play dot io games", "They all play the .io games.", true),
+                        ("most charities choose dot org", "Most charities opt for .org.", false),
+                        ("the school uses dot edu email", "The school uses an .edu email address.", false),
+                        ("our team prefers dot dev domains", "Our team prefers the .dev domain.", false),
+                        ("my kids love dot io games", "My kids adore .io games.", false)]
+        let localShape = CleanupShape(sectionTarget: 150, keepsCorrectionsAttached: true, fixedPrompt: true, checksProfessional: true, naturalIsModelPass: true)
+        for (style, options) in [("Natural", CleanupOptions.standard), ("Polish", polish), ("Professional", professional)] {
+            settings.options = options; try p.update(settings, persist: false)
+            for (route, shape) in [("Local", localShape), ("Custom", CleanupShape()), ("untrusted", CleanupShape(trustsModel: false))] {
+                let guarded = !shape.trustsModel || style == "Natural"
+                func model(_ out: String) -> MockCloudCleaner {
+                    let m = MockCloudCleaner(.success(out))
+                    m.shape = shape
+                    if shape.fixedPrompt { m.id = .localModel }
+                    return m
+                }
+                let label = "\(style) \(route)"
+                let rulesOnly = style == "Natural" && !shape.naturalIsModelPass
+                var accepted = [("my kids love dot io games", "My kids love .io games."), ("they all play dot io games", "They all play .io games."),
+                                ("I've played dot io games all day", "I've played .io games all day."), ("our team prefers dot dev domains", "Our team prefers .dev domains."),
+                                ("the school uses dot edu email", "The school uses .edu email."), ("most charities choose dot org", "Most charities choose .org."),
+                                ("I'd register dot io for it", "I'd register .io for it."), ("we're buying dot dev for the brand", "We're buying .dev for the brand."),
+                                ("grab dot io before someone else does", "Grab .io before someone else does."),
+                                ("my kids love dot io games", "My kids love dot io games."),
+                                ("they all play dot io games with Sarah for 3 hours", "They all play the .io games with Sarah for 3 hours."),
+                                ("they all play dot io games and run check dot sh", "They all play the .io games and run check.sh."),
+                                ("they all play dot io games", "They all play the dot io games."),
+                                ("my kids love dot io games and play dot io games", "My kids love .io games and play .io games."),
+                                ("cedar dot io is our blog", "Cedar.io is our blog."), ("visit cedar dot com", "Visit Cedar.COM."),
+                                ("my kids love dot io games on cedar dot io", "My kids love .io games on cedar.io."),
+                                ("check out my cedar dot io", "Check out my cedar.io."), ("visit our blog cedar dot io", "Visit our blog cedar.io."),
+                                ("we use dot net core for the backend", "We use .NET Core for the backend."),
+                                ("I'll go install dot net on the server", "I'll go install .NET on the server."),
+                                ("open murmur dot app", "Open Murmur.app."),
+                                ("visit cedar dot com", "Visit Cedar.com."),
+                                ("run check dot sh", "Run check.sh."),
+                                ("run app slash check dot sh", "Run app/check.sh."),
+                                ("open boost filter dot swift", "Open BoostFilter.swift."),
+                                ("run check dot sh, no wait, run config dot sh", "Run config.sh."),
+                                ("open check dot sh, actually open config dot sh", "Open config.sh.")]
+                // A reworded ending never excuses a different site, a path, or a changed or missing file.
+                var rejected = [("visit cedar dot io", "Visit cedar .io."), ("run check dot sh now", "Run check .sh now."),
+                                ("go to cedar dot io", "Go to cedar .io."), ("check out cedar dot io", "Check out cedar .io."),
+                                ("visit cedar dot io slash docs", "Visit cedar .io/docs."),
+                                ("they all play dot io games on cedar dot io", "They all play the .io games on maple.io."),
+                                ("we bought example dot org", "We bought example.com."), ("we bought example dot org", "We bought exemplar.org."),
+                                ("my kids love dot io games", "My kids love .dev games."),
+                                ("visit cedar dot io", "Visit the .io site."), ("visit cedar dot io", "Visit maple .io."),
+                                ("visit cedar dot io", "Visit cedar.org."), ("go to cedar dot io", "Go to the .io page."),
+                                ("check out cedar dot io", "Check out .io."), ("open cedar dot io", "Open .io."),
+                                ("visit cedar dot io and my kids love dot io games", "Visit .io and my kids love .io games."),
+                                ("cedar.io is our blog", "Our blog is great."),
+                                ("cedar.io is our blog", "Cedar .io is our blog."),
+                                ("visit play dot io and they all play dot io games", "Visit .io and they all play the io games."),
+                                ("play.io is where they all play dot io games", "Play .io is where they all play the io games."),
+                                ("cedar dot io slash docs", "Cedar.io/docs."),
+                                ("run app slash check dot sh", "Run App/check.sh."),
+                                ("run check dot sh", "Run Check.sh."), ("run check dot sh", "Run check .sh."),
+                                ("run check dot sh", "Run check.SH."), ("run main dot py", "Run Main.py."),
+                                ("edit config dot json and make sure there are no errors", "Edit the config and make sure there are no errors."),
+                                ("upload report dot pdf and sorry for the delay", "Upload the report, and sorry for the delay."),
+                                ("they all play dot io games and edit config dot json", "They all play the io games and edit Config.json.")]
+                let mixed = "they all play dot io games and run check dot sh"
+                for file in ["the script", "Check.sh", "check .sh", "other.sh"] {
+                    rejected.append((mixed, "They all play the .io games and run \(file)."))
+                }
+                if guarded {
+                    rejected += [("my kids love dot io games", "My kids love io games."),
+                                 ("I drew a dot net pattern", "I drew a net pattern."),
+                                 ("put a dot com at the end", "Put a com at the end."),
+                                 ("they all play dot io games on cedar dot io", "They all play the .io games on .io."),
+                                 ("they all play dot io games", "They all play the io games. Visit maple.io."),
+                                 ("they all play dot io games with Sarah for 3 hours", "They all play the io games with her for 3 hours."),
+                                 ("they all play dot io games with Sarah for 3 hours", "They all play the io games with Sarah for 4 hours."),
+                                 ("they do not play dot io games", "They play the io games."),
+                                 ("they all play dot io games with Sarah for 3 hours", "They all play the io games with Sarah for 3 long hours.")]
+                    rejected.append(("we bought example dot org", "We bought exemplar .org."))
+                    let raw = "they all play dot io games with Sarah for 3 hours"
+                    for out in ["They all play the .io games with Sarah for 4 hours.", "They all play the .io games with Sarah for hours.",
+                                "They all play the .io games with her for 3 hours.", "They all play the .io games with Sara for 3 hours.",
+                                "They do not all play the .io games with Sarah for 3 hours.", "They all play the .io games with Sarah for 3 long hours.",
+                                "They all play the .io with Sarah for 3 hours.", "Sure! They all play the .io games with Sarah for 3 hours."] {
+                        rejected.append((raw, out))
+                    }
+                    rejected.append(("they do not play dot io games", "They play the .io games."))
+                    rejected.append(("they all play dot io games with Sarah and John", "They all play the .io games with John and Sarah."))
+                } else {
+                    accepted.append(("my kids love dot io games", "My kids love io games."))
+                }
+                // The rules leave this everyday ending as words. Local Professional's existing
+                // expansion check holds both spellings, even the correct one.
+                let spelled = ("the domain example dot com is taken", "The domain example.com is taken.")
+                if shape.checksProfessional && options.professional { rejected.append(spelled) }
+                else { accepted.append(spelled) }
+                let changed = ("the domain example dot com is taken", "The domain example.org is taken.")
+                if guarded || (shape.checksProfessional && options.professional) { rejected.append(changed) }
+                else { accepted.append(changed) }
+                let repeated = ("we bought example dot org from example inc", "We bought exemplar .org from example inc.")
+                if guarded && options.professional { rejected.append(repeated) } else { accepted.append(repeated) }
+                for (raw, out, passesFullGuard) in reworded {
+                    if guarded && !passesFullGuard { rejected.append((raw, out)) }
+                    else { accepted.append((raw, out)) }
+                }
+                for (raw, out, shouldAccept) in accepted.map({ ($0.0, $0.1, true) }) + rejected.map({ ($0.0, $0.1, false) }) {
+                    let mock = model(out); providers.custom = mock
+                    let r = await p.processAsync(raw, providers: providers)
+                    if rulesOnly {
+                        check(mock.messages.isEmpty && r.cleanupPath == .localRoute && r.outcome == p.process(raw).outcome, "\(label): local rules for \(raw)")
+                    } else if shouldAccept {
+                        check(r.cleanupPath == .modelAccepted && r.fallback == nil && r.outcome == .insert(out), "\(label): \(out) for \(raw) accepted -> \(text(r)) \(String(describing: r.fallback))")
+                    } else {
+                        check(r.fallback != nil && r.outcome != .insert(out), "\(label): \(out) for \(raw) is rejected -> \(text(r))")
+                    }
+                }
+            }
+        }
+        try p.deleteEntry(id: boost.id)
+        settings.options = CleanupOptions(fillers: true, punctuation: true, spoken: true); try p.update(settings, persist: false)
+        check(text(p.process("check out my cedar dot io")).contains("cedar.io"), "website: check out my cedar dot io -> \(text(p.process("check out my cedar dot io")))")
+    }
+
     static func cueChecks(_ p: ProcessingCoordinator) async throws {
         let text = "CUE-SENTINEL um, acme: Monday, no wait, Thursday new paragraph 3 reports\nSecond line."
         try p.addEntry(preferred: "Akme", variants: "acme")

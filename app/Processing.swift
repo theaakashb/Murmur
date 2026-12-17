@@ -116,14 +116,15 @@ final class ProcessingCoordinator {
     }
 
 
-    private func prepare(_ raw: String) -> (text: String, terms: [String]) {
-        let applied = dictionary.apply(to: raw)
+    private func prepare(_ raw: String) -> (text: String, terms: [String], guessedSites: Set<String>) {
+        // Spoken file names and websites are written in every style, after the dictionary so its spellings join in.
+        let (applied, guessedSites) = RuleCleaner.spokenFileNames(dictionary.apply(to: raw))
         var seen = Set<UUID>()
         var terms: [String] = []
         for entry in dictionary.relevantEntries(for: raw) + dictionary.relevantEntries(for: applied) where seen.insert(entry.id).inserted {
             terms.append(entry.preferred)
         }
-        return (applied, terms)
+        return (applied, terms, guessedSites)
     }
 
     /// Local rules, guarded; the dictionary-applied text itself if they fail the guard.
@@ -249,7 +250,7 @@ final class ProcessingCoordinator {
         evidence.contextUsed = context != nil
         let results = await withTaskGroup(of: (Int, ProviderAttempt).self) { group in
             for (index, section) in sections.enumerated() {
-                group.addTask { (index, await Self.providerClean(section, provider: provider, options: options, trusted: trusted, terms: terms, context: context, instructions: instructions)) }
+                group.addTask { (index, await Self.providerClean(section, provider: provider, options: options, trusted: trusted, terms: terms, guessedSites: prepared.guessedSites, context: context, instructions: instructions)) }
             }
             var out = Array(repeating: ProviderAttempt(text: nil, reason: .cleanerFailed, error: nil), count: sections.count)
             for await (index, attempt) in group { out[index] = attempt }
@@ -324,7 +325,7 @@ final class ProcessingCoordinator {
     /// context reaching the paste: the prompt's data-only tags are the defense there. A replay of
     /// History (Nov 2026) found the full guard would hold 23% of good polish written with context.
     static func providerClean(_ section: String, provider: CleanupProvider, options: CleanupOptions, trusted: Bool, terms: [String],
-                                   context: ScreenContext? = nil, instructions: String = "") async -> ProviderAttempt {
+                              guessedSites: Set<String> = [], context: ScreenContext? = nil, instructions: String = "") async -> ProviderAttempt {
         var output: String
         let messages = CleanupPrompt.build(transcript: section, options: options, dictionaryTerms: terms, context: context, instructions: instructions)
         // The managed model's prompt is fixed inside the helper, so the built prompt's hash would be misleading.
@@ -334,7 +335,7 @@ final class ProcessingCoordinator {
         let reason: CleanupFailureReason
         // Apple Intelligence is always held to the full guard (numbers, names, negations). Polish and Professional on
         // the Local model or a Custom Provider are trusted: on a held-out set the Local model failed less than the cloud model in every mode (#108).
-        let verdict = CleanupPipeline.judge(raw: section, cleaned: output, options: options, trusted: trusted, checksProfessional: provider.shape.checksProfessional, allowedTerms: terms, soundsLike: DictionaryStore.soundsLike)
+        let verdict = CleanupPipeline.judge(raw: section, cleaned: output, options: options, trusted: trusted, checksProfessional: provider.shape.checksProfessional, allowedTerms: terms, guessedSites: guessedSites, soundsLike: DictionaryStore.soundsLike)
         switch verdict {
         case .cleaned(let text): return ProviderAttempt(text: text, reason: nil, error: nil, accepted: output, verdict: .cleaned, promptHash: hash)
         case .unchanged(let text): return ProviderAttempt(text: text, reason: nil, error: nil, accepted: output, verdict: .unchanged, promptHash: hash)
