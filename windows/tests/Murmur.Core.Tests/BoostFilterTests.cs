@@ -18,6 +18,10 @@ public class BoostFilterTests
     public void FilterChecks()
     {
         var c = new Checker();
+        // File names: no swap next to "dot" or inside a written name.
+        c.Check(F("Open cubectal dot sh now.", "Open kubectl dot sh now.") == "Open cubectal dot sh now.", "word before dot kept");
+        c.Check(F("Open cubectal.sh now.", "Open kubectl.sh now.") == "Open cubectal.sh now.", "written name kept");
+        c.Check(F("Run cubectal get pods.", "Run kubectl get pods.") == "Run kubectl get pods.", "ordinary swap still kept");
         // Measured false positives (synthetic speech, 20-term dictionary): restored.
         c.Check(F("Output the word approved and nothing else.", "Output the word approved and Notion else.") == "Output the word approved and nothing else.", "nothing -> Notion reverted");
         c.Check(F("Neither option works for me.", "Neither Notion works for me.") == "Neither option works for me.", "option -> Notion reverted");

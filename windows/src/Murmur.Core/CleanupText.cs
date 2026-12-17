@@ -118,6 +118,11 @@ public static class CleanupText
                 while (j < chars.Count && SwiftText.IsWhitespace(chars[j]) && chars[j] != "\n") j++;
                 @out.Add(new(TokenKind.Space, string.Concat(chars.Skip(i).Take(j - i)))); i = j;
             }
+            else if ((IsWordChar(c) || (c == "." && (i == 0 || SwiftText.IsWhitespace(chars[i - 1])))) && SpokenNames.NameEnd(chars, i) is int end)
+            {
+                // A written file name, path or domain is one word: "app/check.sh", ".env", "example.com".
+                @out.Add(new(TokenKind.Word, string.Concat(chars.Skip(i).Take(end - i)))); i = end;
+            }
             else if (IsWordChar(c) || (c == "$" && i + 1 < chars.Count && SwiftText.IsNumber(chars[i + 1])))
             {
                 int j = i + 1;

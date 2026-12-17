@@ -35,7 +35,7 @@
       "csharp": [
         "windows/src/Murmur.Core/Cleanup.cs"
       ],
-      "sha256": "81ceba95d33bbb9ca37dd84c96ce6435ee0c322c7e81850160031052df4e00fc"
+      "sha256": "50eeee56b3770aa6cab984d4e4b3b6e4b2894f7cc17ca7bbdb8a78864405db54"
     },
     "app/CleanupGuard.swift": {
       "csharp": [
@@ -54,7 +54,7 @@
         "windows/src/Murmur.Core/CleanupText.cs",
         "windows/src/Murmur.Core/SwiftText.cs"
       ],
-      "sha256": "7077ea74d97710531f33180ff698e0a8d6c2d198647930076427e116c221ecd2"
+      "sha256": "0bb8baebba37241c43286a0c2694159cbda47bd1951fc118e12e9cd8eb71a0cf"
     },
     "app/CleanupTypes.swift": {
       "csharp": [
@@ -272,7 +272,7 @@
       "csharp": [
         "windows/src/Murmur.Core/Processing.cs"
       ],
-      "sha256": "934f0cbc00e202dbc82c11fed9a8843d672bb3a187aea6fefa822e314e9bd19e"
+      "sha256": "2c4d08a486aaa24997e18619451f0b35d19701065efa9cc41ef8c3213db507b1"
     },
     "app/ProfessionalHint.swift": {
       "csharp": [
@@ -309,7 +309,7 @@
         "windows/src/Murmur.Core/RuleCleaner.cs",
         "windows/src/Murmur.Core/RuleCleaner.Commands.cs"
       ],
-      "sha256": "188eb26f136033eb9c8b1c01eb1d71ecc1f494ab50224b54d785900abdda0ec5"
+      "sha256": "4d1f9f33ce6e9f8b71289d24def08f20357e1ad43ba3b6c884cfe958d7432235"
     },
     "app/Session.swift": {
       "csharp": [
@@ -394,7 +394,7 @@
       "csharp": [
         "windows/tests/Murmur.Core.Tests/BoostFilterTests.cs"
       ],
-      "sha256": "bc7f9600a075ab42db027250b6199db52592f7fb7a3649ffb50bd17de88e6f87"
+      "sha256": "f4b97a9b3fac651f3e7326708c4abffb9e9f56d5e2e39d61da2861beebe047b0"
     },
     "app/check_call_detection.swift": {
       "csharp": [
@@ -407,9 +407,10 @@
         "windows/tests/Murmur.Core.Tests/CleanupGuardTests.cs",
         "windows/tests/Murmur.Core.Tests/RuleCleanerTests.cs",
         "windows/tests/Murmur.Core.Tests/CleanupPipelineTests.cs",
-        "windows/golden/cleanup_cases.swift"
+        "windows/golden/cleanup_cases.swift",
+        "windows/tests/Murmur.Core.Tests/SpokenFileNamesTests.cs"
       ],
-      "sha256": "12c4428415ed470732c8b41fdba1c2bc5c328f3734460f33fa71da3b28ffb120"
+      "sha256": "0b30e1bd490387df81f2e77ba968d01b29c5285e70e347e29e141304110ba1ab"
     },
     "app/check_delivery.swift": {
       "csharp": [
@@ -559,13 +560,19 @@
       "csharp": [
         "windows/src/Murmur.Core/BoostFilter.cs"
       ],
-      "sha256": "05eb04886399892ffdae3c45cd8aaf7381b31e4a88587396957d80f0270e370a"
+      "sha256": "f8df4b6ae86470d4169830c9988d08788edfb9949372d42d60f8531924cdf214"
     },
     "module-one/models/Runner/Sources/ModelBench/ModelBench.swift": {
       "csharp": [
         "windows/src/Murmur.Speech/Program.cs"
       ],
       "sha256": "520814bdd9d5b786900ca5225704c895d304d834e17c94d04cfee727e83bd6e4"
+    },
+    "module-one/models/Runner/Sources/ModelBench/SpokenNames.swift": {
+      "csharp": [
+        "windows/src/Murmur.Core/SpokenNames.cs"
+      ],
+      "sha256": "a93d0827008dacbdc60eef17586b1e1095eb2caae30e86dbc8ffc097edc43d6c"
     }
   }
 }

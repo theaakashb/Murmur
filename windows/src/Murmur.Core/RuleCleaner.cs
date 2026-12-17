@@ -1075,3 +1075,101 @@ public sealed partial class RuleCleaner
         return $"Hi {Titled(recipient)},\n\n{body}" + (closing is null ? "" : "\n\n" + closing);
     }
 }
+
+public sealed partial class RuleCleaner
+{
+    /// <summary>Words that end a spoken multi-word file name on its left: "edit the boost filter dot swift" -> "edit the BoostFilter.swift".</summary>
+    public static readonly FrozenSet<string> FileNameStops = new[]
+    {
+        "open", "edit", "run", "check", "look", "change", "changed", "rename", "copy", "move", "add", "bump", "send", "update",
+        "delete", "remove", "fix", "see", "read", "write", "create", "make", "save", "load", "call", "called", "named", "file",
+        "slash", "dot", "please", "then", "and", "or", "also", "visit", "go", "rate", "sign",
+    }.ToFrozenSet();
+
+    /// <summary>Spoken file names, paths and websites in written form, in every style and before any model:
+    /// "check dot sh" -> "check.sh", "boost filter dot swift" -> "BoostFilter.swift", "app slash check dot sh" -> "app/check.sh",
+    /// "murmur dictation dot com" -> "murmurdictation.com", "dot env" -> ".env", "report dot p d f" -> "report.pdf".
+    /// Only a known ending (SpokenNames) after "dot" counts, so "a dot on the map" stays. A name is up to three words
+    /// left of "dot", stopping at function words, common verbs and punctuation. Email ("at") is left to SpokenCommands.</summary>
+    public static string SpokenFileNames(string text)
+    {
+        if (!text.Contains("dot", StringComparison.OrdinalIgnoreCase)) return text;
+        var t = CleanupText.Tokenize(text);
+        var mask = CleanupText.QuotedMask(t);
+        var ws = Enumerable.Range(0, t.Count).Where(i => t[i].Kind == TokenKind.Word).ToList();
+        string? Lower(int k) => k >= 0 && k < ws.Count && !mask[ws[k]] ? t[ws[k]].Lower : null;
+        // Words k and k + 1 are separated by one plain space.
+        bool Joined(int k) => k >= 0 && k + 1 < ws.Count && ws[k + 1] == ws[k] + 2 && t[ws[k] + 1].Kind == TokenKind.Space && !t[ws[k] + 1].Text.Contains('\n');
+        static bool Plain(string w) => w.Length > 0 && SwiftText.Characters(w).All(c => SwiftText.IsLetter(c) || SwiftText.IsNumber(c));
+        static bool Grammar(string? w) => w is not null && CleanupGuard.GrammarWords.Contains(w);
+        static bool NameWord(string w) => Plain(w) && !Grammar(w) && !FileNameStops.Contains(w);
+        // An ending at word k: a known word, or spelled letters ("p d f"). Returns the ending and its last word.
+        (string Ending, int Last)? Ending(int k)
+        {
+            string letters = ""; (string, int)? best = null; int j = k;
+            while (Lower(j) is { } w && SwiftText.Count(w) == 1 && SwiftText.IsLetter(w))
+            {
+                letters += w;
+                if (SpokenNames.Endings.Contains(letters)) best = (letters, j);
+                if (!Joined(j)) break;
+                j++;
+            }
+            if (best is { } b && b.Item2 > k) return b;
+            if (Lower(k) is { } e && SpokenNames.Endings.Contains(e)) return (e, k);
+            return null;
+        }
+        var edits = new List<(int From, int To, string Text)>();
+        int k = 0;
+        while (k < ws.Count)
+        {
+            if (Lower(k) != "dot" || !Joined(k) || (t[ws[k]].Text == "Dot" && Joined(k - 1))) { k++; continue; }
+            // A dotfile after a function word or at the start: "the dot env file", "dot git ignore".
+            if (k == 0 || !Joined(k - 1) || Grammar(Lower(k - 1)) || FileNameStops.Contains(Lower(k - 1) ?? ""))
+            {
+                var f = SpokenNames.DotFiles.FirstOrDefault(d => Enumerable.Range(0, d.Length).All(i => Lower(k + 1 + i) == d[i] && (i == d.Length - 1 || Joined(k + 1 + i))));
+                if (f is not null) { edits.Add((k, k + f.Length, "." + string.Concat(f))); k += f.Length + 1; continue; }
+            }
+            // Segments after the name: "dot test dot ts" -> ".test.ts".
+            var segs = new List<string>(); int j = k; int? end = null;
+            while (Lower(j) == "dot" && Joined(j))
+            {
+                if (Ending(j + 1) is { } en && !(Lower(en.Last + 1) == "dot" && Joined(en.Last))) { segs.Add(en.Ending); end = en.Last; break; }
+                if (Lower(j + 1) is not { } w || !Plain(w) || !Joined(j + 1) || Lower(j + 2) != "dot") break;
+                segs.Add(w); j += 2;
+            }
+            if (end is not int last) { k++; continue; }
+            int start = k;
+            // The word right before "dot" may be a verb ("check dot sh"); words further left may not.
+            while (start - 1 >= 0 && k - start < 3 && Joined(start - 1) && Lower(start - 1) is { } w
+                   && (start == k ? Plain(w) && !Grammar(w) && w != "slash" : NameWord(w))) start--;
+            // "name at the rate gmail dot com" is an email address.
+            if (start == k || Lower(start - 1) is "rate" or "sign" or "at") { k++; continue; }
+            var words = Enumerable.Range(start, k - start).Select(i => t[ws[i]].Text).ToList();
+            bool domain = SpokenNames.DomainEndings.Contains(segs[^1]) && !SpokenNames.FileExtensions.Contains(segs[^1]);
+            var name = words.Count == 1 ? words[0]
+                : domain ? SwiftText.Lowercased(string.Concat(words))
+                : string.Concat(words.Select(x => SwiftText.Uppercased(SwiftText.Prefix(x, 1)) + SwiftText.DropFirst(x)));
+            name += string.Concat(segs.Select(x => "." + x));
+            // "app slash check dot sh" -> "app/check.sh": one word per folder.
+            while (start - 2 >= 0 && Lower(start - 1) == "slash" && Joined(start - 1) && Joined(start - 2) && Lower(start - 2) is { } w && NameWord(w))
+            {
+                name = t[ws[start - 2]].Text + "/" + name; start -= 2;
+            }
+            while (domain && Lower(last + 1) == "slash" && Joined(last) && Joined(last + 1) && Lower(last + 2) is { } w && NameWord(w))
+            {
+                name += "/" + t[ws[last + 2]].Text; last += 2;
+            }
+            edits.RemoveAll(e => e.To >= start);
+            edits.Add((start, last, name)); k = last + 1;
+        }
+        if (edits.Count == 0) return text;
+        var @out = new List<CleanupToken>(t);
+        for (int e = edits.Count - 1; e >= 0; e--)
+        {
+            int a = ws[edits[e].From], b = ws[edits[e].To];
+            @out.RemoveRange(a, b - a + 1);
+            @out.Insert(a, new CleanupToken(TokenKind.Word, edits[e].Text));
+        }
+        return CleanupText.Render(@out);
+    }
+}

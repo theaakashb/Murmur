@@ -131,7 +131,8 @@ final class ProcessingCoordinator {
 
 
     private func prepare(_ raw: String) -> (text: String, terms: [String]) {
-        let applied = dictionary.apply(to: raw)
+        // Spoken file names and websites are written in every style, after the dictionary so its spellings join in.
+        let applied = RuleCleaner.spokenFileNames(dictionary.apply(to: raw))
         var seen = Set<UUID>()
         var terms: [String] = []
         for entry in dictionary.relevantEntries(for: raw) + dictionary.relevantEntries(for: applied) where seen.insert(entry.id).inserted {

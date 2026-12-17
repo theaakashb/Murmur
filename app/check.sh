@@ -4,15 +4,16 @@
 # Foundation-only (those checks also build on Linux). "app" means every app source (macOS only).
 set -u
 . "$(dirname "$0")/sources.sh"
-text="CleanupTypes CleanupText CleanupGuard RuleCleaner PrivateFiles Dictionary Learning Retention"
-providers="AudioFormat CleanupTypes CleanupText CleanupGuard CleanupPrompt RuleCleaner ProviderTypes ProviderHTTP OpenAICompatible Credentials"
+names="../module-one/models/Runner/Sources/ModelBench/SpokenNames"
+text="CleanupTypes CleanupText $names CleanupGuard RuleCleaner PrivateFiles Dictionary Learning Retention"
+providers="AudioFormat CleanupTypes CleanupText $names CleanupGuard CleanupPrompt RuleCleaner ProviderTypes ProviderHTTP OpenAICompatible Credentials"
 cloud="AudioFormat $text Cleanup Settings CleanupPrompt ProviderTypes ProviderHTTP OpenAICompatible Credentials VoiceCues Processing WritingModes"
-meetings="AudioFormat Retention CleanupText CallApps Meetings MeetingStore MeetingExport MeetingNotes MeetingSpeakers"
+meetings="AudioFormat Retention CleanupText $names CallApps Meetings MeetingStore MeetingExport MeetingNotes MeetingSpeakers"
 models="Digests ModelManifest ModelDownload"
 deps() {
   case "$1" in
     launch) echo "LaunchOptions" ;;
-    history) echo "CleanupTypes CleanupText Retention History ModelFiles ModelText DictationLanguages $models" ;;
+    history) echo "CleanupTypes CleanupText $names Retention History ModelFiles ModelText DictationLanguages $models" ;;
     controller) echo "app ../spike/InsertionChecks" ;;
     meeting_start) echo "app" ;;
     recording) echo "AudioFormat Retention Shortcut Capture Session" ;;
@@ -21,7 +22,7 @@ deps() {
     diagnostics) echo "Diagnostics" ;;
     dictionary) echo "$text EnglishLexicon" ;;
     lexicon) echo "EnglishLexicon" ;;
-    voice_cues) echo "CleanupTypes CleanupText CleanupGuard RuleCleaner PrivateFiles Dictionary Learning VoiceCues" ;;
+    voice_cues) echo "CleanupTypes CleanupText $names CleanupGuard RuleCleaner PrivateFiles Dictionary Learning VoiceCues" ;;
     processing) echo "$cloud Observation EnglishLexicon" ;;
     modes) echo "$cloud" ;;
     apple_cleanup) echo "$cloud Routes DictationLanguages CloudAudio AppleCleanup LocalCleanup" ;;
@@ -38,9 +39,9 @@ deps() {
     model_ready) echo "ModelReady" ;;
     model_download) echo "$models ModelText DictationLanguages" ;;
     app_services) echo "Retention $models ModelText DictationLanguages HistoryRouter WelcomeGuide SettingsPanes AppUpdater" ;;
-    boost_filter) echo "../module-one/models/Runner/Sources/ModelBench/BoostFilter" ;;
+    boost_filter) echo "../module-one/models/Runner/Sources/ModelBench/BoostFilter $names" ;;
     worddiff) echo "WordDiff" ;;
-    cleanup) echo "Cleanup CleanupTypes CleanupText CleanupGuard CleanupPrompt RuleCleaner" ;;
+    cleanup) echo "Cleanup CleanupTypes CleanupText $names CleanupGuard CleanupPrompt RuleCleaner" ;;
     *) return 1 ;;
   esac
 }

@@ -178,6 +178,10 @@ public static class CleanupPipeline
         // Spaces before a line break are markdown hard breaks some models add; pasted text never wants them.
         var output = Strings.TrimWhitespaceAndNewlines(HardBreak.Replace(cleaned, "\n"));
         if (output == Strings.TrimWhitespaceAndNewlines(raw)) return new CleanupOutcome.Cleaned(output);
+        // A written file name or website ("check.sh", "app/check.sh") must come through exactly, in every style.
+        var kept = CleanupText.Tokenize(output).Select(t => t.Text).ToHashSet();
+        if (CleanupText.Tokenize(raw).Any(t => t.Kind == TokenKind.Word && SpokenNames.IsWritten(t.Text) && !kept.Contains(t.Text)))
+            return new CleanupOutcome.HeldForRecovery(raw, CleanupFailureReason.UnexplainedDeletion);
         // Only filler words ("Um."): nothing to insert, which is not a cleanup failure.
         if (output.Length == 0 && options.Fillers
             && Strings.TrimWhitespaceAndNewlines(new RuleCleaner().Clean(raw, new CleanupOptions(fillers: true, corrections: false, lists: false))).Length == 0)
