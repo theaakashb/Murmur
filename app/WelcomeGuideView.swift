@@ -496,9 +496,10 @@ struct WelcomeGuideView: View {
         s.notice = nil; s.text = result.text; s.seconds = seconds; s.listening = false; s.heard = true; s.sample = false; s.cheer = false
         let words = result.text.split(separator: " ").count
         let done = {
-            s.typed = nil; s.cheer = true; s.tries += 1; grown = false
+            s.typed = nil; s.cheer = true; grown = false
             let short = !pace.hasEnoughWords
-            s.coaching = !short && !pace.isWin && s.tries < 2
+            s.tries = WelcomeGuide.triesAfter(pace, tries: s.tries)
+            s.coaching = WelcomeGuide.coaches(pace, tries: s.tries)
             announce(short ? GuideText.tooShortTitle : coach ? GuideText.coachTitle : win ? GuideText.winTitle(pace.times, own: own) : GuideText.slowTitle(pace.wordCount))
             if !coach && !short { celebrate(18) }
             animate { grown = true }
@@ -632,11 +633,12 @@ struct WelcomeGuideView: View {
     private var footer: some View {
         let page = s.page
         let (label, enabled, quiet): (String, Bool, Bool) = {
+            let enabled = WelcomeGuide.canContinue(page: page, usesChosen: !s.progress.uses.isEmpty, heard: s.heard, tooShort: tooShort, styleChosen: s.style != nil, realDone: s.real == .done)
             switch page {
-            case .uses: return ("Continue →", !s.progress.uses.isEmpty, false)
-            case .firstWords: return ("Continue →", s.heard && !tooShort, coach)
-            case .voice: return (s.style.map { "Use \($0.label) →" } ?? "Continue →", s.style != nil, false)
-            case .everywhere: return ("Finish", s.real == .done, false)
+            case .uses: return ("Continue →", enabled, false)
+            case .firstWords: return ("Continue →", enabled, coach)
+            case .voice: return (s.style.map { "Use \($0.label) →" } ?? "Continue →", enabled, false)
+            case .everywhere: return ("Finish", enabled, false)
             }
         }()
         return HStack(spacing: 8) {

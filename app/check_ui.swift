@@ -571,7 +571,7 @@ extension GuideState {
         case "2d": said(); s.burstT = 0.3
         case "2m": said(); s.burstT = 0.3; s.calm = true
         case "2f": said(); s.progress.more = true
-        case "2s": s.heard = true; s.cheer = true; s.text = "Okay."; s.seconds = 1; s.tries = 1; s.previews = at
+        case "2s": s.heard = true; s.cheer = true; s.text = "Okay."; s.seconds = 1; s.tries = 0; s.previews = at
         case "2g": said(); slow(1)
         case "2h": said(); slow(2)
         case "2i": s.model = .downloading(64)
