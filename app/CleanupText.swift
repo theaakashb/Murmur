@@ -43,6 +43,9 @@ enum CleanupText {
                 var j = i
                 while j < chars.count, chars[j].isWhitespace, chars[j] != "\n" { j += 1 }
                 out.append(CleanupToken(kind: .space, text: String(chars[i..<j]))); i = j
+            } else if (isWordChar(c) || (c == "." && (i == 0 || chars[i - 1].isWhitespace))), let end = SpokenNames.nameEnd(chars, i) {
+                // A written file name, path or domain is one word: "app/check.sh", ".env", "example.com".
+                out.append(CleanupToken(kind: .word, text: String(chars[i..<end]))); i = end
             } else if isWordChar(c) || (c == "$" && i + 1 < chars.count && chars[i + 1].isNumber) {
                 var j = i + 1
                 while j < chars.count {

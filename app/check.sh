@@ -5,13 +5,14 @@
 set -u
 . "$(dirname "$0")/sources.sh"
 wire="../module-one/models/Runner/Sources/ModelBench/HelperWire"
-text="CleanupTypes CleanupText CleanupLexicon CleanupGuard RuleCleaner PrivateFiles Dictionary Learning HistoryCap DataLocations"
-providers="AudioFormat Log CleanupTypes CleanupText ProviderTypes ProviderHTTP OpenAICompatible Credentials"
+names="../module-one/models/Runner/Sources/ModelBench/SpokenNames"
+text="CleanupTypes CleanupText $names CleanupLexicon CleanupGuard RuleCleaner PrivateFiles Dictionary Learning HistoryCap DataLocations"
+providers="AudioFormat Log CleanupTypes CleanupText $names ProviderTypes ProviderHTTP OpenAICompatible Credentials"
 pipeline="AudioFormat Log $text Cleanup Settings CleanupPrompt ProviderTypes ProviderHTTP OpenAICompatible Credentials VoiceCues Processing WritingModes EditPrompt"
-meetings="AudioFormat HistoryCap CleanupText CallApps MeetingSource Meetings MeetingStore MeetingCap MeetingAudio MeetingExport MeetingNotes MeetingSpeakers $wire"
+meetings="AudioFormat HistoryCap CleanupText $names CallApps MeetingSource Meetings MeetingStore MeetingCap MeetingAudio MeetingExport MeetingNotes MeetingSpeakers $wire"
 models="Digests ModelManifest ModelDownload"
 table="launch|LaunchOptions
-history|CleanupTypes CleanupText PrivateFiles HistoryCap History ModelFiles ModelText DictationLanguages $wire $models
+history|CleanupTypes CleanupText $names PrivateFiles HistoryCap History ModelFiles ModelText DictationLanguages $wire $models
 controller|app
 meeting_start|app
 recording|PrivateFiles AudioFormat HistoryCap Log Shortcut Capture Session
@@ -21,7 +22,7 @@ delivery|Delivery
 diagnostics|Diagnostics
 dictionary|$text EnglishLexicon
 lexicon|EnglishLexicon
-voice_cues|CleanupTypes CleanupText CleanupLexicon CleanupGuard RuleCleaner PrivateFiles Dictionary Learning VoiceCues
+voice_cues|CleanupTypes CleanupText $names CleanupLexicon CleanupGuard RuleCleaner PrivateFiles Dictionary Learning VoiceCues
 processing|$pipeline Observation EnglishLexicon
 modes|$pipeline
 apple_cleanup|$pipeline Routes DictationLanguages UploadAudio AppleCleanup LocalCleanup
@@ -33,7 +34,7 @@ voice_edit_trigger|Log Shortcut EditTrigger EditShortcut
 shortcut|Shortcut Log
 observation|Observation
 insights|Insights
-professional_hint|CleanupText CleanupLexicon ProfessionalHint
+professional_hint|CleanupText $names CleanupLexicon ProfessionalHint
 tips|Insights SettingsPanes Tips
 meetings|$meetings
 speakers|$meetings
@@ -41,9 +42,9 @@ call_detection|CallApps MeetingSource CallDetection
 model_ready|ModelReady
 model_download|$models ModelText DictationLanguages $wire
 app_services|HistoryCap DataLocations $models ModelText DictationLanguages $wire HistoryRouter WelcomeGuide WelcomeGuideText Insights SettingsPanes AppUpdater
-boost_filter|../module-one/models/Runner/Sources/ModelBench/BoostFilter
+boost_filter|../module-one/models/Runner/Sources/ModelBench/BoostFilter $names
 worddiff|WordDiff
-cleanup|Cleanup CleanupTypes CleanupText CleanupLexicon CleanupGuard CleanupPrompt RuleCleaner
+cleanup|Cleanup CleanupTypes CleanupText $names CleanupLexicon CleanupGuard CleanupPrompt RuleCleaner
 http|$providers
 app_updater|AppUpdater"
 deps() { echo "$table" | awk -F'|' -v n="$1" '$1 == n { print $2; found = 1 } END { exit !found }'; }

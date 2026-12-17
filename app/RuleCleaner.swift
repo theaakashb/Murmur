@@ -739,3 +739,83 @@ extension RuleCleaner {
         return "Hi \(titled(recipient)),\n\n\(body)" + (closing.map { "\n\n" + $0 } ?? "")
     }
 }
+
+extension RuleCleaner {
+    /// Words that end a spoken multi-word file name on its left: "edit the boost filter dot swift" -> "edit the BoostFilter.swift".
+    static let fileNameStops: Set<String> = [
+        "open", "edit", "run", "check", "look", "change", "changed", "rename", "copy", "move", "add", "bump", "send", "update",
+        "delete", "remove", "fix", "see", "read", "write", "create", "make", "save", "load", "call", "called", "named", "file",
+        "slash", "dot", "please", "then", "and", "or", "also", "visit", "go", "rate", "sign",
+    ]
+
+    /// Spoken file names, paths and websites in written form, in every style and before any model:
+    /// "check dot sh" -> "check.sh", "boost filter dot swift" -> "BoostFilter.swift", "app slash check dot sh" ->
+    /// "app/check.sh", "murmur dictation dot com" -> "murmurdictation.com", "dot env" -> ".env", "report dot p d f" -> "report.pdf".
+    /// Only a known ending (SpokenNames) after "dot" counts, so "a dot on the map" stays. A name is up to three words
+    /// left of "dot", stopping at function words, common verbs and punctuation. Email ("at") is left to `spokenCommands`.
+    static func spokenFileNames(_ text: String) -> String {
+        guard text.range(of: "dot", options: .caseInsensitive) != nil else { return text }
+        let t = CleanupText.tokenize(text)
+        let mask = CleanupText.quotedMask(t)
+        let ws = t.indices.filter { t[$0].kind == .word }
+        func lower(_ k: Int) -> String? { k >= 0 && k < ws.count && !mask[ws[k]] ? t[ws[k]].lower : nil }
+        /// Words k and k + 1 are separated by one plain space.
+        func joined(_ k: Int) -> Bool { k >= 0 && k + 1 < ws.count && ws[k + 1] == ws[k] + 2 && t[ws[k] + 1].kind == .space && !t[ws[k] + 1].text.contains("\n") }
+        func plain(_ w: String) -> Bool { w.allSatisfy { $0.isLetter || $0.isNumber } && !w.isEmpty }
+        func nameWord(_ w: String) -> Bool { plain(w) && !CleanupLexicon.grammarWords.contains(w) && !fileNameStops.contains(w) }
+        /// An ending at word k: a known word, or spelled letters ("p d f"). Returns the ending and its last word.
+        func ending(_ k: Int) -> (String, Int)? {
+            var letters = "", best: (String, Int)? = nil, j = k
+            while let w = lower(j), w.count == 1, w.first!.isLetter {
+                letters += w
+                if SpokenNames.endings.contains(letters) { best = (letters, j) }
+                guard joined(j) else { break }; j += 1
+            }
+            if let best, best.1 > k { return best }
+            if let w = lower(k), SpokenNames.endings.contains(w) { return (w, k) }
+            return nil
+        }
+        var edits: [(from: Int, to: Int, text: String)] = []
+        var k = 0
+        while k < ws.count {
+            guard lower(k) == "dot", joined(k), !(t[ws[k]].text == "Dot" && joined(k - 1)) else { k += 1; continue }
+            // A dotfile after a function word or at the start: "the dot env file", "dot git ignore".
+            if k == 0 || !joined(k - 1) || CleanupLexicon.grammarWords.contains(lower(k - 1) ?? "") || fileNameStops.contains(lower(k - 1) ?? "") {
+                if let f = SpokenNames.dotFiles.first(where: { f in f.indices.allSatisfy { lower(k + 1 + $0) == f[$0] && ($0 == f.count - 1 || joined(k + 1 + $0)) } }) {
+                    edits.append((k, k + f.count, "." + f.joined())); k += f.count + 1; continue
+                }
+            }
+            // Segments after the name: "dot test dot ts" -> ".test.ts".
+            var segs: [String] = [], j = k, end: Int? = nil
+            while lower(j) == "dot", joined(j) {
+                if let (e, last) = ending(j + 1), !(lower(last + 1) == "dot" && joined(last)) { segs.append(e); end = last; break }
+                guard let w = lower(j + 1), plain(w), joined(j + 1), lower(j + 2) == "dot" else { break }
+                segs.append(w); j += 2
+            }
+            guard let end else { k += 1; continue }
+            var start = k
+            // The word right before "dot" may be a verb ("check dot sh"); words further left may not.
+            while start - 1 >= 0, k - start < 3, joined(start - 1), let w = lower(start - 1), start == k ? plain(w) && !CleanupLexicon.grammarWords.contains(w) && w != "slash" : nameWord(w) { start -= 1 }
+            // "name at the rate gmail dot com" is an email address.
+            if start == k || (lower(start - 1).map { ["rate", "sign", "at"].contains($0) } ?? false) { k += 1; continue }
+            let words = (start..<k).map { t[ws[$0]].text }
+            let domain = SpokenNames.domainEndings.contains(segs.last!) && !SpokenNames.fileExtensions.contains(segs.last!)
+            var name = words.count == 1 ? words[0] : domain ? words.joined().lowercased() : words.map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
+            name += segs.map { "." + $0 }.joined()
+            // "app slash check dot sh" -> "app/check.sh": one word per folder.
+            while start - 2 >= 0, lower(start - 1) == "slash", joined(start - 1), joined(start - 2), let w = lower(start - 2), nameWord(w) {
+                name = t[ws[start - 2]].text + "/" + name; start -= 2
+            }
+            var last = end
+            while domain, lower(last + 1) == "slash", joined(last), joined(last + 1), let w = lower(last + 2), nameWord(w) {
+                name += "/" + t[ws[last + 2]].text; last += 2
+            }
+            edits.removeAll { $0.to >= start }
+            edits.append((start, last, name)); k = last + 1
+        }
+        guard !edits.isEmpty else { return text }
+        var out = t
+        for e in edits.reversed() { out.replaceSubrange(ws[e.from]...ws[e.to], with: [CleanupToken(kind: .word, text: e.text)]) }
+        return CleanupText.render(out)
+    }
+}

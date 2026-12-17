@@ -87,6 +87,9 @@ enum BoostFilter {
             guard i > i0, j > j0 else { continue }
             let rawSpan = String(raw[a[i0].start..<a[i - 1].end]); var newSpan = String(rescored[b[j0].start..<b[j - 1].end])
             let rawWords = a[i0..<i].map(\.folded)
+            // A spoken or written file name is never swapped: "dot" in or next to the span, or a "." joining it ("check.sh").
+            if rawWords.contains("dot") || (i0 > 0 && a[i0 - 1].folded == "dot") || (i < a.count && a[i].folded == "dot")
+                || (a[i0].start > raw.startIndex && raw[raw.index(before: a[i0].start)] == ".") || (a[i - 1].end < raw.endIndex && raw[a[i - 1].end] == ".") && a[i - 1].end < raw.index(before: raw.endIndex) && raw[raw.index(after: a[i - 1].end)].isLetter { continue }
             let keep = letters(rawSpan) == letters(newSpan) || aliases.contains(rawWords.joined(separator: " "))
                 || (rawWords.contains { !isCommonWord($0) } && similarity(letters(rawSpan), letters(newSpan)) > 0.5
                     && !a[i0..<i].contains { isKnownName(String(raw[$0.start..<$0.end])) })

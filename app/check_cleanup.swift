@@ -60,6 +60,7 @@ struct ThrowingCleaner: Cleaner {
         }
         var failures: [String] = []
         unitChecks(&failures)
+        fileNameChecks(&failures)
         spokenChecks(&failures, corpus: corpus, verbose: verbose)
 
         let cleaner = RuleCleaner()
@@ -1171,6 +1172,43 @@ struct ThrowingCleaner: Cleaner {
             }
         }
         return nil
+    }
+
+    /// Spoken file names and websites (synthetic text only).
+    static func fileNameChecks(_ failures: inout [String]) {
+        let cases: [(String, String)] = [
+            ("Open check dot sh and run it.", "Open check.sh and run it."),
+            ("Bump the version in package dot json.", "Bump the version in package.json."),
+            ("Run app slash check dot sh from the root.", "Run app/check.sh from the root."),
+            ("Edit the boost filter dot swift today.", "Edit the BoostFilter.swift today."),
+            ("Edit boost filter dot swift today.", "Edit BoostFilter.swift today."),
+            ("Rename it to sample dot test dot ts.", "Rename it to sample.test.ts."),
+            ("Mail the notes dot p d f now.", "Mail the notes.pdf now."),
+            ("Add a key to the dot env file.", "Add a key to the .env file."),
+            ("Open dot git ignore first.", "Open .gitignore first."),
+            ("Go to example dot com slash pricing.", "Go to example.com/pricing."),
+            ("Visit cedar lake dot com today.", "Visit cedarlake.com today."),
+            ("Put a dot on the map.", "Put a dot on the map."),
+            ("Version two dot zero dot one shipped.", "Version two dot zero dot one shipped."),
+            ("Write to sam at the rate example dot com.", "Write to sam at the rate example dot com."),
+            ("She said \"cedar dot com\" twice.", "She said \"cedar dot com\" twice."),
+        ]
+        for (heard, written) in cases where RuleCleaner.spokenFileNames(heard) != written {
+            failures.append("file name: \(heard) -> \(RuleCleaner.spokenFileNames(heard))")
+        }
+        // One word to the tokenizer, so punctuation transfer cannot split it.
+        if CleanupText.tokenize("Run app/check.sh now.").filter({ $0.kind == .word }).map(\.text) != ["Run", "app/check.sh", "now"] { failures.append("file name: tokenizer") }
+        let all = CleanupOptions(fillers: true, corrections: true, lists: true, punctuation: true, polish: true, professional: true, spoken: true)
+        // A model that drops or splits the name is rejected, trusted or not.
+        for out in ["Run the check script.", "Run check. Sh now.", "Run Check.sh now."] {
+            for trusted in [false, true] {
+                if case .rejected = CleanupPipeline.judge(raw: "Run check.sh now.", cleaned: out, options: all, trusted: trusted, checksProfessional: true, allowedTerms: []) { continue }
+                failures.append("file name guard kept: \(out) trusted=\(trusted)")
+            }
+        }
+        if case .rejected = CleanupPipeline.judge(raw: "run check.sh now", cleaned: "Run check.sh now.", options: all, trusted: true, checksProfessional: true, allowedTerms: []) { failures.append("file name guard rejected a kept name") }
+        // The email path still works on its own.
+        if RuleCleaner.spokenCommands("Write to sam at the rate example dot com") != "Write to sam@example.com" { failures.append("file name: email \(RuleCleaner.spokenCommands("Write to sam at the rate example dot com"))") }
     }
 
     static func dropFirstName(_ s: String) -> String? {
