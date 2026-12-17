@@ -381,6 +381,19 @@ func checkWelcomeGuide() {
     check(!WelcomeGuide.previewsMatch(["Only Natural, before the model is ready."]) && !WelcomeGuide.previewsMatch([]), "a single offered preview, or none, is never a match")
     check(!WelcomeGuide.previewsMatch(["Hi Sam.", "Hi, Sam."]), "punctuation inside the sentence still tells the styles apart")
     check(GuideText.alreadyClean.contains("already clean") && GuideText.alreadyClean.contains("sample"), "the swapped line says the sentence was already clean and a sample stands in")
+    // Permission wording: the guide says what macOS will call the permission and when the microphone is used.
+    check(GuideText.sayMore.contains("once") && GuideText.sayMore.contains("records only while you dictate"), "the microphone line says it is asked once and used only while dictating")
+    check(GuideText.axWhy.contains("never presses Return") && GuideText.axWhy.contains("Control your entire Mac and all apps"), "the Accessibility tip names the permission as macOS shows it")
+    check(GuideText.imWhy.contains("shortcut") && GuideText.imWhy.contains("Escape"), "the Input Monitoring tip says what is listened for")
+    // Purpose strings are specific, active sentences about when recording happens.
+    let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    if let data = try? Data(contentsOf: dir.appendingPathComponent("Info.plist")),
+       let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] {
+        let mic = plist["NSMicrophoneUsageDescription"] as? String ?? ""
+        let audio = plist["NSAudioCaptureUsageDescription"] as? String ?? ""
+        check(mic == "Murmur records your voice while you dictate and during meeting notes you start." && mic.hasSuffix("."), "the microphone purpose string says when Murmur records")
+        check(audio == "Murmur records audio from other apps only during meeting notes you start." && audio.hasSuffix("."), "the system audio purpose string says what is recorded and when")
+    } else { check(false, "Info.plist purpose strings are readable") }
 }
 
 func checkSettingsSearch() {
