@@ -373,6 +373,14 @@ func checkWelcomeGuide() {
     check(!GuideText.sayInShort(app: "Notion").before.contains("Open") && (GuideText.sayInShort(app: "Notion").before + " Right Option " + GuideText.sayInShort(app: "Notion").after).count < 60, "page 4's one line stays short enough for one line")
     check(!GuideText.termsBody.contains { $0.1.contains("Settings > About") } && GuideText.termsBody.contains { $0.1.contains("murmurdictation.com/terms") }, "terms point to the website, not an About pane")
     check(GuideText.uses.allSatisfy { $0.samples.count == GuideText.tone.count + 1 }, "every use has the raw sample and one in every style")
+    // An already-clean sentence comes out the same in the styles' previews; page 3 then shows the sample sentence instead.
+    check(WelcomeGuide.readAlike("  Hi, Sam, how are you? ") == "hi, sam, how are you" && WelcomeGuide.readAlike("Really?!") == "really", "a preview reads trimmed, lowercased, without final punctuation")
+    check(WelcomeGuide.previewsMatch(["Hi, Sam, how are you?", "hi, sam, how are you.", "HI SAM, HOW ARE YOU?"]), "previews the same in every style, whatever the case or final punctuation, are one")
+    check(WelcomeGuide.previewsMatch(["Different.", "Same?", "same!"]) && WelcomeGuide.previewsMatch(["Same.", "Same.", "Different."]), "any two previews reading the same leaves no comparison")
+    check(!WelcomeGuide.previewsMatch(["Um, hey Sam, so I'm running late.", "Hey Sam, running fifteen minutes late.", "Hi Sam, I'm running late."]), "three different previews keep the user's own sentence")
+    check(!WelcomeGuide.previewsMatch(["Only Natural, before the model is ready."]) && !WelcomeGuide.previewsMatch([]), "a single offered preview, or none, is never a match")
+    check(!WelcomeGuide.previewsMatch(["Hi Sam.", "Hi, Sam."]), "punctuation inside the sentence still tells the styles apart")
+    check(GuideText.alreadyClean.contains("already clean") && GuideText.alreadyClean.contains("sample"), "the swapped line says the sentence was already clean and a sample stands in")
 }
 
 func checkSettingsSearch() {

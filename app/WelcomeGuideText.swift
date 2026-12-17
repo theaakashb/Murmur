@@ -150,6 +150,8 @@ enum GuideText {
     static func cleanupWaiting(_ percent: Int?) -> String { "The cleanup model is still downloading" + (percent.map { " (\($0)%)." } ?? ".") }
     static let nothingHeard = "Murmur did not catch that. Try again."
     static let previewFailed = "Murmur could not preview your sentence with your cleanup provider."
+    /// Page 3 when the user's own previews came out the same: the sample sentence stands in so the styles' difference is visible.
+    static let alreadyClean = "Your sentence was already clean, so a sample sentence shows how the styles differ."
     static let speechNotStarted = "The speech model has not been downloaded yet."
     static let cleanupNotStarted = "The cleanup model has not been downloaded yet."
     static let englishLine = "English", changeLink = "Change"

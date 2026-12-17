@@ -46,6 +46,19 @@ enum WelcomeGuide {
     static func triesAfter(_ pace: GuidePace, tries: Int) -> Int { pace.hasEnoughWords ? tries + 1 : tries }
     /// A slow first counted try gets one coached retry.
     static func coaches(_ pace: GuidePace, tries: Int) -> Bool { pace.hasEnoughWords && !pace.isWin && tries < 2 }
+    /// A preview as it reads for comparison: trimmed, lowercased, final punctuation dropped.
+    static func readAlike(_ text: String) -> String {
+        var read = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        while let last = read.last, last.isPunctuation || last.isWhitespace { read.removeLast() }
+        return read
+    }
+    /// Whether the styles' previews read the same on an already-clean sentence — any two of the offered previews matching counts — so
+    /// page 3 shows the sample sentence instead, where the styles' difference is visible. A single preview is never a match.
+    static func previewsMatch(_ previews: [String]) -> Bool {
+        let read = previews.map(readAlike)
+        for i in read.indices { for j in (i + 1)..<read.count where read[i] == read[j] { return true } }
+        return false
+    }
     /// Whether the footer's main button is enabled on a page.
     static func canContinue(page: Page, usesChosen: Bool, heard: Bool, tooShort: Bool, styleChosen: Bool, realDone: Bool) -> Bool {
         switch page {

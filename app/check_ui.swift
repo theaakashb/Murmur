@@ -493,7 +493,7 @@ let fixtureFlags: [(flag: String, meaning: String)] = [
     ("--local-transcription", "transcription route Local"),
     ("--custom-transcription", "transcription route Custom provider"),
     ("--dictation-languages a,b", "dictation languages to show"),
-    ("--guide STATE", "open the welcome guide in a state: 1a-1c, 2a-2s, 3a-3d, 4a-4i, 1t/1l/4s open the Terms, licences and Sources sheets (without it the guide is marked finished)"),
+    ("--guide STATE", "open the welcome guide in a state: 1a-1c, 2a-2s, 3a-3g, 4a-4i, 1t/1l/4s open the Terms, licences and Sources sheets (without it the guide is marked finished)"),
     ("--home-milestone", "seed a 10,000-word milestone on Home"),
     ("--explore-dots", "seed first use 10 days ago so Settings shows the explore dots"),
     ("--tab", "with --explore-dots: open the Cues pane instead of General"),
@@ -583,6 +583,9 @@ extension GuideState {
         case "3d": said(); s.styles = [.strict]; s.cleanup = .failed(60)
         case "3e": said(); s.previews = [:]; s.previewFailed = true; s.cleanup = nil
         case "3f": said(); s.styles = [.strict]; s.cleanup = .idle
+        case "3g": said(); s.text = "Hi, Sam, how are you?"; s.seconds = 3
+            s.previews = [.strict: "Hi Sam, how are you?", .polish: "Hi Sam, how are you!", .professional: "hi sam, how are you"]
+            s.previewsSame = true; s.samplePreviews = at
         case "4i": said(); s.style = .polish; s.detected = ["Mail"]
         case "4a": said(); s.style = .polish
         case "4b": said(); s.style = .polish; s.app = "Notion"
