@@ -834,17 +834,16 @@ extension RuleCleaner {
         return CleanupText.render(out)
     }
 
-    /// `text` with each site `spokenFileNames` named from the word before "dot" alone ("love.io": a domain ending, no path,
-    /// no file verb or "go to" before it) said back as words ("love dot io") where `output` keeps that word and writes the
-    /// ending apart: "love .io" or "love dot io". The model then wrote what was said, so no different site gets in.
-    /// File names and led sites ("visit cedar.io") are never said back, so "Run check .sh" and "Visit cedar .io" stay rejected.
-    static func sitesAsSaid(_ text: String, in output: String) -> String {
+    /// Undo a guessed site ("love.io") when the model writes the ending separately ("enjoy .io", "play the .io").
+    /// A path or a leading file verb is independent evidence for a name, so it stays protected.
+    static func sitesAsSaid(_ text: String, in output: String, keptLower: Set<String>, trustedRewrite: Bool) -> String {
         guard text.contains("."), output.contains(".") || output.range(of: "dot", options: .caseInsensitive) != nil else { return text }
         let t = CleanupText.tokenize(text)
         let ws = t.indices.filter { t[$0].kind == .word }
         func joined(_ k: Int) -> Bool { k >= 0 && k + 1 < ws.count && ws[k + 1] == ws[k] + 2 && t[ws[k] + 1].kind == .space && !t[ws[k] + 1].text.contains("\n") }
         func lower(_ k: Int) -> String? { k >= 0 && joined(k) ? t[ws[k]].lower : nil }
         var out = t, changed = false
+        var nextEnding = [String: String.Index]()
         for k in ws.indices.reversed() {
             let parts = t[ws[k]].text.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
             guard parts.count == 2, !parts[0].isEmpty, !t[ws[k]].text.contains("/"), parts[0].allSatisfy({ $0.isLetter || $0.isNumber }) else { continue }
@@ -852,8 +851,15 @@ extension RuleCleaner {
             guard SpokenNames.domainEndings.contains(ending), !SpokenNames.fileExtensions.contains(ending) else { continue }
             let before = lower(k - 1), before2 = lower(k - 2)
             let led = before.map { fileNameVerbs.contains($0) || (["to", "out"].contains($0) && before2.map(fileNameVerbs.contains) == true) } == true
-            let apart = "(?i)(?<![\\w.])" + NSRegularExpression.escapedPattern(for: parts[0]) + "(?: \\.| dot )" + ending + "(?![\\w-])"
-            guard !led, output.range(of: apart, options: .regularExpression) != nil else { continue }
+            guard !led, !keptLower.contains(t[ws[k]].lower) else { continue }
+            // Full-guard Polish can respell similar words ("example" -> "exemplar"). Require the original
+            // word somewhere in the output, but allow intervening words. Trusted rewrites can replace it.
+            guard trustedRewrite || keptLower.contains(parts[0].lowercased()) else { continue }
+            let apart = #"(?i)(?<!\S)(?:\.|dot\s+)"# + ending + #"(?![\w-])"#
+            // Each standalone ending explains only one missing site ("play .io games on cedar.io").
+            let from = nextEnding[ending] ?? output.startIndex
+            guard let match = output.range(of: apart, options: .regularExpression, range: from..<output.endIndex) else { continue }
+            nextEnding[ending] = match.upperBound
             out.replaceSubrange(ws[k]...ws[k], with: [CleanupToken(kind: .word, text: parts[0]), CleanupToken(kind: .space, text: " "),
                                                     CleanupToken(kind: .word, text: "dot"), CleanupToken(kind: .space, text: " "), CleanupToken(kind: .word, text: parts[1])])
             changed = true

@@ -101,20 +101,25 @@ enum CleanupPipeline {
         // Spaces before a line break are markdown hard breaks some models add; pasted text never wants them.
         let output = cleaned.replacingOccurrences(of: #"[ \t]+\n"#, with: "\n", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
         if output == raw.trimmingCharacters(in: .whitespacesAndNewlines) { return .cleaned(output) }
-        // A site the rules named from the word before "dot" alone ("love.io") is judged as said when the model kept that word
-        // and wrote the ending apart ("love .io", "love dot io"): the rules may have named a site with a verb.
-        let said = RuleCleaner.sitesAsSaid(raw, in: output)
-        if said != raw { return judge(raw: said, cleaned: cleaned, options: options, trusted: trusted, checksProfessional: checksProfessional, allowedTerms: allowedTerms, soundsLike: soundsLike) }
-        // A written file name or website ("check.sh", "app/check.sh") must come through exactly, in every style: "Check.sh" is rejected.
+        let trustedRewrite = trusted && (options.polish || options.professional)
         let kept = Set(CleanupText.tokenize(output).map(\.text))
+        let keptLower = Set(kept.map { $0.lowercased() })
+        // Judge a detached ending against the spoken words, with the same checks as any other cleanup.
+        let raw = RuleCleaner.sitesAsSaid(raw, in: output, keptLower: keptLower, trustedRewrite: trustedRewrite)
+        // Site names ignore case. File names and paths must come through exactly.
+        func preserved(_ word: CleanupToken) -> Bool {
+            if kept.contains(word.text) { return true }
+            guard !word.text.contains("/"), let ending = word.lower.split(separator: ".").last,
+                  SpokenNames.domainEndings.contains(String(ending)) else { return false }
+            return keptLower.contains(word.lower)
+        }
         let rawWords = CleanupText.tokenize(raw).filter { $0.kind == .word }
         // A name a correction takes back ("run check.sh, no wait, run config.sh") may go, as a person's name may;
         // only dropped whole, never respelled ("Check.sh").
         // Judged on the comma form of a split cue ("Run check.sh. No wait, ..."), as the guard does, while its words line up with the raw.
         let merged = RuleCleaner.mergeSplitCues(raw)
         let window = !options.corrections ? [] : CleanupGuard.correctionWindow(CleanupText.tokenize(merged).filter { $0.kind == .word }.count == rawWords.count ? merged : raw, loose: options.professional)
-        let keptLower = Set(kept.map { $0.lowercased() })
-        let missing = rawWords.indices.filter { k in SpokenNames.isWritten(rawWords[k].text) && !kept.contains(rawWords[k].text)
+        let missing = rawWords.indices.filter { k in SpokenNames.isWritten(rawWords[k].text) && !preserved(rawWords[k])
             && (!window.contains(k) || keptLower.contains(rawWords[k].lower)) }.map { rawWords[$0].text }
         if !missing.isEmpty {
             // Unless the local rules drop it too (a spoken repair: "check.sh, I mean, config.sh"), so they never reject their own output.
@@ -126,7 +131,7 @@ enum CleanupPipeline {
            (try? RuleCleaner().clean(raw, options: CleanupOptions(fillers: true, corrections: false, lists: false)))?
                .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true { return .cleaned("") }
         // Trusted: only a malfunction is held, not an edit.
-        if trusted && (options.polish || options.professional) {
+        if trustedRewrite {
             let reason: CleanupFailureReason? = CleanupGuard.words(output).isEmpty ? .emptyOutput
                 : CleanupGuard.answers(raw: raw, cleaned: output) ? .answerPattern
                 : Double(output.count) > Double(raw.count) * 2 + 10 ? .lengthRatio

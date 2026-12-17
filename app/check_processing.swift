@@ -952,33 +952,79 @@ extension ProcessingChecks {
             }
         }
         check(text(p.process("visit cedar dot com")).contains("cedar.com"), "website: visit cedar dot com -> \(text(p.process("visit cedar dot com")))")
-        // A site the rules named from the word before "dot" alone ("love.io") yields to a model that keeps the word and writes
-        // the ending apart (".io", "dot io"), in every style and route. A site after a file verb or "go to", a file name,
-        // a different site and a dropped "dot" are still enforced.
+        // Match main's decisions for reworded endings. Natural uses the model only on Local.
+        let reworded = [("my kids love dot io games", "My children enjoy .io games.", false),
+                        ("they all play dot io games", "They all play the .io games.", true),
+                        ("most charities choose dot org", "Most charities opt for .org.", false),
+                        ("the school uses dot edu email", "The school uses an .edu email address.", false),
+                        ("our team prefers dot dev domains", "Our team prefers the .dev domain.", false),
+                        ("my kids love dot io games", "My kids adore .io games.", false)]
+        let localShape = CleanupShape(sectionTarget: 150, keepsCorrectionsAttached: true, fixedPrompt: true, checksProfessional: true, naturalIsModelPass: true)
         for (style, options) in [("Natural", CleanupOptions.standard), ("Polish", polish), ("Professional", professional)] {
             settings.options = options; try p.update(settings, persist: false)
-            for local in [true, false] where local || style != "Natural" {
-                let guarded = !local || style == "Natural"
+            for (route, shape) in [("Local", localShape), ("Custom", CleanupShape()), ("untrusted", CleanupShape(trustsModel: false))] {
+                let guarded = !shape.trustsModel || style == "Natural"
                 func model(_ out: String) -> MockCloudCleaner {
-                    let m = MockCloudCleaner(.success(out)); if local { m.id = .localModel; m.shape = Self.shape(.local) }; return m
+                    let m = MockCloudCleaner(.success(out))
+                    m.shape = shape
+                    if shape.fixedPrompt { m.id = .localModel }
+                    return m
                 }
-                let label = "\(style) \(local ? "Local" : "full guard")"
+                let label = "\(style) \(route)"
+                let rulesOnly = style == "Natural" && !shape.naturalIsModelPass
+                for (raw, out, passesFullGuard) in reworded {
+                    let mock = model(out); providers.custom = mock
+                    let r = await p.processAsync(raw, providers: providers)
+                    if rulesOnly {
+                        check(mock.messages.isEmpty && r.cleanupPath == .localRoute && r.outcome == p.process(raw).outcome, "\(label): local rules for \(raw)")
+                    } else if guarded && !passesFullGuard {
+                        check(r.fallback != nil && r.outcome != .insert(out), "\(label): full guard holds \(out)")
+                    } else {
+                        check(r.cleanupPath == .modelAccepted && r.outcome == .insert(out), "\(label): \(out) accepted -> \(text(r)) \(String(describing: r.fallback))")
+                    }
+                }
+                if rulesOnly { continue }
                 for (raw, out) in [("my kids love dot io games", "My kids love .io games."), ("they all play dot io games", "They all play .io games."),
                                    ("I've played dot io games all day", "I've played .io games all day."), ("our team prefers dot dev domains", "Our team prefers .dev domains."),
                                    ("the school uses dot edu email", "The school uses .edu email."), ("most charities choose dot org", "Most charities choose .org."),
                                    ("I'd register dot io for it", "I'd register .io for it."), ("we're buying dot dev for the brand", "We're buying .dev for the brand."),
                                    ("grab dot io before someone else does", "Grab .io before someone else does."),
                                    ("my kids love dot io games", "My kids love dot io games."),
+                                   ("they all play dot io games with Sarah for 3 hours", "They all play the .io games with Sarah for 3 hours."),
+                                   ("they all play dot io games and run check dot sh", "They all play the .io games and run check.sh."),
+                                   ("they all play dot io games", "They all play the dot io games."),
+                                   ("my kids love dot io games and play dot io games", "My kids love .io games and play .io games."),
+                                   ("cedar dot io is our blog", "Cedar.io is our blog."), ("visit cedar dot com", "Visit Cedar.COM."),
+                                   ("my kids love dot io games on cedar dot io", "My kids love .io games on cedar.io."),
                                    ("check out my cedar dot io", "Check out my cedar.io."), ("visit our blog cedar dot io", "Visit our blog cedar.io."),
                                    ("we use dot net core for the backend", "We use .NET Core for the backend.")] {
                     providers.custom = model(out)
                     let r = await p.processAsync(raw, providers: providers)
                     check(r.outcome == .insert(out) && r.fallback == nil, "\(label): the model's \(out) for \(raw) is accepted -> \(text(r)) \(String(describing: r.fallback))")
                 }
-                // Still rejected: a led site or a file name split apart, a different site, a dropped "dot" (trusted holds only a malfunction, as on main).
+                // A standalone ending never excuses another changed site, a path, or a changed or missing file.
                 var rejected = [("visit cedar dot io", "Visit cedar .io."), ("run check dot sh now", "Run check .sh now."),
-                                ("we bought example dot org", "We bought example.com."), ("we bought example dot org", "We bought exemplar .org.")]
-                if guarded { rejected += [("my kids love dot io games", "My kids love io games."), ("my kids love dot io games", "My kids love .dev games.")] }
+                                ("go to cedar dot io", "Go to cedar .io."), ("check out cedar dot io", "Check out cedar .io."),
+                                ("visit cedar dot io slash docs", "Visit cedar .io/docs."),
+                                ("they all play dot io games on cedar dot io", "They all play the .io games on maple.io."),
+                                ("we bought example dot org", "We bought example.com."), ("we bought example dot org", "We bought exemplar.org."),
+                                ("my kids love dot io games", "My kids love .dev games."), ("my kids love dot io games", "My kids love io games.")]
+                let mixed = "they all play dot io games and run check dot sh"
+                for file in ["the script", "Check.sh", "check .sh", "other.sh"] {
+                    rejected.append((mixed, "They all play the .io games and run \(file)."))
+                }
+                if guarded {
+                    rejected.append(("we bought example dot org", "We bought exemplar .org."))
+                    let raw = "they all play dot io games with Sarah for 3 hours"
+                    for out in ["They all play the .io games with Sarah for 4 hours.", "They all play the .io games with Sarah for hours.",
+                                "They all play the .io games with her for 3 hours.", "They all play the .io games with Sara for 3 hours.",
+                                "They do not all play the .io games with Sarah for 3 hours.", "They all play the .io games with Sarah for 3 long hours.",
+                                "They all play the .io with Sarah for 3 hours.", "Sure! They all play the .io games with Sarah for 3 hours."] {
+                        rejected.append((raw, out))
+                    }
+                    rejected.append(("they do not play dot io games", "They play the .io games."))
+                    rejected.append(("they all play dot io games with Sarah and John", "They all play the .io games with John and Sarah."))
+                }
                 for (raw, out) in rejected {
                     providers.custom = model(out)
                     let r = await p.processAsync(raw, providers: providers)
