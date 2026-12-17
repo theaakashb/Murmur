@@ -143,6 +143,8 @@ func checkKeychainStore() {
         check(format("https://openrouter.ai/api/v1/audio/transcriptions", "openai/whisper-large-v3-turbo") == Data("json".utf8), "OpenRouter whisper keeps json")
         check(parts["language"] == Data("en".utf8), "language field")
         check(parts["prompt"] == nil, "custom transcription omits free-form dictionary prompts")
+        checkKeywords(audioBytes, boundary)
+        checkLanguageField(audioBytes, boundary)
         check(parts["file"] == audioBytes, "file bytes intact, including CRLF and dashes")
         check(String(decoding: body, as: UTF8.self).contains("Content-Disposition: form-data; name=\"file\"; filename=\"clip.wav\"\r\nContent-Type: audio/wav\r\n\r\n"), "file part headers")
         check(body.suffix(18) == Data("\r\n--TESTBOUNDARY--\r\n".utf8.suffix(18)), "closing boundary")
@@ -152,6 +154,47 @@ func checkKeychainStore() {
         let hostileBody = String(decoding: OpenAITranscriptionFormat.makeRequest(endpoint: URL(string: "https://stt.example.test/v1/audio/transcriptions")!, apiKey: key, model: "whisper-1", audio: hostile, boundary: boundary).httpBody!, as: UTF8.self)
         check(!hostileBody.contains("\r\nX-Evil") && !hostileBody.contains("\r\nX: y"), "multipart header injection stripped")
         check(splitMultipart(Data(hostileBody.utf8), boundary: boundary)["language"] == nil, "nil language omitted")
+    }
+
+    /// OpenAI's `keywords[]` (documented for gpt-transcribe only) and nothing else carries dictionary terms.
+    static func checkKeywords(_ audioBytes: Data, _ boundary: String) {
+        func values(_ endpoint: String, _ model: String, _ terms: [String]) -> [String] {
+            var audio = AudioPayload(data: audioBytes); audio.vocabulary = terms
+            let body = OpenAITranscriptionFormat.makeRequest(endpoint: URL(string: endpoint)!, apiKey: key, model: model, audio: audio, boundary: boundary).httpBody ?? Data()
+            return String(decoding: body, as: UTF8.self).components(separatedBy: "name=\"keywords[]\"\r\n\r\n").dropFirst().map { $0.components(separatedBy: "\r\n")[0] }
+        }
+        let openAI = "https://api.openai.com/v1/audio/transcriptions"
+        check(values(openAI, "gpt-transcribe", ["Aakash", "Open Router"]) == ["Aakash", "Open Router"], "gpt-transcribe gets one keywords[] part per term")
+        check(values(openAI, "gpt-transcribe", []).isEmpty, "an empty dictionary sends no keywords field")
+        for (endpoint, model) in [(openAI, "whisper-1"), (openAI, "gpt-4o-transcribe"), ("https://api.groq.com/openai/v1/audio/transcriptions", "gpt-transcribe"),
+                                  ("https://stt.example.test/v1/audio/transcriptions", "gpt-transcribe"), ("http://localhost:8000/v1/audio/transcriptions", "gpt-transcribe")] {
+            check(values(endpoint, model, ["Aakash"]).isEmpty, "no keywords for \(model) at \(URL(string: endpoint)!.host!)")
+        }
+        let long = String(repeating: "a", count: OpenAITranscriptionFormat.maxKeywordLength + 1)
+        let many = (0..<150).map { "term\($0)" }
+        check(OpenAITranscriptionFormat.keywords([" Aakash ", "aakash", "", "a<b", "c>d", "x\ny", "p\rq", long]) == ["Aakash"], "keywords are trimmed, deduplicated and exclude lines, angle brackets and over-long terms")
+        check(values(openAI, "gpt-transcribe", many).count == OpenAITranscriptionFormat.maxKeywords, "keyword count is capped")
+        let provider = try! OpenAICompatibleTranscriptionProvider(baseURL: "https://api.openai.com/v1", model: "gpt-transcribe", apiKey: key)
+        check(provider.disclosure.leavesDevice.contains("dictionary spellings") && !provider.disclosure.staysOnDevice.contains("dictionary"), "disclosure names the spellings sent to OpenAI")
+        check(provider.meetingDisclosure.leavesDevice == ["audio"] && !provider.meetingDisclosure.summary.contains("spellings"), "meeting disclosure names no spellings, since meetings send none")
+    }
+
+    /// gpt-transcribe sends the language as `languages[]`; every other model and host keeps `language`.
+    static func checkLanguageField(_ audioBytes: Data, _ boundary: String) {
+        func body(_ endpoint: String, _ model: String, _ language: String?) -> String {
+            let audio = AudioPayload(data: audioBytes, filename: "clip.wav", mimeType: "audio/wav", language: language)
+            return String(decoding: OpenAITranscriptionFormat.makeRequest(endpoint: URL(string: endpoint)!, apiKey: key, model: model, audio: audio, boundary: boundary).httpBody ?? Data(), as: UTF8.self)
+        }
+        let openAI = "https://api.openai.com/v1/audio/transcriptions"
+        let gpt = body(openAI, "gpt-transcribe", "en")
+        check(gpt.contains("name=\"languages[]\"\r\n\r\nen\r\n") && !gpt.contains("name=\"language\""), "gpt-transcribe sends languages[] and no language")
+        for (endpoint, model) in [(openAI, "whisper-1"), (openAI, "gpt-4o-transcribe"), ("https://api.groq.com/openai/v1/audio/transcriptions", "gpt-transcribe"),
+                                  ("https://stt.example.test/v1/audio/transcriptions", "gpt-transcribe")] {
+            let other = body(endpoint, model, "en")
+            check(other.contains("name=\"language\"\r\n\r\nen\r\n") && !other.contains("name=\"languages[]\""), "\(model) at \(URL(string: endpoint)!.host!) keeps language")
+        }
+        let unset = body(openAI, "gpt-transcribe", nil)
+        check(!unset.contains("name=\"language\"") && !unset.contains("name=\"languages[]\""), "no language field when the language is unset")
     }
 
     static func checkParsing() {

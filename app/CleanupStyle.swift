@@ -2,17 +2,16 @@ import Foundation
 
 // The cleanup style, cleanup switch labels and permission list that Settings, the controller and the welcome guide share (no view code).
 
-/// How much cleanup does: Faithful leaves the words, Strict runs rules on this Mac, Polish and Professional need an AI model.
+/// How much cleanup does: Natural runs rules on this Mac (with every switch off it leaves the words as dictated), Polish and Professional need an AI model.
 enum CleanupStyle: CaseIterable {
-    case faithful, strict, polish, professional
+    case strict, polish, professional
     var label: String {
-        switch self { case .faithful: "Faithful"; case .strict: "Natural"; case .polish: "Polish"; case .professional: "Professional" }
+        switch self { case .strict: "Natural"; case .polish: "Polish"; case .professional: "Professional" }
     }
     var needsModel: Bool { self == .polish || self == .professional }
-    init(_ o: CleanupOptions) { self = !o.anyEnabled ? .faithful : o.professional ? .professional : o.polish ? .polish : .strict }
+    init(_ o: CleanupOptions) { self = !o.anyEnabled ? .strict : o.professional ? .professional : o.polish ? .polish : .strict }
     var help: String {
         switch self {
-        case .faithful: "Keeps the words as dictated, apart from dictionary spellings: “Um, let’s meet Tuesday, no, I mean, Thursday, at the cafe.”"
         case .strict: "Removes fillers and applies clear spoken corrections, otherwise keeping your wording: “Let’s meet Thursday at the cafe.”"
         case .polish: "Also resolves backtracks and false starts, and fixes small grammar slips, keeping your voice: “Let’s meet Thursday at the cafe.”"
         case .professional: "Rewrites into clear, professional writing of what you meant: “Let’s meet on Thursday at the café.”"

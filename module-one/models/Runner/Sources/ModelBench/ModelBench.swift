@@ -132,6 +132,9 @@ import Foundation
         let session: VocabularyBoostingSession
         let aliases: Set<String>
         let terms: Int
+        /// The app's shipped names list (Contents/Resources), so a correctly heard name is not boosted away.
+        let names: EnglishLexicon
+        func isKnownName(_ word: String) -> Bool { names.isKnownName(word) }
 
         /// Never fails transcription: any vocabulary or CTC error means no boosting, reported as
         /// `vocabulary_error` (content-free) so the app can say dictionary support is unavailable.
@@ -143,6 +146,10 @@ import Foundation
         /// each term with the CTC tokenizer. nil when no vocabulary was given or none is usable.
         init?(ctc: URL?, vocabulary: URL?) async throws {
             guard let ctc, let vocabulary else { return nil }
+            let resources = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent()
+                .deletingLastPathComponent().appendingPathComponent("Resources")
+            names = try EnglishLexicon(gzipFile: resources.appendingPathComponent("english-scowl-60.txt.gz"),
+                                      namesFile: resources.appendingPathComponent("english-names-60.txt.gz"))
             let context = try CustomVocabularyContext.load(from: vocabulary)
             let tokenizer = try await CtcTokenizer.load(from: ctc)
             let terms = context.terms.compactMap { term -> CustomVocabularyTerm? in
@@ -168,7 +175,7 @@ import Foundation
         guard let rescored = await dictionary.session.rescore(text: raw.text, tokenTimings: raw.tokenTimings, audioSamples: samples),
               rescored.text != raw.text else { return raw.text }
         return await MainActor.run {
-            BoostFilter.filter(raw: raw.text, rescored: rescored.text, aliases: dictionary.aliases, isCommonWord: isCommonEnglishWord)
+            BoostFilter.filter(raw: raw.text, rescored: rescored.text, aliases: dictionary.aliases, isCommonWord: isCommonEnglishWord, isKnownName: dictionary.isKnownName)
         }
     }
 
@@ -180,7 +187,7 @@ import Foundation
         let raw = try await manager.transcribeWithTimings(samples)
         var text = raw.text
         if let dictionary, let rescored = await dictionary.session.rescore(text: raw.text, tokenTimings: raw.tokenTimings, audioSamples: samples), rescored.text != raw.text {
-            text = await MainActor.run { BoostFilter.filter(raw: raw.text, rescored: rescored.text, aliases: dictionary.aliases, isCommonWord: isCommonEnglishWord) }
+            text = await MainActor.run { BoostFilter.filter(raw: raw.text, rescored: rescored.text, aliases: dictionary.aliases, isCommonWord: isCommonEnglishWord, isKnownName: dictionary.isKnownName) }
         }
         // A token starting with a space ("▁" in the vocabulary) begins a word.
         var words: [[Double]] = []
@@ -200,7 +207,7 @@ import Foundation
         guard let rescored = await dictionary.session.rescore(text: raw.text, tokenTimings: raw.tokenTimings, audioSamples: samples),
               rescored.text != raw.text else { return [] }
         return await MainActor.run {
-            BoostFilter.replacements(raw: raw.text, rescored: rescored.text, aliases: dictionary.aliases, isCommonWord: isCommonEnglishWord)
+            BoostFilter.replacements(raw: raw.text, rescored: rescored.text, aliases: dictionary.aliases, isCommonWord: isCommonEnglishWord, isKnownName: dictionary.isKnownName)
                 .map { ($0.from, $0.to) }
         }
     }

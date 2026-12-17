@@ -6,14 +6,15 @@ Dictionary entries support preferred spellings and explicit misheard variants. P
 
 | Route | Vocabulary input |
 |---|---|
-| Local Parakeet | Enabled preferred spellings and variants, supplied to the verified optional CTC model; `BoostFilter` limits replacements. |
-| Custom OpenAI-compatible | No dictionary-derived prompt or invented vocabulary field, including for Whisper models. |
+| Local Parakeet | Enabled preferred spellings and variants, supplied to the verified optional CTC model; `BoostFilter` limits replacements, and swaps a known name only when it is a listed variant. |
+| Custom OpenAI-compatible, OpenAI host (`api.openai.com`) with model `gpt-transcribe` | Enabled preferred spellings, one `keywords[]` multipart field each, as OpenAI documents. The dictation language goes as one `languages[]` field (OpenAI documents the array for this model) instead of `language`. Variants are never sent. Up to 100 terms of up to 50 characters, one line, no `<` or `>` (OpenAI rejects the whole request on those). OpenAI states no count or length limit; the caps are Murmur's own. An empty dictionary sends no field. |
+| Custom OpenAI-compatible, any other server or model | No dictionary-derived prompt or invented vocabulary field, including for Whisper models. Groq documents only a `prompt` field, so it is unchanged. xAI and ElevenLabs document vocabulary fields on their own endpoints (ElevenLabs `keyterms`), which the OpenAI-compatible route does not reach. |
 
-Whisper prompts can be continued as prior speech, producing unspoken dictionary text. Removing such text afterward can also erase deliberately spoken names or lists. Keep prompt omission and literal-output preservation together. Silence checks and trailing-silence trimming are separate safeguards.
+Sending terms to OpenAI is a data flow the user opts into by choosing that provider, and the disclosure names it. Whisper prompts can be continued as prior speech, producing unspoken dictionary text. Removing such text afterward can also erase deliberately spoken names or lists. Keep prompt omission, the documented-field-only rule and literal-output preservation together. Silence checks and trailing-silence trimming are separate safeguards.
 
 ## Post-transcription correction
 
-Raw provider text is saved before processing. Explicit dictionary variants apply first in every mode, including Faithful. With the English lexicon, unfamiliar single words can use a unique enabled spelling with matching phonetic and semantic guards. A narrow exception permits one adjacent doubled-letter expansion for a recognized title-case name when its lowercase form is unrecognized. Already-correct preferred spellings take priority.
+Raw provider text is saved before processing. Explicit dictionary variants apply first in every mode, including Natural with every switch off. With the English lexicon (the shipped SCOWL word list, the same file and rules Windows uses, so both give the same answer; names and brands are never in it), unfamiliar single words can use a unique enabled spelling with matching phonetic and semantic guards. A narrow exception permits one adjacent doubled-letter expansion for a recognized title-case name when its lowercase form is unrecognized. Already-correct preferred spellings take priority.
 
 Recognized ordinary words, ambiguous matches, disabled entries and unlisted phrases remain protected. Optional model cleanup can use relevant preferred spellings; its guard rejects unrelated edits, and a provider failure falls back to local processing.
 

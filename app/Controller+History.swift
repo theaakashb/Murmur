@@ -27,7 +27,7 @@ extension AppController {
             try? FileManager.default.removeItem(at: DiagnosticRecordings.directory(inHistory: history).appendingPathComponent(entry.id + ".wav"))
         }
         if lastDictationText == entry.finalText { lastDictationText = nil }
-        if setupTestTranscript == entry.finalText { setupTestTranscript = "" }
+        if setupResult?.text == entry.finalText { setupResult = nil }
         if recoveryEntryID == entry.id { recoveryEntryID = nil }
     }
     /// Saves an edited final text (the raw transcript is kept) and learns from the edit
@@ -127,7 +127,7 @@ extension AppController {
         chunkJobs.values.forEach { $0.discard() }; chunkJobs.removeAll()
         warm.stop()
         generation = UUID()
-        lastDictationText = nil; setupTestTranscript = ""
+        lastDictationText = nil; setupResult = nil
         dictation.destination = nil; dictation.transcriber = nil
         let locations = MurmurDataLocations.standard(base: base)
         let removeKeys: () throws -> [String] = !environment.usesKeychain ? { [] } : {

@@ -265,9 +265,9 @@ extension SettingsView {
         VStack(alignment: .leading, spacing: 0) {
             eyebrow("Cleanup style").padding(.top, 28)
             segmented(CleanupStyle.allCases.map { ($0, $0.label) }, cleanupStyle, size: 14).padding(.top, 8)
-            help(cleanupStyle.wrappedValue.help)
+            help(controller.cleanupOptions.anyEnabled ? cleanupStyle.wrappedValue.help : "Every switch is off: your words stay as dictated, apart from dictionary spellings.")
                 .padding(.top, 8)
-            if cleanupStyle.wrappedValue != .faithful {
+            if controller.cleanupOptions.anyEnabled {
                 eyebrow("Cleanup runs on").padding(.top, 20)
                 // Custom Provider is chosen under Advanced, so while it is on none of these is selected.
                 segmented(CleanupChoice.allCases.filter { $0 != .customAPI }.map { ($0, short($0.displayName)) }, $controller.cleanupChoice, size: 14)
@@ -304,7 +304,7 @@ extension SettingsView {
                 .padding(.top, 12)
             toggleRow("Use screen context", "AI cleanup also gets the selected text, the clipboard and the focused window's text, as reference for spelling names and terms. Never read under Secure Input, in password fields, or from clipboard items marked as passwords. Not used by Local rules. Modes can turn it on or off.", isOn: $controller.screenContext)
                 .padding(.top, 12).disabled(!cleanupStyle.wrappedValue.needsModel && !(cleanupStyle.wrappedValue == .strict && controller.cleanupChoice == .localModel)).id(SettingsAnchor.screenContext)
-            if cleanupStyle.wrappedValue != .faithful {
+            if controller.cleanupOptions.anyEnabled {
                 let customOn = controller.cleanupChoice == .customAPI
                 advancedButton($showCleanupAdvanced, locked: customOn).padding(.top, 28).id(SettingsAnchor.cleanupAdvanced)
                 if showCleanupAdvanced || customOn {
@@ -379,10 +379,8 @@ extension SettingsView {
             return CleanupStyle(o)
         }, set: { value in
             guard let value else { mode.wrappedValue.options = nil; return }
-            guard value != .faithful else { mode.wrappedValue.options = .faithful; return }
-            let current = mode.wrappedValue.options.flatMap { $0.anyEnabled ? $0 : nil }
-            var o = current ?? controller.cleanupOptions
-            if !o.anyEnabled { o = .standard } // Over Faithful settings, start from the defaults.
+            var o = mode.wrappedValue.options ?? controller.cleanupOptions
+            if value.needsModel, !o.anyEnabled { o = .standard } // Over all-off switches, start from the defaults.
             o.polish = value.needsModel; o.professional = value == .professional
             mode.wrappedValue.options = o
         })
@@ -460,7 +458,7 @@ extension SettingsView {
 
             eyebrow("Cleanup").padding(.top, 20)
             segmented([(CleanupStyle?.none, "Same as Cleanup")] + CleanupStyle.allCases.map { ($0, $0.label) }, modeStyle(mode), size: 13).padding(.top, 8)
-            if let o = m.options, o.anyEnabled {
+            if m.options != nil {
                 ForEach(CleanupOptions.Flag.toggles, id: \.self) { toggle in
                     toggleRow(toggle.title, toggle.help(inMode: true), isOn: modeFlag(mode, toggle.path))
                 }

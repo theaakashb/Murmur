@@ -249,6 +249,8 @@ enum Logo {
 struct InkButtonStyle: ButtonStyle {
     enum Kind { case filled, outline, accent, plain }
     var kind: Kind = .filled
+    /// The welcome guide keeps a disabled filled button's label at full contrast and fades only its fill.
+    var guide = false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.settingsSurface) private var settings
     @Environment(\.editorialSurface) private var editorial
@@ -256,11 +258,12 @@ struct InkButtonStyle: ButtonStyle {
         configuration.label
             .font(settings ? .system(size: 13, weight: .medium) : WindowType.body(14, weight: .semibold)).lineLimit(1)
             .padding(.horizontal, kind == .plain ? 0 : (settings ? 12 : 18)).frame(minHeight: settings ? 30 : 36)
-            .foregroundStyle(kind == .filled || kind == .accent ? Color.white : (editorial ? EditorialPalette.ink : Palette.ink))
-            .background(kind == .filled || kind == .accent ? (Palette.accent) : Color.clear, in: RoundedRectangle(cornerRadius: settings ? 5 : (editorial ? 8 : 18)))
+            // Disabled: only the fill fades, so the label keeps its contrast in both themes.
+            .foregroundStyle(kind == .filled || kind == .accent ? (enabled || !guide ? Color.white : Palette.ink) : (editorial ? EditorialPalette.ink : Palette.ink))
+            .background(kind == .filled || kind == .accent ? (Palette.accent.opacity(enabled || !guide ? 1 : 0.45)) : Color.clear, in: RoundedRectangle(cornerRadius: settings ? 5 : (editorial ? 8 : 18)))
             .overlay { if kind == .outline { RoundedRectangle(cornerRadius: settings ? 5 : (editorial ? 8 : 18)).strokeBorder(settings ? Palette.ink20 : (editorial ? EditorialPalette.ink70 : Palette.ink), lineWidth: 1) } }
             .contentShape(Capsule())
-            .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.45)
+            .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : (guide && (kind == .filled || kind == .accent) ? 1 : 0.45))
     }
 }
 

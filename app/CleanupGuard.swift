@@ -13,6 +13,7 @@ enum CleanupGuard {
         var commaBefore = false
         var commaAfter = false
         var endAfter = false
+        var questionAfter = false
         var capitalized: Bool { text.first?.isUppercase ?? false }
         // Speech recognition capitalizes a stray "Uh" mid-sentence; a hesitation is never a name.
         var isName: Bool { capitalized && !sentenceStart && lower != "i" && !lower.hasPrefix("i'") && !CleanupText.hesitations.contains(lower) }
@@ -81,7 +82,7 @@ enum CleanupGuard {
                     if !out.isEmpty { out[out.count - 1].commaAfter = true }
                     commaPending = true
                 } else { commaPending = false }
-                if t.isTerminal, !out.isEmpty { out[out.count - 1].endAfter = true }
+                if t.isTerminal, !out.isEmpty { out[out.count - 1].endAfter = true; if t.text == "?" { out[out.count - 1].questionAfter = true } }
                 if t.isTerminal || t.text == ":" { start = true }
                 if t.text == "\n" { lineStart = true }
             }
@@ -391,6 +392,73 @@ enum CleanupGuard {
         }
         let rawNeg = a.indices.filter { CleanupText.isNegation(a[$0]) && !cued.contains($0) }.count
         return rawNeg > 0 && !b.contains(where: { CleanupText.isNegation($0) || $0 == "without" })
+    }
+
+    /// The Local model's Professional output, beyond the trusted malfunction checks: a spoken word expanded into a
+    /// longer word the speaker did not say ("repos" -> "repositories", "docs" -> "doctors", "prod" -> "production"), or a
+    /// spoken sentence with no word left. Rewording, grammar, fillers (including "so"), discourse openers ("Okay,"),
+    /// self-corrections, restatements, lists and punctuation pass. Judged against the transcript and its
+    /// rule-repaired forms, so a correction that removes the words passes.
+    static func professionalDrift(raw: String, cleaned: String, terms: [String] = []) -> CleanupFailureReason? {
+        let variants = [raw, RuleCleaner.applyInsteadCorrections(raw), applyExplicitRepairs(raw), applyCuedSentenceRepairs(raw), applyCommaFreeCorrections(raw)]
+        var first: CleanupFailureReason?
+        for v in variants {
+            guard let reason = driftReason(raw: v, cleaned: cleaned, terms: terms) else { return nil }
+            first = first ?? reason
+        }
+        return first
+    }
+
+    /// Words Professional may drop: hesitations, its prompt's fillers, polish fillers, intensifiers and discourse openers.
+    static let professionalDroppable: Set<String> = CleanupText.hesitations.union(polishFillers).union(["so", "like", "you", "know", "i", "mean", "really", "just", "very", "actually", "totally", "pretty", "kind", "of", "sort", "okay", "ok", "alright", "well", "anyway", "oh", "yeah", "hey", "cool", "perfect", "absolutely", "what"])
+
+    /// Acknowledgements Professional may drop when they stand alone as a sentence. Not "yes", "no", "sure" or "right":
+    /// a dropped answer or retraction changes meaning.
+    static let professionalAcknowledgements: Set<String> = ["sweet", "good", "great", "nice", "thanks", "thank", "got it", "sounds good"]
+
+    private static func driftReason(raw: String, cleaned: String, terms: [String]) -> CleanupFailureReason? {
+        let raw = RuleCleaner.mergeSplitCues(raw)
+        let r = words(raw), o = words(cleaned)
+        let a = r.map(\.lower), b = o.map(\.lower)
+        let replaced = replacedSentences(r)
+        var window = correctionWindow(raw, loose: true).union(replaced.cued).union(replaced.restated)
+        let rawSet = Set(a), outSet = Set(b), termWords = Set(terms.flatMap { words($0).map(\.lower) })
+        // Inflections and derivations of the spoken word are grammar ("put" -> "putting", "help" -> "helpful"), not expansions.
+        let suffixes: Set<String> = ["s", "es", "ed", "d", "ing", "er", "ers", "est", "ly", "'s", "n't", "ment", "ments", "ful", "fully", "ness", "al", "ally", "ion", "ation", "itional", "able", "ity", "thing", "one"]
+        func derived(_ n: String, _ base: String) -> Bool {
+            guard n.hasPrefix(base) else { return false }
+            let rest = String(n.dropFirst(base.count))
+            // A short abbreviation spelled out ("loc" -> "location", "util" -> "utility") is drift, not derivation.
+            if base.count < 5, ["ion", "ation", "ity"].contains(where: { rest.hasSuffix($0) }) { return false }
+            return suffixes.contains(rest) || (rest.first == base.last && suffixes.contains(String(rest.dropFirst())))
+        }
+        // Expansion: the spoken word is gone and a longer word built on it took its place. Names (a respelled
+        // misheard name) and compounds ("sub tasks" -> "subtasks", "project" -> "project-related") are left to the trusted path.
+        for (i, w) in a.enumerated() where !window.contains(i) && !r[i].isName && !outSet.contains(w) && !termWords.contains(w) && w.count >= 3 && w.allSatisfy(\.isLetter) {
+            let stem = w.hasSuffix("s") && w.count > 3 ? String(w.dropLast()) : w
+            if b.contains(where: { n in !rawSet.contains(n) && !termWords.contains(n) && n.hasPrefix(stem) && n.count >= stem.count + 3
+                && !n.contains("-") && (i + 1 == a.count || n != w + a[i + 1]) && !derived(n, stem) && !derived(n, w) }) { return .insertedWords }
+        }
+        let matched = align(a, b).0
+        // A whole spoken sentence with nothing left of it.
+        let starts = r.indices.filter { $0 == 0 || r[$0].sentenceStart } + [r.count]
+        // A sentence that is only a repair cue ("Scratch that.", "Let me start again.") cancels itself and the sentence before it.
+        // Partial cues ("Let me start.", "I mean.") are not enough.
+        let cueOnly = Set(CleanupLexicon.explicitRepairCues)
+        for k in starts.indices.dropLast() where cueOnly.contains(a[starts[k]..<starts[k + 1]].filter { !CleanupText.hesitations.contains($0) }) {
+            window.formUnion(starts[max(0, k - 1)]..<starts[k + 1])
+        }
+        for k in starts.indices.dropLast() {
+            let s = starts[k]..<starts[k + 1]
+            let content = a[s].filter { !professionalDroppable.contains($0) }
+            // A stand-alone acknowledgement of at most 3 words ("Sweet.", "Okay, good.") carries no instruction, unless it answers a question.
+            if s.count <= 3, k == 0 || !r[s.lowerBound - 1].questionAfter, professionalAcknowledgements.contains(content.joined(separator: " ")) { continue }
+            // An echo of the sentence before ("Ship the build. Build.") repeats it; the words it repeats must survive.
+            // Not after a negated sentence: "Don't deploy it. Deploy." reverses it.
+            if k > 0, s.count <= 2, !content.isEmpty, !a[starts[k - 1]..<s.lowerBound].contains(where: CleanupText.isNegation), content.allSatisfy({ w in a[starts[k - 1]..<s.lowerBound].contains(w) && outSet.contains(w) }) { continue }
+            if s.allSatisfy({ !matched.contains($0) && !window.contains($0) }), !content.isEmpty { return .unexplainedDeletion }
+        }
+        return nil
     }
 
     static func align(_ a: [String], _ b: [String]) -> (Set<Int>, Set<Int>) {

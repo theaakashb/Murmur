@@ -19,9 +19,10 @@ speaker_flow|Log PrivateFiles Capture CleanupTypes History ModelFiles ModelText 
 meeting_reload|Log PrivateFiles Capture CleanupTypes History ModelFiles ModelText DictationLanguages ModelFlow $models $meetings MeetingCapture LiveMeter MeetingRecorder SpeakerModelSettings DesignSystem
 delivery|Delivery
 diagnostics|Diagnostics
-dictionary|$text
+dictionary|$text EnglishLexicon
+lexicon|EnglishLexicon
 voice_cues|CleanupTypes CleanupText CleanupLexicon CleanupGuard RuleCleaner PrivateFiles Dictionary Learning VoiceCues
-processing|$pipeline Observation
+processing|$pipeline Observation EnglishLexicon
 modes|$pipeline
 apple_cleanup|$pipeline Routes DictationLanguages UploadAudio AppleCleanup LocalCleanup
 routes|$pipeline Routes DictationLanguages UploadAudio KeyCheck AppleCleanup LocalCleanup AIEngine
@@ -39,7 +40,7 @@ speakers|$meetings
 call_detection|CallApps MeetingSource CallDetection
 model_ready|ModelReady
 model_download|$models ModelText DictationLanguages $wire
-app_services|HistoryCap DataLocations $models ModelText DictationLanguages $wire HistoryRouter WelcomeGuide SettingsPanes AppUpdater
+app_services|HistoryCap DataLocations $models ModelText DictationLanguages $wire HistoryRouter WelcomeGuide WelcomeGuideText Insights SettingsPanes AppUpdater
 boost_filter|../module-one/models/Runner/Sources/ModelBench/BoostFilter
 worddiff|WordDiff
 cleanup|Cleanup CleanupTypes CleanupText CleanupLexicon CleanupGuard CleanupPrompt RuleCleaner
