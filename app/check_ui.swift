@@ -305,6 +305,13 @@ let fixtureNow = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, 
                 controller.showVoiceEditFixture(args.indices.contains(i + 1) ? args[i + 1] : "")
                 if let path = ProcessInfo.processInfo.environment["MURMUR_PILL_PNG"] { controller.bubble.panel.writeSnapshot(to: URL(fileURLWithPath: path)) }
             }
+            if args.contains("--paste-blocked") {
+                var refused = InsertionResult(status: .failed, detail: "synthetic", snapshot: nil)
+                refused.blockedApp = AccessibilityBlockedApp(bundleID: "com.apple.TextEdit", name: "TextEdit")
+                controller.bubble.hide()
+                controller.showInsertionResult(refused, entryID: entries.first?.id, text: "Synthetic dictation that TextEdit refused.")
+                if let path = ProcessInfo.processInfo.environment["MURMUR_PILL_PNG"] { controller.bubble.panel.writeSnapshot(to: URL(fileURLWithPath: path)) }
+            }
             if CommandLine.arguments.contains("--undo") {
                 controller.bubble.showUndo(screen: nil)
                 if let path = ProcessInfo.processInfo.environment["MURMUR_PILL_PNG"] { controller.bubble.panel.writeSnapshot(to: URL(fileURLWithPath: path)) }
@@ -515,6 +522,7 @@ let fixtureFlags: [(flag: String, meaning: String)] = [
     ("--no-notch", "synthetic screen without a notch"),
     ("--mode-recovery STAGE", "writing-mode recovery pill: offer, copy or reverted"),
     ("--used-mode", "with --mode-recovery: the dictation used a mode"),
+    ("--paste-blocked", "paste card for an app not allowed under per-app Accessibility (Allow and Copy)"),
     ("--voice-edit RESULT", "voice-edit pill: custom, no-engine, declined, too-long or applied"),
     ("--call-offer", "call-detection offer for Zoom"),
     ("--call-offer-browser", "call-detection offer for Arc"),
