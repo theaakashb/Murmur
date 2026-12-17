@@ -101,6 +101,10 @@ enum CleanupPipeline {
         // Spaces before a line break are markdown hard breaks some models add; pasted text never wants them.
         let output = cleaned.replacingOccurrences(of: #"[ \t]+\n"#, with: "\n", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
         if output == raw.trimmingCharacters(in: .whitespacesAndNewlines) { return .cleaned(output) }
+        // A site the rules named from the word before "dot" alone ("love.io") is judged as said when the model kept that word
+        // and wrote the ending apart ("love .io", "love dot io"): the rules may have named a site with a verb.
+        let said = RuleCleaner.sitesAsSaid(raw, in: output)
+        if said != raw { return judge(raw: said, cleaned: cleaned, options: options, trusted: trusted, checksProfessional: checksProfessional, allowedTerms: allowedTerms, soundsLike: soundsLike) }
         // A written file name or website ("check.sh", "app/check.sh") must come through exactly, in every style: "Check.sh" is rejected.
         let kept = Set(CleanupText.tokenize(output).map(\.text))
         let rawWords = CleanupText.tokenize(raw).filter { $0.kind == .word }

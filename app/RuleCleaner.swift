@@ -833,4 +833,31 @@ extension RuleCleaner {
         for e in edits.reversed() { out.replaceSubrange(ws[e.from]...ws[e.to], with: [CleanupToken(kind: .word, text: e.text)]) }
         return CleanupText.render(out)
     }
+
+    /// `text` with each site `spokenFileNames` named from the word before "dot" alone ("love.io": a domain ending, no path,
+    /// no file verb or "go to" before it) said back as words ("love dot io") where `output` keeps that word and writes the
+    /// ending apart: "love .io" or "love dot io". The model then wrote what was said, so no different site gets in.
+    /// File names and led sites ("visit cedar.io") are never said back, so "Run check .sh" and "Visit cedar .io" stay rejected.
+    static func sitesAsSaid(_ text: String, in output: String) -> String {
+        guard text.contains("."), output.contains(".") || output.range(of: "dot", options: .caseInsensitive) != nil else { return text }
+        let t = CleanupText.tokenize(text)
+        let ws = t.indices.filter { t[$0].kind == .word }
+        func joined(_ k: Int) -> Bool { k >= 0 && k + 1 < ws.count && ws[k + 1] == ws[k] + 2 && t[ws[k] + 1].kind == .space && !t[ws[k] + 1].text.contains("\n") }
+        func lower(_ k: Int) -> String? { k >= 0 && joined(k) ? t[ws[k]].lower : nil }
+        var out = t, changed = false
+        for k in ws.indices.reversed() {
+            let parts = t[ws[k]].text.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 2, !parts[0].isEmpty, !t[ws[k]].text.contains("/"), parts[0].allSatisfy({ $0.isLetter || $0.isNumber }) else { continue }
+            let ending = parts[1].lowercased()
+            guard SpokenNames.domainEndings.contains(ending), !SpokenNames.fileExtensions.contains(ending) else { continue }
+            let before = lower(k - 1), before2 = lower(k - 2)
+            let led = before.map { fileNameVerbs.contains($0) || (["to", "out"].contains($0) && before2.map(fileNameVerbs.contains) == true) } == true
+            let apart = "(?i)(?<![\\w.])" + NSRegularExpression.escapedPattern(for: parts[0]) + "(?: \\.| dot )" + ending + "(?![\\w-])"
+            guard !led, output.range(of: apart, options: .regularExpression) != nil else { continue }
+            out.replaceSubrange(ws[k]...ws[k], with: [CleanupToken(kind: .word, text: parts[0]), CleanupToken(kind: .space, text: " "),
+                                                    CleanupToken(kind: .word, text: "dot"), CleanupToken(kind: .space, text: " "), CleanupToken(kind: .word, text: parts[1])])
+            changed = true
+        }
+        return changed ? CleanupText.render(out) : text
+    }
 }

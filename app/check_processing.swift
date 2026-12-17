@@ -952,6 +952,42 @@ extension ProcessingChecks {
             }
         }
         check(text(p.process("visit cedar dot com")).contains("cedar.com"), "website: visit cedar dot com -> \(text(p.process("visit cedar dot com")))")
+        // A site the rules named from the word before "dot" alone ("love.io") yields to a model that keeps the word and writes
+        // the ending apart (".io", "dot io"), in every style and route. A site after a file verb or "go to", a file name,
+        // a different site and a dropped "dot" are still enforced.
+        for (style, options) in [("Natural", CleanupOptions.standard), ("Polish", polish), ("Professional", professional)] {
+            settings.options = options; try p.update(settings, persist: false)
+            for local in [true, false] where local || style != "Natural" {
+                let guarded = !local || style == "Natural"
+                func model(_ out: String) -> MockCloudCleaner {
+                    let m = MockCloudCleaner(.success(out)); if local { m.id = .localModel; m.shape = Self.shape(.local) }; return m
+                }
+                let label = "\(style) \(local ? "Local" : "full guard")"
+                for (raw, out) in [("my kids love dot io games", "My kids love .io games."), ("they all play dot io games", "They all play .io games."),
+                                   ("I've played dot io games all day", "I've played .io games all day."), ("our team prefers dot dev domains", "Our team prefers .dev domains."),
+                                   ("the school uses dot edu email", "The school uses .edu email."), ("most charities choose dot org", "Most charities choose .org."),
+                                   ("I'd register dot io for it", "I'd register .io for it."), ("we're buying dot dev for the brand", "We're buying .dev for the brand."),
+                                   ("grab dot io before someone else does", "Grab .io before someone else does."),
+                                   ("my kids love dot io games", "My kids love dot io games."),
+                                   ("check out my cedar dot io", "Check out my cedar.io."), ("visit our blog cedar dot io", "Visit our blog cedar.io."),
+                                   ("we use dot net core for the backend", "We use .NET Core for the backend.")] {
+                    providers.custom = model(out)
+                    let r = await p.processAsync(raw, providers: providers)
+                    check(r.outcome == .insert(out) && r.fallback == nil, "\(label): the model's \(out) for \(raw) is accepted -> \(text(r)) \(String(describing: r.fallback))")
+                }
+                // Still rejected: a led site or a file name split apart, a different site, a dropped "dot" (trusted holds only a malfunction, as on main).
+                var rejected = [("visit cedar dot io", "Visit cedar .io."), ("run check dot sh now", "Run check .sh now."),
+                                ("we bought example dot org", "We bought example.com."), ("we bought example dot org", "We bought exemplar .org.")]
+                if guarded { rejected += [("my kids love dot io games", "My kids love io games."), ("my kids love dot io games", "My kids love .dev games.")] }
+                for (raw, out) in rejected {
+                    providers.custom = model(out)
+                    let r = await p.processAsync(raw, providers: providers)
+                    check(r.fallback != nil && r.outcome != .insert(out), "\(label): \(out) for \(raw) is rejected -> \(text(r))")
+                }
+            }
+        }
+        settings.options = CleanupOptions(fillers: true, punctuation: true, spoken: true); try p.update(settings, persist: false)
+        check(text(p.process("check out my cedar dot io")).contains("cedar.io"), "website: check out my cedar dot io -> \(text(p.process("check out my cedar dot io")))")
     }
 
     static func cueChecks(_ p: ProcessingCoordinator) async throws {
