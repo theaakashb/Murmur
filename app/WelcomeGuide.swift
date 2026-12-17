@@ -71,18 +71,26 @@ enum WelcomeGuide {
 struct GuidePace: Equatable {
     /// Dictation must be at least this many times faster than typing before the guide compares them.
     static let winRatio = 1.2
+    /// Fewer spoken words than this is too short to compare speeds.
+    static let minWords = 5
+    /// Real words in the dictated text, not Insights' five-character words.
+    static func spokenWords(_ text: String) -> Int {
+        Insights.words(text).filter { $0.contains(where: \.isLetter) || $0.contains(where: \.isNumber) }.count
+    }
     /// Words typed in a day, for the final page. Murmur's own estimate (the owner's, not measured): never present it as measured or attribute it to a study.
     static let dailyWords = 3000.0
 
-    let words: Double, said: Double, wpm: Double, typed: Double, ratio: Double
+    let words: Double, said: Double, wpm: Double, typed: Double, ratio: Double, spoken: Int
     /// `seconds` is the measured recording length.
     init(text: String, seconds: Double, ownWPM: Double? = nil) {
-        words = Insights.standardWords(text); said = seconds
+        words = Insights.standardWords(text); said = seconds; spoken = Self.spokenWords(text)
         wpm = ownWPM.flatMap { $0 > 0 ? $0 : nil } ?? Insights.typingWPM
         typed = words / wpm * 60
         ratio = seconds > 0 ? typed / seconds : 0
     }
-    var isWin: Bool { ratio >= Self.winRatio }
+    /// Too short a dictation never gets a speed comparison.
+    var isWin: Bool { ratio >= Self.winRatio && spoken >= Self.minWords }
+    var hasEnoughWords: Bool { spoken >= Self.minWords }
     /// The sample sentence is canned: it never makes a personal time-saved claim.
     func isWin(sample: Bool) -> Bool { !sample && isWin }
     var saidSeconds: Int { max(1, Int(said.rounded())) }
@@ -90,7 +98,7 @@ struct GuidePace: Equatable {
     /// The Said bar's width against the Typed bar, 0 to 1.
     var saidShare: Double { typed > 0 ? min(1, said / typed) : 0 }
     var wpmShown: Int { Int(wpm.rounded()) }
-    var wordCount: Int { Int(words.rounded()) }
+    var wordCount: Int { spoken }
     var dayTyped: Int { Int((Self.dailyWords / wpm).rounded()) }
     var daySaid: Int { words > 0 && said > 0 ? Int((Self.dailyWords / (words / said * 60)).rounded()) : 0 }
     var minutesBack: Int { dayTyped - daySaid }

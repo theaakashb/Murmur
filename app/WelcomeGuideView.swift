@@ -98,6 +98,7 @@ struct WelcomeGuideView: View {
     private var use: GuideText.Use { GuideText.use(s.progress.first) }
     private var pace: GuidePace { GuidePace(text: s.text, seconds: s.seconds, ownWPM: s.progress.wpm) }
     private var win: Bool { pace.isWin(sample: s.sample) }
+    private var tooShort: Bool { !pace.hasEnoughWords }
     private var coach: Bool { s.cheer && s.coaching }
     private var own: Bool { s.progress.wpm != nil }
     private var speech: GuideModel { s.model ?? (controller.transcriptionRoute != .local ? .ready : controller.guideModel(controller.requiredSpeechSlot)) }
@@ -393,6 +394,7 @@ struct WelcomeGuideView: View {
         let g = pace, downloading = speech != .ready, working = speech.isWorking || cleanup?.isWorking == true
         let top: AnyView
         if coach { top = AnyView(head(GuideText.coachTitle, "", GuideText.stayed)) }
+        else if s.cheer && tooShort { top = AnyView(head(GuideText.tooShortTitle, GuideText.tooShortShort)) }
         else if s.cheer {
             let extra = win ? GuideText.winMore(wpm: g.wpmShown, own: own) : GuideText.stayed
             top = AnyView(head(win ? GuideText.winTitle(g.times, own: own) : GuideText.slowTitle(g.wordCount), "", extra.isEmpty && !win ? nil : extra,
@@ -495,9 +497,10 @@ struct WelcomeGuideView: View {
         let words = result.text.split(separator: " ").count
         let done = {
             s.typed = nil; s.cheer = true; s.tries += 1; grown = false
-            s.coaching = !pace.isWin && s.tries < 2
-            announce(coach ? GuideText.coachTitle : win ? GuideText.winTitle(pace.times, own: own) : GuideText.slowTitle(pace.wordCount))
-            if !coach { celebrate(18) }
+            let short = !pace.hasEnoughWords
+            s.coaching = !short && !pace.isWin && s.tries < 2
+            announce(short ? GuideText.tooShortTitle : coach ? GuideText.coachTitle : win ? GuideText.winTitle(pace.times, own: own) : GuideText.slowTitle(pace.wordCount))
+            if !coach && !short { celebrate(18) }
             animate { grown = true }
         }
         if calm { done(); return }
@@ -631,7 +634,7 @@ struct WelcomeGuideView: View {
         let (label, enabled, quiet): (String, Bool, Bool) = {
             switch page {
             case .uses: return ("Continue →", !s.progress.uses.isEmpty, false)
-            case .firstWords: return ("Continue →", s.heard, coach)
+            case .firstWords: return ("Continue →", s.heard && !tooShort, coach)
             case .voice: return (s.style.map { "Use \($0.label) →" } ?? "Continue →", s.style != nil, false)
             case .everywhere: return ("Finish", s.real == .done, false)
             }
