@@ -949,7 +949,6 @@ struct ThrowingCleaner: Cleaner {
             ("ping at the rate KV about the launch", "Ping @KV about the launch"),
             ("ping at sign KV", "Ping @KV"),
             ("my address is name at the rate gmail dot com", "My address is name@gmail.com"),
-            ("visit example dot com", "Visit example.com"),
             ("post it with hashtag launch", "Post it with #launch"),
             ("see issue hash forty two", "See issue #42"),
             ("a ten percent raise", "A 10% raise"),
@@ -1192,12 +1191,49 @@ struct ThrowingCleaner: Cleaner {
             ("Version two dot zero dot one shipped.", "Version two dot zero dot one shipped."),
             ("Write to sam at the rate example dot com.", "Write to sam at the rate example dot com."),
             ("She said \"cedar dot com\" twice.", "She said \"cedar dot com\" twice."),
+            // More than one word joins only after a clear left boundary.
+            ("edit the boost filter dot swift", "edit the BoostFilter.swift"),
+            ("I need package dot json", "I need package.json"),
+            ("can you review package dot json", "can you review package.json"),
+            ("run lint before check dot sh", "run lint before check.sh"),
+            ("did you push config dot yml", "did you push config.yml"),
+            ("upload the new config dot json", "upload the new config.json"),
+            // A path takes one word per folder: a multi-word folder keeps its other words.
+            ("run module one slash models slash check dot sh", "run module one/models/check.sh"),
+            // Everyday endings need a path or a file verb.
+            ("tap the red dot app icon", "tap the red dot app icon"),
+            ("the red dot app", "the red dot app"),
+            ("we use the dot co domain", "we use the dot co domain"),
+            ("open murmur dot app", "open murmur.app"),
+            ("check server dot log for errors", "check server.log for errors"),
+            ("see logs slash server dot log", "see logs/server.log"),
+            // Email speech is left to spoken commands.
+            ("write to sam at gmail dot com", "write to sam at gmail dot com"),
         ]
         for (heard, written) in cases where RuleCleaner.spokenFileNames(heard) != written {
             failures.append("file name: \(heard) -> \(RuleCleaner.spokenFileNames(heard))")
         }
         // One word to the tokenizer, so punctuation transfer cannot split it.
         if CleanupText.tokenize("Run app/check.sh now.").filter({ $0.kind == .word }).map(\.text) != ["Run", "app/check.sh", "now"] { failures.append("file name: tokenizer") }
+        // Other dotted written forms: only real names become one written word, and text round-trips unchanged.
+        let dotted = "Try Node.js in the U.S., e.g. version 3.5, with Ms. Alvarez at sam@gmail.com or www.example.com today."
+        let dottedTokens = CleanupText.tokenize(dotted)
+        if CleanupText.render(dottedTokens) != dotted { failures.append("file name: tokenizer round trip \(CleanupText.render(dottedTokens))") }
+        let written = dottedTokens.filter { $0.kind == .word && SpokenNames.isWritten($0.text) }.map(\.text)
+        if written != ["Node.js", "gmail.com", "www.example.com"] { failures.append("file name: tokenizer written words \(written)") }
+        // Local rules keep a written name's case at a sentence start and pass their own guard.
+        let local = CleanupOptions(fillers: true, corrections: true, punctuation: true, spoken: true)
+        for (raw, want) in [("check.sh is broken", "check.sh is broken"), ("um check.sh is broken", "check.sh is broken"), (".env is missing", ".env is missing"),
+                            ("It failed. check.sh again", "It failed. check.sh again")] {
+            let got = CleanupPipeline.process(raw: raw, options: local, cleaner: RuleCleaner())
+            if got != .cleaned(want) && got != .unchanged(want) { failures.append("file name local rules: \(raw) -> \(got)") }
+        }
+        if CleanupText.capitalized("check.sh") != "check.sh" || CleanupText.capitalized("report") != "Report" { failures.append("file name: capitalized") }
+        // A spoken repair the local rules make may drop a name; a model that drops it the same way passes too.
+        let repair = "open check.sh, I mean, config.sh"
+        if let localRepair = try? RuleCleaner().clean(repair, options: local), case .rejected = CleanupPipeline.judge(raw: repair, cleaned: localRepair, options: local, allowedTerms: []) {
+            failures.append("file name guard rejected the local rules' own repair: \(localRepair)")
+        }
         let all = CleanupOptions(fillers: true, corrections: true, lists: true, punctuation: true, polish: true, professional: true, spoken: true)
         // A model that drops or splits the name is rejected, trusted or not.
         for out in ["Run the check script.", "Run check. Sh now.", "Run Check.sh now."] {
@@ -1209,6 +1245,8 @@ struct ThrowingCleaner: Cleaner {
         if case .rejected = CleanupPipeline.judge(raw: "run check.sh now", cleaned: "Run check.sh now.", options: all, trusted: true, checksProfessional: true, allowedTerms: []) { failures.append("file name guard rejected a kept name") }
         // The email path still works on its own.
         if RuleCleaner.spokenCommands("Write to sam at the rate example dot com") != "Write to sam@example.com" { failures.append("file name: email \(RuleCleaner.spokenCommands("Write to sam at the rate example dot com"))") }
+        // The old "example dot com" rule is gone: email-shaped speech without "at the rate" is not half-formatted.
+        if RuleCleaner.spokenCommands("write to sam at gmail dot com") != "write to sam at gmail dot com" { failures.append("file name: email half-formatted \(RuleCleaner.spokenCommands("write to sam at gmail dot com"))") }
     }
 
     static func dropFirstName(_ s: String) -> String? {
