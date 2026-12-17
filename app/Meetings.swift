@@ -312,23 +312,31 @@ enum MeetingLimits {
     }
 }
 
-/// Watches the call's audio tap for a denied System Audio Recording grant: the tap starts but yields
-/// silence rather than an error, so playing audio with no non-zero sample means the grant is missing.
+/// Watches the call's audio tap for silence. A missing System Audio Recording grant makes the tap
+/// yield zeros, but so does a call where nobody has spoken yet or that is muted, so silence alone
+/// cannot tell a denial from a quiet call: the notice states the condition and never switches the
+/// recording on its own. Once any non-zero sample has arrived, the grant clearly works, so the
+/// watch latches `heard` for the rest of the meeting and does not arm again after a tap rebuild
+/// (an output-device change such as a headset entering call mode).
 struct SystemAudioWatch {
     /// Seconds of playing audio with no non-zero sample before the user is told.
     static let silenceAfter: TimeInterval = 5
-    static let deniedMessage = "Murmur isn't getting the call's audio. Allow Murmur under System Audio Recording in System Settings → Privacy & Security, or record only your microphone."
-    static let noAudioWarning = "No call audio yet. If the call is playing, check that Murmur is allowed under System Audio Recording in System Settings → Privacy & Security."
+    static let noAudioMessage = "No call audio yet. If someone in the call is talking, allow Murmur under System Audio Recording in System Settings → Privacy & Security, or record only your microphone."
+    static let noAudioWarning = "No call audio yet. If someone in the call is talking, allow Murmur under System Audio Recording in System Settings → Privacy & Security."
+    /// True when any non-zero sample has arrived in this meeting; latched for the whole meeting.
+    private(set) var heard = false
     /// True while the tapped apps have played with no non-zero sample for `silenceAfter` seconds.
-    private(set) var denied = false
+    private(set) var noAudio = false
     private var unheardSince: TimeInterval?
 
-    /// One update per recorder tick. A heard sample or a pause clears the silence and the flag.
+    /// One update per recorder tick. Hearing a sample latches `heard` and clears the notice for good;
+    /// a pause resets the silence timer.
     mutating func update(heardSignal: Bool, playing: Bool, now: TimeInterval) {
-        guard !heardSignal, playing else { unheardSince = nil; denied = false; return }
+        if heardSignal { heard = true }
+        guard !heard, playing else { unheardSince = nil; noAudio = false; return }
         let start = unheardSince ?? now
         unheardSince = start
-        denied = now - start >= Self.silenceAfter
+        noAudio = now - start >= Self.silenceAfter
     }
 }
 

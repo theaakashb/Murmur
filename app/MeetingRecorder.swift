@@ -486,7 +486,8 @@ struct MeetingTranscriber {
 
     /// A chunk file could not be written: mark the gap and rebuild the stream with a new chunker.
     private func streamFailed(_ stream: MeetingStream) {
-        guard live != nil else { return }
+        // Microphone-only has no call stream: stopping its tap flushes a chunk, and a failed write must not restart it.
+        guard let meeting = live, !(stream == .them && meeting.source.micOnly) else { return }
         gap(stream, reason: "write-failed")
         rebuild(stream, reason: "write-failed")
     }
@@ -501,6 +502,7 @@ struct MeetingTranscriber {
         guard let meeting = live else { return }
         let error: Error?
         if stream == .me { error = startMe(); meWatch.rebuilt(now: ProcessInfo.processInfo.systemUptime) }
+        else if meeting.source.micOnly { error = nil }
         else { error = startTap(meeting.source); themWatch.rebuilt(now: ProcessInfo.processInfo.systemUptime) }
         meetingLog.notice("meeting-rebuild stream=\(stream.rawValue, privacy: .public) reason=\(reason, privacy: .public) ok=\(error == nil, privacy: .public) error=\(error.map { String(describing: $0) } ?? "-", privacy: .public)")
     }
@@ -543,21 +545,21 @@ struct MeetingTranscriber {
             if now - lastPlayingCheck >= 1 { lastPlayingCheck = now; themPlaying = tap?.isPlaying(AudioProcessList.all()) ?? true }
             if systemAudioProblem == nil { watch(.them, themWatch.update(count: tap.map { t in t.queue.sync { t.buffers } } ?? 0, now: now, idle: !themPlaying)) }
             if let tap {
-                let heard = tap.queue.sync(execute: { tap.heardSignal })
-                // A denied grant starts the tap but yields silence: playing audio with no non-zero sample means it is missing.
-                if systemAudioProblem == nil || systemAudioProblem == SystemAudioWatch.deniedMessage {
-                    audioWatch.update(heardSignal: heard, playing: themPlaying, now: now)
-                    if audioWatch.denied, systemAudioProblem == nil {
-                        systemAudioProblem = SystemAudioWatch.deniedMessage
+                let sample = tap.queue.sync(execute: { tap.heardSignal })
+                // Silence while an app plays may be a denied grant or a quiet or muted call: state the condition, never switch.
+                if systemAudioProblem == nil || systemAudioProblem == SystemAudioWatch.noAudioMessage {
+                    audioWatch.update(heardSignal: sample, playing: themPlaying, now: now)
+                    if audioWatch.noAudio, systemAudioProblem == nil {
+                        systemAudioProblem = SystemAudioWatch.noAudioMessage
                         meetingLog.notice("meeting-system-audio-silent at=\(self.meter.elapsed, format: .fixed(precision: 1))")
-                    } else if heard, systemAudioProblem == SystemAudioWatch.deniedMessage {
+                    } else if audioWatch.heard, systemAudioProblem == SystemAudioWatch.noAudioMessage {
                         systemAudioProblem = nil
                     }
                 }
                 // Still no call audio after a minute: say so even if nothing played yet.
-                if systemAudioProblem == nil, meter.elapsed > 60, !heard, warning == nil {
+                if systemAudioProblem == nil, meter.elapsed > 60, !audioWatch.heard, warning == nil {
                     warning = SystemAudioWatch.noAudioWarning
-                } else if warning == SystemAudioWatch.noAudioWarning, heard { warning = nil }
+                } else if warning == SystemAudioWatch.noAudioWarning, audioWatch.heard { warning = nil }
             }
         }
         behind = (pumps[meeting.id]?.backlog ?? 0) > MeetingLimits.behind
