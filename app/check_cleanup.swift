@@ -358,6 +358,9 @@ struct ThrowingCleaner: Cleaner {
         expect(CleanupGuard.check(raw: "we need more eggs", cleaned: "We.\n\nNeed.\n\nMore.\n\nEggs.", options: .standard) == .fail(.structureAdded), "one-word paragraphs are structure")
         expect(CleanupPipeline.punctuated(raw: "one two three four five six", cleaned: "One two three.\n\nFour five six.") == "One two three.\n\nFour five six.", "transfer keeps a paragraph break")
         expect(CleanupPipeline.punctuated(raw: "one two three four", cleaned: "One two\nthree four.") == "One two three four.", "transfer drops a mid-sentence line break")
+        expect(CleanupPipeline.punctuated(raw: "it was done next step", cleaned: "It was done.Next step.") == "It was done. Next step.", "transfer keeps a sentence end glued to the next word")
+        let glued = CleanupPipeline.punctuated(raw: "we use dot net core", cleaned: "We use .NET Core.") ?? ""
+        expect(!glued.contains("use.") && !glued.contains("Dot"), "transfer skips a dot glued to a known ending: \(glued)")
         expect(CleanupPipeline.punctuated(raw: "wow! this is very new", cleaned: "Wow!\n\nThis is new.") == "Wow! This is very new.", "transfer keeps the transcript's ! and no one-word paragraph")
         expect(CleanupPipeline.punctuated(raw: "that went great! now the next part is hard", cleaned: "That went great!\n\nNow the next part is hard.") == "That went great!\n\nNow the next part is hard.", "transfer keeps a paragraph after an existing !")
         // A truncated negative contraction from speech recognition may be completed in place, never moved or dropped.
@@ -1318,9 +1321,33 @@ struct ThrowingCleaner: Cleaner {
             ("see logs slash server dot log", "see logs/server.log"),
             // Email speech is left to spoken commands.
             ("write to sam at gmail dot com", "write to sam at gmail dot com"),
+            // A site is never named by a verb or the word after "I": a model may write ".NET" or ".dev".
+            ("I'll go install dot net on the server", "I'll go install dot net on the server"),
+            ("let's go build dot net apps", "let's go build dot net apps"),
+            ("the conference is called dot dev", "the conference is called dot dev"),
+            ("I mean dot io", "I mean dot io"),
+            ("I love dot dev", "I love dot dev"),
+            ("go build check dot sh", "go build check.sh"),
         ]
         for (heard, written) in cases where RuleCleaner.spokenFileNames(heard) != written {
             failures.append("file name: \(heard) -> \(RuleCleaner.spokenFileNames(heard))")
+        }
+        // A site the rules keep as words may be written by a model, but only as said: no other site and no dropped "dot".
+        var natural = CleanupOptions.standard; natural.spoken = true
+        var polish = natural; polish.polish = true
+        for options in [natural, polish] {
+            for (raw, out, pass) in [("the domain example dot com is taken", "The domain example.com is taken.", true),
+                                     ("the domain example dot com is taken", "The domain example.org is taken.", false),
+                                     ("the domain example dot com is taken", "The domain example.io is taken.", false),
+                                     ("the domain example dot com is taken", "The domain exemplar.net is taken.", false),
+                                     ("we use dot net core", "We use .NET Core.", true),
+                                     ("I drew a dot net pattern", "I drew a .NET pattern.", true),
+                                     ("I drew a dot net pattern", "I drew a net pattern.", false),
+                                     ("put a dot com at the end", "Put a com at the end.", false),
+                                     ("the conference is called dot dev", "The conference is called .dev.", true)]
+            where (CleanupGuard.check(raw: raw, cleaned: out, options: options) == .pass) != pass {
+                failures.append("file name guard (polish \(options.polish)): \(raw) -> \(out) should \(pass ? "pass" : "fail")")
+            }
         }
         // One word to the tokenizer, so punctuation transfer cannot split it.
         if CleanupText.tokenize("Run app/check.sh now.").filter({ $0.kind == .word }).map(\.text) != ["Run", "app/check.sh", "now"] { failures.append("file name: tokenizer") }

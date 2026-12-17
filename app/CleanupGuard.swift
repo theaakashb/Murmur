@@ -503,7 +503,17 @@ enum CleanupGuard {
         let spoken = RuleCleaner.spokenCommands(raw), endings = SpokenNames.domainEndings.sorted().joined(separator: "|")
         let forms = [spoken] + ["(?i)\\bdot (?=(?:\(endings))\\b)", "(?i) dot (?=(?:\(endings))\\b)"].map { spoken.replacingOccurrences(of: $0, with: ".", options: .regularExpression) }
         var spokenOptions = options; spokenOptions.spoken = false
-        return Set(forms).contains { $0 != raw && check(raw: $0, cleaned: cleaned, options: spokenOptions, allowedTerms: allowedTerms, soundsLike: soundsLike) == .pass } ? .pass : result
+        // A rewritten form passes only with every name it creates in the output, in any case (".NET"):
+        // never a different site ("example.org") or a dropped "dot" ("I drew a net pattern").
+        func names(_ s: String) -> Set<String> {
+            let re = try! NSRegularExpression(pattern: "(?i)(?<![\\w.])[\\w-]*\\.(?:\(endings))\\b")
+            return Set(re.matches(in: s, range: NSRange(s.startIndex..., in: s)).map { String(s[Range($0.range, in: s)!]).lowercased() })
+        }
+        let before = names(spoken)
+        func kept(_ form: String) -> Bool {
+            names(form).subtracting(before).allSatisfy { cleaned.range(of: "(?i)(?<![\\w.])" + NSRegularExpression.escapedPattern(for: $0) + "(?![\\w-])", options: .regularExpression) != nil }
+        }
+        return Set(forms).contains { $0 != raw && ($0 == spoken || kept($0)) && check(raw: $0, cleaned: cleaned, options: spokenOptions, allowedTerms: allowedTerms, soundsLike: soundsLike) == .pass } ? .pass : result
     }
 
     private static func checkWords(raw: String, cleaned: String, options: CleanupOptions, allowedTerms: [String],

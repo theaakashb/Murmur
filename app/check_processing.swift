@@ -921,6 +921,37 @@ extension ProcessingChecks {
                 check(r.fallback != nil && (text(r).contains("config.json") || text(r).contains("report.pdf")), "\(style): a dropped name before an unrelated cue is rejected -> \(text(r))")
             }
         }
+        // Sites kept as words, on the Local model and the full guard in every style: the model may write the site as said,
+        // never a different site or a dropped "dot", and a verb before "dot" never becomes the name.
+        for (style, options) in [("Natural", CleanupOptions.standard), ("Polish", polish), ("Professional", professional)] {
+            settings.options = options; try p.update(settings, persist: false)
+            for local in [true, false] where local || style != "Natural" {
+                // The trusted Local model in Polish and Professional is held only for a malfunction, as on main.
+                let guarded = !local || style == "Natural"
+                func model(_ out: String) -> MockCloudCleaner {
+                    let m = MockCloudCleaner(.success(out)); if local { m.id = .localModel; m.shape = Self.shape(.local) }; return m
+                }
+                let label = "\(style) \(local ? "Local" : "full guard")"
+                for (raw, out) in !guarded ? [] : [("the domain example dot com is taken", "The domain example.org is taken."), ("the domain example dot com is taken", "The domain example.io is taken."),
+                                   ("the domain example dot com is taken", "The domain exemplar.net is taken."),
+                                   ("I drew a dot net pattern", "I drew a net pattern."), ("put a dot com at the end", "Put a com at the end.")] {
+                    providers.custom = model(out)
+                    let r = await p.processAsync(raw, providers: providers)
+                    check(r.fallback != nil && r.outcome != .insert(out), "\(label): a changed site or dropped dot is rejected: \(raw) -> \(text(r))")
+                }
+                for (raw, out) in [("I'll go install dot net on the server", "I'll go install .NET on the server."), ("let's go build dot net apps", "Let's go build .NET apps."),
+                                   ("the conference is called dot dev", "The conference is called .dev."), ("we use dot net core for the backend", "We use .NET Core for the backend.")] {
+                    providers.custom = model(out)
+                    let r = await p.processAsync(raw, providers: providers)
+                    check(r.outcome == .insert(out) && r.fallback == nil, "\(label): the model's site for \(raw) is accepted -> \(text(r)) \(String(describing: r.fallback))")
+                    let rules = text(p.process(raw))
+                    check(!["install.net", "build.net", "called.dev"].contains(where: rules.contains), "\(label): no verb as a site name: \(rules)")
+                }
+                providers.custom = model("Visit cedar.com.")
+                await expect(p, providers, "visit cedar dot com", .insert("Visit cedar.com."), "\(label): a site after visit is written")
+            }
+        }
+        check(text(p.process("visit cedar dot com")).contains("cedar.com"), "website: visit cedar dot com -> \(text(p.process("visit cedar dot com")))")
     }
 
     static func cueChecks(_ p: ProcessingCoordinator) async throws {

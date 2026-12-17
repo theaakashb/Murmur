@@ -750,6 +750,9 @@ extension RuleCleaner {
         "slash", "dot", "underscore", "dash", "hyphen", "please", "then", "and", "or", "also", "rate", "sign",
     ])
 
+    /// Words before a verb, never before a site's name: "I mean dot io".
+    static let siteSubjects: Set<String> = ["i", "we", "you", "they", "he", "she", "i'll", "we'll", "you'll", "they'll", "let's"]
+
     /// Spoken file names, paths and websites in written form, in every style and before any model:
     /// "check dot sh" -> "check.sh", "app slash check dot sh" ->
     /// "app/check.sh", "murmur dot com" -> "murmur.com", "dot env" -> ".env", "report dot p d f" -> "report.pdf".
@@ -809,6 +812,9 @@ extension RuleCleaner {
             let led = before.map { fileNameVerbs.contains($0) || (["to", "out"].contains($0) && before2.map(fileNameVerbs.contains) == true) } == true
             if SpokenNames.everydayEndings.contains(segs.last!), segs.count == 1, lower(start - 1) != "slash", lower(end + 1) != "slash", !led { k += 1; continue }
             let domain = SpokenNames.domainEndings.contains(segs.last!) && !SpokenNames.fileExtensions.contains(segs.last!)
+            // A site is never named by a verb or by the word after "I" or "we": "go install dot net", "called dot dev", "I mean dot io" stay words.
+            if domain, !readMe, lower(start - 1) != "slash", let w = lower(start),
+               fileNameStops.contains(w) || (before.map { siteSubjects.contains($0) || CleanupLexicon.modals.contains($0) } ?? false) { k += 1; continue }
             var name = readMe ? "README" : t[ws[start]].text.lowercased() == "readme" ? "README" : t[ws[start]].text
             name += segs.map { "." + $0 }.joined()
             // "app slash check dot sh" -> "app/check.sh": one word per folder.

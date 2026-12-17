@@ -78,9 +78,9 @@ enum CleanupPipeline {
                 let oi = ow[j], end = j + 1 < ow.count ? ow[j + 1] : o.count
                 if respelled.contains(k) || (!start && !CleanupText.isSentenceStart(o, oi)) { word = o[oi].text }
                 // The model's . , ? : and any ! or ; the transcript already has here.
-                // A dot glued to the next word starts a name the transcript says as words (".NET"), not a sentence end.
+                // A dot glued to a known ending starts a name the transcript says as words (".NET"), not a sentence end ("done.Next" is one).
                 after = o.indices[(oi + 1)..<end].filter { x in o[x].kind == .punct && (marks.contains(o[x].text) || own.contains(o[x].text))
-                    && !(o[x].text == "." && x + 1 < o.count && o[x + 1].kind == .word) }.map { o[$0].text }
+                    && !(o[x].text == "." && x + 1 < o.count && o[x + 1].kind == .word && SpokenNames.endings.contains(o[x + 1].lower)) }.map { o[$0].text }
                 // The model's sentence may end on a word the transcript lacks ("Monday at 9."): keep the transcript's last mark.
                 if after.isEmpty && k == rw.count - 1 { after = own }
                 breaks = o[(oi + 1)..<end].contains { $0.text == "\n" }
