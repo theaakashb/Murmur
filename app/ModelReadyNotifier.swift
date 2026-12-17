@@ -17,7 +17,8 @@ import UserNotifications
             DispatchQueue.main.async { MainActor.assumeIsolated {
                 let action = ModelReady.noticeAction(permitted: status == .authorized || status == .provisional,
                                                      notDetermined: status == .notDetermined,
-                                                     appActive: NSApp.isActive, hasKeyWindow: NSApp.keyWindow != nil)
+                                                     appActive: NSApp.isActive, hasKeyWindow: NSApp.keyWindow != nil,
+                                                     guideOpen: WelcomeGuide.opensAtLaunch())
                 guard action != .ignore else { return }
                 let content = UNMutableNotificationContent()
                 content.title = ModelReady.title; content.body = ModelReady.body(kind, model: model, shortcut: shortcut)
