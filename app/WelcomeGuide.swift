@@ -95,6 +95,7 @@ struct GuidePace: Equatable {
         for token in Insights.words(text) {
             var otherHasWord = false
             for scalar in token.unicodeScalars {
+                // shortcut: counts letters, not words, for Thai, Lao, Khmer, Myanmar and Tibetan (a single Thai word can pass); upgrade to real word segmentation if users of those scripts report a false win.
                 if isUnspacedScript(scalar.value) {
                     if otherHasWord { count += 1; otherHasWord = false }
                     count += 1

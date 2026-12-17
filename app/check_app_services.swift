@@ -318,6 +318,10 @@ func checkWelcomeGuide() {
     let japanese = GuidePace(text: "今日はとてもいい天気ですね。", seconds: 0.5), chinese = GuidePace(text: "我今天想去公园散步。", seconds: 1)
     check(japanese.hasEnoughWords && japanese.isWin && japanese.wordCount == 13 && chinese.hasEnoughWords && chinese.wordCount == 9, "a Japanese or Chinese sentence can continue and win")
     check(!GuidePace(text: "はい。", seconds: 0.2).hasEnoughWords && !GuidePace(text: "你好。", seconds: 0.2).hasEnoughWords, "a short Japanese or Chinese try is too short")
+    // Letters and numbers follow Swift's Character predicates, identically on Windows (SwiftText).
+    check(GuidePace.spokenWords("ខ្ញុំ") == 4 && GuidePace.spokenWords("ធំ") == 2, "Khmer marks outside the ranges count as letters")
+    check(!GuidePace(text: "ខ្ញុំ", seconds: 0.1).hasEnoughWords, "a short Khmer try is too short")
+    check(GuidePace.spokenWords("½") == 1 && GuidePace.spokenWords("①") == 1 && GuidePace.spokenWords("〇") == 1, "non-decimal numbers count as words")
     // A too-short try does not count, so it does not use up the one coached retry.
     let slow = GuidePace(text: text, seconds: 600)
     let afterShort = WelcomeGuide.triesAfter(oneWord, tries: 0)
