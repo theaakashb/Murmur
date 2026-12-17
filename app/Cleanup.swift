@@ -95,17 +95,21 @@ enum CleanupPipeline {
     }
 
     static func judge(raw: String, cleaned: String, options: CleanupOptions, trusted: Bool = false, checksProfessional: Bool = false, allowedTerms: [String],
-                      soundsLike: (String, String) -> Bool = { _, _ in false }) -> CleanupOutcome {
+                      guessedSites: Set<String> = [], soundsLike: (String, String) -> Bool = { _, _ in false }) -> CleanupOutcome {
         // A lone layout command ("new paragraph") is only whitespace, which trimming would drop.
         if options.spoken, !cleaned.isEmpty, !cleaned.contains(where: { $0.isLetter || $0.isNumber }), cleaned == RuleCleaner.spokenCommands(raw) { return .cleaned(cleaned) }
         // Spaces before a line break are markdown hard breaks some models add; pasted text never wants them.
         let output = cleaned.replacingOccurrences(of: #"[ \t]+\n"#, with: "\n", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
         if output == raw.trimmingCharacters(in: .whitespacesAndNewlines) { return .cleaned(output) }
         let trustedRewrite = trusted && (options.polish || options.professional)
-        let kept = Set(CleanupText.tokenize(output).map(\.text))
+        let tokens = CleanupText.tokenize(output)
+        let kept = Set(tokens.map(\.text))
         let keptLower = Set(kept.map { $0.lowercased() })
-        // Judge a detached ending against the spoken words, with the same checks as any other cleanup.
-        let raw = RuleCleaner.sitesAsSaid(raw, in: output, keptLower: keptLower, trustedRewrite: trustedRewrite)
+        let comparison = CleanupGuard.expandGuesses(raw, missing: guessedSites.subtracting(keptLower), output: tokens, trusted: trustedRewrite)
+        if trustedRewrite, comparison != raw, CleanupGuard.introducesSite(raw: comparison, cleaned: output) {
+            return .rejected(reason: .insertedWords)
+        }
+        let raw = comparison
         // Site names ignore case. File names and paths must come through exactly.
         func preserved(_ word: CleanupToken) -> Bool {
             if kept.contains(word.text) { return true }

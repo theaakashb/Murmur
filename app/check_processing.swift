@@ -852,7 +852,6 @@ extension ProcessingChecks {
         let boost = try p.addEntry(preferred: "BoostFilter", variants: "boost filter")
         settings.options = CleanupOptions(spoken: true); try p.update(settings, persist: false)
         check(text(p.process("open boost filter dot swift")) == "open BoostFilter.swift", "file name, dictionary: \(text(p.process("open boost filter dot swift")))")
-        try p.deleteEntry(id: boost.id)
         settings.options = CleanupOptions(fillers: true, punctuation: true, spoken: true); try p.update(settings, persist: false)
         check(text(p.process("tap the red dot app icon")).contains("red dot app icon"), "file name: everyday ending stays words")
         check(text(p.process("visit example dot com")).hasPrefix("Visit example.com"), "website, Natural local: \(text(p.process("visit example dot com")))")
@@ -954,6 +953,14 @@ extension ProcessingChecks {
         check(text(p.process("visit cedar dot com")).contains("cedar.com"), "website: visit cedar dot com -> \(text(p.process("visit cedar dot com")))")
         // Match main's decisions for reworded endings. Natural uses the model only on Local.
         let reworded = [("my kids love dot io games", "My children enjoy .io games.", false),
+                        ("my kids love dot io games", "My children enjoy \".io\" games.", false),
+                        ("my kids love dot io games", "My children enjoy (.io) games.", false),
+                        ("my kids love dot io games", "My kids love `.io` games.", false),
+                        ("my kids love dot io games", "My children enjoy .io-style games.", false),
+                        ("my kids love dot io games", "My children enjoy IO games.", false),
+                        ("my kids love dot io games", "My children enjoy io games.", false),
+                        ("my kids love dot io games", "My kids love games.", false),
+                        ("they all play dot io games", "They all play the io games.", true),
                         ("they all play dot io games", "They all play the .io games.", true),
                         ("most charities choose dot org", "Most charities opt for .org.", false),
                         ("the school uses dot edu email", "The school uses an .edu email address.", false),
@@ -972,48 +979,64 @@ extension ProcessingChecks {
                 }
                 let label = "\(style) \(route)"
                 let rulesOnly = style == "Natural" && !shape.naturalIsModelPass
-                for (raw, out, passesFullGuard) in reworded {
-                    let mock = model(out); providers.custom = mock
-                    let r = await p.processAsync(raw, providers: providers)
-                    if rulesOnly {
-                        check(mock.messages.isEmpty && r.cleanupPath == .localRoute && r.outcome == p.process(raw).outcome, "\(label): local rules for \(raw)")
-                    } else if guarded && !passesFullGuard {
-                        check(r.fallback != nil && r.outcome != .insert(out), "\(label): full guard holds \(out)")
-                    } else {
-                        check(r.cleanupPath == .modelAccepted && r.outcome == .insert(out), "\(label): \(out) accepted -> \(text(r)) \(String(describing: r.fallback))")
-                    }
-                }
-                if rulesOnly { continue }
-                for (raw, out) in [("my kids love dot io games", "My kids love .io games."), ("they all play dot io games", "They all play .io games."),
-                                   ("I've played dot io games all day", "I've played .io games all day."), ("our team prefers dot dev domains", "Our team prefers .dev domains."),
-                                   ("the school uses dot edu email", "The school uses .edu email."), ("most charities choose dot org", "Most charities choose .org."),
-                                   ("I'd register dot io for it", "I'd register .io for it."), ("we're buying dot dev for the brand", "We're buying .dev for the brand."),
-                                   ("grab dot io before someone else does", "Grab .io before someone else does."),
-                                   ("my kids love dot io games", "My kids love dot io games."),
-                                   ("they all play dot io games with Sarah for 3 hours", "They all play the .io games with Sarah for 3 hours."),
-                                   ("they all play dot io games and run check dot sh", "They all play the .io games and run check.sh."),
-                                   ("they all play dot io games", "They all play the dot io games."),
-                                   ("my kids love dot io games and play dot io games", "My kids love .io games and play .io games."),
-                                   ("cedar dot io is our blog", "Cedar.io is our blog."), ("visit cedar dot com", "Visit Cedar.COM."),
-                                   ("my kids love dot io games on cedar dot io", "My kids love .io games on cedar.io."),
-                                   ("check out my cedar dot io", "Check out my cedar.io."), ("visit our blog cedar dot io", "Visit our blog cedar.io."),
-                                   ("we use dot net core for the backend", "We use .NET Core for the backend.")] {
-                    providers.custom = model(out)
-                    let r = await p.processAsync(raw, providers: providers)
-                    check(r.outcome == .insert(out) && r.fallback == nil, "\(label): the model's \(out) for \(raw) is accepted -> \(text(r)) \(String(describing: r.fallback))")
-                }
-                // A standalone ending never excuses another changed site, a path, or a changed or missing file.
+                var accepted = [("my kids love dot io games", "My kids love .io games."), ("they all play dot io games", "They all play .io games."),
+                                ("I've played dot io games all day", "I've played .io games all day."), ("our team prefers dot dev domains", "Our team prefers .dev domains."),
+                                ("the school uses dot edu email", "The school uses .edu email."), ("most charities choose dot org", "Most charities choose .org."),
+                                ("I'd register dot io for it", "I'd register .io for it."), ("we're buying dot dev for the brand", "We're buying .dev for the brand."),
+                                ("grab dot io before someone else does", "Grab .io before someone else does."),
+                                ("my kids love dot io games", "My kids love dot io games."),
+                                ("they all play dot io games with Sarah for 3 hours", "They all play the .io games with Sarah for 3 hours."),
+                                ("they all play dot io games and run check dot sh", "They all play the .io games and run check.sh."),
+                                ("they all play dot io games", "They all play the dot io games."),
+                                ("my kids love dot io games and play dot io games", "My kids love .io games and play .io games."),
+                                ("cedar dot io is our blog", "Cedar.io is our blog."), ("visit cedar dot com", "Visit Cedar.COM."),
+                                ("my kids love dot io games on cedar dot io", "My kids love .io games on cedar.io."),
+                                ("check out my cedar dot io", "Check out my cedar.io."), ("visit our blog cedar dot io", "Visit our blog cedar.io."),
+                                ("we use dot net core for the backend", "We use .NET Core for the backend."),
+                                ("I'll go install dot net on the server", "I'll go install .NET on the server."),
+                                ("open murmur dot app", "Open Murmur.app."),
+                                ("visit cedar dot com", "Visit Cedar.com."),
+                                ("run check dot sh", "Run check.sh."),
+                                ("run app slash check dot sh", "Run app/check.sh."),
+                                ("open boost filter dot swift", "Open BoostFilter.swift."),
+                                ("run check dot sh, no wait, run config dot sh", "Run config.sh."),
+                                ("open check dot sh, actually open config dot sh", "Open config.sh.")]
+                // A reworded ending never excuses a different site, a path, or a changed or missing file.
                 var rejected = [("visit cedar dot io", "Visit cedar .io."), ("run check dot sh now", "Run check .sh now."),
                                 ("go to cedar dot io", "Go to cedar .io."), ("check out cedar dot io", "Check out cedar .io."),
                                 ("visit cedar dot io slash docs", "Visit cedar .io/docs."),
                                 ("they all play dot io games on cedar dot io", "They all play the .io games on maple.io."),
                                 ("we bought example dot org", "We bought example.com."), ("we bought example dot org", "We bought exemplar.org."),
-                                ("my kids love dot io games", "My kids love .dev games."), ("my kids love dot io games", "My kids love io games.")]
+                                ("my kids love dot io games", "My kids love .dev games."),
+                                ("visit cedar dot io", "Visit the .io site."), ("visit cedar dot io", "Visit maple .io."),
+                                ("visit cedar dot io", "Visit cedar.org."), ("go to cedar dot io", "Go to the .io page."),
+                                ("check out cedar dot io", "Check out .io."), ("open cedar dot io", "Open .io."),
+                                ("visit cedar dot io and my kids love dot io games", "Visit .io and my kids love .io games."),
+                                ("cedar.io is our blog", "Our blog is great."),
+                                ("cedar.io is our blog", "Cedar .io is our blog."),
+                                ("visit play dot io and they all play dot io games", "Visit .io and they all play the io games."),
+                                ("play.io is where they all play dot io games", "Play .io is where they all play the io games."),
+                                ("cedar dot io slash docs", "Cedar.io/docs."),
+                                ("run app slash check dot sh", "Run App/check.sh."),
+                                ("run check dot sh", "Run Check.sh."), ("run check dot sh", "Run check .sh."),
+                                ("run check dot sh", "Run check.SH."), ("run main dot py", "Run Main.py."),
+                                ("edit config dot json and make sure there are no errors", "Edit the config and make sure there are no errors."),
+                                ("upload report dot pdf and sorry for the delay", "Upload the report, and sorry for the delay."),
+                                ("they all play dot io games and edit config dot json", "They all play the io games and edit Config.json.")]
                 let mixed = "they all play dot io games and run check dot sh"
                 for file in ["the script", "Check.sh", "check .sh", "other.sh"] {
                     rejected.append((mixed, "They all play the .io games and run \(file)."))
                 }
                 if guarded {
+                    rejected += [("my kids love dot io games", "My kids love io games."),
+                                 ("I drew a dot net pattern", "I drew a net pattern."),
+                                 ("put a dot com at the end", "Put a com at the end."),
+                                 ("they all play dot io games on cedar dot io", "They all play the .io games on .io."),
+                                 ("they all play dot io games", "They all play the io games. Visit maple.io."),
+                                 ("they all play dot io games with Sarah for 3 hours", "They all play the io games with her for 3 hours."),
+                                 ("they all play dot io games with Sarah for 3 hours", "They all play the io games with Sarah for 4 hours."),
+                                 ("they do not play dot io games", "They play the io games."),
+                                 ("they all play dot io games with Sarah for 3 hours", "They all play the io games with Sarah for 3 long hours.")]
                     rejected.append(("we bought example dot org", "We bought exemplar .org."))
                     let raw = "they all play dot io games with Sarah for 3 hours"
                     for out in ["They all play the .io games with Sarah for 4 hours.", "They all play the .io games with Sarah for hours.",
@@ -1024,14 +1047,37 @@ extension ProcessingChecks {
                     }
                     rejected.append(("they do not play dot io games", "They play the .io games."))
                     rejected.append(("they all play dot io games with Sarah and John", "They all play the .io games with John and Sarah."))
+                } else {
+                    accepted.append(("my kids love dot io games", "My kids love io games."))
                 }
-                for (raw, out) in rejected {
-                    providers.custom = model(out)
+                // The rules leave this everyday ending as words. Local Professional's existing
+                // expansion check holds both spellings, even the correct one.
+                let spelled = ("the domain example dot com is taken", "The domain example.com is taken.")
+                if shape.checksProfessional && options.professional { rejected.append(spelled) }
+                else { accepted.append(spelled) }
+                let changed = ("the domain example dot com is taken", "The domain example.org is taken.")
+                if guarded || (shape.checksProfessional && options.professional) { rejected.append(changed) }
+                else { accepted.append(changed) }
+                let repeated = ("we bought example dot org from example inc", "We bought exemplar .org from example inc.")
+                if guarded && options.professional { rejected.append(repeated) } else { accepted.append(repeated) }
+                for (raw, out, passesFullGuard) in reworded {
+                    if guarded && !passesFullGuard { rejected.append((raw, out)) }
+                    else { accepted.append((raw, out)) }
+                }
+                for (raw, out, shouldAccept) in accepted.map({ ($0.0, $0.1, true) }) + rejected.map({ ($0.0, $0.1, false) }) {
+                    let mock = model(out); providers.custom = mock
                     let r = await p.processAsync(raw, providers: providers)
-                    check(r.fallback != nil && r.outcome != .insert(out), "\(label): \(out) for \(raw) is rejected -> \(text(r))")
+                    if rulesOnly {
+                        check(mock.messages.isEmpty && r.cleanupPath == .localRoute && r.outcome == p.process(raw).outcome, "\(label): local rules for \(raw)")
+                    } else if shouldAccept {
+                        check(r.cleanupPath == .modelAccepted && r.fallback == nil && r.outcome == .insert(out), "\(label): \(out) for \(raw) accepted -> \(text(r)) \(String(describing: r.fallback))")
+                    } else {
+                        check(r.fallback != nil && r.outcome != .insert(out), "\(label): \(out) for \(raw) is rejected -> \(text(r))")
+                    }
                 }
             }
         }
+        try p.deleteEntry(id: boost.id)
         settings.options = CleanupOptions(fillers: true, punctuation: true, spoken: true); try p.update(settings, persist: false)
         check(text(p.process("check out my cedar dot io")).contains("cedar.io"), "website: check out my cedar dot io -> \(text(p.process("check out my cedar dot io")))")
     }

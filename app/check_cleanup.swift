@@ -1329,8 +1329,8 @@ struct ThrowingCleaner: Cleaner {
             ("I love dot dev", "I love dot dev"),
             ("go build check dot sh", "go build check.sh"),
         ]
-        for (heard, written) in cases where RuleCleaner.spokenFileNames(heard) != written {
-            failures.append("file name: \(heard) -> \(RuleCleaner.spokenFileNames(heard))")
+        for (heard, written) in cases where RuleCleaner.spokenFileNames(heard).text != written {
+            failures.append("file name: \(heard) -> \(RuleCleaner.spokenFileNames(heard).text)")
         }
         // A site the rules keep as words may be written by a model, but only as said: no other site and no dropped "dot".
         var natural = CleanupOptions.standard; natural.spoken = true

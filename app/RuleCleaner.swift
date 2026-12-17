@@ -758,8 +758,10 @@ extension RuleCleaner {
     /// "app/check.sh", "murmur dot com" -> "murmur.com", "dot env" -> ".env", "report dot p d f" -> "report.pdf".
     /// Only a known ending (SpokenNames) after "dot" counts, so "a dot on the map" stays. A name is the one word before "dot";
     /// multi-word names come from dictionary entries, which run first. Email ("at") is left to `spokenCommands`.
-    static func spokenFileNames(_ text: String) -> String {
-        guard text.range(of: "dot", options: .caseInsensitive) != nil else { return text }
+    /// Keep track of sites inferred solely from the word before "dot". Once written, they
+    /// look identical to literal sites and sites introduced by a file verb.
+    static func spokenFileNames(_ text: String) -> (text: String, guessedSites: Set<String>) {
+        guard text.range(of: "dot", options: .caseInsensitive) != nil else { return (text, []) }
         let t = CleanupText.tokenize(text)
         let mask = CleanupText.quotedMask(t)
         let ws = t.indices.filter { t[$0].kind == .word }
@@ -780,14 +782,14 @@ extension RuleCleaner {
             if let w = lower(k), SpokenNames.endings.contains(w) { return (w, k) }
             return nil
         }
-        var edits: [(from: Int, to: Int, text: String)] = []
+        var edits: [(from: Int, to: Int, text: String, guessed: Bool)] = []
         var k = 0
         while k < ws.count {
             guard lower(k) == "dot", joined(k), !(t[ws[k]].text == "Dot" && joined(k - 1)) else { k += 1; continue }
             // A dotfile after a function word or at the start: "the dot env file", "dot git ignore".
             if k == 0 || !joined(k - 1) || CleanupLexicon.grammarWords.contains(lower(k - 1) ?? "") || fileNameStops.contains(lower(k - 1) ?? "") {
                 if let f = SpokenNames.dotFiles.first(where: { f in f.indices.allSatisfy { lower(k + 1 + $0) == f[$0] && ($0 == f.count - 1 || joined(k + 1 + $0)) } }) {
-                    edits.append((k, k + f.count, "." + f.joined())); k += f.count + 1; continue
+                    edits.append((k, k + f.count, "." + f.joined(), false)); k += f.count + 1; continue
                 }
             }
             // Segments after the name: "dot test dot ts" -> ".test.ts".
@@ -826,44 +828,18 @@ extension RuleCleaner {
                 name += "/" + t[ws[last + 2]].text; last += 2
             }
             edits.removeAll { $0.to >= start }
-            edits.append((start, last, name)); k = last + 1
+            let guessed = domain && !led && segs.count == 1 && start == k - 1 && last == end
+            edits.append((start, last, name, guessed)); k = last + 1
         }
-        guard !edits.isEmpty else { return text }
+        guard !edits.isEmpty else { return (text, []) }
         var out = t
         for e in edits.reversed() { out.replaceSubrange(ws[e.from]...ws[e.to], with: [CleanupToken(kind: .word, text: e.text)]) }
-        return CleanupText.render(out)
-    }
-
-    /// Undo a guessed site ("love.io") when the model writes the ending separately ("enjoy .io", "play the .io").
-    /// A path or a leading file verb is independent evidence for a name, so it stays protected.
-    static func sitesAsSaid(_ text: String, in output: String, keptLower: Set<String>, trustedRewrite: Bool) -> String {
-        guard text.contains("."), output.contains(".") || output.range(of: "dot", options: .caseInsensitive) != nil else { return text }
-        let t = CleanupText.tokenize(text)
-        let ws = t.indices.filter { t[$0].kind == .word }
-        func joined(_ k: Int) -> Bool { k >= 0 && k + 1 < ws.count && ws[k + 1] == ws[k] + 2 && t[ws[k] + 1].kind == .space && !t[ws[k] + 1].text.contains("\n") }
-        func lower(_ k: Int) -> String? { k >= 0 && joined(k) ? t[ws[k]].lower : nil }
-        var out = t, changed = false
-        var nextEnding = [String: String.Index]()
-        for k in ws.indices.reversed() {
-            let parts = t[ws[k]].text.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
-            guard parts.count == 2, !parts[0].isEmpty, !t[ws[k]].text.contains("/"), parts[0].allSatisfy({ $0.isLetter || $0.isNumber }) else { continue }
-            let ending = parts[1].lowercased()
-            guard SpokenNames.domainEndings.contains(ending), !SpokenNames.fileExtensions.contains(ending) else { continue }
-            let before = lower(k - 1), before2 = lower(k - 2)
-            let led = before.map { fileNameVerbs.contains($0) || (["to", "out"].contains($0) && before2.map(fileNameVerbs.contains) == true) } == true
-            guard !led, !keptLower.contains(t[ws[k]].lower) else { continue }
-            // Full-guard Polish can respell similar words ("example" -> "exemplar"). Require the original
-            // word somewhere in the output, but allow intervening words. Trusted rewrites can replace it.
-            guard trustedRewrite || keptLower.contains(parts[0].lowercased()) else { continue }
-            let apart = #"(?i)(?<!\S)(?:\.|dot\s+)"# + ending + #"(?![\w-])"#
-            // Each standalone ending explains only one missing site ("play .io games on cedar.io").
-            let from = nextEnding[ending] ?? output.startIndex
-            guard let match = output.range(of: apart, options: .regularExpression, range: from..<output.endIndex) else { continue }
-            nextEnding[ending] = match.upperBound
-            out.replaceSubrange(ws[k]...ws[k], with: [CleanupToken(kind: .word, text: parts[0]), CleanupToken(kind: .space, text: " "),
-                                                    CleanupToken(kind: .word, text: "dot"), CleanupToken(kind: .space, text: " "), CleanupToken(kind: .word, text: parts[1])])
-            changed = true
+        var guesses = Set(edits.filter(\.guessed).map { $0.text.lowercased() })
+        // A literal or independently backed occurrence of the same site still requires it.
+        if !guesses.isEmpty {
+            guesses.subtract(t.map(\.lower))
+            guesses.subtract(edits.filter { !$0.guessed }.map { $0.text.lowercased() })
         }
-        return changed ? CleanupText.render(out) : text
+        return (CleanupText.render(out), guesses)
     }
 }
