@@ -750,6 +750,12 @@ extension RuleCleaner {
         "slash", "dot", "underscore", "dash", "hyphen", "please", "then", "and", "or", "also", "rate", "sign",
     ])
 
+    /// Ordinary words said right before "dot net" or "dot com" that are not a website's name ("I love dot net", "a senior dot net engineer").
+    static let domainNonNames: Set<String> = CleanupText.hesitations.union([
+        "mean", "meant", "love", "loved", "like", "liked", "know", "knew", "learn", "learned", "hire", "hired", "senior", "junior", "lead",
+        "experienced", "old", "new", "big", "whole", "early", "pure", "real", "basically", "just", "really", "very",
+    ])
+
     /// Spoken file names, paths and websites in written form, in every style and before any model:
     /// "check dot sh" -> "check.sh", "app slash check dot sh" ->
     /// "app/check.sh", "murmur dot com" -> "murmur.com", "dot env" -> ".env", "report dot p d f" -> "report.pdf".
@@ -806,6 +812,9 @@ extension RuleCleaner {
             // An everyday ending ("the red dot app icon") counts only in a path or after a file verb: "open murmur dot app".
             if SpokenNames.everydayEndings.contains(segs.last!), segs.count == 1, lower(start - 1) != "slash", lower(end + 1) != "slash",
                !(start >= 1 && joined(start - 1) && lower(start - 1).map { fileNameVerbs.contains($0) } == true) { k += 1; continue }
+            // A website's name is never an ordinary verb, adjective or filler: "we use dot net core", "hiring dot net developers", "I mean dot com".
+            if SpokenNames.domainEndings.contains(segs.last!), !SpokenNames.fileExtensions.contains(segs.last!), segs.count == 1, !readMe,
+               let w = lower(start), !nameWord(w) || domainNonNames.contains(w) || (w.count > 4 && w.hasSuffix("ing")) { k += 1; continue }
             let domain = SpokenNames.domainEndings.contains(segs.last!) && !SpokenNames.fileExtensions.contains(segs.last!)
             var name = readMe ? "README" : t[ws[start]].text.lowercased() == "readme" ? "README" : t[ws[start]].text
             name += segs.map { "." + $0 }.joined()

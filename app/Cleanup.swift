@@ -101,7 +101,14 @@ enum CleanupPipeline {
         if output == raw.trimmingCharacters(in: .whitespacesAndNewlines) { return .cleaned(output) }
         // A written file name or website ("check.sh", "app/check.sh") must come through exactly, in every style: "Check.sh" is rejected.
         let kept = Set(CleanupText.tokenize(output).map(\.text))
-        let missing = CleanupText.tokenize(raw).filter { $0.kind == .word && SpokenNames.isWritten($0.text) && !kept.contains($0.text) }.map(\.text)
+        let rawWords = CleanupText.tokenize(raw).filter { $0.kind == .word }
+        // A name a later correction cue takes back ("run check.sh, no wait, run config.sh") may go, as a person's name may;
+        // only dropped whole, never respelled ("Check.sh").
+        let retracted = rawWords.indices.filter { k in CleanupLexicon.correctionCues.contains { c in
+            k + c.count <= rawWords.count && c.indices.allSatisfy { rawWords[k + $0].lower == c[$0] } } }.max() ?? -1
+        let keptLower = Set(kept.map { $0.lowercased() })
+        let missing = rawWords.indices.filter { k in SpokenNames.isWritten(rawWords[k].text) && !kept.contains(rawWords[k].text)
+            && (k > retracted || keptLower.contains(rawWords[k].lower)) }.map { rawWords[$0].text }
         if !missing.isEmpty {
             // Unless the local rules drop it too (a spoken repair: "check.sh, I mean, config.sh"), so they never reject their own output.
             let local = Set(CleanupText.tokenize((try? RuleCleaner().clean(raw, options: options)) ?? raw).map(\.text))
