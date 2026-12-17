@@ -849,11 +849,14 @@ extension ProcessingChecks {
             check(text(r).contains(name) && !text(r).lowercased().contains("um ") && r.fallback == nil, "file name, Natural local: \(raw) -> \(text(r)) \(String(describing: r.fallback))")
         }
         check(text(p.process("tap the red dot app icon")).contains("red dot app icon"), "file name: everyday ending stays words")
+        check(text(p.process("visit example dot com")).hasPrefix("Visit example.com"), "website, Natural local: \(text(p.process("visit example dot com")))")
         // Polish with the full guard: a model that keeps the name is accepted; one that capitalizes or drops it falls back, name intact.
         settings.options = .standard; settings.options.polish = true; try p.update(settings, persist: false)
         var providers = CleanupProviders(route: .custom)
         providers.custom = MockCloudCleaner(.success("Run check.sh now."))
         await expect(p, providers, "run check dot sh now", .insert("Run check.sh now."), "file name, Polish: kept name accepted")
+        providers.custom = MockCloudCleaner(.success("Visit example.com."))
+        await expect(p, providers, "visit example dot com", .insert("Visit example.com."), "website, Polish: kept name accepted")
         for bad in ["Check.sh is broken.", "The check script is broken."] {
             providers.custom = MockCloudCleaner(.success(bad))
             let r = await p.processAsync("check dot sh is broken", providers: providers)
@@ -863,6 +866,8 @@ extension ProcessingChecks {
         settings.options = CleanupOptions(punctuation: true, professional: true); try p.update(settings, persist: false)
         let trusted = MockCloudCleaner(.success("Please run check.sh now.")); trusted.id = .localModel; trusted.shape = Self.shape(.local); providers.custom = trusted
         await expect(p, providers, "please run check dot sh now", .insert("Please run check.sh now."), "file name, Professional: kept name accepted")
+        let site = MockCloudCleaner(.success("Please visit example.com.")); site.id = .localModel; site.shape = Self.shape(.local); providers.custom = site
+        await expect(p, providers, "please visit example dot com", .insert("Please visit example.com."), "website, Professional: kept name accepted")
         let recased = MockCloudCleaner(.success("Please run Check.sh now.")); recased.id = .localModel; recased.shape = Self.shape(.local); providers.custom = recased
         let r = await p.processAsync("please run check dot sh now", providers: providers)
         check(text(r).contains("check.sh") && !text(r).contains("Check.sh") && r.fallback == .unexplainedDeletion, "file name, Professional: recased name rejected -> \(text(r))")

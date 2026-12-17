@@ -103,7 +103,8 @@ enum CleanupText {
     static func capitalized(_ word: String) -> String {
         guard let first = word.first, first.isLowercase else { return word }
         // A written file name or website keeps its case at a sentence start: "check.sh", not "Check.sh".
-        if SpokenNames.isWritten(word) { return word }
+        // Only a leading name counts, so a whole email body that starts with prose is still capitalized.
+        if SpokenNames.nameEnd(Array(word), 0) != nil { return word }
         // Leave mixed-case words such as "iPhone" or "eBay" alone.
         if word.dropFirst().contains(where: { $0.isUppercase }) { return word }
         return first.uppercased() + word.dropFirst()

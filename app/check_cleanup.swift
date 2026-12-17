@@ -1198,6 +1198,21 @@ struct ThrowingCleaner: Cleaner {
             ("run lint before check dot sh", "run lint before check.sh"),
             ("did you push config dot yml", "did you push config.yml"),
             ("upload the new config dot json", "upload the new config.json"),
+            // A pronoun, auxiliary or verb form is no boundary: the name stays one word.
+            ("I ran check dot sh", "I ran check.sh"),
+            ("I edited package dot json", "I edited package.json"),
+            ("we fixed app dot swift", "we fixed app.swift"),
+            ("it uses package dot json", "it uses package.json"),
+            ("we are testing app dot swift", "we are testing app.swift"),
+            ("need to rerun check dot sh", "need to rerun check.sh"),
+            ("run lint after running check dot sh", "run lint after running check.sh"),
+            ("I love example dot com", "I love example.com"),
+            ("we bought cedar lake dot com", "we bought cedar lake.com"),
+            ("open the logging dot py", "open the logging.py"),
+            // README.
+            ("open read me dot md", "open README.md"),
+            ("read me dot txt", "README.txt"),
+            ("edit readme dot md", "edit README.md"),
             // A path takes one word per folder: a multi-word folder keeps its other words.
             ("run module one slash models slash check dot sh", "run module one/models/check.sh"),
             ("open user underscore settings dot py", "open user underscore settings.py"),
@@ -1230,9 +1245,20 @@ struct ThrowingCleaner: Cleaner {
             if got != .cleaned(want) && got != .unchanged(want) { failures.append("file name local rules: \(raw) -> \(got)") }
         }
         if CleanupText.capitalized("check.sh") != "check.sh" || CleanupText.capitalized("report") != "Report" { failures.append("file name: capitalized") }
-        // A spoken repair the local rules make may drop a name; a model that drops it the same way passes too.
-        let repair = "open check.sh, I mean, config.sh"
-        if let localRepair = try? RuleCleaner().clean(repair, options: local), case .rejected = CleanupPipeline.judge(raw: repair, cleaned: localRepair, options: local, allowedTerms: []) {
+        // Only a leading name keeps its case: an email body that starts with prose is still capitalized.
+        if CleanupText.capitalized("please visit example.com") != "Please visit example.com" || CleanupText.capitalized("check.sh is broken") != "check.sh is broken" {
+            failures.append("file name: capitalized body \(CleanupText.capitalized("please visit example.com")) / \(CleanupText.capitalized("check.sh is broken"))")
+        }
+        if SpokenNames.isWritten("please visit example.com") { failures.append("file name: isWritten accepted spaces") }
+        for (raw, body) in [("write an email to sarah saying please visit example.com", "Please visit example.com."), ("write an email to sarah saying check.sh is broken", "check.sh is broken.")] {
+            let got = RuleCleaner.emailLayout(raw) ?? ""
+            if !got.contains(body) { failures.append("file name: email body \(raw) -> \(got)") }
+        }
+        // A spoken repair the local rules make may drop a name, and the guard accepts that local output.
+        let repair = "Open check.sh. Scratch that, open config.sh."
+        let localRepair = (try? RuleCleaner().clean(repair, options: local)) ?? repair
+        if localRepair.contains("check.sh") || !localRepair.contains("config.sh") { failures.append("file name: local repair did not drop the name: \(localRepair)") }
+        if case .rejected = CleanupPipeline.judge(raw: repair, cleaned: localRepair, options: local, allowedTerms: []) {
             failures.append("file name guard rejected the local rules' own repair: \(localRepair)")
         }
         let all = CleanupOptions(fillers: true, corrections: true, lists: true, punctuation: true, polish: true, professional: true, spoken: true)

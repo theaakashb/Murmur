@@ -28,6 +28,7 @@ enum SpokenNames {
 
     /// "check.sh", "app/check.sh", "example.com/pricing", ".gitignore".
     static func isWritten(_ s: String) -> Bool {
+        guard !s.contains(where: \.isWhitespace) else { return false }
         let lower = s.lowercased()
         if lower.hasPrefix("."), dotFiles.contains(where: { $0.joined() == lower.dropFirst() }) { return true }
         guard let host = lower.split(separator: "/").last(where: { $0.contains(".") }), host.first != "." || host.dropFirst().contains(".") else { return false }
