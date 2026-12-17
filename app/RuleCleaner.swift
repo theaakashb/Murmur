@@ -749,23 +749,28 @@ extension RuleCleaner {
         "broken", "empty", "wrong", "missing", "default", "original", "local", "shared", "before", "after", "until", "since",
         "over", "under", "through", "without", "between", "near", "inside", "behind", "across", "via", "like", "against", "within",
     ]
-    /// Determiners, possessives and prepositions that may sit left of a multi-word name: "in the boost filter dot swift".
-    static let fileNameBoundaries: Set<String> = [
-        "the", "a", "an", "my", "your", "our", "their", "his", "her", "its",
-        "in", "of", "from", "into", "inside", "under", "on", "at", "for", "with", "by",
+    /// Determiners that may sit between a file verb and a multi-word name: "edit the boost filter dot swift".
+    static let fileNameBoundaries: Set<String> = ["the", "a", "an", "my", "your", "our", "their"]
+    /// Category nouns: "run the script check dot sh" -> "run the script check.sh". They may still name a folder ("app slash").
+    static let fileNameCategories: Set<String> = [
+        "script", "page", "site", "website", "domain", "url", "link", "folder", "directory", "config", "repo", "project", "app",
+        "module", "class", "function", "component", "command", "tool", "document", "doc", "image", "code",
     ]
     /// Words that are never part of a multi-word name: the above, auxiliaries ("I need package dot json") and joins.
     static let fileNameStops: Set<String> = fileNameVerbs.union(fileNameModifiers).union(CleanupLexicon.modals).union([
         "need", "needs", "want", "wants", "is", "are", "was", "were", "be", "been", "has", "have", "had", "do", "does", "did",
         "am", "get", "got", "let", "try", "not", "all", "now", "what", "which", "who", "where", "when", "why", "how",
         "slash", "dot", "underscore", "dash", "hyphen", "please", "then", "and", "or", "also", "rate", "sign",
-    ])
+        // Adjectives and ordinals, environments included: "open the staging config dot json" names config.json.
+        "real", "actual", "extra", "right", "correct", "full", "big", "small", "second", "third", "only", "good", "bad",
+        "staging", "production", "prod", "dev", "live", "beta", "own",
+    ]).union(fileNameCategories)
 
     /// Spoken file names, paths and websites in written form, in every style and before any model:
     /// "check dot sh" -> "check.sh", "boost filter dot swift" -> "BoostFilter.swift", "app slash check dot sh" ->
     /// "app/check.sh", "murmur dictation dot com" -> "murmurdictation.com", "dot env" -> ".env", "report dot p d f" -> "report.pdf".
     /// Only a known ending (SpokenNames) after "dot" counts, so "a dot on the map" stays. A name is the word before "dot",
-    /// plus up to two more only after a clear left boundary. Email ("at") is left to `spokenCommands`.
+    /// plus one more only right after a file verb, alone or through one determiner. Email ("at") is left to `spokenCommands`.
     static func spokenFileNames(_ text: String) -> String {
         guard text.range(of: "dot", options: .caseInsensitive) != nil else { return text }
         let t = CleanupText.tokenize(text)
@@ -776,15 +781,16 @@ extension RuleCleaner {
         func joined(_ k: Int) -> Bool { k >= 0 && k + 1 < ws.count && ws[k + 1] == ws[k] + 2 && t[ws[k] + 1].kind == .space && !t[ws[k] + 1].text.contains("\n") }
         func plain(_ w: String) -> Bool { w.allSatisfy { $0.isLetter || $0.isNumber } && !w.isEmpty }
         func nameWord(_ w: String) -> Bool { plain(w) && !CleanupLexicon.grammarWords.contains(w) && !fileNameStops.contains(w) }
-        /// A word that clearly ends a name on its left: a determiner, possessive or preposition, a file verb or a modifier.
-        /// Not subject pronouns, auxiliaries, "to" or "that": "I ran check dot sh" must not become "I RanCheck.sh".
-        /// A file verb or modifier counts only when no determiner precedes it: "the build uses package dot json" has no boundary.
+        /// A file verb at word k, not a noun after a determiner or adjective: "the new build reads settings dot json".
+        func fileVerb(_ k: Int) -> Bool {
+            guard let w = lower(k), fileNameVerbs.contains(w) else { return false }
+            return !(joined(k - 1) && lower(k - 1).map { fileNameBoundaries.contains($0) || fileNameModifiers.contains($0) } == true)
+        }
+        /// Word k + 1 may start a two-word name: it comes right after a file verb, alone or through one determiner.
+        /// Nowhere else: "for example main dot swift" and "help her debug check dot sh" keep a one-word name.
         func boundary(_ k: Int) -> Bool {
-            guard let w = lower(k) else { return false }
-            if fileNameBoundaries.contains(w) { return true }
-            if fileNameModifiers.contains(w) { return !(joined(k - 1) && lower(k - 1).map { fileNameBoundaries.contains($0) } == true) }
-            // A verb after a determiner or adjective is a noun: "the new build reads settings dot json".
-            return fileNameVerbs.contains(w) && !(joined(k - 1) && lower(k - 1).map { fileNameBoundaries.contains($0) || fileNameModifiers.contains($0) } == true)
+            if fileVerb(k) { return true }
+            return lower(k).map { fileNameBoundaries.contains($0) } == true && joined(k - 1) && fileVerb(k - 1)
         }
         /// An extra word in a multi-word name: never a verb form such as "ran", "testing" or "edited" after its boundary.
         func extraWord(_ w: String) -> Bool { nameWord(w) && !w.hasSuffix("ed") && !w.hasSuffix("ing") }
@@ -826,8 +832,8 @@ extension RuleCleaner {
             else if k >= 1, joined(k - 1), let w = lower(k - 1), plain(w), !CleanupLexicon.grammarWords.contains(w), w != "slash" { start = k - 1 }
             // "name at the rate gmail dot com" is an email address.
             if start == k || (lower(start - 1).map { ["rate", "sign", "at"].contains($0) } ?? false) { k += 1; continue }
-            // One more word joins, only after a clear left boundary: "edit the boost filter dot swift" -> "edit the BoostFilter.swift",
-            // but "I need package dot json" -> "I need package.json" and "run lint before check dot sh" -> "run lint before check.sh".
+            // One more word joins, only right after a file verb (and one determiner): "edit the boost filter dot swift" ->
+            // "edit the BoostFilter.swift", but "I need package dot json" -> "I need package.json".
             var s = start
             while !readMe, s - 1 >= 0, start - s < 1, joined(s - 1), let w = lower(s - 1), extraWord(w) { s -= 1 }
             if s < start, s >= 1, joined(s - 1), boundary(s - 1) { start = s }
@@ -839,7 +845,7 @@ extension RuleCleaner {
             var name = words.joined().lowercased() == "readme" ? "README" : words.count == 1 ? words[0] : domain ? words.joined().lowercased() : words.map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
             name += segs.map { "." + $0 }.joined()
             // "app slash check dot sh" -> "app/check.sh": one word per folder.
-            while start - 2 >= 0, lower(start - 1) == "slash", joined(start - 1), joined(start - 2), let w = lower(start - 2), nameWord(w) {
+            while start - 2 >= 0, lower(start - 1) == "slash", joined(start - 1), joined(start - 2), let w = lower(start - 2), nameWord(w) || fileNameCategories.contains(w) {
                 name = t[ws[start - 2]].text + "/" + name; start -= 2
             }
             var last = end
