@@ -27,4 +27,14 @@ enum ModelReady {
     static func shouldPost(permitted: Bool, appActive: Bool, hasKeyWindow: Bool) -> Bool {
         permitted && !(appActive && hasKeyWindow)
     }
+
+    /// What to do with a notice now that a model finished: post it, ask for permission first, or stay silent.
+    enum NoticeAction: Equatable { case ignore, post, askThenPost }
+    /// A notice posts only while the user is not looking at Murmur. Permission is asked at that moment
+    /// and never at launch or when a download starts; a previous denial stays silent.
+    static func noticeAction(permitted: Bool, notDetermined: Bool, appActive: Bool, hasKeyWindow: Bool) -> NoticeAction {
+        guard !(appActive && hasKeyWindow) else { return .ignore }
+        if permitted { return .post }
+        return notDetermined ? .askThenPost : .ignore
+    }
 }

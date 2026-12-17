@@ -8,10 +8,10 @@ extension AppController {
     private func flow(_ slot: ReferenceWritableKeyPath<AppController, ModelSlot>, gated: Bool = true, ready: ModelReady.Kind? = nil) -> ModelFlow<AppController> {
         var flow = ModelFlow(owner: self, slot: slot)
         if let ready, environment.sendsNotifications {
-            flow.notify = (ask: { [weak self] in self?.readyNotifier.requestPermission() }, announce: { [weak self] in
+            flow.notify = { [weak self] in
                 guard let self else { return }
                 self.readyNotifier.post(ready, model: self[keyPath: slot].facts.displayName, shortcut: self.shortcutName)
-            })
+            }
         }
         if gated {
             flow.downloadGate = { [weak self] in self.flatMap { ModelGate.downloadRefusal(isBusy: $0.isBusy, downloadsEnabled: $0.environment.downloadsModels, downloading: $0[keyPath: slot].inFlight) } }

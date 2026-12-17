@@ -1,7 +1,7 @@
 import AppKit
 import UserNotifications
 
-/// Posts `ModelReady` notices. Permission is asked when a model download starts, never at launch.
+/// Posts `ModelReady` notices. Permission is asked only when a notice is about to post, never at launch or when a download starts.
 @MainActor final class ModelReadyNotifier: NSObject, UNUserNotificationCenterDelegate {
     /// A click on the notice: bring Murmur forward, at the Settings pane the notice names, if any.
     var onOpen: (SettingsPane?) -> Void = { _ in }
@@ -10,17 +10,20 @@ import UserNotifications
 
     func attach() { center?.delegate = self }
 
-    func requestPermission() { center?.requestAuthorization(options: [.alert]) { _, _ in } }
-
     func post(_ kind: ModelReady.Kind, model: String, shortcut: String) {
         guard let center else { return }
         center.getNotificationSettings { settings in
-            let permitted = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+            let status = settings.authorizationStatus
             DispatchQueue.main.async { MainActor.assumeIsolated {
-                guard ModelReady.shouldPost(permitted: permitted, appActive: NSApp.isActive, hasKeyWindow: NSApp.keyWindow != nil) else { return }
+                let action = ModelReady.noticeAction(permitted: status == .authorized || status == .provisional,
+                                                     notDetermined: status == .notDetermined,
+                                                     appActive: NSApp.isActive, hasKeyWindow: NSApp.keyWindow != nil)
+                guard action != .ignore else { return }
                 let content = UNMutableNotificationContent()
                 content.title = ModelReady.title; content.body = ModelReady.body(kind, model: model, shortcut: shortcut)
-                center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+                let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+                if action == .post { center.add(request) }
+                else { center.requestAuthorization(options: [.alert]) { granted, _ in if granted { center.add(request) } } }
             } }
         }
     }
