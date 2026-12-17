@@ -106,7 +106,9 @@ enum CleanupPipeline {
         let rawWords = CleanupText.tokenize(raw).filter { $0.kind == .word }
         // A name a correction takes back ("run check.sh, no wait, run config.sh") may go, as a person's name may;
         // only dropped whole, never respelled ("Check.sh").
-        let window = options.corrections ? CleanupGuard.correctionWindow(raw, loose: options.professional) : []
+        // Judged on the comma form of a split cue ("Run check.sh. No wait, ..."), as the guard does, while its words line up with the raw.
+        let merged = RuleCleaner.mergeSplitCues(raw)
+        let window = !options.corrections ? [] : CleanupGuard.correctionWindow(CleanupText.tokenize(merged).filter { $0.kind == .word }.count == rawWords.count ? merged : raw, loose: options.professional)
         let keptLower = Set(kept.map { $0.lowercased() })
         let missing = rawWords.indices.filter { k in SpokenNames.isWritten(rawWords[k].text) && !kept.contains(rawWords[k].text)
             && (!window.contains(k) || keptLower.contains(rawWords[k].lower)) }.map { rawWords[$0].text }

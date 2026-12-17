@@ -876,7 +876,8 @@ extension ProcessingChecks {
         await expect(p, providers, "please visit example dot com", .insert("Please visit example.com."), "website, Professional: kept name accepted")
         for options in [{ var o = CleanupOptions.standard; o.polish = true; return o }(), CleanupOptions(punctuation: true, professional: true)] {
             settings.options = options; try p.update(settings, persist: false)
-            for (raw, out) in [("run check dot sh, no wait, run config dot sh", "Run config.sh."), ("open check dot sh, actually open config dot sh", "Open config.sh.")] {
+            for (raw, out) in [("run check dot sh, no wait, run config dot sh", "Run config.sh."), ("open check dot sh, actually open config dot sh", "Open config.sh."),
+                               ("Run check dot sh. No wait, run config dot sh.", "Run config.sh.")] {
                 let repair = MockCloudCleaner(.success(out)); repair.id = .localModel; repair.shape = Self.shape(.local); providers.custom = repair
                 await expect(p, providers, raw, .insert(out), "file name, trusted \(options.professional ? "Professional" : "Polish"): a repaired name may go")
             }
@@ -892,7 +893,8 @@ extension ProcessingChecks {
         for (style, options, local) in [("Natural", CleanupOptions.standard, true), ("Polish", polish, false), ("Professional", professional, false)] {
             settings.options = options; try p.update(settings, persist: false)
             for (raw, out) in [("we use dot net core for the backend", "We use .NET Core for the backend."), ("we are hiring dot net developers", "We are hiring .NET developers."),
-                               ("I love dot net", "I love .NET."), ("our team uses dot net", "Our team uses .NET.")] {
+                               ("I love dot net", "I love .NET."), ("our team uses dot net", "Our team uses .NET."),
+                               ("the domain example dot com is taken", "The domain example.com is taken."), ("my favorite site is example dot com", "My favorite site is example.com.")] {
                 let net = MockCloudCleaner(.success(out))
                 if local { net.id = .localModel; net.shape = Self.shape(.local) }
                 providers.custom = net
@@ -900,7 +902,7 @@ extension ProcessingChecks {
                 check(r.outcome == .insert(out) && r.fallback == nil, "\(style): the model's .NET for \(raw) is accepted -> \(text(r)) \(String(describing: r.fallback))")
                 providers.custom = MockCloudCleaner(.success("Something else entirely here."))
                 let f = await p.processAsync(raw, providers: providers)
-                check(!text(f).contains(". Dot") && !text(f).contains(".net"), "\(style): the fallback for \(raw) stays words -> \(text(f))")
+                check(!text(f).contains(". Dot") && !text(f).contains(".net") && !text(f).contains(". Com"), "\(style): the fallback for \(raw) stays words -> \(text(f))")
             }
             // A rejected .NET output (an inserted word) falls back to words, not "use. Dot net".
             let extra = MockCloudCleaner(.success("We use .NET Core for the whole backend."))
