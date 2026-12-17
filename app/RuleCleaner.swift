@@ -753,7 +753,7 @@ extension RuleCleaner {
     static let fileNameStops: Set<String> = fileNameVerbs.union(fileNameModifiers).union(CleanupLexicon.modals).union([
         "need", "needs", "want", "wants", "is", "are", "was", "were", "be", "been", "has", "have", "had", "do", "does", "did",
         "am", "get", "got", "let", "try", "not", "all", "now", "what", "which", "who", "where", "when", "why", "how",
-        "slash", "dot", "please", "then", "and", "or", "also", "rate", "sign",
+        "slash", "dot", "underscore", "dash", "hyphen", "please", "then", "and", "or", "also", "rate", "sign",
     ])
 
     /// Spoken file names, paths and websites in written form, in every style and before any model:

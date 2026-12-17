@@ -1200,6 +1200,7 @@ struct ThrowingCleaner: Cleaner {
             ("upload the new config dot json", "upload the new config.json"),
             // A path takes one word per folder: a multi-word folder keeps its other words.
             ("run module one slash models slash check dot sh", "run module one/models/check.sh"),
+            ("open user underscore settings dot py", "open user underscore settings.py"),
             // Everyday endings need a path or a file verb.
             ("tap the red dot app icon", "tap the red dot app icon"),
             ("the red dot app", "the red dot app"),
