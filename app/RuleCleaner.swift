@@ -751,7 +751,7 @@ extension RuleCleaner {
     ]
     /// Determiners, possessives and prepositions that may sit left of a multi-word name: "in the boost filter dot swift".
     static let fileNameBoundaries: Set<String> = [
-        "the", "a", "an", "this", "these", "those", "my", "your", "our", "their", "his", "her", "its",
+        "the", "a", "an", "my", "your", "our", "their", "his", "her", "its",
         "in", "of", "from", "into", "inside", "under", "on", "at", "for", "with", "by",
     ]
     /// Words that are never part of a multi-word name: the above, auxiliaries ("I need package dot json") and joins.
@@ -778,7 +778,14 @@ extension RuleCleaner {
         func nameWord(_ w: String) -> Bool { plain(w) && !CleanupLexicon.grammarWords.contains(w) && !fileNameStops.contains(w) }
         /// A word that clearly ends a name on its left: a determiner, possessive or preposition, a file verb or a modifier.
         /// Not subject pronouns, auxiliaries, "to" or "that": "I ran check dot sh" must not become "I RanCheck.sh".
-        func boundary(_ w: String) -> Bool { fileNameBoundaries.contains(w) || fileNameVerbs.contains(w) || fileNameModifiers.contains(w) }
+        /// A file verb or modifier counts only when no determiner precedes it: "the build uses package dot json" has no boundary.
+        func boundary(_ k: Int) -> Bool {
+            guard let w = lower(k) else { return false }
+            if fileNameBoundaries.contains(w) { return true }
+            if fileNameModifiers.contains(w) { return !(joined(k - 1) && lower(k - 1).map { fileNameBoundaries.contains($0) } == true) }
+            // A verb after a determiner or adjective is a noun: "the new build reads settings dot json".
+            return fileNameVerbs.contains(w) && !(joined(k - 1) && lower(k - 1).map { fileNameBoundaries.contains($0) || fileNameModifiers.contains($0) } == true)
+        }
         /// An extra word in a multi-word name: never a verb form such as "ran", "testing" or "edited" after its boundary.
         func extraWord(_ w: String) -> Bool { nameWord(w) && !w.hasSuffix("ed") && !w.hasSuffix("ing") }
         /// An ending at word k: a known word, or spelled letters ("p d f"). Returns the ending and its last word.
@@ -813,17 +820,17 @@ extension RuleCleaner {
             guard let end else { k += 1; continue }
             var start = k
             // "read me dot md" and "readme dot md" -> "README.md".
-            let readMe = k >= 2 && lower(k - 2) == "read" && lower(k - 1) == "me" && joined(k - 2) && joined(k - 1)
+            let readMe = SpokenNames.fileExtensions.contains(segs.last!) && k >= 2 && lower(k - 2) == "read" && lower(k - 1) == "me" && joined(k - 2) && joined(k - 1)
             if readMe { start = k - 2 }
             // The word right before "dot" is the name, even a verb ("check dot sh").
             else if k >= 1, joined(k - 1), let w = lower(k - 1), plain(w), !CleanupLexicon.grammarWords.contains(w), w != "slash" { start = k - 1 }
             // "name at the rate gmail dot com" is an email address.
             if start == k || (lower(start - 1).map { ["rate", "sign", "at"].contains($0) } ?? false) { k += 1; continue }
-            // Up to two more words join, only after a clear left boundary: "edit the boost filter dot swift" -> "edit the BoostFilter.swift",
+            // One more word joins, only after a clear left boundary: "edit the boost filter dot swift" -> "edit the BoostFilter.swift",
             // but "I need package dot json" -> "I need package.json" and "run lint before check dot sh" -> "run lint before check.sh".
             var s = start
-            while !readMe, s - 1 >= 0, start - s < 2, joined(s - 1), let w = lower(s - 1), extraWord(w) { s -= 1 }
-            if s < start, s >= 1, joined(s - 1), let b = lower(s - 1), boundary(b) { start = s }
+            while !readMe, s - 1 >= 0, start - s < 1, joined(s - 1), let w = lower(s - 1), extraWord(w) { s -= 1 }
+            if s < start, s >= 1, joined(s - 1), boundary(s - 1) { start = s }
             // An everyday ending ("the red dot app icon") counts only in a path or after a file verb: "open murmur dot app".
             if SpokenNames.everydayEndings.contains(segs.last!), segs.count == 1, lower(start - 1) != "slash", lower(end + 1) != "slash",
                !(start >= 1 && joined(start - 1) && lower(start - 1).map { fileNameVerbs.contains($0) } == true) { k += 1; continue }
