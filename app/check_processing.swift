@@ -848,6 +848,12 @@ extension ProcessingChecks {
             let r = p.process(raw)
             check(text(r).contains(name) && !text(r).lowercased().contains("um ") && r.fallback == nil, "file name, Natural local: \(raw) -> \(text(r)) \(String(describing: r.fallback))")
         }
+        // A multi-word name comes from a dictionary entry, applied before file names: its CamelCase spelling is kept whole.
+        let boost = try p.addEntry(preferred: "BoostFilter", variants: "boost filter")
+        settings.options = CleanupOptions(spoken: true); try p.update(settings, persist: false)
+        check(text(p.process("open boost filter dot swift")) == "open BoostFilter.swift", "file name, dictionary: \(text(p.process("open boost filter dot swift")))")
+        try p.deleteEntry(id: boost.id)
+        settings.options = CleanupOptions(fillers: true, punctuation: true, spoken: true); try p.update(settings, persist: false)
         check(text(p.process("tap the red dot app icon")).contains("red dot app icon"), "file name: everyday ending stays words")
         check(text(p.process("visit example dot com")).hasPrefix("Visit example.com"), "website, Natural local: \(text(p.process("visit example dot com")))")
         // Polish with the full guard: a model that keeps the name is accepted; one that capitalizes or drops it falls back, name intact.
