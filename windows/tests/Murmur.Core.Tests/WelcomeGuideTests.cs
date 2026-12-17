@@ -76,6 +76,19 @@ public class WelcomeGuideTests
     }
 
     [Fact]
+    public void LettersAndNumbersFollowTheMacsSwiftPredicates()
+    {
+        // Khmer nikahit (U+17C6) is outside the unspaced ranges and is a letter in Swift but not in .NET's L* categories.
+        Assert.Equal(4, OnboardingPace.SpokenWords("ខ្ញុំ"));
+        Assert.Equal(2, OnboardingPace.SpokenWords("ធំ"));
+        Assert.False(OnboardingPace.Measure("ខ្ញុំ", 0.1).EnoughWords);
+        // Non-decimal numbers are isNumber in Swift (No/Nl) but not IsDigit in .NET.
+        Assert.Equal(1, OnboardingPace.SpokenWords("½"));
+        Assert.Equal(1, OnboardingPace.SpokenWords("①"));
+        Assert.Equal(1, OnboardingPace.SpokenWords("〇"));
+    }
+
+    [Fact]
     public void ATooShortTryDoesNotUseUpTheCoachedRetry()
     {
         var slowText = string.Join(' ', Enumerable.Repeat("word", 20));

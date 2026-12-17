@@ -40,12 +40,13 @@ public static class OnboardingPace
             var otherHasWord = false;
             foreach (var rune in token.EnumerateRunes())
             {
+                // shortcut: counts letters, not words, for Thai, Lao, Khmer, Myanmar and Tibetan (a single Thai word can pass); upgrade to real word segmentation if users of those scripts report a false win.
                 if (IsUnspacedScript(rune.Value))
                 {
                     if (otherHasWord) { count++; otherHasWord = false; }
                     count++;
                 }
-                else if (Rune.IsLetter(rune) || Rune.IsDigit(rune)) otherHasWord = true;
+                else if (SwiftText.IsLetter(rune.ToString()) || SwiftText.IsNumber(rune.ToString())) otherHasWord = true;
             }
             if (otherHasWord) count++;
         }
