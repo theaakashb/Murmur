@@ -1,4 +1,6 @@
 // The first-run guide's sums (private-handoff onboarding contract; the Mac's counterpart is app/WelcomeGuide.swift). They must equal Insights.
+using System.Text;
+
 namespace Murmur.Core;
 
 /// <summary>One dictation measured against typing: <see cref="Said"/> is the real recording length, <see cref="Typed"/> what typing the same words takes.</summary>
@@ -26,8 +28,44 @@ public static class OnboardingPace
     public const double WinRatio = 1.2;
     /// <summary>Fewer spoken words than this is too short to compare speeds.</summary>
     public const int MinWords = 5;
-    /// <summary>Real words in the dictated text, not Insights' five-character words.</summary>
-    public static int SpokenWords(string text) => Insights.SplitWords(text).Count(w => w.Any(char.IsLetter) || w.Any(char.IsDigit));
+    /// <summary>Real words in the dictated text, not Insights' five-character words. Scripts written without spaces between words
+    /// (Han, Hiragana, Katakana, Thai, Lao, Khmer, Myanmar, Tibetan) count one word per character; other runs count one
+    /// word per whitespace-separated token that holds a letter or number. The ranges are listed identically in
+    /// app/WelcomeGuide.swift.</summary>
+    public static int SpokenWords(string text)
+    {
+        var count = 0;
+        foreach (var token in Insights.SplitWords(text))
+        {
+            var otherHasWord = false;
+            foreach (var rune in token.EnumerateRunes())
+            {
+                if (IsUnspacedScript(rune.Value))
+                {
+                    if (otherHasWord) { count++; otherHasWord = false; }
+                    count++;
+                }
+                else if (Rune.IsLetter(rune) || Rune.IsDigit(rune)) otherHasWord = true;
+            }
+            if (otherHasWord) count++;
+        }
+        return count;
+    }
+
+    /// <summary>Unicode scalars of the scripts written without spaces between words.</summary>
+    public static bool IsUnspacedScript(int value) => value switch
+    {
+        >= 0x0E01 and <= 0x0E3A or >= 0x0E40 and <= 0x0E5B or // Thai
+        >= 0x0E81 and <= 0x0EBD or >= 0x0EC0 and <= 0x0EC6 or >= 0x0EC8 and <= 0x0ECD or // Lao
+        >= 0x0F40 and <= 0x0F6C or >= 0x0F71 and <= 0x0FBC or // Tibetan
+        >= 0x1000 and <= 0x103F or >= 0xAA60 and <= 0xAA7F or >= 0xA9E0 and <= 0xA9FF or // Myanmar
+        >= 0x1780 and <= 0x17C5 or >= 0x17C7 and <= 0x17C8 or >= 0x17DC and <= 0x17DD or // Khmer
+        >= 0x3040 and <= 0x309F or // Hiragana
+        >= 0x30A0 and <= 0x30FA or >= 0x30FD and <= 0x30FF or >= 0x31F0 and <= 0x31FF or >= 0xFF66 and <= 0xFF9F or // Katakana
+        >= 0x3400 and <= 0x4DBF or >= 0x4E00 and <= 0x9FFF or >= 0xF900 and <= 0xFAFF or // Han
+        >= 0x20000 and <= 0x2A6DF or >= 0x2A700 and <= 0x2B73F or >= 0x2B740 and <= 0x2B81F or >= 0x2B820 and <= 0x2CEAF or >= 0x2CEB0 and <= 0x2EBEF or >= 0x2F800 and <= 0x2FA1F or >= 0x30000 and <= 0x3134F => true,
+        _ => false,
+    };
     /// <summary>Murmur's own estimate of a day of writing (owner, 2026-12-03). Not measured and never attributed to a study: the Sources text says so.</summary>
     public const double DailyWords = 3000;
     public const double MinOwnWpm = 10, MaxOwnWpm = 200;

@@ -60,6 +60,41 @@ public class WelcomeGuideTests
     }
 
     [Fact]
+    public void ScriptsWrittenWithoutSpacesCountOneWordPerCharacter()
+    {
+        Assert.Equal(13, OnboardingPace.SpokenWords("今日はとてもいい天気ですね。"));
+        Assert.Equal(9, OnboardingPace.SpokenWords("我今天想去公园散步。"));
+        Assert.Equal(2, OnboardingPace.SpokenWords("はい。"));
+        Assert.Equal(2, OnboardingPace.SpokenWords("你好。"));
+        Assert.Equal(4, OnboardingPace.SpokenWords("Hello 今日は"));
+        var japanese = OnboardingPace.Measure("今日はとてもいい天気ですね。", 0.5);
+        var chinese = OnboardingPace.Measure("我今天想去公园散步。", 1);
+        Assert.True(japanese.EnoughWords && japanese.Win && japanese.Spoken == 13);
+        Assert.True(chinese.EnoughWords && chinese.Spoken == 9);
+        Assert.False(OnboardingPace.Measure("はい。", 0.2).EnoughWords);
+        Assert.False(OnboardingPace.Measure("你好。", 0.2).EnoughWords);
+    }
+
+    [Fact]
+    public void ATooShortTryDoesNotUseUpTheCoachedRetry()
+    {
+        var slowText = string.Join(' ', Enumerable.Repeat("word", 20));
+        var shortTry = OnboardingPace.Measure("Okay.", 0.2);
+        var slow = OnboardingPace.Measure(slowText, 600);
+        var afterShort = WelcomeGuide.CountTry(shortTry, 0);
+        Assert.Equal(0, afterShort);
+        Assert.Equal(FirstTry.TooShort, WelcomeGuide.Receive(shortTry, afterShort));
+        var afterSlow = WelcomeGuide.CountTry(slow, afterShort);
+        Assert.Equal(1, afterSlow);
+        Assert.Equal(FirstTry.Coach, WelcomeGuide.Receive(slow, afterSlow));
+        var afterSecond = WelcomeGuide.CountTry(slow, afterSlow);
+        Assert.Equal(2, afterSecond);
+        Assert.Equal(FirstTry.Award, WelcomeGuide.Receive(slow, afterSecond));
+        Assert.False(WelcomeGuide.CanContinue(GuidePage.FirstWords, usesChosen: true, heard: true, tooShort: true, styleChosen: false, realDone: false));
+        Assert.True(WelcomeGuide.CanContinue(GuidePage.FirstWords, usesChosen: true, heard: true, tooShort: false, styleChosen: false, realDone: false));
+    }
+
+    [Fact]
     public void EverySampleSentenceIsLongEnoughToContinue()
     {
         foreach (var use in Enum.GetValues<GuideUse>())

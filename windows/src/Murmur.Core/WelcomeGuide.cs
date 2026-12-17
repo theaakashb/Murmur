@@ -84,6 +84,18 @@ public sealed class WelcomeGuide(ISettingsStore settings)
     public static FirstTry Receive(Pace pace, int tries, bool sample = false) =>
         !pace.EnoughWords ? FirstTry.TooShort : pace.Win ? FirstTry.Win : !sample && tries < 2 ? FirstTry.Coach : FirstTry.Award;
 
+    /// <summary>A try too short to judge is not counted, so it does not use up the one coached retry.</summary>
+    public static int CountTry(Pace pace, int tries) => pace.EnoughWords ? tries + 1 : tries;
+
+    /// <summary>Whether the footer's main button is enabled on a page.</summary>
+    public static bool CanContinue(GuidePage page, bool usesChosen, bool heard, bool tooShort, bool styleChosen, bool realDone) => page switch
+    {
+        GuidePage.Writing => usesChosen,
+        GuidePage.FirstWords => heard && !tooShort,
+        GuidePage.Voice => styleChosen,
+        _ => realDone,
+    };
+
     /// <summary>The guide fetches the local cleanup model only when the user's cleanup route runs on it (built-in rules, which Polish and Professional upgrade, or the managed local model); never on a Custom Provider.</summary>
     public static bool DownloadsCleanupModel(CleanupChoice route, bool english) => english && route is CleanupChoice.LocalRules or CleanupChoice.LocalModel;
 

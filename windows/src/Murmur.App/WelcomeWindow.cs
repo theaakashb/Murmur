@@ -135,8 +135,8 @@ internal sealed class WelcomeWindow : Window
                     case "2c" or "2d" or "2e" or "2f": Heard(8, 1); break;
                     case "2g": Heard(26, 1); break;
                     case "2s":
-                        dictation = new SetupDictation("Okay.", "Okay.", 1); latest = OnboardingPace.Measure("Okay.", 1, guide.OwnWpm); landed = WelcomeGuide.Receive(latest.Value, 1);
-                        heard = cheer = true; tries = 1; break;
+                        dictation = new SetupDictation("Okay.", "Okay.", 1); latest = OnboardingPace.Measure("Okay.", 1, guide.OwnWpm); landed = WelcomeGuide.Receive(latest.Value, 0);
+                        heard = cheer = true; tries = 0; break;
                     case "2h": Heard(26, 2); break;
                     case "2i": presetModel = ModelState.Wait; break;
                     case "2j": presetMic = true; break;
@@ -286,8 +286,9 @@ internal sealed class WelcomeWindow : Window
 
     void Landed(SetupDictation d)
     {
-        dictation = d; heard = true; sample = false; cheer = false; tries++;
+        dictation = d; heard = true; sample = false; cheer = false;
         latest = OnboardingPace.Measure(d.Final, d.Seconds, guide.OwnWpm);
+        tries = WelcomeGuide.CountTry(latest.Value, tries);
         landed = WelcomeGuide.Receive(latest.Value, tries);
         NewDictation(); ownSpeedShown = false;
         if (!Motion) { cheer = true; Render(); return; }
@@ -677,7 +678,7 @@ internal sealed class WelcomeWindow : Window
                 $"Saying it took {win2.SaidSeconds} seconds. Typing it takes about {win2.TypedSeconds}."));
         task.Children.Add(SayRow(coach));
 
-        bool ready = heard && (cheer || sample) && landed != FirstTry.TooShort;
+        bool ready = heard && (cheer || sample) && WelcomeGuide.CanContinue(GuidePage.FirstWords, usesChosen: Uses.Count > 0, heard: heard, tooShort: landed == FirstTry.TooShort, styleChosen: style is not null, realDone: real is not null);
         return Pg(new StackPanel { Children = { top, task } }, GuideText.Continue, ready, () => Go(GuidePage.Voice), quiet: coach);
     }
 
