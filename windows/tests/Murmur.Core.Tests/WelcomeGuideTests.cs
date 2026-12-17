@@ -31,13 +31,92 @@ public class WelcomeGuideTests
     [Fact]
     public void WinStartsAtOnePointTwo()
     {
-        var typed = Chars(260); // 52 words at 51.56 wpm
-        var seconds = 52 / Insights.TypingWPM * 60;
+        var typed = string.Join(' ', Enumerable.Repeat("words", 52)); // 52 real words
+        var seconds = OnboardingPace.Measure(typed, 10).Typed;
         Assert.True(OnboardingPace.Measure(typed, seconds / 1.2).Win);
         Assert.False(OnboardingPace.Measure(typed, seconds / 1.19).Win);
         Assert.False(OnboardingPace.Measure(typed, seconds / 1.19).Ratio >= 1.2 || OnboardingPace.Measure(typed, seconds / 1.19).Win);
         Assert.False(OnboardingPace.Measure("", 5).Win);
         Assert.False(OnboardingPace.Measure(typed, 0).Win);
+    }
+
+    [Fact]
+    public void RealSpokenWordsGateTheSpeedResultAtFive()
+    {
+        Assert.Equal(1, OnboardingPace.SpokenWords("Okay."));
+        Assert.Equal(3, OnboardingPace.SpokenWords("um, uh, okay."));
+        Assert.Equal(0, OnboardingPace.SpokenWords("  "));
+        Assert.Equal(5, OnboardingPace.SpokenWords("one two three four five"));
+        var oneWord = OnboardingPace.Measure("Okay.", 0.2);
+        var fourWords = OnboardingPace.Measure("one two three four", 0.5);
+        var fiveWords = OnboardingPace.Measure("one two three four five", 1);
+        Assert.True(oneWord.Ratio > OnboardingPace.WinRatio && !oneWord.Win && !oneWord.EnoughWords);
+        Assert.True(fourWords.Ratio > OnboardingPace.WinRatio && !fourWords.Win && !fourWords.EnoughWords);
+        Assert.True(fiveWords.Win && fiveWords.EnoughWords && fiveWords.Spoken == 5);
+        Assert.Equal(FirstTry.TooShort, WelcomeGuide.Receive(oneWord, 1));
+        Assert.Equal(FirstTry.TooShort, WelcomeGuide.Receive(oneWord, 2));
+        Assert.Equal("Say a full sentence.", GuideText.TooShortTitle);
+        Assert.Equal("At least five words, then press Try Again.", GuideText.TooShortShort);
+    }
+
+    [Fact]
+    public void ScriptsWrittenWithoutSpacesCountOneWordPerCharacter()
+    {
+        Assert.Equal(13, OnboardingPace.SpokenWords("今日はとてもいい天気ですね。"));
+        Assert.Equal(9, OnboardingPace.SpokenWords("我今天想去公园散步。"));
+        Assert.Equal(2, OnboardingPace.SpokenWords("はい。"));
+        Assert.Equal(2, OnboardingPace.SpokenWords("你好。"));
+        Assert.Equal(4, OnboardingPace.SpokenWords("Hello 今日は"));
+        var japanese = OnboardingPace.Measure("今日はとてもいい天気ですね。", 0.5);
+        var chinese = OnboardingPace.Measure("我今天想去公园散步。", 1);
+        Assert.True(japanese.EnoughWords && japanese.Win && japanese.Spoken == 13);
+        Assert.True(chinese.EnoughWords && chinese.Spoken == 9);
+        Assert.False(OnboardingPace.Measure("はい。", 0.2).EnoughWords);
+        Assert.False(OnboardingPace.Measure("你好。", 0.2).EnoughWords);
+    }
+
+    [Fact]
+    public void LettersAndNumbersFollowTheMacsSwiftPredicates()
+    {
+        // Khmer nikahit (U+17C6) is outside the unspaced ranges and is a letter in Swift but not in .NET's L* categories.
+        Assert.Equal(4, OnboardingPace.SpokenWords("ខ្ញុំ"));
+        Assert.Equal(2, OnboardingPace.SpokenWords("ធំ"));
+        Assert.False(OnboardingPace.Measure("ខ្ញុំ", 0.1).EnoughWords);
+        // Non-decimal numbers are isNumber in Swift (No/Nl) but not IsDigit in .NET.
+        Assert.Equal(1, OnboardingPace.SpokenWords("½"));
+        Assert.Equal(1, OnboardingPace.SpokenWords("①"));
+        Assert.Equal(1, OnboardingPace.SpokenWords("〇"));
+    }
+
+    [Fact]
+    public void ATooShortTryDoesNotUseUpTheCoachedRetry()
+    {
+        var slowText = string.Join(' ', Enumerable.Repeat("word", 20));
+        var shortTry = OnboardingPace.Measure("Okay.", 0.2);
+        var slow = OnboardingPace.Measure(slowText, 600);
+        var afterShort = WelcomeGuide.CountTry(shortTry, 0);
+        Assert.Equal(0, afterShort);
+        Assert.Equal(FirstTry.TooShort, WelcomeGuide.Receive(shortTry, afterShort));
+        var afterSlow = WelcomeGuide.CountTry(slow, afterShort);
+        Assert.Equal(1, afterSlow);
+        Assert.Equal(FirstTry.Coach, WelcomeGuide.Receive(slow, afterSlow));
+        var afterSecond = WelcomeGuide.CountTry(slow, afterSlow);
+        Assert.Equal(2, afterSecond);
+        Assert.Equal(FirstTry.Award, WelcomeGuide.Receive(slow, afterSecond));
+        Assert.False(WelcomeGuide.CanContinue(GuidePage.FirstWords, usesChosen: true, heard: true, tooShort: true, styleChosen: false, realDone: false));
+        Assert.True(WelcomeGuide.CanContinue(GuidePage.FirstWords, usesChosen: true, heard: true, tooShort: false, styleChosen: false, realDone: false));
+    }
+
+    [Fact]
+    public void EverySampleSentenceIsLongEnoughToContinue()
+    {
+        foreach (var use in Enum.GetValues<GuideUse>())
+        {
+            var t = GuideText.For(use);
+            var pace = OnboardingPace.Measure(t.Sample[0], 8);
+            Assert.True(pace.EnoughWords);
+            Assert.NotEqual(FirstTry.TooShort, WelcomeGuide.Receive(pace, 1, sample: true));
+        }
     }
 
     [Theory]
@@ -82,8 +161,9 @@ public class WelcomeGuideTests
     [Fact]
     public void ASlowFirstTryIsCoachedAndTheSecondAlwaysGetsAnAward()
     {
-        var fast = OnboardingPace.Measure(Chars(260), 5);
-        var slow = OnboardingPace.Measure(Chars(260), 60);
+        var words = string.Join(' ', Enumerable.Repeat("word", 52));
+        var fast = OnboardingPace.Measure(words, 5);
+        var slow = OnboardingPace.Measure(words, 60);
         Assert.Equal(FirstTry.Win, WelcomeGuide.Receive(fast, 1));
         Assert.Equal(FirstTry.Coach, WelcomeGuide.Receive(slow, 1));
         Assert.Equal(FirstTry.Award, WelcomeGuide.Receive(slow, 2));

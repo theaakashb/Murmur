@@ -7,7 +7,7 @@ public enum GuidePage { Writing, FirstWords, Voice, Everywhere }
 public enum GuideUse { Messages, Email, Notes, Prompts }
 
 /// <summary>How the first dictation is received.</summary>
-public enum FirstTry { Win, Coach, Award }
+public enum FirstTry { Win, Coach, Award, TooShort }
 
 public sealed class WelcomeGuide(ISettingsStore settings)
 {
@@ -82,7 +82,19 @@ public sealed class WelcomeGuide(ISettingsStore settings)
 
     /// <summary>A slow first try is coached into a second one; the second always gets its award, with the comparison only when it was faster.</summary>
     public static FirstTry Receive(Pace pace, int tries, bool sample = false) =>
-        pace.Win ? FirstTry.Win : !sample && tries < 2 ? FirstTry.Coach : FirstTry.Award;
+        !pace.EnoughWords ? FirstTry.TooShort : pace.Win ? FirstTry.Win : !sample && tries < 2 ? FirstTry.Coach : FirstTry.Award;
+
+    /// <summary>A try too short to judge is not counted, so it does not use up the one coached retry.</summary>
+    public static int CountTry(Pace pace, int tries) => pace.EnoughWords ? tries + 1 : tries;
+
+    /// <summary>Whether the footer's main button is enabled on a page.</summary>
+    public static bool CanContinue(GuidePage page, bool usesChosen, bool heard, bool tooShort, bool styleChosen, bool realDone) => page switch
+    {
+        GuidePage.Writing => usesChosen,
+        GuidePage.FirstWords => heard && !tooShort,
+        GuidePage.Voice => styleChosen,
+        _ => realDone,
+    };
 
     /// <summary>The guide fetches the local cleanup model only when the user's cleanup route runs on it (built-in rules, which Polish and Professional upgrade, or the managed local model); never on a Custom Provider.</summary>
     public static bool DownloadsCleanupModel(CleanupChoice route, bool english) => english && route is CleanupChoice.LocalRules or CleanupChoice.LocalModel;
