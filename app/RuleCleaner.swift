@@ -750,12 +750,6 @@ extension RuleCleaner {
         "slash", "dot", "underscore", "dash", "hyphen", "please", "then", "and", "or", "also", "rate", "sign",
     ])
 
-    /// Ordinary words said right before "dot net" or "dot com" that are not a website's name ("I love dot net", "a senior dot net engineer").
-    static let domainNonNames: Set<String> = CleanupText.hesitations.union([
-        "mean", "meant", "love", "loved", "like", "liked", "know", "knew", "learn", "learned", "hire", "hired", "senior", "junior", "lead",
-        "experienced", "old", "new", "big", "whole", "early", "pure", "real", "basically", "just", "really", "very",
-    ])
-
     /// Spoken file names, paths and websites in written form, in every style and before any model:
     /// "check dot sh" -> "check.sh", "app slash check dot sh" ->
     /// "app/check.sh", "murmur dot com" -> "murmur.com", "dot env" -> ".env", "report dot p d f" -> "report.pdf".
@@ -810,11 +804,10 @@ extension RuleCleaner {
             // "name at the rate gmail dot com" is an email address.
             if start == k || (lower(start - 1).map { ["rate", "sign", "at"].contains($0) } ?? false) { k += 1; continue }
             // An everyday ending ("the red dot app icon") counts only in a path or after a file verb: "open murmur dot app".
-            if SpokenNames.everydayEndings.contains(segs.last!), segs.count == 1, lower(start - 1) != "slash", lower(end + 1) != "slash",
-               !(start >= 1 && joined(start - 1) && lower(start - 1).map { fileNameVerbs.contains($0) } == true) { k += 1; continue }
-            // A website's name is never an ordinary verb, adjective or filler: "we use dot net core", "hiring dot net developers", "I mean dot com".
-            if SpokenNames.domainEndings.contains(segs.last!), !SpokenNames.fileExtensions.contains(segs.last!), segs.count == 1, !readMe,
-               let w = lower(start), !nameWord(w) || domainNonNames.contains(w) || (w.count > 4 && w.hasSuffix("ing")) { k += 1; continue }
+            // "dot net" and "dot com" are everyday too ("we use dot net core", "I mean dot com"); "go to" or "check out" leads to a site ("at" is an email).
+            let before = start >= 1 && joined(start - 1) ? lower(start - 1) : nil, before2 = start >= 2 && joined(start - 2) ? lower(start - 2) : nil
+            let led = before.map { fileNameVerbs.contains($0) || (["to", "out"].contains($0) && before2.map(fileNameVerbs.contains) == true) } == true
+            if SpokenNames.everydayEndings.contains(segs.last!), segs.count == 1, lower(start - 1) != "slash", lower(end + 1) != "slash", !led { k += 1; continue }
             let domain = SpokenNames.domainEndings.contains(segs.last!) && !SpokenNames.fileExtensions.contains(segs.last!)
             var name = readMe ? "README" : t[ws[start]].text.lowercased() == "readme" ? "README" : t[ws[start]].text
             name += segs.map { "." + $0 }.joined()

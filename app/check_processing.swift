@@ -874,9 +874,51 @@ extension ProcessingChecks {
         await expect(p, providers, "please run check dot sh now", .insert("Please run check.sh now."), "file name, Professional: kept name accepted")
         let site = MockCloudCleaner(.success("Please visit example.com.")); site.id = .localModel; site.shape = Self.shape(.local); providers.custom = site
         await expect(p, providers, "please visit example dot com", .insert("Please visit example.com."), "website, Professional: kept name accepted")
+        for options in [{ var o = CleanupOptions.standard; o.polish = true; return o }(), CleanupOptions(punctuation: true, professional: true)] {
+            settings.options = options; try p.update(settings, persist: false)
+            for (raw, out) in [("run check dot sh, no wait, run config dot sh", "Run config.sh."), ("open check dot sh, actually open config dot sh", "Open config.sh.")] {
+                let repair = MockCloudCleaner(.success(out)); repair.id = .localModel; repair.shape = Self.shape(.local); providers.custom = repair
+                await expect(p, providers, raw, .insert(out), "file name, trusted \(options.professional ? "Professional" : "Polish"): a repaired name may go")
+            }
+        }
+        settings.options = CleanupOptions(punctuation: true, professional: true); try p.update(settings, persist: false)
         let recased = MockCloudCleaner(.success("Please run Check.sh now.")); recased.id = .localModel; recased.shape = Self.shape(.local); providers.custom = recased
         let r = await p.processAsync("please run check dot sh now", providers: providers)
         check(text(r).contains("check.sh") && !text(r).contains("Check.sh") && r.fallback == .unexplainedDeletion, "file name, Professional: recased name rejected -> \(text(r))")
+        // A model's ".NET" for "dot net" is accepted in Natural on the Local model and in full-guard Polish and Professional, as on main;
+        // the fallback never splits the sentence ("We use. Dot net").
+        var polish = CleanupOptions.standard; polish.polish = true
+        var professional = polish; professional.professional = true
+        for (style, options, local) in [("Natural", CleanupOptions.standard, true), ("Polish", polish, false), ("Professional", professional, false)] {
+            settings.options = options; try p.update(settings, persist: false)
+            for (raw, out) in [("we use dot net core for the backend", "We use .NET Core for the backend."), ("we are hiring dot net developers", "We are hiring .NET developers."),
+                               ("I love dot net", "I love .NET."), ("our team uses dot net", "Our team uses .NET.")] {
+                let net = MockCloudCleaner(.success(out))
+                if local { net.id = .localModel; net.shape = Self.shape(.local) }
+                providers.custom = net
+                let r = await p.processAsync(raw, providers: providers)
+                check(r.outcome == .insert(out) && r.fallback == nil, "\(style): the model's .NET for \(raw) is accepted -> \(text(r)) \(String(describing: r.fallback))")
+                providers.custom = MockCloudCleaner(.success("Something else entirely here."))
+                let f = await p.processAsync(raw, providers: providers)
+                check(!text(f).contains(". Dot") && !text(f).contains(".net"), "\(style): the fallback for \(raw) stays words -> \(text(f))")
+            }
+            // A rejected .NET output (an inserted word) falls back to words, not "use. Dot net".
+            let extra = MockCloudCleaner(.success("We use .NET Core for the whole backend."))
+            if local { extra.id = .localModel; extra.shape = Self.shape(.local) }
+            providers.custom = extra
+            let held = await p.processAsync("we use dot net core for the backend", providers: providers)
+            check(held.fallback != nil && !text(held).contains("use. Dot") && !text(held).contains("use.net"), "\(style): a held .NET output falls back to words -> \(text(held))")
+            // A later "no" or "sorry" that corrects nothing never excuses a dropped name.
+            guard style != "Professional" else { continue }
+            for (raw, out) in [("edit config dot json and make sure there are no errors", "Edit the config and make sure there are no errors."),
+                               ("upload report dot pdf and sorry for the delay", "Upload the report, and sorry for the delay.")] {
+                let drop = MockCloudCleaner(.success(out))
+                if local { drop.id = .localModel; drop.shape = Self.shape(.local) }
+                providers.custom = drop
+                let r = await p.processAsync(raw, providers: providers)
+                check(r.fallback != nil && (text(r).contains("config.json") || text(r).contains("report.pdf")), "\(style): a dropped name before an unrelated cue is rejected -> \(text(r))")
+            }
+        }
     }
 
     static func cueChecks(_ p: ProcessingCoordinator) async throws {

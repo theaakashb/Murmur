@@ -499,7 +499,9 @@ enum CleanupGuard {
                 && checkWords(raw: repaired, cleaned: cleaned, options: options, allowedTerms: allowedTerms, soundsLike: soundsLike) == .pass { return .pass }
         }
         guard result != .pass, options.spoken else { return result }
-        let spoken = RuleCleaner.spokenCommands(raw)
+        // "dot net" a model writes as ".NET" ("we use .NET Core"): the rules keep it as words unless it names a site.
+        let endings = SpokenNames.domainEndings.sorted().joined(separator: "|")
+        let spoken = RuleCleaner.spokenCommands(raw).replacingOccurrences(of: "(?i)\\bdot (?=(?:\(endings))\\b)", with: ".", options: .regularExpression)
         guard spoken != raw else { return result }
         var spokenOptions = options; spokenOptions.spoken = false
         return check(raw: spoken, cleaned: cleaned, options: spokenOptions, allowedTerms: allowedTerms, soundsLike: soundsLike) == .pass ? .pass : result

@@ -78,7 +78,9 @@ enum CleanupPipeline {
                 let oi = ow[j], end = j + 1 < ow.count ? ow[j + 1] : o.count
                 if respelled.contains(k) || (!start && !CleanupText.isSentenceStart(o, oi)) { word = o[oi].text }
                 // The model's . , ? : and any ! or ; the transcript already has here.
-                after = o[(oi + 1)..<end].filter { $0.kind == .punct && (marks.contains($0.text) || own.contains($0.text)) }.map(\.text)
+                // A dot glued to the next word starts a name the transcript says as words (".NET"), not a sentence end.
+                after = o.indices[(oi + 1)..<end].filter { x in o[x].kind == .punct && (marks.contains(o[x].text) || own.contains(o[x].text))
+                    && !(o[x].text == "." && x + 1 < o.count && o[x + 1].kind == .word) }.map { o[$0].text }
                 // The model's sentence may end on a word the transcript lacks ("Monday at 9."): keep the transcript's last mark.
                 if after.isEmpty && k == rw.count - 1 { after = own }
                 breaks = o[(oi + 1)..<end].contains { $0.text == "\n" }
@@ -102,13 +104,12 @@ enum CleanupPipeline {
         // A written file name or website ("check.sh", "app/check.sh") must come through exactly, in every style: "Check.sh" is rejected.
         let kept = Set(CleanupText.tokenize(output).map(\.text))
         let rawWords = CleanupText.tokenize(raw).filter { $0.kind == .word }
-        // A name a later correction cue takes back ("run check.sh, no wait, run config.sh") may go, as a person's name may;
+        // A name a correction takes back ("run check.sh, no wait, run config.sh") may go, as a person's name may;
         // only dropped whole, never respelled ("Check.sh").
-        let retracted = rawWords.indices.filter { k in CleanupLexicon.correctionCues.contains { c in
-            k + c.count <= rawWords.count && c.indices.allSatisfy { rawWords[k + $0].lower == c[$0] } } }.max() ?? -1
+        let window = options.corrections ? CleanupGuard.correctionWindow(raw, loose: options.professional) : []
         let keptLower = Set(kept.map { $0.lowercased() })
         let missing = rawWords.indices.filter { k in SpokenNames.isWritten(rawWords[k].text) && !kept.contains(rawWords[k].text)
-            && (k > retracted || keptLower.contains(rawWords[k].lower)) }.map { rawWords[$0].text }
+            && (!window.contains(k) || keptLower.contains(rawWords[k].lower)) }.map { rawWords[$0].text }
         if !missing.isEmpty {
             // Unless the local rules drop it too (a spoken repair: "check.sh, I mean, config.sh"), so they never reject their own output.
             let local = Set(CleanupText.tokenize((try? RuleCleaner().clean(raw, options: options)) ?? raw).map(\.text))
