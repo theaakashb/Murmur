@@ -23,6 +23,10 @@ import Combine
             if let pane { self?.controller.screenRequest = .settingsPane(pane) }
             self?.showWindow()
         }
+        controller.readyNotifier.guideShowing = { [weak self] in
+            guard let self, let window = self.window else { return false }
+            return self.controller.guideShowing && window.isVisible && !window.isMiniaturized
+        }
         controller.readyNotifier.attach()
         controller.updateMenu = { [weak self] in self?.meetingPanel.indicatorChanged(); self?.refreshMenu() }
         // The meeting indicator shows whether or not the menu bar icon is otherwise visible.
@@ -93,6 +97,7 @@ import Combine
             next.title = "Murmur"; next.titleVisibility = .hidden; next.titlebarAppearsTransparent = true; next.backgroundColor = Palette.paperNS
             next.contentView = NSHostingView(rootView: SettingsView(controller: controller))
             next.contentMinSize = NSSize(width: 880, height: 680); next.center(); next.isReleasedWhenClosed = false
+            next.delegate = self
             window = next
         }
         NSApp.activate(ignoringOtherApps: true); window?.makeKeyAndOrderFront(nil); controller.refreshPermissions(); controller.refreshHistory()
@@ -194,6 +199,12 @@ import Combine
         return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
     }
     func applicationWillTerminate(_ notification: Notification) { controller.shutdown() }
+}
+
+extension AppDelegate: NSWindowDelegate {
+    /// Closing or minimizing the main window takes the guide off screen; a notice it held back posts now.
+    func windowWillClose(_ notification: Notification) { if controller.guideShowing { controller.readyNotifier.guideClosed() } }
+    func windowDidMiniaturize(_ notification: Notification) { if controller.guideShowing { controller.readyNotifier.guideClosed() } }
 }
 MainActor.assumeIsolated {
     // Before anything reads a setting. Old permission rows would otherwise sit beside the new ones

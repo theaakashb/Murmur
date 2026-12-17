@@ -95,12 +95,15 @@ struct SettingsView: View {
         .modifier(AutoApplySettings(controller: controller, apiFieldFocused: apiFieldFocused))
         .onAppear {
             controller.refreshPermissions(); controller.refreshHistory(); controller.refreshInputDevices()
+            var showGuide = screen == .setup
             if !checkedSetup {
                 checkedSetup = true
-                if WelcomeGuide.opensAtLaunch() { screen = .setup }
+                if WelcomeGuide.opensAtLaunch() { screen = .setup; showGuide = true }
             }
+            controller.setGuideShowing(showGuide)
             showRequestedScreen()
         }
+        .onChange(of: screen) { controller.setGuideShowing(screen == .setup) }
         .onChange(of: controller.screenRequest) { showRequestedScreen() }
         // Permissions are granted in System Settings; re-read them on return.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in controller.refreshPermissions() }
