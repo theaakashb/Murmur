@@ -42,6 +42,19 @@ enum WelcomeGuide {
     static func isUsable(text: String, seconds: Double?) -> Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (seconds ?? 0) > 0
     }
+    /// A try too short to judge is not counted, so it does not use up the one coached retry.
+    static func triesAfter(_ pace: GuidePace, tries: Int) -> Int { pace.hasEnoughWords ? tries + 1 : tries }
+    /// A slow first counted try gets one coached retry.
+    static func coaches(_ pace: GuidePace, tries: Int) -> Bool { pace.hasEnoughWords && !pace.isWin && tries < 2 }
+    /// Whether the footer's main button is enabled on a page.
+    static func canContinue(page: Page, usesChosen: Bool, heard: Bool, tooShort: Bool, styleChosen: Bool, realDone: Bool) -> Bool {
+        switch page {
+        case .uses: usesChosen
+        case .firstWords: heard && !tooShort
+        case .voice: styleChosen
+        case .everywhere: realDone
+        }
+    }
     static func save(_ page: Page, _ defaults: UserDefaults = .standard) { defaults.set(page.rawValue, forKey: stepKey) }
     static func progress(_ defaults: UserDefaults = .standard) -> Progress {
         defaults.data(forKey: progressKey).flatMap { try? JSONDecoder().decode(Progress.self, from: $0) } ?? Progress()
@@ -71,18 +84,60 @@ enum WelcomeGuide {
 struct GuidePace: Equatable {
     /// Dictation must be at least this many times faster than typing before the guide compares them.
     static let winRatio = 1.2
+    /// Fewer spoken words than this is too short to compare speeds.
+    static let minWords = 5
+    /// Real words in the dictated text, not Insights' five-character words. Scripts written without spaces between words
+    /// (Han, Hiragana, Katakana, Thai, Lao, Khmer, Myanmar, Tibetan) count one word per character; other runs count one
+    /// word per whitespace-separated token that holds a letter or number. The ranges are listed identically in
+    /// windows/src/Murmur.Core/OnboardingPace.cs.
+    static func spokenWords(_ text: String) -> Int {
+        var count = 0
+        for token in Insights.words(text) {
+            var otherHasWord = false
+            for scalar in token.unicodeScalars {
+                // shortcut: counts letters, not words, for Thai, Lao, Khmer, Myanmar and Tibetan (a single Thai word can pass); upgrade to real word segmentation if users of those scripts report a false win.
+                if isUnspacedScript(scalar.value) {
+                    if otherHasWord { count += 1; otherHasWord = false }
+                    count += 1
+                } else if Character(scalar).isLetter || Character(scalar).isNumber {
+                    otherHasWord = true
+                }
+            }
+            if otherHasWord { count += 1 }
+        }
+        return count
+    }
+    /// Unicode scalars of the scripts written without spaces between words.
+    static func isUnspacedScript(_ value: UInt32) -> Bool {
+        switch value {
+        case 0x0E01...0x0E3A, 0x0E40...0x0E5B, // Thai
+             0x0E81...0x0EBD, 0x0EC0...0x0EC6, 0x0EC8...0x0ECD, // Lao
+             0x0F40...0x0F6C, 0x0F71...0x0FBC, // Tibetan
+             0x1000...0x103F, 0xAA60...0xAA7F, 0xA9E0...0xA9FF, // Myanmar
+             0x1780...0x17C5, 0x17C7...0x17C8, 0x17DC...0x17DD, // Khmer
+             0x3040...0x309F, // Hiragana
+             0x30A0...0x30FA, 0x30FD...0x30FF, 0x31F0...0x31FF, 0xFF66...0xFF9F, // Katakana
+             0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, // Han
+             0x20000...0x2A6DF, 0x2A700...0x2B73F, 0x2B740...0x2B81F, 0x2B820...0x2CEAF, 0x2CEB0...0x2EBEF, 0x2F800...0x2FA1F, 0x30000...0x3134F:
+            return true
+        default:
+            return false
+        }
+    }
     /// Words typed in a day, for the final page. Murmur's own estimate (the owner's, not measured): never present it as measured or attribute it to a study.
     static let dailyWords = 3000.0
 
-    let words: Double, said: Double, wpm: Double, typed: Double, ratio: Double
+    let words: Double, said: Double, wpm: Double, typed: Double, ratio: Double, spoken: Int
     /// `seconds` is the measured recording length.
     init(text: String, seconds: Double, ownWPM: Double? = nil) {
-        words = Insights.standardWords(text); said = seconds
+        words = Insights.standardWords(text); said = seconds; spoken = Self.spokenWords(text)
         wpm = ownWPM.flatMap { $0 > 0 ? $0 : nil } ?? Insights.typingWPM
         typed = words / wpm * 60
         ratio = seconds > 0 ? typed / seconds : 0
     }
-    var isWin: Bool { ratio >= Self.winRatio }
+    /// Too short a dictation never gets a speed comparison.
+    var isWin: Bool { ratio >= Self.winRatio && spoken >= Self.minWords }
+    var hasEnoughWords: Bool { spoken >= Self.minWords }
     /// The sample sentence is canned: it never makes a personal time-saved claim.
     func isWin(sample: Bool) -> Bool { !sample && isWin }
     var saidSeconds: Int { max(1, Int(said.rounded())) }
@@ -90,7 +145,7 @@ struct GuidePace: Equatable {
     /// The Said bar's width against the Typed bar, 0 to 1.
     var saidShare: Double { typed > 0 ? min(1, said / typed) : 0 }
     var wpmShown: Int { Int(wpm.rounded()) }
-    var wordCount: Int { Int(words.rounded()) }
+    var wordCount: Int { spoken }
     var dayTyped: Int { Int((Self.dailyWords / wpm).rounded()) }
     var daySaid: Int { words > 0 && said > 0 ? Int((Self.dailyWords / (words / said * 60)).rounded()) : 0 }
     var minutesBack: Int { dayTyped - daySaid }

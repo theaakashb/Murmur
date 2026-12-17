@@ -83,6 +83,8 @@ enum GuideText {
     static func winTitle(_ times: String, own: Bool) -> String { "That was \(times) faster than \(own ? "you type" : "the average person types")." }
     static func winMore(wpm: Int, own: Bool) -> String { own ? "" : "An estimate. The average person types \(wpm) words a minute. " }
     static func slowTitle(_ words: Int) -> String { "You said \(words) words. Murmur typed them." }
+    static let tooShortTitle = "Say a full sentence."
+    static let tooShortShort = "At least five words, then press Try Again."
     static func voiceShort(sample: Bool, styles: Int) -> String {
         "Here’s \(sample ? "a sample sentence" : "your sentence") \(["one", "two", "three", "four"][min(max(styles, 1), 4) - 1]) way\(styles == 1 ? "" : "s")."
     }
