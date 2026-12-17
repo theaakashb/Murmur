@@ -115,11 +115,11 @@ enum GuideText {
     }
     static let sayInMore = "Click where you type first. This window stays open while you do it."
     static let axTitle = "Type where your cursor is", axName = "Accessibility"
-    /// macOS 27.3's System Settings captions this permission “Control your entire Mac and all apps”; earlier versions do not use that phrase, so it is shown only there.
+    /// From macOS 27.3, System Settings shows “Control your entire Mac and all apps” under Murmur in the privacy pane; earlier versions do not show that phrase, so it is quoted only there.
     static func axWhy(version: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> String {
         let base = "Murmur pastes your words and never presses Return."
-        let namesCaption = version.majorVersion > 27 || (version.majorVersion == 27 && version.minorVersion >= 3)
-        return namesCaption ? base + " macOS calls this permission “Control your entire Mac and all apps”." : base
+        let namesCaption = (version.majorVersion, version.minorVersion) >= (27, 3)
+        return namesCaption ? base + " System Settings shows this access as “Control your entire Mac and all apps”." : base
     }
     static let imTitle = "Use the shortcut in every app", imName = "Input Monitoring", imWhy = "Murmur listens only for the shortcut and Escape."
 

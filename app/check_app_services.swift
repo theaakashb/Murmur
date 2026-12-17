@@ -386,8 +386,8 @@ func checkWelcomeGuide() {
     let ax273 = GuideText.axWhy(version: OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0))
     let ax272 = GuideText.axWhy(version: OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 0))
     let ax140 = GuideText.axWhy(version: OperatingSystemVersion(majorVersion: 14, minorVersion: 0, patchVersion: 0))
-    let ax280 = GuideText.axWhy(version: OperatingSystemVersion(majorVersion: 28, minorVersion: 0, patchVersion: 0))
-    check(ax273.contains("never presses Return") && ax273.contains("Control your entire Mac and all apps") && ax280.contains("Control your entire Mac and all apps"), "the Accessibility tip names the 27.3+ caption on 27.3 and later")
+    check(ax273.contains("never presses Return") && ax273.contains("System Settings shows this access as “Control your entire Mac and all apps”"), "from macOS 27.3 the Accessibility tip quotes what System Settings shows")
+    check(!ax273.contains("macOS calls this permission"), "the tip does not claim macOS calls it that")
     check(ax272.contains("never presses Return") && !ax272.contains("Control your entire Mac and all apps") && ax140.contains("never presses Return") && !ax140.contains("Control your entire Mac and all apps"), "earlier macOS versions do not quote a caption they do not show")
     check(GuideText.imWhy.contains("shortcut") && GuideText.imWhy.contains("Escape"), "the Input Monitoring tip says what is listened for")
     // Purpose strings are specific, active sentences about when recording happens.
