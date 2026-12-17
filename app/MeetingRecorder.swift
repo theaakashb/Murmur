@@ -543,7 +543,7 @@ struct MeetingTranscriber {
         if meeting.source.micOnly == false {
             // A tap delivers nothing while no tapped app plays (YouTube paused, a call not yet connected): idle, not a stall.
             if now - lastPlayingCheck >= 1 { lastPlayingCheck = now; themPlaying = tap?.isPlaying(AudioProcessList.all()) ?? true }
-            if systemAudioProblem == nil { watch(.them, themWatch.update(count: tap.map { t in t.queue.sync { t.buffers } } ?? 0, now: now, idle: !themPlaying)) }
+            if SystemAudioWatch.runsStallWatch(problem: systemAudioProblem) { watch(.them, themWatch.update(count: tap.map { t in t.queue.sync { t.buffers } } ?? 0, now: now, idle: !themPlaying)) }
             if let tap {
                 let sample = tap.queue.sync(execute: { tap.heardSignal })
                 // Silence while an app plays may be a denied grant or a quiet or muted call: state the condition, never switch.

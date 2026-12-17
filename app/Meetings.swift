@@ -329,6 +329,11 @@ struct SystemAudioWatch {
     private(set) var noAudio = false
     private var unheardSince: TimeInterval?
 
+    /// Whether the call stream's stall-and-rebuild watch runs while `problem` is shown. It runs whenever a
+    /// tap exists, including while the "No call audio yet" notice shows: a quiet tap can still stall and
+    /// must be rebuilt, or the notice would never clear.
+    static func runsStallWatch(problem: String?) -> Bool { problem == nil || problem == noAudioMessage }
+
     /// One update per recorder tick. Hearing a sample latches `heard` and clears the notice for good;
     /// a pause resets the silence timer.
     mutating func update(heardSignal: Bool, playing: Bool, now: TimeInterval) {

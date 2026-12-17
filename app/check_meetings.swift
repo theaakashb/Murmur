@@ -323,11 +323,16 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             let message = SystemAudioWatch.noAudioMessage
             check(message.contains("If someone in the call is talking") && message.contains("System Audio Recording") && message.contains("record only your microphone"), "the notice states the condition, says where to allow access and offers the microphone")
             check(!message.contains("isn't getting") && !message.contains("denied") && !message.contains("missing"), "the notice is not worded as a permission failure")
+            // The stall-and-rebuild watch must keep running while the no-call-audio notice shows, or a quiet tap that
+            // then stalls is never rebuilt and the notice never clears. Only a tap that never started skips it.
+            check(SystemAudioWatch.runsStallWatch(problem: nil) && SystemAudioWatch.runsStallWatch(problem: message), "the stall watch runs while the no-call-audio notice shows")
+            check(!SystemAudioWatch.runsStallWatch(problem: "The call's audio could not be recorded (boom). Allow Murmur under System Audio Recording in System Settings → Privacy & Security, then start again."), "a tap that never started skips the stall watch")
             // The recorder never switches to microphone only on its own, and a microphone-only meeting never rebuilds the call tap.
             let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             let recorder = (try? String(contentsOf: dir.appendingPathComponent("MeetingRecorder.swift"), encoding: .utf8)) ?? ""
             check(!recorder.isEmpty && recorder.components(separatedBy: "micOnly = true").count == 2, "only the user's switch sets micOnly")
             check(recorder.components(separatedBy: "continueWithMicrophoneOnly").count == 2, "the recorder only defines the microphone-only switch; the user's button calls it")
+            check(recorder.contains("if SystemAudioWatch.runsStallWatch(problem: systemAudioProblem) { watch(.them,"), "tick gates the call stall watch on runsStallWatch, so the notice does not switch it off")
             if let start = recorder.range(of: "private func rebuild("), let end = recorder.range(of: "/// Applies one stream's watch result") {
                 let body = String(recorder[start.lowerBound..<end.lowerBound])
                 check(body.contains("meeting.source.micOnly") && !body.contains("audioWatch"), "rebuild respects micOnly and keeps the meeting's heard latch")
