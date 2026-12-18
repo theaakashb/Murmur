@@ -204,6 +204,11 @@ struct DictionaryView: View {
 
 struct SettingsView: View {
     @AppStorage("style") private var styleRaw = Style.polish.rawValue
+    @AppStorage("cleanupFillers") private var fillers = true
+    @AppStorage("cleanupCorrections") private var corrections = true
+    @AppStorage("cleanupLists") private var lists = true
+    @AppStorage("cleanupPunctuation") private var punctuation = true
+    @AppStorage("cleanupSpokenCommands") private var spoken = true
     @AppStorage("keepListeningMinutes") private var keep = 15
     @State private var confirmClear = false
     @AppStorage("historyEnabled") private var historyEnabled = true
@@ -212,7 +217,8 @@ struct SettingsView: View {
     @State private var kb = KeyboardFlags()
     @State private var modelRev = 0
     @State private var modelError: String?
-    private var voiceLabel: String { Style(rawValue: styleRaw).flatMap { s in Style.allCases.firstIndex(of: s).map { GuideText.tone[$0] } } ?? "" }
+    private var style: Style { Style.stored(styleRaw) }
+    private var options: CleanupOptions { CleanupOptions(fillers: fillers, corrections: corrections, lists: lists, punctuation: punctuation, spoken: spoken) }
     private var keepLabel: String { keep == 0 ? "Off" : keep < 0 ? "Until I turn it off" : "\(keep) minutes" }
     private var retentionLabel: String { PhoneHistoryRetention(rawValue: historyRetention)?.label ?? "" }
     private var keyboardValue: String { !kb.seen ? "Not added" : kb.fullAccess ? "On" : "Full Access off" }
@@ -221,12 +227,15 @@ struct SettingsView: View {
         NavigationStack {
             Screen("Settings") {
                 Menu {
-                    Picker("Voice", selection: $styleRaw) { ForEach(Array(zip(Style.allCases, GuideText.tone)), id: \.0.rawValue) { Text($0.1).tag($0.0.rawValue) } }
-                } label: { SettingRow(label: "Voice", value: voiceLabel, chevron: "chevron.up.chevron.down") }.ruledRow()
-                    .onChange(of: styleRaw) { _, v in
-                        // The keyboard reads the style from the shared session state.
-                        if !AppEnv.uitest { var s = SharedStore().session; s.style = Style(rawValue: v) ?? .polish; SharedStore().session = s }
-                    }
+                    Picker("Cleanup style", selection: styleBinding) { ForEach(Style.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) } }
+                } label: { SettingRow(label: "Cleanup style", value: style.label, chevron: "chevron.up.chevron.down") }.ruledRow()
+                Text(options.anyEnabled ? style.help : "Every switch is off: your words stay as dictated, apart from dictionary spellings.").font(Fonts.body(13)).foregroundStyle(Palette.muted).ruledRow()
+                ForEach(CleanupOptions.Flag.toggles, id: \.self) { flag in
+                    HStack(spacing: 0) {
+                        Toggle(flag.title, isOn: switchBinding(flag, binding(for: flag))).font(Fonts.body(16)).foregroundStyle(Palette.ink).tint(Palette.blue)
+                        InfoButton(text: flag.help(inMode: false))
+                    }.ruledRow()
+                }
                 Menu {
                     Picker("Keep listening for", selection: $keep) { Text("Off").tag(0); Text("5 minutes").tag(5); Text("15 minutes").tag(15); Text("Until I turn it off").tag(-1) }
                 } label: { SettingRow(label: "Keep listening for", value: keepLabel, chevron: "chevron.up.chevron.down") }.ruledRow()
@@ -264,6 +273,48 @@ struct SettingsView: View {
         }
         .onAppear { refreshKeyboard() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in refreshKeyboard() }
+    }
+    /// Only a pick in the style menu runs `select` (which stores the Polish and Professional flags). The switches
+    /// write `styleRaw` directly in `switchBinding`, so going all off must not pass through here and clear them.
+    private var styleBinding: Binding<String> {
+        Binding(get: { styleRaw }, set: { v in
+            let style = Style.stored(v)
+            if styleRaw != style.rawValue { styleRaw = style.rawValue }
+            reflect(CleanupSettings.select(style))
+            syncSession(style)
+        })
+    }
+    private func binding(for flag: CleanupOptions.Flag) -> Binding<Bool> {
+        switch flag {
+        case .fillers: $fillers
+        case .corrections: $corrections
+        case .lists: $lists
+        case .punctuation: $punctuation
+        case .spoken: $spoken
+        case .polish, .professional: .constant(false)
+        }
+    }
+    private func switchBinding(_ flag: CleanupOptions.Flag, _ value: Binding<Bool>) -> Binding<Bool> {
+        Binding(get: { value.wrappedValue }, set: { new in
+            value.wrappedValue = new
+            var o = options
+            o[keyPath: flag.path] = new
+            let style = CleanupSettings.switchesChanged(o)
+            if styleRaw != style.rawValue { styleRaw = style.rawValue }
+            syncSession(style)
+        })
+    }
+    /// Toggles changed from a style change (Polish or Professional restores the standard edits).
+    private func reflect(_ o: CleanupOptions) {
+        if fillers != o.fillers { fillers = o.fillers }
+        if corrections != o.corrections { corrections = o.corrections }
+        if lists != o.lists { lists = o.lists }
+        if punctuation != o.punctuation { punctuation = o.punctuation }
+        if spoken != o.spoken { spoken = o.spoken }
+    }
+    /// The keyboard reads the style from the shared session state.
+    private func syncSession(_ style: Style) {
+        if !AppEnv.uitest { var s = SharedStore().session; s.style = style; SharedStore().session = s }
     }
     private func refreshKeyboard() {
         if AppEnv.uitest { kb = KeyboardFlags(seen: true, fullAccess: true); return }

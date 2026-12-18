@@ -6,7 +6,7 @@ serializes. Expected outputs are the *ideal* cleanup under the conventions below
 before and independently of RuleCleaner. Some ideals are beyond the rule baseline on
 purpose, so exact-match below 100% is expected and honest.
 
-Option codes: F = fillers, C = corrections, L = lists, "-" = all off (faithful).
+Option codes: F = fillers, C = corrections, L = lists, "-" = all off.
 `None` as expected means "unchanged" (identical to input).
 
 Labeling conventions
@@ -331,7 +331,7 @@ for opts, exp in [
 ]:
     add("independence", [("Um, agenda: first, uh, intros at nine, sorry, ten, second demos.", opts, exp, ["numbers"])])
 
-# --- Faithful preset (all off): nothing changes ---------------------------------------
+# --- All switches off: nothing changes ---------------------------------------
 add("all-off", [
     ("Um, please send the report.", OFF, U),
     ("Meet Tuesday—sorry, Thursday at three.", OFF, U, ["numbers"]),

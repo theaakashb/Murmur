@@ -143,17 +143,18 @@ struct OnboardingView: View {
         }
     }
 
-    // 3. Your voice: the sentence in four styles
+    // 3. Your voice: the sentence in three styles
     private var voice: some View {
         let styles = Array(zip(Style.allCases, GuideText.tone))
         let cleanupReady = store.localURL(.murmurCleanupQ8) != nil
         return VStack(alignment: .leading, spacing: 18) {
             guideHeader(GuideText.voiceTitle, line: guide.header, more: GuideText.voiceMore + " " + GuideText.sampleShort)
             VStack(spacing: 8) {
-                ForEach(styles, id: \.0) { style, label in
-                    Button { styleRaw = style.rawValue } label: {
+                ForEach(styles, id: \.0) { style, tone in
+                    Button { selectStyle(style) } label: {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(label).font(Fonts.body(16, .medium))
+                            Text(style.label).font(Fonts.body(16, .medium))
+                            Text(tone).font(Fonts.body(12)).foregroundStyle(Palette.muted)
                             RevealText(text: previewText(style)).font(Fonts.body(14)).foregroundStyle(Palette.muted)
                                 .lineLimit(styleRaw == style.rawValue ? nil : 2)
                         }.foregroundStyle(Palette.ink).row(on: styleRaw == style.rawValue)
@@ -172,6 +173,13 @@ struct OnboardingView: View {
         .task { await loadPreviews() }
     }
 
+    private func selectStyle(_ style: Style) {
+        CleanupSettings.select(style)
+        styleRaw = style.rawValue
+        // The keyboard reads the style from the shared session state.
+        if !AppEnv.uitest { var s = SharedStore().session; s.style = style; SharedStore().session = s }
+    }
+
     private func previewText(_ style: Style) -> String {
         switch guide.preview(style) { case .ready(let t): t; case .loading: "…"; case .failed: "Not available" }
     }
@@ -179,7 +187,7 @@ struct OnboardingView: View {
     private func loadPreviews() async {
         if guide.capture == .idle || guide.capture == .nothingHeard { guide.useSample() }
         guard let raw = guide.heardText else {
-            if guide.previews.isEmpty { guide.begin(rules: Dictionary(uniqueKeysWithValues: zip(Style.allCases, sample.samples))) }
+            if guide.previews.isEmpty { guide.begin(rules: Dictionary(uniqueKeysWithValues: zip(Style.allCases, sample.samples.dropFirst()))) }
             return
         }
         if guide.previews.isEmpty { guide.begin(rules: GuidePreviews.instant(raw)) }

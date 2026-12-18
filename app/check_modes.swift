@@ -94,7 +94,7 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         let suite = "murmur-modes-check-\(UUID())"
         guard let defaults = UserDefaults(suiteName: suite) else { print("FAIL: no defaults suite"); exit(1) }
         defer { defaults.removePersistentDomain(forName: suite) }
-        let saved = [WritingMode(name: "A", apps: ["a"], websites: ["b.com/c"], triggers: ["d"], options: .faithful, tone: .veryCasual, screenContext: false, instructions: "Short.")]
+        let saved = [WritingMode(name: "A", apps: ["a"], websites: ["b.com/c"], triggers: ["d"], options: .allOff, tone: .veryCasual, screenContext: false, instructions: "Short.")]
         WritingModes.save(saved, to: defaults)
         check(WritingModes.load(from: defaults) == saved + WritingMode.presets, "modes round-trip through defaults, presets seeded after them")
         check(WritingModes.load(from: UserDefaults(suiteName: suite + "-empty")!) == WritingMode.presets, "no saved modes loads as the presets")
@@ -106,8 +106,8 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
             DictationStyle.needsScreenContext(mode: mode, modes: modes, settings: captureSettings)
         }
         check(!captures(), "Strict does not read screen context with a stored AI provider")
-        captureSettings.options = .faithful
-        check(!captures(), "Faithful does not read screen context")
+        captureSettings.options = .allOff
+        check(!captures(), "All-off does not read screen context")
         captureSettings.options = CleanupOptions(polish: true)
         check(captures(), "Polish reads opted-in context")
         var natural = captureSettings; natural.options = .standard
@@ -138,8 +138,8 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         let ctx = ScreenContext(selected: "Ayesha", clipboard: "", window: "")
         let inherit = DictationStyle(mode: WritingMode(name: "Inherit"), settings: settings, context: ctx)
         check(inherit.options == settings.options && inherit.tone == .formal && inherit.context == ctx && inherit.instructions.isEmpty, "unset overrides inherit the settings")
-        let override = DictationStyle(mode: WritingMode(options: .faithful, tone: .casual, screenContext: false, instructions: String(repeating: "x", count: 2_500)), settings: settings, context: ctx)
-        check(override.options == .faithful && override.tone == .casual && override.context == nil, "set overrides replace the settings, and context off drops it")
+        let override = DictationStyle(mode: WritingMode(options: .allOff, tone: .casual, screenContext: false, instructions: String(repeating: "x", count: 2_500)), settings: settings, context: ctx)
+        check(override.options == .allOff && override.tone == .casual && override.context == nil, "set overrides replace the settings, and context off drops it")
         check(override.instructions.count == WritingModeLimits.instructions, "instructions are capped at 2,000 characters")
         settings.screenContext = false
         check(DictationStyle(mode: nil, settings: settings, context: ctx).context == nil, "global context off and no mode: no context")
@@ -217,28 +217,28 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         check(email == .insert("Hi Sarah,\n\nThe report is ready.\n\nBest regards,\nKartik"), "email layout keeps its punctuation: \(email)")
 
         // A mode can turn cleanup on while the settings have it off.
-        var faithful = p.settings
-        faithful.options = .faithful
-        try p.update(faithful)
+        var allOffSettings = p.settings
+        allOffSettings.options = .allOff
+        try p.update(allOffSettings)
         providers.custom = MockCloudCleaner { _ in "We ship it on Friday." }; providers.engine = providers.custom
         let modeOn = (await p.processAsync("we ship it on friday", style: DictationStyle(mode: WritingMode(options: polished), settings: p.settings), providers: providers)).outcome
-        check(modeOn == .insert("We ship it on Friday."), "a mode's cleanup options apply over faithful settings: \(modeOn)")
+        check(modeOn == .insert("We ship it on Friday."), "a mode's cleanup options apply over all-off settings: \(modeOn)")
 
-        let faithfulSpy = MockCloudCleaner { _ in "Changed." }
-        providers.custom = faithfulSpy; providers.engine = providers.custom
+        let allOffSpy = MockCloudCleaner { _ in "Changed." }
+        providers.custom = allOffSpy; providers.engine = providers.custom
         for route in [CleanupRoute.local, .custom] {
             providers.route = route
-            try p.update(faithful)
+            try p.update(allOffSettings)
             for tone in Tone.allCases {
-                let mode = WritingMode(options: .faithful, tone: tone)
+                let mode = WritingMode(options: .allOff, tone: tone)
                 let style = DictationStyle(mode: mode, settings: p.settings)
                 let output = (await p.processAsync("Hello Sam, we ship Friday.", style: style, providers: providers)).outcome
-                check(output == .insert("Hello Sam, we ship Friday."), "Faithful preserves wording and punctuation with \(tone) on \(route)")
-                let direct = (p.process("Hello Sam, we ship Friday.", style: DictationStyle(options: .faithful, tone: tone))).outcome
-                check(direct == .insert("Hello Sam, we ship Friday."), "direct Faithful style ignores \(tone) on \(route)")
+                check(output == .insert("Hello Sam, we ship Friday."), "All-off preserves wording and punctuation with \(tone) on \(route)")
+                let direct = (p.process("Hello Sam, we ship Friday.", style: DictationStyle(options: .allOff, tone: tone))).outcome
+                check(direct == .insert("Hello Sam, we ship Friday."), "direct All-off style ignores \(tone) on \(route)")
             }
         }
-        check(faithfulSpy.messages.isEmpty, "Faithful never invokes AI cleanup")
+        check(allOffSpy.messages.isEmpty, "All-off never invokes AI cleanup")
 
         // MARK: Presets
         let ud = UserDefaults(suiteName: "murmur-modes-check-\(UUID().uuidString)")!
@@ -297,8 +297,8 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         let old = try JSONDecoder().decode(WritingMode.self, from: JSONEncoder().encode(custom))
         check(old.transform == nil, "a mode without a transform decodes as before")
 
-        providers.route = .custom; faithful.options = .standard
-        try p.update(faithful)
+        providers.route = .custom; allOffSettings.options = .standard
+        try p.update(allOffSettings)
         let presetSpy = MockCloudCleaner { _ in "Investigate why login fails after the update.\n\nVerify: run the login tests." }
         providers.custom = presetSpy; providers.engine = providers.custom
         let styled = DictationStyle(mode: ps[0], settings: p.settings)

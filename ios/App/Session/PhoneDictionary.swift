@@ -1,6 +1,5 @@
 import Foundation
 import Combine
-import UIKit
 
 @MainActor final class PhoneDictionary: ObservableObject {
     static let shared = PhoneDictionary()
@@ -10,16 +9,9 @@ import UIKit
     private var ledger: CorrectionLedger?
     init(directory: URL = URL.applicationSupportDirectory.appendingPathComponent("Dictionary", isDirectory: true), defaults: UserDefaults = .standard) {
         do {
-            let language = UITextChecker.availableLanguages.first { $0.lowercased().hasPrefix("en") }
-            let common: ((String) -> Bool)? = language.map { language in
-                { word in
-                    MainActor.assumeIsolated {
-                        let range = NSRange(location: 0, length: (word as NSString).length)
-                        return UITextChecker().rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: language).location == NSNotFound
-                    }
-                }
-            }
-            let store = try DictionaryStore(directory: directory, isCommonWord: common)
+            // The shipped word list, as on the Mac: ordinary words and known names get the same answers on both.
+            let lexicon = EnglishLexicon.shared
+            let store = try DictionaryStore(directory: directory, isCommonWord: { lexicon.isCommonWord($0) }, isKnownName: { lexicon.isKnownName($0) })
             // Keep the legacy value intact until every old term has been imported.
             if let legacy = defaults.string(forKey: "dictionary"), !legacy.isEmpty {
                 for term in legacy.split(separator: "\n").map(String.init) where !store.entries.contains(where: { $0.preferred == term }) {

@@ -95,9 +95,13 @@ final class DictionaryStore {
     /// The lexicon for lexicon-gated respelling and learned-variant skipping; nil disables both. Set once where the store is built (VOCABULARY.md).
     var isCommonWord: ((String) -> Bool)?
 
-    init(directory: URL, isCommonWord: ((String) -> Bool)? = nil) throws {
+    /// Says a Capitalized word is already a known name, so only a doubled letter may respell it. Without it, the lexicon is asked about the capitalized word.
+    var isKnownName: ((String) -> Bool)?
+
+    init(directory: URL, isCommonWord: ((String) -> Bool)? = nil, isKnownName: ((String) -> Bool)? = nil) throws {
         self.directory = directory
         self.isCommonWord = isCommonWord
+        self.isKnownName = isKnownName
         try reload()
     }
 
@@ -251,7 +255,7 @@ final class DictionaryStore {
                 if let entry = table[key] { return (length, entry) }
                 guard length == 1, key.count >= 5, key.allSatisfy(\.isLetter), let common = isCommonWord, !common(key) else { return nil }
                 // Recognized names allow only one doubled letter, not broader phonetic swaps.
-                let unfamiliar = key.count >= 6 && !common(key.capitalized)
+                let unfamiliar = key.count >= 6 && !(isKnownName ?? common)(key.capitalized)
                 let exact = terms.filter { TermText.fold($0.preferred) == key }
                 let candidates = exact.isEmpty ? terms.filter { term in
                     (unfamiliar || Self.addsDoubledLetter(to: key, spelling: TermText.fold(term.preferred))) &&
@@ -293,6 +297,12 @@ final class DictionaryStore {
             let variants = entry.variants.filter { !Self.skipLearnedVariant($0, entry: entry, isCommonWord: isCommonWord) }
             return variants.isEmpty ? ["text": entry.preferred] : ["text": entry.preferred, "aliases": variants]
         }
+    }
+
+    /// Preferred spellings only, never variants, of enabled entries that are not command targets: the
+    /// words a cloud transcriber with a documented vocabulary field may receive with the audio.
+    var transcriptionTerms: [String] {
+        entries.filter { $0.enabled && !Self.isCommandTarget($0) }.map(\.preferred)
     }
 
     /// Entries a cloud stage may receive for this text: enabled entries whose preferred spelling
@@ -406,6 +416,15 @@ struct DictionarySuggestion: Equatable, Identifiable {
 /// and Whisper spelled it more than one way, or when one spelling spans `minSingle` dictations.
 /// `preferred` is the spelling cleanup wrote most often in the final text, else the most heard one.
 enum DictionarySuggestions {
+    /// The heard-as words an accepted suggestion stores: a known name spelled unlike the entry ("Robert" for
+    /// "Zorvix") is dropped, since the model already hears that name right and a variant would rewrite it.
+    /// Only the accept path calls this; variants the user types are never filtered.
+    static func storedHeard(_ heard: [String], preferred: String, isKnownName: (String) -> Bool) -> [String] {
+        heard.filter { word in
+            let key = TermText.fold(word)
+            return key.contains(" ") || CorrectionFilter.letters(key) == CorrectionFilter.letters(preferred) || !isKnownName(key.capitalized)
+        }
+    }
     // ponytail: greedy grouping of single words by spelling; two-word forms ("True Naz") are not found.
     static func find(_ dictations: [(raw: String, final: String)], entries: [DictionaryEntry], dismissed: Set<String>,
                      isCommonWord: (String) -> Bool, minDictations: Int = 2, minSingle: Int = 4, limit: Int = 12) -> [DictionarySuggestion] {

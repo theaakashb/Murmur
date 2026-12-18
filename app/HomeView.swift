@@ -97,8 +97,13 @@ extension SettingsView {
                 }
             }
             .overlay(alignment: .top) { rule }.padding(.top, 8)
-            Button("Replay Welcome Guide", action: replayGuide)
-                .buttonStyle(InkButtonStyle(kind: .outline)).padding(.top, 28)
+            HStack(spacing: 8) {
+                Button("Replay Welcome Guide", action: replayGuide).buttonStyle(InkButtonStyle(kind: .outline))
+                Button("Terms") { termsSheet = .terms }.buttonStyle(InkButtonStyle(kind: .plain))
+                Button("Model Licences") { termsSheet = .licences }.buttonStyle(InkButtonStyle(kind: .plain))
+            }
+            .padding(.top, 28)
+            .sheet(item: $termsSheet) { GuideSheetView(kind: $0, controller: controller) }
         }
     }
 }

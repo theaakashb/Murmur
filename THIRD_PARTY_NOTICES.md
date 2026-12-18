@@ -59,24 +59,24 @@ FluidAudio's package includes these targets, which are linked into the FluidAudi
 - The dictation language picker shows flag images from **lipis/flag-icons** v7.6.0 (MIT, Copyright (c) 2013 Panayiotis Lipiridis, https://github.com/lipis/flag-icons), commit `0d8909b00aa8418802a5abf2afa82356b129a7ef`. Licence checked at that commit: MIT, the repository's only licence file (https://github.com/lipis/flag-icons/blob/0d8909b00aa8418802a5abf2afa82356b129a7ef/LICENSE). 33 unmodified `flags/4x3` SVGs (158,740 bytes) are in `windows/src/Murmur.App/Assets/Flags/`, with the upstream LICENSE (SHA-256 `fc0231cc…0336`) and the per-file SHA-256 list in that folder's README. Windows has no emoji flag glyphs, so the Mac's emoji flags are not used there.
 - Release duty: ship `Assets/Flags/LICENSE` with the Windows app (the project copies it beside the SVGs).
 
-### SCOWL English word list (bundled in the Windows app)
+### SCOWL English word list (bundled in the Mac and Windows apps)
 
-- `windows/shared/lexicon/english-scowl-60.txt.gz`: 88,210 lowercase American English words from SCOWL (Spell Checker Oriented Word Lists) by Kevin Atkinson, https://github.com/en-wl/wordlist, release `rel-2026.02.25`, size 60. It stands in for the spell checker the Mac uses to tell ordinary words from names.
+- `windows/shared/lexicon/english-scowl-60.txt.gz`: 88,210 lowercase American English words from SCOWL (Spell Checker Oriented Word Lists) by Kevin Atkinson, https://github.com/en-wl/wordlist, release `rel-2026.02.25`, size 60. Both apps use it to tell ordinary words from names.
 - License: the SCOWL notice in `windows/shared/lexicon/LICENSE` (permission to use, copy, modify, distribute and sell, provided the copyright notice and permission notice appear in all copies and supporting documentation; provided "as is"). The AU, UKACD and WordNet terms in the upstream `Copyright` file do not apply to this list, which is American, size 60 and drawn from none of those parts. Checked November 19, 2026.
+- `windows/shared/lexicon/english-names-60.txt.gz`: 8,995 lowercased words from the same release and selection that SCOWL lists only with a capital letter (names), used only to recognise a name; same licence.
 - **Modified:** words with capital letters, abbreviations and special categories removed, then sorted and gzipped (`windows/tools/lexicon/`). Provenance, SHA-256 and measurements: `windows/shared/lexicon/README.md`.
-- Release duty: ship `windows/shared/lexicon/LICENSE` with the Windows app.
+- Release duty: ship `windows/shared/lexicon/LICENSE` with each app (the Mac build copies it as `SCOWL-LICENSE`).
 
-### Vedu Scribe 0.8B, GGUF (downloaded at run time on Windows)
+### Murmur Cleanup 1.2B, GGUF (downloaded at run time on Windows)
 
-- Apache-2.0.
-- **Modified:** converted from the MLX checkpoint `heyvedu/vedu-scribe-0.8b@7dced58`, a fine-tune of `Qwen/Qwen3.5-0.8B`. Steps: dequantize, repack, requantize to Q8_0, and edit the header to 24 layers (`module-one/cleanup/convert_gguf.py`).
-- These are not the original weights, and HeyVedu and the Qwen team have not endorsed them.
-- Hosted at https://huggingface.co/clouddevaakash/vedu-scribe-0.8b-gguf (revision `edf275972c822fb7787226a89afa4282feb74ec4`), with the Apache-2.0 text and this modification notice. The Windows app downloads it from there, pinned by revision and SHA-256.
+- LFM Open License v1.0, the license of the model it is fine-tuned from (`LiquidAI/LFM2.5-1.2B-Instruct`, Liquid AI). The license text is under Murmur Cleanup 1.2B below.
+- **Modified:** the Mac's fine-tune, merged to fp16 and converted to GGUF at Q8_0 with llama.cpp (`convert_hf_to_gguf.py --outtype q8_0`). These are not Liquid AI's weights, and Liquid AI has not endorsed them.
+- Hosted at https://huggingface.co/clouddevaakash/murmur-cleanup-1.2b-gguf (revision `d31cf65`, per `windows/HANDOFF.md` on the `windows` branch), with the license and this modification notice. The Windows app downloads it from there, pinned by revision and SHA-256. Checked December 3, 2026 against the Windows notes, not against the hosted file.
 
 ### Gemma 3 4B, GGUF (Windows local meeting notes, downloaded at run time)
 
 - Gemma 3 4B instruction-tuned by Google, as the Q4_K_M GGUF `gemma-3-4b-it-Q4_K_M.gguf` from https://huggingface.co/ggml-org/gemma-3-4b-it-GGUF (revision `d0976223747697cb51e056d85c532013931fe52e`; 2,489,757,856 bytes; SHA-256 `882e8d2db44dc554fb0ea5077cb7e4bc49e7342a1f0da57901c0802ea21a0863`). The card is tagged `gemma` and names `base_model: google/gemma-3-4b-it`. Checked November 21, 2026 through the Hugging Face model API, and the SHA-256 and size recomputed on the file the benchmark ran.
-- Terms: Gemma is provided under and subject to the Gemma Terms of Use, https://ai.google.dev/gemma/terms. This is not an open-source licence. The use restrictions are the Gemma Prohibited Use Policy, https://ai.google.dev/gemma/prohibited_use_policy.
+- Terms: Gemma is provided under and subject to the Gemma Terms of Use, https://gemma.ai/resources/terms. This is not an open-source licence. The use restrictions are the Gemma Prohibited Use Policy, https://gemma.ai/resources/prohibited-use.
 - Murmur does not change the weights and does not bundle or redistribute them: the Windows app downloads the file from Hugging Face only when the user asks for it, and the download confirmation shows the terms notice and the Prohibited Use Policy link before any byte is fetched. Murmur does not provide the model as a service. If a release ever bundles or hosts the file, the terms' redistribution duties apply (pass on the use restrictions and this notice, state the terms' location, mark any change) and this section must be updated first.
 - Runs through LLamaSharp and llama.cpp (see above), locally; the transcript is never sent anywhere.
 - Windows only: the Mac does not use it.

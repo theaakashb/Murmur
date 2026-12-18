@@ -389,7 +389,7 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         try p.dictionary.add(preferred: "spaceyboi", variants: ["spacey boy"], source: .learned)
         try p.dictionary.add(preferred: "Shelfmate", variants: [], source: .learned)
         var settings = p.settings
-        settings.options = .faithful
+        settings.options = .allOff
         try p.update(settings)
         var provider = try OpenAICompatibleTranscriptionProvider(baseURL: "https://stt.example.test", model: "whisper-1", apiKey: testKey)
         let speech = WAVAudio.encodePCM16(tone(seconds: 1, amplitude: 0.3), sampleRate: 48_000)
@@ -402,7 +402,20 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         check(text == raw, "raw provider text remains available for history")
         check((p.process(text)).outcome == .insert("Call Aakash and spaceyboi."), "manual and learned variants correct without ASR hints or cleanup")
         check(!transport.lastBody.contains("name=\"prompt\"") && !transport.lastBody.contains("Shelfmate"), "whole dictionary stays out of custom ASR")
-        check((p.process("Send a shelf made report.")).outcome == .insert("Send a shelf made report."), "preferred-only learned entry does not make faithful correction fuzzy")
+        // OpenAI documents `keywords[]` for gpt-transcribe: only enabled preferred spellings go with the audio.
+        let terms = p.dictionary.transcriptionTerms
+        check(terms == ["Aakash", "spaceyboi", "Shelfmate"], "cloud vocabulary is the enabled preferred spellings")
+        var openAI = try OpenAICompatibleTranscriptionProvider(baseURL: "https://api.openai.com", model: "gpt-transcribe", apiKey: testKey)
+        let keyed = MockTransport(HTTPResult(status: 200, body: response))
+        openAI.transport = keyed
+        await checkA(await ProviderTranscription.runDetailed(provider: openAI, audioData: speech, vocabulary: terms).outcome == .transcript(raw), "gpt-transcribe request succeeds")
+        for term in terms { check(keyed.lastBody.contains("name=\"keywords[]\"\r\n\r\n\(term)\r\n"), "keywords[] carries \(term)") }
+        check(!keyed.lastBody.contains("Akash") && !keyed.lastBody.contains("spacey boy") && !keyed.lastBody.contains(raw) && !keyed.lastBody.contains("name=\"prompt\""), "variants, transcripts and prompts are not sent")
+        let none = MockTransport(HTTPResult(status: 200, body: response))
+        openAI.transport = none
+        _ = await ProviderTranscription.runDetailed(provider: openAI, audioData: speech)
+        check(!none.lastBody.contains("keywords"), "an empty dictionary sends no keywords field")
+        check((p.process("Send a shelf made report.")).outcome == .insert("Send a shelf made report."), "preferred-only learned entry does not make all-off correction fuzzy")
         var providers = CleanupProviders(route: .custom)
         settings.options = .standard; settings.options.polish = true
         try p.update(settings)
@@ -547,7 +560,7 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         let key = APIKey("shape-key")!
         let apple: CleanupProvider = AppleCleanupProvider(), local: CleanupProvider = LocalModelCleanupProvider()
         check(apple.shape == CleanupShape(contextCaps: .init(selected: 400, clipboard: 400, window: 1_000), sectionTarget: 400, trustsModel: false, runsProfessional: false, selectionLimit: 3_000) && apple.modelID == nil, "Apple: capped context, 400-word sections, full guard, no Professional, 3,000-character voice-edit selection, no model id")
-        check(local.shape == CleanupShape(sectionTarget: 150, keepsCorrectionsAttached: true, fixedPrompt: true, naturalIsModelPass: true) && local.modelID == LocalCleanupIdentity.modelID, "local model: context and presets, 150-word sections kept with corrections")
+        check(local.shape == CleanupShape(sectionTarget: 150, keepsCorrectionsAttached: true, fixedPrompt: true, checksProfessional: true, naturalIsModelPass: true) && local.modelID == LocalCleanupIdentity.modelID, "local model: context and presets, 150-word sections kept with corrections, Professional drift check")
         let custom = try? OpenAICompatibleCleanupProvider(baseURL: "https://api.example.com/v1", model: "m", apiKey: key)
         check(custom?.shape == CleanupShape() && custom?.shape.trustsModel == true && custom?.shape.runsProfessional == true && custom?.shape.selectionLimit == 8_000 && custom?.shape.fixedPrompt == false && custom?.shape.naturalIsModelPass == false && custom?.modelID == "m" && (custom?.forMeetingNotes() as? OpenAICompatibleCleanupProvider)?.timeout == OpenAICompatibleCleanupProvider.maximumTimeout, "custom cleanup: its model id, the longest notes wait")
         check(apple.forMeetingNotes() is AppleCleanupProvider, "providers without a longer wait are unchanged for notes")

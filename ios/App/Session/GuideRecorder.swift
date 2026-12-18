@@ -32,17 +32,17 @@ import AVFoundation
     }
 }
 
-/// The four styles of one sentence. Faithful and Natural are the local rules at once; Polish and Professional run the cleanup model through the
-/// same guard as a dictation, and are nil when it cannot (model missing or the run failed).
+/// The three styles of one sentence. Natural is the local rules at once; Polish and Professional run the cleanup model through the
+/// same guard as a dictation, and are nil when it cannot (model missing or the run failed). The guide always previews the standard switches.
 enum GuidePreviews {
-    static let rules = CleanupOptions(fillers: true, corrections: true, lists: true, punctuation: true, spoken: true)
+    static let rules = CleanupOptions.standard
 
     static func instant(_ raw: String) -> [Style: String] {
-        [.faithful: raw, .strict: DictationCleanup.localRules(raw, terms: [], options: rules).text]
+        [.strict: DictationCleanup.localRules(raw, terms: [], options: rules).text]
     }
     static func model(_ raw: String, style: Style) async -> String? {
         guard ModelStore.shared.localURL(.murmurCleanupQ8) != nil else { return nil }
-        let text = try? await DictationCleanup.shared.cleanup(raw: raw, style: style)
+        let text = try? await DictationCleanup.shared.cleanup(raw: raw, style: style, options: rules)
         return text.flatMap { $0.isEmpty ? nil : $0 }
     }
 }

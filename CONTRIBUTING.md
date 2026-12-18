@@ -45,7 +45,7 @@ What users see after updating:
 - Sparkle's update dialog shows the release notes. `app/tools/package_update.sh` compares the app's pins with the last `v*` release tag and adds a "Model update" line naming each downloadable model whose revision changed, so the notes need no manual line. It stops if no earlier tag is fetched.
 - At launch, a retired folder that still exists is deleted if the current model is installed. Otherwise the model's Settings row says the update uses a newer model and offers Download, and the first launch of that build posts a "Model update available" notification (for the local cleanup model, only while it is the chosen cleanup) (asking for notification permission if needed). Clicking it opens the Settings pane with the model.
 - Downloading shows the size and license first, verifies every file, swaps the new folder in, then deletes the retired folders. A failed or cancelled download keeps the old folder.
-- Every installed model has a Reinstall button that downloads the version pinned by the running app and replaces the files only after they verify. Murmur never downloads a model without the user confirming.
+- Every installed model has a Reinstall button that downloads the version pinned by the running app and replaces the files only after they verify. Murmur never downloads a model without the user confirming, with one exception: the welcome guide downloads the speech model and the local cleanup model once the user accepts the Terms and model licences by continuing on page 1 (the total size is shown and the download can be cancelled and resumed). Settings and every other path keep the consent sheet.
 - If a release reuses a folder name with new contents, the file sizes no longer match the pins and the row shows the damaged-model message with Retry. Prefer a new folder name for each model version.
 
 ## Publication checks
@@ -72,6 +72,7 @@ app/check_ui.sh --light --compact --opaque --snapshot /tmp/murmur-home-light.png
 app/check_ui.sh --settings-search --light --compact --snapshot /tmp/murmur-search-light.png
 app/check_ui.sh --meetings --compact --light --snapshot /tmp/murmur-meetings.png
 app/check_ui.sh --paste-failed --bubble-only --snapshot /tmp/murmur-paste.png
+app/check_ui.sh --guide 1b --snapshot /tmp/murmur-guide-1b.png   # welcome guide; also 1t, 1l, 4s (sheets, with --compact), 2a-2r, 3a-3f, 4a-4j; add --light
 ```
 
 Standalone probes are in the [insertion spike](spike/README.md) and [model tooling](module-one/models/README.md) guides. A synthetic fixture is not live capture, insertion, or provider evidence.
