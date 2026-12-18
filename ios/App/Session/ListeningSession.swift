@@ -35,7 +35,7 @@ final class ListeningSession: ObservableObject {
     private var epoch = 0                    // bumped by stop() so a cancelled task cannot touch the next dictation
     private var requestID: UUID?
     @Published private(set) var recoverable: [UUID] = []
-    private let live = LiveActivityController()
+    private let live: any LiveActivityDriving
     private var expiresAt: Date?
     private var source = DictationSource.app
     private var timer: Timer?
@@ -53,9 +53,11 @@ final class ListeningSession: ObservableObject {
          pipeline: @escaping () -> DictationPipeline? = { DictationPipelines.current },
          audio: (any SessionAudio)? = nil,
          defaults: UserDefaults = .standard,
-         deliveryLifetime: TimeInterval = DeliveryContract.pendingLifetime) {
+         deliveryLifetime: TimeInterval = DeliveryContract.pendingLifetime,
+         live: (any LiveActivityDriving)? = nil) {
         self.store = store
         self.archive = archive
+        self.live = live ?? LiveActivityController()
         self.defaults = defaults
         self.deliveryLifetime = deliveryLifetime
         self.history = history ?? HistoryManager(store: store, defaults: defaults)
@@ -151,6 +153,34 @@ final class ListeningSession: ObservableObject {
         persist(); live.update(liveState)
         if let p = pipeline() { let style = style; Task { await p.warm(style: style) } }
     }
+
+    /// Starts a recording for a system Control (Control Center / Action button) with no field known yet:
+    /// the keyboard adopts it and asks before inserting. Throws a user-facing `ColdStartError` when capture cannot start.
+    func beginColdStart() async throws {
+        guard state == .off || state == .listening else { throw ColdStartError.alreadyRecording }
+        guard volatileRecording == nil else { throw ColdStartError.startFailed("Recover or discard the unsaved recording first.") }
+        let wasOff = state == .off
+        if wasOff {
+            do { try await start() } catch {
+                lastError = error.localizedDescription
+                throw ColdStartError.startFailed(error.localizedDescription)
+            }
+        }
+        guard state == .listening else { throw ColdStartError.alreadyRecording }
+        style = store.session.style
+        let req = KeyboardRequest(id: UUID(), field: nil)
+        store.request = req
+        await beginDictation(source: .keyboard)
+        guard state == .dictating, requestID == req.id else {
+            let message = lastError ?? "Murmur could not start recording."
+            if store.request?.id == req.id { store.request = nil }
+            if wasOff { stop() }
+            throw ColdStartError.startFailed(message)
+        }
+    }
+
+    /// Records a failure that happened before the session could start, so Home shows it when the app opens.
+    func noteError(_ message: String) { lastError = message }
 
     /// Handles murmur://listen from the keyboard hop: start the session; the UI shows "Listening is on. Swipe back."
     func handle(url: URL) async {
@@ -359,7 +389,9 @@ final class ListeningSession: ObservableObject {
 
     // MARK: Internals
 
-    private var liveState: ListeningActivityAttributes.ContentState { .init(expiresAt: expiresAt, dictating: state == .dictating) }
+    private var liveState: ListeningActivityAttributes.ContentState {
+        .init(expiresAt: expiresAt, dictating: state == .dictating, processing: state == .processing)
+    }
 
     private func rearm() {
         let e = ListeningPace.expiry(keep: KeepListening.stored(defaults), lastActivity: Date())

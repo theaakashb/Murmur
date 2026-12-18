@@ -210,6 +210,7 @@ struct SettingsView: View {
     @AppStorage("cleanupPunctuation") private var punctuation = true
     @AppStorage("cleanupSpokenCommands") private var spoken = true
     @AppStorage("keepListeningMinutes") private var keep = 15
+    @AppStorage(ColdStartFeature.defaultsKey, store: ColdStartFeature.groupDefaults) private var coldStartControl = false
     @State private var confirmClear = false
     @AppStorage("historyEnabled") private var historyEnabled = true
     @AppStorage("historyRetention") private var historyRetention = PhoneHistoryRetention.thirtyDays.rawValue
@@ -246,6 +247,14 @@ struct SettingsView: View {
                     SettingRow(label: "Action Button", value: "Set up", chevron: nil)
                     InfoButton(text: "Settings, then Action Button, then Shortcut. Choose Murmur and Start dictation.")
                 }.ruledRow()
+                HStack(spacing: 0) {
+                    Toggle("Control Center recording", isOn: $coldStartControl).font(Fonts.body(16)).foregroundStyle(Palette.ink).tint(Palette.blue)
+                    InfoButton(text: "Prototype, off by default. Adds a Murmur Recording control that starts recording without opening the app. Turn this on first, then add Murmur Recording in Control Center, or set Action Button to Controls, then Murmur Recording. The keyboard asks before inserting.")
+                }.ruledRow()
+                    .onChange(of: coldStartControl) { _, on in
+                        ColdStartFeature.setEnabled(on)
+                        ColdStartController.refreshControls()
+                    }
                 HStack(spacing: 0) {
                     Toggle("Save on this iPhone", isOn: $historyEnabled).font(Fonts.body(16)).foregroundStyle(Palette.ink).tint(Palette.blue)
                     if !historyEnabled { InfoButton(text: "New history stays in memory until Murmur quits. Existing history stays saved. Pending keyboard text and recovery audio may be saved until delivered.") }

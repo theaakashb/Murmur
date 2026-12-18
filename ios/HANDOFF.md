@@ -59,3 +59,11 @@ Work is paused. This file is what a new agent needs to pick it up. The App Revie
 8. `APP_REVIEW.md`: add that listening continues in the background with no Live Activity after the first dictation, and that audio mixes with other apps.
 9. Not built: Dictionary correction learning (the Mac version needs Accessibility; a narrower version could learn from edits made while the Murmur keyboard is showing), "typing saved" on Home (iPhone History keeps no recording durations), the user's own provider.
 10. Before an App Store release: EU trader status in App Store Connect (the owner's declaration), external TestFlight review, screenshots.
+
+## Cold-start prototype (Control Center / Action button)
+
+- Behind Settings › "Control Center recording" (App Group key `coldStartControlEnabled`, off by default). When on, a "Murmur Recording" control appears in Control Center and under Action Button › Controls; the control is disabled in the gallery until the switch is on.
+- The control runs `ColdStartRecordingIntent` (`AudioRecordingIntent` + `LiveActivityIntent`, `openAppWhenRun = false`), so the app is launched in the background when killed. It checks: flag on, microphone permission already granted, speech model downloaded, Live Activities enabled, not already recording. Failures throw a message the system can show, write a short failure notice into the Live Activity (12 s) and leave the message on Home.
+- Capture starts with a fieldless keyboard request and the Live Activity shows "Murmur is recording" with Finish (`FinishDictationIntent`); it shows "Writing it down…" through processing and ends when the result is delivered.
+- The keyboard adopts the recording while it is talking, while it is processing, and after it finished while the keyboard was closed; in every case it sets the current field and asks "Insert this dictation?" first. The result expires like other unclaimed keyboard text after 300 s.
+- Not verified on a phone: whether iOS launches the app in the background from Control Center / Action button with the app killed, whether `AudioRecordingIntent` permits microphone capture there, whether the thrown error message is shown as an alert, and whether the control appears in the Control Center and Action Button galleries as expected.

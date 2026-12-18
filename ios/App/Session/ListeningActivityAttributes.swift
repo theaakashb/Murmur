@@ -6,5 +6,7 @@ struct ListeningActivityAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         var expiresAt: Date?     // nil while dictating
         var dictating: Bool
+        var processing: Bool? = nil
+        var failure: String? = nil   // shown briefly when a system Control could not start recording
     }
 }
