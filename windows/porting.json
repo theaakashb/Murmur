@@ -210,7 +210,7 @@
         "windows/src/Murmur.Core/Meetings.cs",
         "windows/src/Murmur.Core/MeetingStreamFeed.cs"
       ],
-      "sha256": "e231940c517277aeac70a8dee97f9d07f8fca9489aeb0d5e2296c43a770bc72d"
+      "sha256": "8a4dff9e86365a1e09547a5cb7ada9be99363042a63d60fff196473d4818806e"
     },
     "app/ModelDownload.swift": {
       "csharp": [
@@ -322,7 +322,7 @@
         "windows/src/Murmur.Core/Settings.cs",
         "windows/src/Murmur.Core/JsonSettingsStore.cs"
       ],
-      "sha256": "6b232600d2ea733e17e5f41815eff5924b730db9b2b659b88f6775cc4d1e274f"
+      "sha256": "18f813276a5ad93e8f98928d7e3dc807f8d5b7d4751653367a627b1c7d6be3fd"
     },
     "app/SettingsView.swift": {
       "csharp": [
@@ -468,7 +468,7 @@
         "windows/tests/Murmur.Core.Tests/MeetingNotesTests.cs",
         "windows/tests/Murmur.Core.Tests/MeetingGoldenTests.cs"
       ],
-      "sha256": "35b28bc1b1f85e601904f03c42ec11a5f98ab8f082a4cf8b54371ceef083bda0"
+      "sha256": "e83a406b53b670e3ca0046c17c5774715dcd2712b967bcbd33be8e35a73829af"
     },
     "app/check_model_download.swift": {
       "csharp": [

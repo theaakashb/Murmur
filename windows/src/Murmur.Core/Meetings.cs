@@ -224,6 +224,40 @@ public static class MeetingLimits
         elapsed >= Warning ? Action.WarnCap : silentFor >= AskEnded ? Action.AskEnded : Action.None;
 }
 
+/// <summary>Watches the call's audio tap for silence (app/Meetings.swift SystemAudioWatch). A capture that Windows blocks can
+/// yield zeros, but so does a call where nobody has spoken yet or that is muted, so silence alone cannot tell a blocked capture
+/// from a quiet call: the notice states the condition and never switches the recording on its own. Once any non-zero sample has
+/// arrived the capture clearly works, so the watch latches <see cref="Heard"/> for the rest of the meeting and does not arm
+/// again after a tap rebuild (an output-device change such as a headset entering call mode).</summary>
+public sealed class SystemAudioWatch
+{
+    /// <summary>Seconds of playing audio with no non-zero sample before the user is told.</summary>
+    public const double SilenceAfter = 5;
+    public const string NoAudioMessage = "No call audio yet. If someone in the call is talking, Windows may be blocking Murmur from capturing it, or record only your microphone.";
+    public const string NoAudioWarning = "No call audio yet. If someone in the call is talking, Windows may be blocking Murmur from capturing it.";
+    /// <summary>True when any non-zero sample has arrived in this meeting; latched for the whole meeting.</summary>
+    public bool Heard { get; private set; }
+    /// <summary>True while the tapped apps have played with no non-zero sample for <see cref="SilenceAfter"/> seconds.</summary>
+    public bool NoAudio { get; private set; }
+    double? unheardSince;
+
+    /// <summary>Whether the call stream's stall-and-rebuild watch runs while <paramref name="problem"/> is shown. It runs
+    /// whenever a tap exists, including while the "No call audio yet" notice shows: a quiet tap can still stall and must be
+    /// rebuilt, or the notice would never clear.</summary>
+    public static bool RunsStallWatch(string? problem) => problem is null || problem == NoAudioMessage;
+
+    /// <summary>One update per recorder tick. Hearing a sample latches <see cref="Heard"/> and clears the notice for good;
+    /// a pause resets the silence timer.</summary>
+    public void Update(bool heardSignal, bool playing, double now)
+    {
+        if (heardSignal) Heard = true;
+        if (Heard || !playing) { unheardSince = null; NoAudio = false; return; }
+        var start = unheardSince ?? now;
+        unheardSince = start;
+        NoAudio = now - start >= SilenceAfter;
+    }
+}
+
 public static class MeetingConsent
 {
     public const int Version = 1;

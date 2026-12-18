@@ -380,5 +380,76 @@ public sealed class MeetingRecorderTests : IDisposable
         Assert.Empty(transcribed);
     }
 
+    [Fact]
+    public void FiveSecondsOfPlayingSilenceShowsTheConditionalNoticeAndHearingLatchesIt()
+    {
+        var recorder = Make();
+        recorder.Start(new MeetingSource("Zoom", "zoom"));
+        var call = audio.Calls[0];
+        call.HeardSignal = false; call.IsPlaying = true;
+        for (int i = 0; i < 5; i++) { clock += 1; audio.Mics[0].Buffers++; call.Buffers++; recorder.Tick(); }
+        Assert.Null(recorder.SystemAudioProblem); // under 5 s of playing silence
+        clock += 1; audio.Mics[0].Buffers++; call.Buffers++; recorder.Tick();
+        Assert.Equal(SystemAudioWatch.NoAudioMessage, recorder.SystemAudioProblem);
+        Assert.False(recorder.Live!.Source.MicOnly); // never switches on its own
+        call.HeardSignal = true;
+        clock += 0.2; audio.Mics[0].Buffers++; call.Buffers++; recorder.Tick();
+        Assert.Null(recorder.SystemAudioProblem); // hearing the call clears the notice
+        // A rebuilt tap starts with HeardSignal false again; the meeting's heard latch keeps the notice off.
+        call.HeardSignal = false;
+        for (int i = 0; i < 23; i++) { clock += 1; audio.Mics[0].Buffers++; call.Buffers++; recorder.Tick(); }
+        Assert.Null(recorder.SystemAudioProblem);
+        Assert.False(recorder.Live!.Source.MicOnly);
+    }
+
+    [Fact]
+    public void AQuietTapThatStallsWhileTheNoticeShowsIsStillRebuilt()
+    {
+        var recorder = Make();
+        recorder.Start(new MeetingSource("Zoom", "zoom"));
+        var call = audio.Calls[0];
+        call.HeardSignal = false; call.IsPlaying = true;
+        for (int i = 0; i < 6; i++) { clock += 1; audio.Mics[0].Buffers++; call.Buffers++; recorder.Tick(); }
+        Assert.Equal(SystemAudioWatch.NoAudioMessage, recorder.SystemAudioProblem);
+        // The tap now stops delivering buffers while the call app still plays: the stall watch must rebuild it even
+        // though the no-call-audio notice is showing, or the notice could never clear.
+        for (int i = 0; i < 4; i++) { clock += 1; audio.Mics[0].Buffers++; recorder.Tick(); }
+        Assert.Equal(2, audio.Calls.Count);
+        Assert.Single(recorder.Live!.Gaps);
+        Assert.StartsWith("The call's audio stopped", recorder.Warning);
+    }
+
+    [Fact]
+    public void SwitchingToMicrophoneOnlyStopsTheCallTapAndNeverRestartsIt()
+    {
+        var recorder = Make();
+        recorder.Start(new MeetingSource("Zoom", "zoom"));
+        var call = audio.Calls[0];
+        call.HeardSignal = false; call.IsPlaying = true;
+        for (int i = 0; i < 6; i++) { clock += 1; audio.Mics[0].Buffers++; call.Buffers++; recorder.Tick(); }
+        Assert.Equal(SystemAudioWatch.NoAudioMessage, recorder.SystemAudioProblem);
+        recorder.ContinueWithMicrophoneOnly();
+        Assert.True(recorder.Live!.Source.MicOnly);
+        Assert.Null(recorder.SystemAudioProblem);
+        Assert.Equal(1, call.Stops);
+        for (int i = 0; i < 20; i++) { clock += 1; audio.Mics[0].Buffers++; recorder.Tick(); }
+        Assert.Single(audio.Calls); // microphone-only never rebuilds or restarts the call stream
+    }
+
+    [Fact]
+    public void AfterAMinuteWithNoCallAudioTheWarningStatesTheConditionUntilTheCallIsHeard()
+    {
+        var recorder = Make();
+        recorder.Start(new MeetingSource("Zoom", "zoom"));
+        var call = audio.Calls[0];
+        call.HeardSignal = false; call.IsPlaying = false; // nothing playing: no 5 s notice
+        for (int i = 0; i < 61; i++) { clock += 1; audio.Mics[0].Buffers++; recorder.Tick(); }
+        Assert.Null(recorder.SystemAudioProblem);
+        Assert.Equal(SystemAudioWatch.NoAudioWarning, recorder.Warning);
+        call.HeardSignal = true; call.IsPlaying = true; call.Buffers++;
+        clock += 1; audio.Mics[0].Buffers++; recorder.Tick();
+        Assert.Null(recorder.Warning);
+    }
+
     public void Dispose() { try { Directory.Delete(root, true); } catch (IOException) { } }
 }

@@ -138,7 +138,6 @@ public static class Prefs
     public static readonly EnumSetting<MeetingIndicator> MeetingIndicator = Raw<MeetingIndicator>("meetingIndicator", IndicatorExtensions.Raw);
     /// <summary>The live meeting panel's top-right corner in screen pixels, x then y.</summary>
     public static readonly Setting<IReadOnlyList<double>> MeetingPanelTopRight = Doubles("meetingPanelTopRight");
-    public static readonly Setting<bool> OpenAtLoginDefaulted = Bool("openAtLoginDefaulted");
     /// <summary>The app build that last posted the model update notice, so each update posts it once.</summary>
     public static readonly Setting<string> ModelUpdateNoticeBuild = Text("modelUpdateNoticeBuild");
     /// <summary>Folded "heard" words of dismissed dictionary suggestions. Derived from dictations, so Delete All removes it.</summary>
