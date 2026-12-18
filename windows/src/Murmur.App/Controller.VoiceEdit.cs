@@ -10,16 +10,32 @@ internal sealed partial class Controller
     sealed record EditProbe(VoiceEdit.SessionResult Result, ActiveEdit? Active);
 
     readonly EditShortcutCapture editLatch = new();
+    /// <summary><see cref="EditTrigger.SameKey"/>: the dictation key, when text is selected. <see cref="EditTrigger.Off"/>: never. Otherwise a recorded separate chord.</summary>
     sealed record EditBinding(bool SameKey, EditChord? Separate);
     volatile EditBinding editBinding = new(true, null);
     Task<EditProbe>? editProbe;
     bool separateEditStart;
     double editPressedAt;
 
+    /// <summary>The stored voice-edit shortcut setting, decoded (app/EditShortcut.swift VoiceEditTrigger). Unknown values fall back to the same-key default.</summary>
+    VoiceEditTrigger.Decoded VoiceEditTriggerSetting =>
+        VoiceEditTrigger.Decode(s.Settings.Get(Prefs.VoiceEditShortcut), spec => VoiceEditBinding.Parse(spec, dictationVk));
+
     public void ReloadVoiceEditShortcut()
     {
-        string spec = s.Settings.Get(Prefs.VoiceEditShortcut);
-        editBinding = new(spec == EditTrigger.SameKey, VoiceEditBinding.Parse(spec, dictationVk));
+        var trigger = VoiceEditTriggerSetting;
+        editBinding = new(trigger.UsesDictationKey, trigger.SeparateShortcut);
+        // Off: a queued or showing voice-edit tip no longer applies (TipCards is null during the controller's own start-up).
+        if (!trigger.IsOn) TipCards?.VoiceEditTurnedOff();
+    }
+
+    /// <summary>Voice edit is on (not Off). When off, the dictation key always dictates and the tip stays hidden (app/VoiceEdit.swift).</summary>
+    public bool VoiceEditEnabled => VoiceEditTriggerSetting.IsOn;
+
+    /// <summary>Voice edit is on and has an engine, so the voice-edit tip may be queued or shown (app/VoiceEdit.swift voiceEditTipAvailable).</summary>
+    public bool VoiceEditTipAvailable
+    {
+        get { var routes = RouteSettings.Load(s.Settings); return VoiceEdit.VoiceEditTipAvailable(VoiceEditTriggerSetting, routes.Cleanup, routes); }
     }
 
     bool HandleVoiceEditKey(in KeyEvent e)

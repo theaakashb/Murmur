@@ -44,7 +44,7 @@ extension AppController {
     /// The dictation key was pressed: with "same key" and a readable selection this recording is a voice edit, started by
     /// the normal start. Nil means dictate as before; a refusal that must not dictate over the selection is returned to show.
     func voiceEditForDictationKey() -> Result<VoiceEditSession, VoiceEditRefusal>? {
-        guard voiceEditShortcut == EditTrigger.sameKey else { return nil }
+        guard VoiceEditTrigger(stored: voiceEditShortcut).usesDictationKey else { return nil }
         switch voiceEditSession() {
         case .success(let edit): return .success(edit)
         case .failure(let refusal): return refusal.dictates ? nil : .failure(refusal)
@@ -86,6 +86,12 @@ extension AppController {
         guard let engine = AIEngine.derive(cleanup: cleanupChoice) else { return false }
         return engine.unavailableReason(routes: routes) == nil
     }
+
+    /// Voice edit is on (not Off). When off, the dictation key always dictates and the tip stays hidden.
+    var voiceEditEnabled: Bool { VoiceEditTrigger(stored: voiceEditShortcut).isOn }
+
+    /// Voice edit is on and has an engine, so the voice-edit tip may be queued or shown.
+    var voiceEditTipAvailable: Bool { voiceEditEnabled && voiceEditReady }
 
     /// The instruction transcript is in, saved like a dictation: one engine call, then a verified replace or a Copy card.
     func runVoiceEdit(_ edit: VoiceEditSession, instruction: String, entry: HistoryEntry, store: HistoryRouter<HistoryEntry>, done: @escaping () -> Void) {

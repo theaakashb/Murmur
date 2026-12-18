@@ -117,13 +117,13 @@
       "csharp": [
         "windows/src/Murmur.Core/EditShortcut.cs"
       ],
-      "sha256": "880b83f5c58e59260d4a5accc21a8a3be982d64ab5b08cbc2c9ee2ba9fdf059d"
+      "sha256": "8d733ce76b4bac3ba29a15ad12f64820a2012dbbe96787d4fa69d22377969258"
     },
     "app/EditTrigger.swift": {
       "csharp": [
         "windows/src/Murmur.Core/EditTrigger.cs"
       ],
-      "sha256": "74756972502593db0caf9e20b04afd3f26b379851a379263044dc5fa99689827"
+      "sha256": "64fa14fa1876b61c5f298d34887a80e4c5473af8862fed708f87af2840ad858a"
     },
     "app/EnglishLexicon.swift": {
       "csharp": [
@@ -354,13 +354,13 @@
       "csharp": [
         "windows/src/Murmur.Core/VoiceEdit.cs"
       ],
-      "sha256": "920b034894fb80d938c518b80a78ef6e58e3c30a2f917fdcda8ab59cd36a6ada"
+      "sha256": "1f9a267c13f094dc801c04673235900f7ffd29aa8202b9da23802e364bc3ef84"
     },
     "app/VoiceEditSettings.swift": {
       "csharp": [
         "windows/src/Murmur.Core/VoiceEditSettings.cs"
       ],
-      "sha256": "13df2d0be794f9f978261f077099091407e137e1b82af4746b493d601fbb95ee"
+      "sha256": "6b47534f22e7cc5a12703d7ea8aea3f278df09a20409561f96678e1e96f5908a"
     },
     "app/WelcomeGuide.swift": {
       "csharp": [
@@ -540,7 +540,7 @@
       "csharp": [
         "windows/tests/Murmur.Core.Tests/VoiceEditTriggerTests.cs"
       ],
-      "sha256": "09a71bea906cb482c4f69629889a1a9f06096397ae4449265721281c47fcd0ee"
+      "sha256": "7fbc87621b2fc0c4d85e5eaa19e2ecaa697ac4b1a52751914da68851ffc0a1e8"
     },
     "app/check_worddiff.swift": {
       "csharp": [

@@ -72,6 +72,24 @@ public class SettingsTests
     }
 
     [Fact]
+    public void VoiceEditShortcutPersistsOffAndASeparateKeyAndUnknownReadsAsTheDefault()
+    {
+        var path = SettingsPath();
+        var store = new JsonSettingsStore(path);
+        Assert.Equal(EditTrigger.SameKey, store.Get(Prefs.VoiceEditShortcut)); // default: same as the dictation key, when text is selected
+        store.Set(Prefs.VoiceEditShortcut, EditTrigger.Off);
+        Assert.Equal(EditTrigger.Off, new JsonSettingsStore(path).Get(Prefs.VoiceEditShortcut));
+        Assert.False(VoiceEditTrigger.Decode(new JsonSettingsStore(path).Get(Prefs.VoiceEditShortcut), _ => null).IsOn);
+        store.Set(Prefs.VoiceEditShortcut, "custom:69:1");
+        Assert.Equal("custom:69:1", new JsonSettingsStore(path).Get(Prefs.VoiceEditShortcut));
+        Assert.Equal(new EditChord(69, 1), VoiceEditTrigger.Decode("custom:69:1", spec => spec == "custom:69:1" ? new EditChord(69, 1) : null).SeparateShortcut);
+        // An unknown stored value is kept as written and decodes to the default, so existing settings keep working.
+        store.Set(Prefs.VoiceEditShortcut, "old-or-unknown");
+        Assert.Equal("old-or-unknown", new JsonSettingsStore(path).Get(Prefs.VoiceEditShortcut));
+        Assert.True(VoiceEditTrigger.Decode("old-or-unknown", _ => null).UsesDictationKey);
+    }
+
+    [Fact]
     public void RawSettingsStoreTheRawString()
     {
         var store = new InMemorySettingsStore();

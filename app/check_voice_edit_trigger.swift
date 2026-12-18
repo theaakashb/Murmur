@@ -26,6 +26,17 @@ private func key(_ code: Int, down: Bool, flags: CGEventFlags, stamp: UInt64, re
         check(!EditTrigger.capturesKey(secureInput: false, selection: " \n\t"), "a whitespace selection is left alone")
         check(!EditTrigger.capturesKey(secureInput: true, selection: "some words"), "Secure Input is left alone even with a selection")
 
+        // The setting decodes to same-key (default), Off, or a recorded separate shortcut; unknown values keep the default.
+        let separateE = CustomShortcut(keyCode: Int64(kVK_ANSI_E), modifiers: .maskControl, key: "E")
+        let same = VoiceEditTrigger(stored: EditTrigger.sameKey)
+        let off = VoiceEditTrigger(stored: EditTrigger.off)
+        let separate = VoiceEditTrigger(stored: separateE.stored)
+        check(same == .sameKey && same.isOn && same.usesDictationKey, "same-key: dictation key edits a selection and otherwise dictates")
+        check(off == .off && !off.isOn && !off.usesDictationKey, "off: no key triggers voice edit, the dictation key only dictates")
+        check(separate == .separate(separateE) && separate.isOn && !separate.usesDictationKey, "separate: its own key edits, the dictation key only dictates")
+        check(same.separateShortcut == nil && off.separateShortcut == nil && separate.separateShortcut == separateE, "only a separate shortcut binds a recorded key")
+        check(VoiceEditTrigger(stored: "old-or-unknown") == .sameKey && VoiceEditTrigger(stored: "").usesDictationKey, "an unknown or old value falls back to the default")
+
         // ⌃E as the separate shortcut: end-of-line must keep working without a selection.
         let ctrlE = CustomShortcut(keyCode: Int64(kVK_ANSI_E), modifiers: .maskControl, key: "E")
         var selected = false
@@ -56,6 +67,26 @@ private func key(_ code: Int, down: Bool, flags: CGEventFlags, stamp: UInt64, re
 
         listener.editSelectionProbe = { EditTrigger.capturesKey(secureInput: true, selection: "text") }
         check(!listener.consumes(.keyDown, key(E, down: true, flags: .maskControl, stamp: 30)), "under Secure Input ⌃E passes through even with a selection")
+
+        // Off and same-key bind no separate key: the recorded chord passes through even with a selection.
+        for (stored, label) in [(EditTrigger.off, "off"), (EditTrigger.sameKey, "same-key")] {
+            let idle = ShortcutListener(binding: .rightOption, processingSeconds: 0) { _, _ in }
+            idle.editBinding = VoiceEditTrigger(stored: stored).separateShortcut
+            idle.editSelectionProbe = { true }
+            var editPresses = 0
+            idle.onEditPress = { editPresses += 1 }
+            check(!idle.consumes(.keyDown, key(E, down: true, flags: .maskControl, stamp: 40)), "\(label): the recorded chord passes through")
+            idle.receive(type: .keyDown, event: key(E, down: true, flags: .maskControl, stamp: 40))
+            check(editPresses == 0, "\(label): no voice edit press")
+        }
+        let separateListener = ShortcutListener(binding: .rightOption, processingSeconds: 0) { _, _ in }
+        separateListener.editBinding = separate.separateShortcut
+        separateListener.editSelectionProbe = { true }
+        var separatePresses = 0
+        separateListener.onEditPress = { separatePresses += 1 }
+        check(separateListener.consumes(.keyDown, key(E, down: true, flags: .maskControl, stamp: 41)), "separate: the recorded chord is captured with a selection")
+        separateListener.receive(type: .keyDown, event: key(E, down: true, flags: .maskControl, stamp: 41))
+        check(separatePresses == 1, "separate: voice edit sees the press")
 
         // Which keys can be the separate shortcut.
         let dictation = CustomShortcut(keyCode: Int64(kVK_ANSI_D), modifiers: [.maskControl, .maskAlternate], key: "D").stored

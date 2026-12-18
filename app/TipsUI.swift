@@ -49,11 +49,13 @@ import SwiftUI
     }
     /// The correction watch ended: a hand rewrite, twice in a week, by someone who has not used voice edit.
     func noteAfterPaste(initial: String, edited: String) {
-        guard let controller, !Tips.isDone(.voiceEdit), controller.voiceEditReady, !controller.history.contains(where: { $0.editOriginal != nil }),
+        guard let controller, !Tips.isDone(.voiceEdit), controller.voiceEditTipAvailable, !controller.history.contains(where: { $0.editOriginal != nil }),
               Tips.isRewrite(initial: initial, edited: edited), Tips.noteRewrite(now: Date()) else { return }
         queue(.voiceEdit)
     }
     func voiceEditUsed() { Tips.completed(.voiceEdit); if card == .voiceEdit || pending == .voiceEdit { pending = nil; hide() } }
+    /// Voice edit turned off: a queued or showing tip no longer applies. Not counted as a dismissal.
+    func voiceEditTurnedOff() { if pending == .voiceEdit { pending = nil }; if card == .voiceEdit { hide() } }
 
     private func queue(_ next: Card) { if Tips.canShow(next.id, now: Date()) { pending = next } }
 
@@ -65,7 +67,7 @@ import SwiftUI
         // The tip shares the bubble's spot: it gives way to anything else there, without counting as dismissed.
         if let card, busy || now - shownAt >= card.lifetime { hide() }
         guard let next = pending, card == nil, !busy else { return }
-        guard Tips.canShow(next.id, now: Date()), next != .voiceEdit || controller.voiceEditReady else { pending = nil; return }
+        guard Tips.canShow(next.id, now: Date()), next != .voiceEdit || controller.voiceEditTipAvailable else { pending = nil; return }
         show(next)
     }
 
@@ -106,7 +108,12 @@ import SwiftUI
     }
     static func voiceEditHow(_ controller: AppController?) -> String {
         guard let controller else { return "" }
-        let key = controller.voiceEditShortcut == EditTrigger.sameKey ? controller.shortcutName : ShortcutBinding(stored: controller.voiceEditShortcut).displayName
+        let key: String
+        switch VoiceEditTrigger(stored: controller.voiceEditShortcut) {
+        case .off: return "" // Voice edit is off, so the tip never advertises it.
+        case .sameKey: key = controller.shortcutName
+        case .separate(let shortcut): key = shortcut.label
+        }
         return "Select the text, press \(key) and say what to change, like “make it shorter”."
     }
 

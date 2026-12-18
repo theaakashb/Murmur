@@ -37,12 +37,21 @@ public static class VoiceEdit
     public static bool VoiceEditReady(CleanupChoice cleanup, RouteSettings routes) =>
         AIEngines.Derive(cleanup) is { } engine && engine.UnavailableReason(routes) is null;
 
-    public static SessionResult? VoiceEditForDictationKey(string shortcut, Func<SessionResult> session)
+    /// <summary>Port of AppController.voiceEditForDictationKey (app/VoiceEdit.swift): the dictation key was pressed — with
+    /// "same key" and a readable selection this recording is a voice edit. Null means dictate as before; a refusal that must
+    /// not dictate over the selection is returned to show. Off and a separate shortcut never start a voice edit from the
+    /// dictation key; unknown or old stored values fall back to the same-key default.</summary>
+    public static SessionResult? VoiceEditForDictationKey(string shortcut, Func<string, EditChord?> parse, Func<SessionResult> session)
     {
-        if (shortcut != EditTrigger.SameKey) return null;
+        if (!VoiceEditTrigger.Decode(shortcut, parse).UsesDictationKey) return null;
         var result = session();
         return result is SessionResult.Refused { Dictates: true } ? null : result;
     }
+
+    /// <summary>Port of AppController.voiceEditTipAvailable (app/VoiceEdit.swift): voice edit is on and has an engine, so the
+    /// voice-edit tip may be queued or shown.</summary>
+    public static bool VoiceEditTipAvailable(VoiceEditTrigger.Decoded trigger, CleanupChoice cleanup, RouteSettings routes) =>
+        trigger.IsOn && VoiceEditReady(cleanup, routes);
 
     public static SessionResult CreateSession(bool secureInput, CleanupChoice cleanup, RouteSettings routes, Func<ProviderID, APIKey?> key,
         IVoiceEditTarget target, int ownProcessId)

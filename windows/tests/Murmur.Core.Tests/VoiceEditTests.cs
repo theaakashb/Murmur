@@ -82,12 +82,42 @@ public class VoiceEditTests
         Assert.True(ready.Session.Destination == "provider.example" && !ready.Session.OnDevice && ready.Session.Selection == "some words");
     }
 
+    static EditChord? Parse69(string spec) => spec == "custom:69:1" ? new EditChord(69, 1) : null;
+
     [Fact]
     public void DictationKeyFallsThroughOnlyWhenRefusalDictates()
     {
-        Assert.Null(VoiceEdit.VoiceEditForDictationKey("other", () => throw new InvalidOperationException()));
-        Assert.Null(VoiceEdit.VoiceEditForDictationKey(EditTrigger.SameKey, () => new VoiceEdit.SessionResult.Refused("x")));
-        Assert.NotNull(VoiceEdit.VoiceEditForDictationKey(EditTrigger.SameKey, () => new VoiceEdit.SessionResult.Refused("x", Dictates: false)));
+        Assert.Null(VoiceEdit.VoiceEditForDictationKey("custom:69:1", Parse69, () => throw new InvalidOperationException()));
+        Assert.Null(VoiceEdit.VoiceEditForDictationKey(EditTrigger.SameKey, Parse69, () => new VoiceEdit.SessionResult.Refused("x")));
+        Assert.NotNull(VoiceEdit.VoiceEditForDictationKey(EditTrigger.SameKey, Parse69, () => new VoiceEdit.SessionResult.Refused("x", Dictates: false)));
+    }
+
+    // Ports the AppController checks in app/check_controller.swift: with Off the dictation key never starts a voice edit,
+    // and the voice-edit tip stays hidden; unknown stored values fall back to the same-key default.
+    static VoiceEditTrigger.Decoded Decode(string stored) => VoiceEditTrigger.Decode(stored, Parse69);
+
+    [Fact]
+    public void OffNeverStartsAVoiceEditFromTheDictationKey()
+    {
+        // The session is never even probed, so the selection is dictated over as plain dictation, and a refusal never shows.
+        Assert.Null(VoiceEdit.VoiceEditForDictationKey(EditTrigger.Off, Parse69, () => throw new InvalidOperationException()));
+        Assert.Null(VoiceEdit.VoiceEditForDictationKey("custom:69:1", Parse69, () => throw new InvalidOperationException()));
+        // Same-key starts the edit; a refusal that may dictate falls through to plain dictation.
+        var ready = VoiceEdit.VoiceEditForDictationKey(EditTrigger.SameKey, Parse69, () => VoiceEdit.CreateSession(false, CleanupChoice.CustomAPI, Routes, _ => Key, new FakeTarget(Field()), 99));
+        Assert.IsType<VoiceEdit.SessionResult.Ready>(ready);
+        Assert.Null(VoiceEdit.VoiceEditForDictationKey(EditTrigger.SameKey, Parse69,
+            () => new VoiceEdit.SessionResult.Refused("Select some text first.", Dictates: true)));
+        // An unknown stored value falls back to the default: the dictation key edits a selection.
+        Assert.NotNull(VoiceEdit.VoiceEditForDictationKey("old-or-unknown", Parse69,
+            () => new VoiceEdit.SessionResult.Refused("x", Dictates: false)));
+    }
+
+    [Fact]
+    public void OffKeepsTheVoiceEditTipHidden()
+    {
+        Assert.False(VoiceEdit.VoiceEditTipAvailable(Decode(EditTrigger.Off), CleanupChoice.CustomAPI, Routes), "off: the tip is neither queued nor shown");
+        Assert.True(VoiceEdit.VoiceEditTipAvailable(Decode(EditTrigger.SameKey), CleanupChoice.CustomAPI, Routes), "same-key: the tip may show");
+        Assert.True(VoiceEdit.VoiceEditTipAvailable(Decode("custom:69:1"), CleanupChoice.CustomAPI, Routes), "separate: the tip may show");
     }
 
     [Fact]

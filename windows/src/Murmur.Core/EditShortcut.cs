@@ -8,6 +8,31 @@ public readonly record struct EditChord(int KeyCode, int Modifiers)
         KeyCode == other.KeyCode && (Modifiers & relevantModifiers) == (other.Modifiers & relevantModifiers);
 }
 
+/// <summary>Port of VoiceEditTrigger in app/EditShortcut.swift: the voice edit shortcut setting, decoded. Unknown or old values
+/// fall back to the default, "Same as dictation key, when text is selected", so existing settings keep working.</summary>
+public enum VoiceEditMode { SameKey, Off, Separate }
+
+public static class VoiceEditTrigger
+{
+    public sealed record Decoded(VoiceEditMode Mode, EditChord? Separate = null)
+    {
+        /// <summary>The recorded shortcut, when voice edit has its own key.</summary>
+        public EditChord? SeparateShortcut => Mode == VoiceEditMode.Separate ? Separate : null;
+        /// <summary>The dictation key starts a voice edit when text is selected; otherwise it dictates as usual.</summary>
+        public bool UsesDictationKey => Mode == VoiceEditMode.SameKey;
+        /// <summary>Whether voice edit is on at all.</summary>
+        public bool IsOn => Mode != VoiceEditMode.Off;
+    }
+
+    /// <summary><paramref name="parse"/> reads a stored custom shortcut spec with the platform's key rules; null when it is not one.</summary>
+    public static Decoded Decode(string stored, Func<string, EditChord?> parse)
+    {
+        if (stored == EditTrigger.Off) return new(VoiceEditMode.Off);
+        if (stored != EditTrigger.SameKey && parse(stored) is { } chord) return new(VoiceEditMode.Separate, chord);
+        return new(VoiceEditMode.SameKey);
+    }
+}
+
 public static class EditShortcut
 {
     public static string? EditRefusal(EditChord chord, EditChord? dictation, int relevantModifiers,
