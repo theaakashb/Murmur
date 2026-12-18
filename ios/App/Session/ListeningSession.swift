@@ -34,6 +34,8 @@ final class ListeningSession: ObservableObject {
     private var recoveryWasOff = false
     private var epoch = 0                    // bumped by stop() so a cancelled task cannot touch the next dictation
     private var requestID: UUID?
+    private var settledRequest: UUID?        // the last keyboard request answered; a late start note for it is not a new tap
+    private var processingRecording: UUID?   // the recording the pipeline is working on; never offered for recovery meanwhile
     @Published private(set) var recoverable: [UUID] = []
     private let live: any LiveActivityDriving
     private var expiresAt: Date?
@@ -47,6 +49,9 @@ final class ListeningSession: ObservableObject {
     private var starting = false
     private var lastLevelWrite = Date.distantPast
     private var observers: [NSObjectProtocol] = []
+    /// Recovery scans run here, off the main thread, in the order they were asked for.
+    private let recoveryQueue = DispatchQueue(label: "cc.clouddev.murmur.recovery", qos: .userInitiated)
+    private var recoveryGeneration = 0
 
     init(store: SharedStore,
          archive: RecordingArchive = RecordingArchive(),
@@ -67,9 +72,8 @@ final class ListeningSession: ObservableObject {
         self.pipeline = pipeline
         self.audio = audio ?? LiveSessionAudio()
         style = store.session.style
-        refreshRecovery()
-        acknowledgeDeliveries()
         expirePending()
+        acknowledgeDeliveries()   // one scan off the main thread: releases acknowledged audio, then lists what is recoverable
         persist()   // a previous run may have died while "listening"
         Darwin.observe(Murmur.Note.startDictation) { [weak self] in Task { @MainActor in await self?.keyboardStart() } }
         Darwin.observe(Murmur.Note.finishDictation) { [weak self] in Task { @MainActor in self?.keyboardCommand(finish: true) } }
@@ -141,6 +145,7 @@ final class ListeningSession: ObservableObject {
                 lastError = "Recording could not be saved. Recover it before closing Murmur; the saved file may be incomplete."
             }
             recordingID = nil
+            refreshRecovery()   // the aborted recording is no longer being captured: offer it on Home
         }
         audio.stop()
         AudioLog.add("stop: session off")
@@ -226,6 +231,7 @@ final class ListeningSession: ObservableObject {
         let src = source, req = requestID
         let id = recordingID
         recordingID = nil
+        processingRecording = id
         work = Task { await process(samples: samples, source: src, recording: id, request: req) }
     }
 
@@ -244,14 +250,21 @@ final class ListeningSession: ObservableObject {
     /// Runs the engines and delivers the result. Internal so tests can drive it without audio.
     func process(samples: [Float], source: DictationSource, recording: UUID? = nil, request: UUID? = nil) async {
         let mine = epoch
-        defer {
-            if mine == epoch { settle() }
-            // A keyboard recording that delivered no text is a recovery candidate like an app dictation:
-            // it stays in the archive until the user recovers or discards it or History retention removes it.
-            // A delivered one is kept only while its result awaits acknowledgement or expiry.
-            refreshRecovery()
-            armExpiry()
-        }
+        processingRecording = recording
+        await run(samples: samples, source: source, recording: recording, request: request, epoch: mine)
+        // Settles in the same main-thread turn as the delivery, so a Stop can never land between the two
+        // and replace a delivered result with "Listening stopped.".
+        if mine == epoch { settle() }
+        if processingRecording == recording { processingRecording = nil }
+        // A keyboard recording that delivered no text is a recovery candidate like an app dictation:
+        // it stays in the archive until the user recovers or discards it or History retention removes it.
+        // A delivered one is kept only while its result awaits acknowledgement or expiry.
+        refreshRecovery()
+        await recoveryScanned()
+        armExpiry()
+    }
+
+    private func run(samples: [Float], source: DictationSource, recording: UUID?, request: UUID?, epoch mine: Int) async {
         func fail(_ message: String) {
             lastError = message
             if source == .keyboard, let request { tellKeyboard(request: request, message) }
@@ -264,19 +277,25 @@ final class ListeningSession: ObservableObject {
             if let recording { r.id = recording }
             r.request = request
             guard !r.cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { fail("Nothing heard. Try again."); return }
-            if source == .keyboard, let request, let recording {
+            // History is written off the main thread and is on disk before anyone is told or any audio is released.
+            // An entry keeps the recording's ID, so a second run of the same audio never adds a second entry.
+            let saved = await history.append(r)
+            // Stopped during the write: nothing is delivered and the audio stays recoverable, as if stopped a moment earlier.
+            guard mine == epoch else { return }
+            if source == .keyboard, let request, let recording, saved {
                 // Tie the retained recording to the request: only that request's acknowledgement releases the recovery copy.
+                // Without a saved History entry there is no record, so the audio stays on Home for Recover instead.
                 store.writeDeliveryRecord(DeliveryAck(request: request, result: recording))
             }
             deliver(r, source: source)
             if let recording {
                 if volatileRecording?.id == recording { volatileRecording = nil }
                 // In-app dictation is on the clipboard now. A keyboard result keeps its audio until the keyboard acknowledges delivery or the user discards it.
-                if source == .app || request == nil {
+                // History that could not be saved keeps the audio too, so Recover can still add the entry.
+                if (source == .app || request == nil) && saved {
                     removeDeliveryFiles(for: recording)
                     try archive.discard(recording)
                 }
-                refreshRecovery()
             }
         } catch is CancellationError {
         } catch { if mine == epoch { fail(error.localizedDescription) } }
@@ -304,8 +323,8 @@ final class ListeningSession: ObservableObject {
         }
     }
 
+    /// Hands a result over. History already holds it (see `run`).
     func deliver(_ r: DictationResult, source: DictationSource) {
-        history.append(r)
         lastResult = r
         switch source {
         case .app: copy(r.cleaned)
@@ -313,44 +332,38 @@ final class ListeningSession: ObservableObject {
         }
     }
 
-    private func allRecordings() -> [UUID] { (try? archive.recordings()) ?? [] }
+    private var recoveryScan: RecoveryScan { RecoveryScan(store: store, archive: archive) }
 
+    /// Lists recordings Home offers to recover. The scan runs off the main thread; its result is published
+    /// only when no newer scan was asked for meanwhile. `recoveryScanned()` waits for it.
     func refreshRecovery() {
+        recoveryGeneration += 1
+        let generation = recoveryGeneration, scan = recoveryScan
         // Failed and unacknowledged recordings follow the History retention rule, so audio never lingers forever.
-        if let cutoff = history.retention.cutoff(now: Date()) { try? archive.purge(olderThan: cutoff) }
-        let all: [UUID]
-        do { all = try archive.recordings() } catch { lastError = error.localizedDescription; all = [] }
-        // Recordings kept only for a keyboard delivery acknowledgement already produced their text:
-        // they must not appear on Home as "Saved recording" or be re-run by Recover into a duplicate History entry.
-        recoverable = all.filter { store.readDeliveryRecord(recording: $0) == nil }
-        purgeDeliveryFiles(keeping: all)
+        let cutoff = history.retention.cutoff(now: Date())
+        recoveryQueue.async { [weak self] in
+            let result = scan.run(retentionCutoff: cutoff)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, generation == self.recoveryGeneration else { return }
+                    // Recordings kept only for a keyboard delivery acknowledgement already produced their text:
+                    // they must not appear on Home as "Saved recording" or be re-run by Recover into a duplicate History entry.
+                    // Nor do the recording being captured and the one being processed.
+                    let busy = [self.recordingID, self.processingRecording].compactMap { $0 }
+                    self.recoverable = result.recoverable.filter { !busy.contains($0) }
+                    if let error = result.error { self.lastError = error }
+                }
+            }
+        }
     }
 
-    /// Delivery records and acknowledgements for recordings that no longer exist are removed, along with
-    /// acknowledgement files left behind by older builds (`delivered-<recording>.json` holding a bare string).
-    private func purgeDeliveryFiles(keeping ids: [UUID]) {
-        let keep = Set(ids)
-        let files = (try? FileManager.default.contentsOfDirectory(at: store.dir, includingPropertiesForKeys: nil)) ?? []
-        var liveRequests = Set<UUID>()
-        for url in files where url.lastPathComponent.hasPrefix("delivery-") && url.pathExtension == "json" {
-            let name = url.lastPathComponent
-            let idString = String(name.dropFirst("delivery-".count).dropLast(".json".count))
-            guard let id = UUID(uuidString: idString), keep.contains(id), let record = store.readDeliveryRecord(recording: id) else {
-                if let id = UUID(uuidString: idString), let record = store.readDeliveryRecord(recording: id) {
-                    try? FileManager.default.removeItem(at: store.dir.appendingPathComponent(DeliveryContract.ackName(record.request)))
-                }
-                try? FileManager.default.removeItem(at: url)
-                continue
-            }
-            liveRequests.insert(record.request)
-        }
-        for url in files where url.lastPathComponent.hasPrefix("delivered-") && url.pathExtension == "json" {
-            let name = url.lastPathComponent
-            let idString = String(name.dropFirst("delivered-".count).dropLast(".json".count))
-            guard let request = UUID(uuidString: idString), liveRequests.contains(request) else {
-                try? FileManager.default.removeItem(at: url)
-                continue
-            }
+    /// Waits until every recovery scan asked for so far has run and published.
+    func recoveryScanned() async {
+        var seen = -1
+        // A scan's follow-up (acknowledged audio released, then a new scan) can ask for another: wait for that too.
+        while seen != recoveryGeneration {
+            seen = recoveryGeneration
+            await withCheckedContinuation { c in recoveryQueue.async { DispatchQueue.main.async { c.resume() } } }
         }
     }
 
@@ -361,17 +374,21 @@ final class ListeningSession: ObservableObject {
     }
 
     /// Deletes a recording and the delivery/acknowledgement files tied to it.
-    private func releaseRecording(_ id: UUID) {
+    private func releaseRecording(_ id: UUID, refresh: Bool = true) {
         if FileManager.default.fileExists(atPath: archive.path(id).path) {
             do { try archive.discard(id) } catch { lastError = error.localizedDescription }
         } else { try? archive.markComplete(id) }
         if volatileRecording?.id == id { volatileRecording = nil }
         removeDeliveryFiles(for: id)
-        refreshRecovery()
+        if refresh { refreshRecovery() }
     }
 
     func retryRecording(_ id: UUID) {
         guard state != .processing, state != .dictating else { return }
+        // Checked again at the tap, not only from the last scan: audio that already produced keyboard text, or that
+        // is already gone, is never re-run.
+        let present = volatileRecording?.id == id || FileManager.default.fileExists(atPath: archive.path(id).path)
+        guard present, store.readDeliveryRecord(recording: id) == nil else { refreshRecovery(); return }
         do {
             let samples: [Float]
             if let volatileRecording, volatileRecording.id == id { samples = volatileRecording.samples }
@@ -395,20 +412,26 @@ final class ListeningSession: ObservableObject {
 
     /// Releases a retained keyboard recording when the keyboard acknowledged inserting, or discarding,
     /// this exact request and result.
+    /// The matching runs off the main thread; the release and one recovery scan follow.
     func acknowledgeDeliveries() {
-        for id in allRecordings() {
-            guard let record = store.readDeliveryRecord(recording: id),
-                  let ack = store.readAck(request: record.request),
-                  ack.request == record.request, ack.result == id else { continue }
-            releaseRecording(id)
+        let scan = recoveryScan
+        recoveryQueue.async { [weak self] in
+            let acknowledged = scan.acknowledged()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    for id in acknowledged { self.releaseRecording(id, refresh: false) }
+                    self.refreshRecovery()
+                }
+            }
         }
-        refreshRecovery()
     }
 
     private func settle() {
         guard state == .processing else { return }
         // The result is delivered (or the failure was reported): this request is no longer in flight,
         // so ending the session now is a successful shutdown, not an abort.
+        if let requestID { settledRequest = requestID }
         requestID = nil
         if recoveryWasOff { recoveryWasOff = false; stopWhenDone = false; state = .off; persist(); return }
         if stopWhenDone { stop(); return }
@@ -522,6 +545,9 @@ final class ListeningSession: ObservableObject {
     private func keyboardStart() async {
         // Darwin notes carry no sender: only a request the keyboard wrote a moment ago counts.
         guard let r = store.request, Date().timeIntervalSince(r.at) < 5 else { return }
+        // A late or repeated note for the request being recorded or processed, or just answered, is not a second start:
+        // answering it "busy" would fail that request's own dictation, and starting again would record it twice.
+        guard r.id != requestID, r.id != settledRequest else { return }
         guard state == .listening else {   // nothing launches from the keyboard
             if state != .off { tellKeyboard(request: r.id, "Murmur is busy. Try again in a moment.") }
             return
