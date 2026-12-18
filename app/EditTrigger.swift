@@ -11,4 +11,6 @@ enum EditTrigger {
 
     /// The setting's value for "same key as dictation, when text is selected".
     static let sameKey = "same"
+    /// The setting's value for voice edit off: no key starts it, and the dictation key always dictates.
+    static let off = "off"
 }

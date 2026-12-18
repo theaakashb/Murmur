@@ -3,6 +3,7 @@ import Foundation
 import AppKit
 import ApplicationServices
 import AVFoundation
+import Carbon.HIToolbox
 
 @main struct ControllerChecks {
     static func main() throws {
@@ -305,6 +306,37 @@ import AVFoundation
         defer { invalidRetention.removePersistentDomain(forName: invalidRetentionSuite) }
         invalidRetention.set("invalid", forKey: Prefs.retention.key)
         precondition(invalidRetention[Prefs.retention] == .thirtyDays, "an unknown stored retention reads as 30 days")
+        // Voice edit shortcut: same-key default, Off and a separate shortcut persist; an unknown stored value keeps the default.
+        let voiceEditSuite = "murmur-check-voice-edit-\(UUID())"
+        let voiceEditDefaults = UserDefaults(suiteName: voiceEditSuite)!
+        defer { voiceEditDefaults.removePersistentDomain(forName: voiceEditSuite) }
+        let keptVoiceEdit = controller.voiceEditShortcut
+        defer { controller.voiceEditShortcut = keptVoiceEdit }
+        precondition(voiceEditDefaults[Prefs.voiceEditShortcut] == EditTrigger.sameKey, "voice edit defaults to the dictation key when text is selected")
+        controller.voiceEditShortcut = EditTrigger.off
+        controller.saveSettings(to: voiceEditDefaults)
+        precondition(voiceEditDefaults[Prefs.voiceEditShortcut] == EditTrigger.off, "Off persists")
+        controller.voiceEditShortcut = EditTrigger.sameKey
+        controller.loadSettings(from: voiceEditDefaults)
+        precondition(controller.voiceEditShortcut == EditTrigger.off && !controller.voiceEditEnabled && !controller.voiceEditTipAvailable, "Off reloads, turns voice edit off and keeps the tip hidden")
+        precondition(controller.voiceEditConflict(keyCode: Int64(kVK_ANSI_E), modifiers: .maskControl) == nil, "with Off, no key conflicts with voice edit")
+        precondition(TipPresenter.voiceEditHow(controller).isEmpty, "with Off, the tip advertises nothing")
+        let separateEdit = CustomShortcut(keyCode: Int64(kVK_ANSI_E), modifiers: .maskControl, key: "E")
+        controller.voiceEditShortcut = separateEdit.stored
+        controller.saveSettings(to: voiceEditDefaults)
+        precondition(voiceEditDefaults[Prefs.voiceEditShortcut] == separateEdit.stored, "a separate shortcut persists")
+        controller.voiceEditShortcut = EditTrigger.sameKey
+        controller.loadSettings(from: voiceEditDefaults)
+        precondition(controller.voiceEditShortcut == separateEdit.stored && controller.voiceEditEnabled, "a separate shortcut reloads with voice edit on")
+        precondition(controller.voiceEditConflict(keyCode: Int64(kVK_ANSI_E), modifiers: .maskControl) != nil, "the dictation shortcut cannot reuse the separate voice edit shortcut")
+        precondition(controller.voiceEditConflict(keyCode: Int64(kVK_ANSI_R), modifiers: .maskControl) == nil, "another key is no conflict")
+        precondition(TipPresenter.voiceEditHow(controller).contains(separateEdit.label), "the separate-shortcut tip names the recorded key")
+        controller.voiceEditShortcut = EditTrigger.sameKey
+        precondition(controller.voiceEditEnabled && TipPresenter.voiceEditHow(controller).contains(controller.shortcutName), "the same-key tip names the dictation key")
+        voiceEditDefaults.set("old-or-unknown", forKey: Prefs.voiceEditShortcut.key)
+        controller.loadSettings(from: voiceEditDefaults)
+        precondition(controller.voiceEditShortcut == "old-or-unknown" && controller.voiceEditEnabled && TipPresenter.voiceEditHow(controller).contains(controller.shortcutName), "an unknown stored value falls back to the default")
+        controller.voiceEditShortcut = keptVoiceEdit
         precondition(controller.history.isEmpty && !controller.hasRecoveryAudio && !manager.fileExists(atPath: recovery.path), "wipe refreshes empty storage")
         precondition(!manager.fileExists(atPath: chunk.path), "wipe removes abandoned chunk audio")
         controller.pasteLastDictation()

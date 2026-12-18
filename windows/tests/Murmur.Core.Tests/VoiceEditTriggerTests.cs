@@ -49,6 +49,42 @@ public class VoiceEditTriggerTests
         c => c.Modifiers == 0 ? "Pick a key with a modifier." : null,
         new Dictionary<EditChord, string> { [new(Z, Ctrl | Win)] = "Undo", [new(V, Ctrl | Win)] = "Paste", [new(C, Ctrl | Win)] = "Copy" });
 
+    // Ports the VoiceEditTrigger checks in app/check_voice_edit_trigger.swift: the setting decodes to same-key (default), Off, or a
+    // recorded separate shortcut, and only a separate shortcut binds a recorded key.
+    const string SeparateSpec = "custom:69:1"; // Ctrl+E, the stored form Settings records
+    static EditChord? Parse(string spec) => spec == SeparateSpec ? new EditChord(E, Ctrl) : null;
+
+    [Fact]
+    public void TheSettingDecodesToSameKeyOffOrASeparateShortcut()
+    {
+        var same = VoiceEditTrigger.Decode(EditTrigger.SameKey, Parse);
+        var off = VoiceEditTrigger.Decode(EditTrigger.Off, Parse);
+        var separate = VoiceEditTrigger.Decode(SeparateSpec, Parse);
+        Assert.Equal((VoiceEditMode.SameKey, (EditChord?)null), (same.Mode, same.SeparateShortcut));
+        Assert.True(same.IsOn && same.UsesDictationKey, "same-key: the dictation key edits a selection and otherwise dictates");
+        Assert.Equal((VoiceEditMode.Off, (EditChord?)null), (off.Mode, off.SeparateShortcut));
+        Assert.False(off.IsOn || off.UsesDictationKey, "off: no key triggers voice edit, the dictation key only dictates");
+        Assert.Equal(VoiceEditMode.Separate, separate.Mode);
+        Assert.Equal(new EditChord(E, Ctrl), separate.SeparateShortcut);
+        Assert.True(separate.IsOn && !separate.UsesDictationKey, "separate: its own key edits, the dictation key only dictates");
+        Assert.True(VoiceEditTrigger.Decode("old-or-unknown", Parse).UsesDictationKey && VoiceEditTrigger.Decode("", Parse).UsesDictationKey,
+            "an unknown or old value falls back to the default");
+    }
+
+    [Fact]
+    public void OffAndSameKeyBindNoSeparateKey()
+    {
+        var chord = new EditChord(E, Ctrl);
+        foreach (var stored in new[] { EditTrigger.Off, EditTrigger.SameKey })
+        {
+            var capture = new EditShortcutCapture();
+            // The recorded chord passes through even with a selection, and no voice edit press is seen.
+            Assert.Equal(EditKeyAction.Pass, capture.Handle(VoiceEditTrigger.Decode(stored, Parse).SeparateShortcut, chord, Relevant, true, false, () => true));
+        }
+        // A separate shortcut is captured on a selection: the controller sees one edit press.
+        Assert.Equal(EditKeyAction.Press, new EditShortcutCapture().Handle(VoiceEditTrigger.Decode(SeparateSpec, Parse).SeparateShortcut, chord, Relevant, true, false, () => true));
+    }
+
     [Fact]
     public void WhichKeysCanBeTheSeparateShortcut()
     {
@@ -65,8 +101,9 @@ public class VoiceEditTriggerTests
     public void DictationShortcutCannotCollideWithVoiceEdit()
     {
         var edit = new EditChord(E, Ctrl);
-        Assert.NotNull(VoiceEditSettings.VoiceEditConflict("ctrl-e", edit, _ => edit, Relevant));
-        Assert.Null(VoiceEditSettings.VoiceEditConflict("ctrl-r", new(R, Ctrl), _ => edit, Relevant));
+        Assert.NotNull(VoiceEditSettings.VoiceEditConflict(SeparateSpec, edit, Parse, Relevant));
+        Assert.Null(VoiceEditSettings.VoiceEditConflict(SeparateSpec, new(R, Ctrl), Parse, Relevant)); // another key is no conflict
         Assert.Null(VoiceEditSettings.VoiceEditConflict(EditTrigger.SameKey, edit, _ => edit, Relevant));
+        Assert.Null(VoiceEditSettings.VoiceEditConflict(EditTrigger.Off, edit, _ => edit, Relevant)); // with Off, no key conflicts with voice edit
     }
 }

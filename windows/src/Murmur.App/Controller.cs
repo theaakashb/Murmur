@@ -100,11 +100,6 @@ internal sealed partial class Controller : IDisposable
     /// <summary>Milestone and voice-edit tips, and the Settings dots (app/TipsUI.swift).</summary>
     public TipPresenter TipCards { get; }
 
-    public bool VoiceEditReady
-    {
-        get { var routes = RouteSettings.Load(s.Settings); return VoiceEdit.VoiceEditReady(routes.Cleanup, routes); }
-    }
-
     public bool IsBusy => phase is Phase.Listening or Phase.Processing;
 
     /// <summary>Reads the dictation key and paste-last chord from settings (called at start and after Settings changes them).</summary>

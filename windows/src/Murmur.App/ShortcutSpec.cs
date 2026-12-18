@@ -18,6 +18,21 @@ internal static class ShortcutSpec
 
     public static string Custom(int vk) => "custom:" + vk;
 
+    /// <summary>A recorded voice-edit spec (<c>custom:&lt;vk&gt;</c> or <c>custom:&lt;vk&gt;:&lt;modifiers&gt;</c>) as "Ctrl+E"; "" for anything else.</summary>
+    public static string EditLabel(string spec)
+    {
+        var parts = spec.Split(':');
+        if (parts.Length < 2 || !int.TryParse(parts[1], out var vk)) return "";
+        int mask = parts.Length == 3 && int.TryParse(parts[2], out var m) ? m : 0;
+        var names = new List<string>();
+        if ((mask & 1) != 0) names.Add("Ctrl");
+        if ((mask & 2) != 0) names.Add("Shift");
+        if ((mask & 4) != 0) names.Add("Alt");
+        if ((mask & 8) != 0) names.Add("Win");
+        names.Add(Native.KeyName(vk));
+        return string.Join("+", names);
+    }
+
     public static string Label(string spec) => spec switch
     {
         RightCtrl => "Right Ctrl",

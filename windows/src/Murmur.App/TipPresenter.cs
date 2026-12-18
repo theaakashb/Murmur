@@ -1,4 +1,5 @@
 using Murmur.Core;
+using Murmur.Platform;
 
 namespace Murmur.App;
 
@@ -95,7 +96,7 @@ internal sealed class TipPresenter
     public void NoteAfterPaste(string initial, string edited)
     {
         var tips = Ledger;
-        if (tips.IsDone(Tips.ID.VoiceEdit) || !controller.VoiceEditReady || s.History.Entries().Any(e => e.EditOriginal is not null)) return;
+        if (tips.IsDone(Tips.ID.VoiceEdit) || !controller.VoiceEditTipAvailable || s.History.Entries().Any(e => e.EditOriginal is not null)) return;
         if (Tips.IsRewrite(initial, edited) && tips.NoteRewrite(DateTimeOffset.Now)) Queue(new Card(Kind.VoiceEdit));
     }
 
@@ -103,6 +104,13 @@ internal sealed class TipPresenter
     {
         Ledger.Completed(Tips.ID.VoiceEdit);
         if (Current?.Kind == Kind.VoiceEdit || pending?.Kind == Kind.VoiceEdit) { pending = null; Hide(); }
+    }
+
+    /// <summary>Voice edit turned off: a queued or showing tip no longer applies. Not counted as a dismissal.</summary>
+    public void VoiceEditTurnedOff()
+    {
+        if (pending?.Kind == Kind.VoiceEdit) pending = null;
+        if (Current?.Kind == Kind.VoiceEdit) Hide();
     }
 
     void Queue(Card next) { if (Ledger.CanShow(next.Id, DateTimeOffset.Now)) pending = next; }
@@ -115,7 +123,7 @@ internal sealed class TipPresenter
         // The tip shares the indicator's spot: it gives way to anything else there, without counting as dismissed.
         if (Current is { } card && (busy || age >= card.Lifetime)) Hide();
         if (pending is not { } next || Current is not null || busy) return;
-        if (!Ledger.CanShow(next.Id, DateTimeOffset.Now) || (next.Kind == Kind.VoiceEdit && !controller.VoiceEditReady)) { pending = null; return; }
+        if (!Ledger.CanShow(next.Id, DateTimeOffset.Now) || (next.Kind == Kind.VoiceEdit && !controller.VoiceEditTipAvailable)) { pending = null; return; }
         Show(next);
     }
 
@@ -142,8 +150,10 @@ internal sealed class TipPresenter
 
     public string VoiceEditHow()
     {
-        var edit = s.Settings.Get(Prefs.VoiceEditShortcut);
-        var key = ShortcutSpec.Label(edit == EditTrigger.SameKey ? s.Settings.Get(Prefs.Shortcut) : edit);
+        var stored = s.Settings.Get(Prefs.VoiceEditShortcut);
+        var trigger = VoiceEditTrigger.Decode(stored, spec => VoiceEditBinding.Parse(spec, ShortcutSpec.KeyOf(s.Settings.Get(Prefs.Shortcut))));
+        if (!trigger.IsOn) return ""; // Voice edit is off, so the tip never advertises it.
+        var key = trigger.UsesDictationKey ? ShortcutSpec.Label(s.Settings.Get(Prefs.Shortcut)) : ShortcutSpec.EditLabel(stored);
         return $"Select the text, press {key} and say what to change, like “make it shorter”.";
     }
 

@@ -20,6 +20,7 @@ public sealed class VoiceEditBindingTests
 
     [Theory]
     [InlineData("same", KeyEvent.VkRControl)]
+    [InlineData("off", KeyEvent.VkRControl)] // Off binds no separate key
     [InlineData("custom:69:16", KeyEvent.VkRControl)]
     [InlineData("custom:69:5", 'E')]
     [InlineData("custom:86:11", KeyEvent.VkRControl)]
