@@ -163,13 +163,16 @@ final class DeliveryReliabilityTests: XCTestCase {
         // An acknowledgement for another request, or naming another result, releases nothing.
         store.writeAck(DeliveryAck(request: UUID(), result: recording))
         session.acknowledgeDeliveries()
+        await session.recoveryScanned()
         XCTAssertEqual(try archive.recordings(), [recording])
         store.writeAck(DeliveryAck(request: req, result: UUID()))
         session.acknowledgeDeliveries()
+        await session.recoveryScanned()
         XCTAssertEqual(try archive.recordings(), [recording])
 
         store.writeAck(DeliveryAck(request: req, result: recording))
         session.acknowledgeDeliveries()
+        await session.recoveryScanned()
         XCTAssertEqual(try archive.recordings(), [])
         XCTAssertNil(store.readDeliveryRecord(recording: recording))
         session.stop()
@@ -296,6 +299,7 @@ final class DeliveryReliabilityTests: XCTestCase {
 
         model.confirmDiscard()
         session.acknowledgeDeliveries()
+        await session.recoveryScanned()
         XCTAssertEqual(try archive.recordings(), [], "audio kept after the user discarded the dictation")
         XCTAssertNil(store.pending)
         session.stop()
@@ -323,6 +327,7 @@ final class DeliveryReliabilityTests: XCTestCase {
         XCTAssertNil(store.pending)
         session.expirePending()
         session.acknowledgeDeliveries()
+        await session.recoveryScanned()
         XCTAssertEqual(try archive.recordings(), [], "audio outlives the 300 s window")
         session.stop()
     }
@@ -424,8 +429,13 @@ final class DeliveryReliabilityTests: XCTestCase {
         await session.process(samples: [0.1], source: .keyboard, recording: second, request: req2)   // too short: "Nothing heard"
 
         XCTAssertEqual(store.pending, delivered, "a failure note replaced a delivered result still waiting for its field")
-        XCTAssertEqual(store.failure?.request, req2)
-        XCTAssertEqual(store.failure?.failure, "Nothing heard. Try again.")
+        // The note waits in failure.json, unless this keyboard already read it from the result note while the app finished up.
+        if store.failure != nil {
+            XCTAssertEqual(store.failure?.request, req2)
+            XCTAssertEqual(store.failure?.failure, "Nothing heard. Try again.")
+        } else {
+            XCTAssertEqual(model.phase, .failed("Nothing heard. Try again."), "the failure note was lost")
+        }
         XCTAssertTrue(try archive.recordings().contains(first), "a failure note deleted the audio of an older delivered result")
         XCTAssertNotNil(store.readDeliveryRecord(recording: first))
 
@@ -459,6 +469,7 @@ final class DeliveryReliabilityTests: XCTestCase {
         let recording = try XCTUnwrap(store.pending?.id)
 
         XCTAssertEqual(try archive.recordings(), [recording])
+        await session.recoveryScanned()
         XCTAssertFalse(session.recoverable.contains(recording))
         session.stop()
     }
@@ -478,6 +489,7 @@ final class DeliveryReliabilityTests: XCTestCase {
         let recording = try XCTUnwrap(try archive.recordings().first)
         session.stop()
         XCTAssertEqual(try archive.recordings(), [recording], "speech lost when listening stopped mid-dictation")
+        await session.recoveryScanned()
         XCTAssertEqual(session.recoverable, [recording])
     }
 
@@ -496,6 +508,7 @@ final class DeliveryReliabilityTests: XCTestCase {
         await waitUntil { session.state != .processing }
         let recording = try XCTUnwrap(try archive.recordings().first)
         XCTAssertEqual(try archive.recordings(), [recording], "speech lost after an engine failure")
+        await session.recoveryScanned()
         XCTAssertEqual(session.recoverable, [recording])
         XCTAssertEqual(store.pending?.failure, "The dictation engine is not ready.")
         session.stop()
@@ -516,6 +529,7 @@ final class DeliveryReliabilityTests: XCTestCase {
         await waitUntil { session.state != .processing }
         let recording = try XCTUnwrap(try archive.recordings().first)
         XCTAssertEqual(try archive.recordings(), [recording], "speech lost after an engine error")
+        await session.recoveryScanned()
         XCTAssertEqual(session.recoverable, [recording])
         XCTAssertNotNil(store.pending?.failure)
         session.stop()
@@ -539,6 +553,7 @@ final class DeliveryReliabilityTests: XCTestCase {
         XCTAssertEqual(session.state, .off)
         XCTAssertTrue(session.lastError?.contains("Recover") == true)
         XCTAssertEqual(session.volatileRecording?.id, recording, "the UI says Recover it, but nothing was kept")
+        await session.recoveryScanned()
         XCTAssertEqual(session.recoverable, [recording])
     }
 
@@ -561,9 +576,11 @@ final class DeliveryReliabilityTests: XCTestCase {
         XCTAssertNil(store.readDeliveryRecord(recording: recording), "the delivery record must exist only once text is delivered")
 
         let relaunched = session(store: store, archive: archive, audio: FakeSessionAudio(), defaults: defaults)   // what the next launch sees
+        await relaunched.recoveryScanned()
         XCTAssertEqual(relaunched.recoverable, [recording], "undelivered keyboard audio hidden from recovery after a kill")
         relaunched.expirePending(now: Date().addingTimeInterval(DeliveryContract.pendingLifetime + 1))
         XCTAssertEqual(try archive.recordings(), [recording], "undelivered keyboard audio deleted 300 s after a kill")
+        await relaunched.recoveryScanned()
         XCTAssertEqual(relaunched.recoverable, [recording])
         first.stop()
     }
@@ -644,7 +661,7 @@ final class DeliveryReliabilityTests: XCTestCase {
 
     /// Regression: acknowledgement files from older builds (`delivered-<recording>.json`, a bare string)
     /// are swept without touching a live acknowledgement.
-    func testLegacyAcknowledgementFilesAreCleaned() throws {
+    func testLegacyAcknowledgementFilesAreCleaned() async throws {
         let root = tempDir()
         let defaults = UserDefaults(suiteName: UUID().uuidString)!
         let store = SharedStore(dir: root.appendingPathComponent("shared"))
@@ -658,10 +675,12 @@ final class DeliveryReliabilityTests: XCTestCase {
         try Data("\"\(legacyID.uuidString)\"".utf8).write(to: legacy)
 
         session.refreshRecovery()
+        await session.recoveryScanned()
         XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
         XCTAssertNotNil(store.readAck(request: req))
 
         session.acknowledgeDeliveries()
+        await session.recoveryScanned()
         XCTAssertEqual(try archive.recordings(), [])
     }
 }

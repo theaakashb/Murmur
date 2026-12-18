@@ -2,7 +2,7 @@ import XCTest
 @testable import Murmur
 
 @MainActor final class HistoryManagerTests: XCTestCase {
-    func testHistoryOffKeepsNewEntriesOnlyInMemory() {
+    func testHistoryOffKeepsNewEntriesOnlyInMemory() async {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = "history-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
@@ -13,15 +13,18 @@ import XCTest
         defaults.set(false, forKey: "historyEnabled")
         let history = HistoryManager(store: store, defaults: defaults)
         let temporary = DictationResult(raw: "temporary", cleaned: "Temporary", style: .polish)
-        history.append(temporary)
-        XCTAssertEqual(history.load().map(\.id), [temporary.id])
+        await history.append(temporary)
+        let loaded = await history.load()
+        XCTAssertEqual(loaded.map(\.id), [temporary.id])
         XCTAssertEqual(store.history.map(\.id), [saved.id])
         history.clear()
-        XCTAssertTrue(history.load().isEmpty)
+        let cleared = await history.load()
+        await history.drain()
+        XCTAssertTrue(cleared.isEmpty)
         XCTAssertTrue(store.history.isEmpty)
     }
 
-    func testRetentionRemovesOnlyExpiredEntries() {
+    func testRetentionRemovesOnlyExpiredEntries() async {
         let now = Date(timeIntervalSince1970: 5_000_000)
         let cutoff = PhoneHistoryRetention.thirtyDays.cutoff(now: now)!
         XCTAssertEqual(now.timeIntervalSince(cutoff), 30 * 86_400, accuracy: 0.01)
@@ -36,10 +39,11 @@ import XCTest
         expired.at = cutoff; recent.at = now
         store.history = [recent, expired]
         let history = HistoryManager(store: store, defaults: defaults)
-        XCTAssertEqual(history.load(now: now).map(\.id), [recent.id])
+        let kept = await history.load(now: now)
+        XCTAssertEqual(kept.map(\.id), [recent.id])
         XCTAssertEqual(store.history.map(\.id), [recent.id])
     }
-    func testUnreadableHistoryIsNotOverwrittenByAppend() throws {
+    func testUnreadableHistoryIsNotOverwrittenByAppend() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = "history-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
@@ -49,7 +53,8 @@ import XCTest
         let damaged = Data("not valid json".utf8)
         try damaged.write(to: url)
         let history = HistoryManager(store: store, defaults: defaults)
-        history.append(DictationResult(raw: "sample", cleaned: "Sample", style: .polish))
+        let saved = await history.append(DictationResult(raw: "sample", cleaned: "Sample", style: .polish))
+        XCTAssertFalse(saved)
         XCTAssertNotNil(history.error)
         XCTAssertEqual(try Data(contentsOf: url), damaged)
     }
