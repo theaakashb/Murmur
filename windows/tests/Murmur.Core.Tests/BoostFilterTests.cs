@@ -48,7 +48,22 @@ public class BoostFilterTests
         // A known name is replaced only when the user listed that exact word as heard-as.
         c.Check(F("Call Steven today.", "Call Stephen today.", "steven") == "Call Stephen today.", "typed known-name variant still boosted");
         c.Check(F("Call Steven today.", "Call Stephen today.") == "Call Steven today.", "correctly heard known name not swapped");
+        c.Check(F("Call steven today.", "Call Stephen today.") == "Call steven today.", "lowercase known name not swapped");
+        c.Check(F("Call STEVEN today.", "Call Stephen today.") == "Call STEVEN today.", "all-caps known name not swapped");
+        c.Check(F("Call steven today.", "Call Stephen today.", "steven") == "Call Stephen today.", "typed lowercase variant still boosted");
+        c.Check(F("Call STEVEN today.", "Call Stephen today.", "steven") == "Call Stephen today.", "typed all-caps variant still boosted");
+        c.Check(F("Call Steven's phone.", "Call Stephen phone.") == "Call Steven's phone.", "possessive known name not swapped");
+        c.Check(F("Call steven's phone.", "Call Stephen phone.") == "Call steven's phone.", "lowercase possessive known name not swapped");
+        c.Check(F("Call Steven\u2019s phone.", "Call Stephen phone.") == "Call Steven\u2019s phone.", "curly possessive known name not swapped");
+        c.Check(F("Call Steven's phone.", "Call Stephen phone.", "steven's") == "Call Stephen's phone.", "typed possessive variant still boosted");
+        // A user types the heard-as alias without a possessive; it still covers the possessive word.
+        c.Check(F("Call Steven's phone.", "Call Stephen phone.", "steven") == "Call Stephen's phone.", "typed variant covers straight possessive");
+        c.Check(F("Call steven's phone.", "Call Stephen phone.", "steven") == "Call Stephen's phone.", "typed variant covers lowercase possessive");
+        c.Check(F("Call Steven\u2019s phone.", "Call Stephen phone.", "steven") == "Call Stephen\u2019s phone.", "typed variant covers curly possessive");
+        c.Check(F("Call STEVEN'S phone.", "Call Stephen phone.", "steven") == "Call Stephen's phone.", "typed variant covers all-caps possessive with lowercase suffix");
+        c.Check(F("Call STEVEN'S phone.", "Call Stephen phone.") == "Call STEVEN'S phone.", "all-caps possessive known name not swapped");
         c.Check(F("Ask Martha now.", "Ask Marta now.", "steven") == "Ask Martha now.", "another entry's variant does not unlock a name");
+        c.Check(F("Ask Martha's now.", "Ask Marta now.", "steven") == "Ask Martha's now.", "another entry's variant does not unlock a possessive name");
         c.Done();
     }
 

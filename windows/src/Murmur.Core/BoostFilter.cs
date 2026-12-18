@@ -11,7 +11,8 @@ namespace Murmur.Core;
 /// is kept only when one of these holds: its letters equal the term's ("open router" -> "OpenRouter"),
 /// it is a "heard as" alias the user listed for that term, or at least one replaced word is not an ordinary
 /// dictionary word and the span is spelled more than half like the term, so a name is never swallowed with its neighbours,
-/// and no replaced word is a known name: a correctly heard "Steven" stays unless the user listed it as heard-as for "Stephen".
+/// and no replaced word is a known name, whatever its case or possessive form: a correctly heard "Steven", "steven",
+/// "STEVEN" or "Steven's" stays unless the user listed it as heard-as for "Stephen".
 /// Exactly half is not enough: a correctly heard 5-letter word the lexicon lacks would otherwise yield to a 6-letter term.
 /// The output is the raw transcript with only the kept replacements applied, so punctuation the
 /// rescorer drops around a replacement ("I mean," -> "I Sean") is never lost.
@@ -73,6 +74,15 @@ public static class BoostFilter
     public static string Fold(string text) => SwiftText.Lowercased(text.Replace("’", "'"));
     public static string Letters(string text) => string.Concat(SwiftText.Characters(Fold(text)).Where(c => SwiftText.IsLetter(c) || SwiftText.IsNumber(c)));
 
+    /// <summary>A word in the form <c>isKnownName</c> takes: Capitalized, without a possessive suffix
+    /// ("steven's" -> "Steven", "STEVEN" -> "Steven"). Swift's <c>capitalized</c> starts a new word after a hyphen.</summary>
+    public static string NameForm(string word)
+    {
+        var folded = Fold(word);
+        if (folded.EndsWith("'s", StringComparison.Ordinal)) folded = folded[..^2];
+        return string.Join("-", folded.Split('-').Select(TermText.Capitalized));
+    }
+
     /// <summary>A kept replacement: UTF-16 range and text in the raw transcript, and the rescored text.</summary>
     public readonly record struct Replacement(int Start, int End, string From, string To);
 
@@ -87,7 +97,7 @@ public static class BoostFilter
     }
 
     /// <summary>The kept replacements, in order: range and <c>From</c> in <c>raw</c>, <c>To</c> from <c>rescored</c>.</summary>
-    /// <param name="isKnownName">Receives one word as written ("Steven").</param>
+    /// <param name="isKnownName">Receives one word in <see cref="NameForm"/> ("steven's" -> "Steven").</param>
     public static List<Replacement> Replacements(string raw, string rescored, IReadOnlySet<string> aliases, Func<string, bool> isCommonWord, Func<string, bool>? isKnownName = null)
     {
         isKnownName ??= _ => false;
@@ -112,11 +122,17 @@ public static class BoostFilter
             if (i <= i0 || j <= j0) continue;
             var rawSpan = raw[a[i0].Start..a[i - 1].End]; var newSpan = rescored[b[j0].Start..b[j - 1].End];
             var rawWords = a.GetRange(i0, i - i0).Select(w => w.Folded).ToList();
-            bool keep = Letters(rawSpan) == Letters(newSpan) || aliases.Contains(string.Join(" ", rawWords))
+            // A heard-as alias is typed without a possessive ("steven"), so "Steven's" matches it too.
+            var phrase = string.Join(" ", rawWords);
+            var withoutPossessive = rawWords.Count > 0 && rawWords[^1].EndsWith("'s", StringComparison.Ordinal)
+                ? string.Join(" ", rawWords.Take(rawWords.Count - 1).Append(rawWords[^1][..^2])) : phrase;
+            bool keep = Letters(rawSpan) == Letters(newSpan) || aliases.Contains(phrase) || aliases.Contains(withoutPossessive)
                 || (rawWords.Any(w => !isCommonWord(w)) && Similarity(Letters(rawSpan), Letters(newSpan)) > 0.5
-                    && !a.GetRange(i0, i - i0).Any(w => isKnownName(raw[w.Start..w.End])));
+                    && !a.GetRange(i0, i - i0).Any(w => isKnownName(NameForm(raw[w.Start..w.End]))));
             // The rescorer's vocabulary has no apostrophe, so "Wallace's" comes back "Wallace": keep the possessive.
-            if (keep && rawWords.Count > 0 && rawWords[^1].EndsWith("'s", StringComparison.Ordinal) && !b[j - 1].Folded.EndsWith("'s", StringComparison.Ordinal)) newSpan += rawSpan[^2..];
+            // The restored suffix is lowercase: "STEVEN'S" -> "Stephen's", not "Stephen'S".
+            if (keep && rawWords.Count > 0 && rawWords[^1].EndsWith("'s", StringComparison.Ordinal) && !b[j - 1].Folded.EndsWith("'s", StringComparison.Ordinal))
+                newSpan += SwiftText.Lowercased(rawSpan[^2..]);
             if (keep) kept.Add(new Replacement(a[i0].Start, a[i - 1].End, rawSpan, newSpan));
         }
         return kept;

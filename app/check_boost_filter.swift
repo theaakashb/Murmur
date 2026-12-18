@@ -48,7 +48,22 @@ private func f(_ raw: String, _ rescored: String, aliases: Set<String> = []) -> 
         // A known name is replaced only when the user listed that exact word as heard-as.
         check(f("Call Steven today.", "Call Stephen today.", aliases: ["steven"]) == "Call Stephen today.", "typed known-name variant still boosted")
         check(f("Call Steven today.", "Call Stephen today.") == "Call Steven today.", "correctly heard known name not swapped")
+        check(f("Call steven today.", "Call Stephen today.") == "Call steven today.", "lowercase known name not swapped")
+        check(f("Call STEVEN today.", "Call Stephen today.") == "Call STEVEN today.", "all-caps known name not swapped")
+        check(f("Call steven today.", "Call Stephen today.", aliases: ["steven"]) == "Call Stephen today.", "typed lowercase variant still boosted")
+        check(f("Call STEVEN today.", "Call Stephen today.", aliases: ["steven"]) == "Call Stephen today.", "typed all-caps variant still boosted")
+        check(f("Call Steven's phone.", "Call Stephen phone.") == "Call Steven's phone.", "possessive known name not swapped")
+        check(f("Call steven's phone.", "Call Stephen phone.") == "Call steven's phone.", "lowercase possessive known name not swapped")
+        check(f("Call Steven\u{2019}s phone.", "Call Stephen phone.") == "Call Steven\u{2019}s phone.", "curly possessive known name not swapped")
+        check(f("Call Steven's phone.", "Call Stephen phone.", aliases: ["steven's"]) == "Call Stephen's phone.", "typed possessive variant still boosted")
+        // A user types the heard-as alias without a possessive; it still covers the possessive word.
+        check(f("Call Steven's phone.", "Call Stephen phone.", aliases: ["steven"]) == "Call Stephen's phone.", "typed variant covers straight possessive")
+        check(f("Call steven's phone.", "Call Stephen phone.", aliases: ["steven"]) == "Call Stephen's phone.", "typed variant covers lowercase possessive")
+        check(f("Call Steven\u{2019}s phone.", "Call Stephen phone.", aliases: ["steven"]) == "Call Stephen\u{2019}s phone.", "typed variant covers curly possessive")
+        check(f("Call STEVEN'S phone.", "Call Stephen phone.", aliases: ["steven"]) == "Call Stephen's phone.", "typed variant covers all-caps possessive with lowercase suffix")
+        check(f("Call STEVEN'S phone.", "Call Stephen phone.") == "Call STEVEN'S phone.", "all-caps possessive known name not swapped")
         check(f("Ask Martha now.", "Ask Marta now.", aliases: ["steven"]) == "Ask Martha now.", "another entry's variant does not unlock a name")
+        check(f("Ask Martha's now.", "Ask Marta now.", aliases: ["steven"]) == "Ask Martha's now.", "another entry's variant does not unlock a possessive name")
         // The model's unknown piece never reaches dictation or meeting text.
         for (heard, written) in [("El Ni<unk>o", "El Nio"), ("<unk> hi", "hi"), ("hi <unk>", "hi"), ("a <unk> b", "a b"), ("hi <unk>.", "hi."),
                                  ("<unk><unk>", ""), ("<unk>", ""), ("No unknown here.", "No unknown here.")] {

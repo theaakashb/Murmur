@@ -63,10 +63,21 @@ internal sealed partial class Controller
         return action != EditKeyAction.Pass;
     }
 
+    /// <summary>Same-key presses go through <see cref="VoiceEdit.VoiceEditForDictationKey"/>, the routing the checks test:
+    /// Off and a separate shortcut never probe, and a refusal that dictates falls through to plain dictation.</summary>
     EditProbe? ProbeVoiceEdit(RouteSettings routes)
     {
-        if (!separateEditStart && !editBinding.SameKey) return null;
         if (!separateEditStart && AIEngines.Derive(routes.Cleanup) is null) return null;
+        if (separateEditStart) return ProbeEditSession(routes);
+        EditProbe? probe = null;
+        var result = VoiceEdit.VoiceEditForDictationKey(s.Settings.Get(Prefs.VoiceEditShortcut),
+            spec => VoiceEditBinding.Parse(spec, dictationVk),
+            () => (probe = ProbeEditSession(routes)).Result);
+        return result is null ? null : probe;
+    }
+
+    EditProbe ProbeEditSession(RouteSettings routes)
+    {
         if (editProbe is not { IsCompleted: false })
         {
             var cancellation = new CancellationTokenSource();
@@ -84,18 +95,18 @@ internal sealed partial class Controller
                 {
                     var probe = editProbe.Result;
                     editProbe = null;
-                    return !separateEditStart && probe.Result is VoiceEdit.SessionResult.Refused { Dictates: true } ? null : probe;
+                    return probe;
                 }
             }
             catch (AggregateException)
             {
                 editProbe = null;
-                return new(new VoiceEdit.SessionResult.Refused("Voice edit could not check the selection."), null);
+                return new(new VoiceEdit.SessionResult.Refused("Voice edit could not check the selection.", Dictates: false), null);
             }
             cancellation.Cancel();
         }
         // A slow provider must not let a press overwrite a selection or keep queueing UI Automation reads.
-        return new(new VoiceEdit.SessionResult.Refused("The selected text could not be read in time. Try again."), null);
+        return new(new VoiceEdit.SessionResult.Refused("The selected text could not be read in time. Try again.", Dictates: false), null);
     }
 
     async Task RunVoiceEdit(Session ss, HistoryEntry entry, HistoryRouter<HistoryEntry> history)
