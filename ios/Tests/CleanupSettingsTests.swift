@@ -186,6 +186,68 @@ final class CleanupSettingsTests: XCTestCase {
         XCTAssertTrue(voice.isWordForWord)
     }
 
+    /// An upgrader whose onboarding wrote only the legacy key keeps that choice even when session.json already holds
+    /// the encoded default polish; the legacy key is retired after that one migration.
+    func testUpgraderKeepsOnboardingStyleOverDefaultSession() {
+        let (d, store, _) = make()
+        d.set("professional", forKey: "style")
+        var s = store.session; s.listening = true; store.session = s   // persist() writes "style":"polish"
+        CleanupSettings.migrate(d, session: store)
+        XCTAssertEqual(store.session.style, .professional)
+        XCTAssertEqual(VoicePreference(store: store, defaults: d).style, .professional)
+        XCTAssertNil(d.string(forKey: "style"), "the legacy key is retired")
+        // Once retired, a later session choice is not overridden by the old legacy value.
+        var t = store.session; t.style = .polish; store.session = t
+        CleanupSettings.migrate(d, session: store)
+        XCTAssertEqual(store.session.style, .polish)
+    }
+
+    /// A non-default choice already in the shared session wins over the legacy key.
+    func testNonDefaultSessionStyleWinsOverLegacyKey() {
+        let (d, store, _) = make()
+        d.set("professional", forKey: "style")
+        var s = store.session; s.style = .strict; store.session = s
+        CleanupSettings.migrate(d, session: store)
+        XCTAssertEqual(store.session.style, .strict)
+    }
+
+    /// Every switch off is Word for word everywhere: a model style written by the keyboard chip is normalized and
+    /// persisted on init and refresh so the app, Settings, keyboard and pipeline agree.
+    func testModelStyleOverAllOffIsNormalizedEverywhere() {
+        let (d, store, voice) = make()
+        voice.selectWordForWord()
+        var s = store.session; s.style = .polish; store.session = s   // keyboard chip
+        let relaunched = VoicePreference(store: store, defaults: d)
+        XCTAssertTrue(relaunched.isWordForWord)
+        XCTAssertEqual(store.session.style, .strict, "init persists the normalized style for the keyboard and pipeline")
+        XCTAssertFalse(DictationCleanup.settings(store.session.style, options: CleanupSettings.options(d)).options.anyEnabled)
+        // The keyboard writes Polish again; refresh normalizes and persists it too.
+        s = store.session; s.style = .polish; store.session = s
+        voice.refresh()
+        XCTAssertEqual(voice.style, .strict)
+        XCTAssertEqual(CleanupSettings.options(d), .allOff)
+        XCTAssertEqual(store.session.style, .strict)
+        XCTAssertFalse(DictationCleanup.settings(store.session.style, options: CleanupSettings.options(d)).options.anyEnabled)
+    }
+
+    /// A Natural upgrader seeds no model flag on either launch, so all-off and one switch back on stays Natural
+    /// rather than falling back to Polish.
+    func testNaturalUpgraderStaysNaturalAcrossLaunches() {
+        let (d, store, _) = make()
+        d.set("strict", forKey: "style")
+        var s = store.session; s.style = .strict; store.session = s
+        CleanupSettings.migrate(d, session: store)
+        CleanupSettings.migrate(d, session: store)
+        XCTAssertNil(CleanupSettings.storedModelStyle(d))
+        let voice = VoicePreference(store: store, defaults: d)
+        var o = CleanupSettings.options(d)
+        for flag in CleanupOptions.Flag.toggles { o[keyPath: flag.path] = false }
+        XCTAssertEqual(voice.switchesChanged(o), .strict)
+        o.fillers = true
+        XCTAssertEqual(voice.switchesChanged(o), .strict)
+        XCTAssertEqual(voice.style, .strict)
+    }
+
     func testRemovedStyleDecodesAsNatural() throws {
         let json = Data(#"{"listening":false,"dictating":false,"level":0,"style":"faithful"}"#.utf8)
         let state = try JSONDecoder().decode(SessionState.self, from: json)

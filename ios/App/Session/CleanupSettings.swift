@@ -37,6 +37,8 @@ extension CleanupOptions.Flag {
 enum CleanupSettings {
     /// The old app-only style key, read once by `migrate` and removed afterwards so the session is the only copy.
     static let styleKey = "style"
+    /// Set once the Polish and Professional flags have been seeded from the style, so later launches never seed again.
+    static let modelFlagsSeededKey = "cleanupModelFlagsSeeded"
 
     /// The five switches; the style decides Polish and Professional (see `DictationCleanup.settings`).
     static func options(_ defaults: UserDefaults = .standard) -> CleanupOptions {
@@ -47,9 +49,12 @@ enum CleanupSettings {
         for flag in CleanupOptions.Flag.toggles { defaults.set(options[keyPath: flag.path], forKey: flag.defaultsKey) }
     }
 
-    /// Phones upgraded from builds that never stored the Polish and Professional flags: store the flags of the style so a
-    /// later all-off and one switch back on returns to it, as on the Mac.
+    /// Phones upgraded from builds that never stored the Polish and Professional flags: store the flags of the style once
+    /// so a later all-off and one switch back on returns to it, as on the Mac. A stored choice or an earlier seeding is
+    /// never overridden, so a Natural phone never picks up a Polish fallback on a later launch.
     static func seedModelFlags(_ defaults: UserDefaults = .standard, style: Style) {
+        guard !defaults.bool(forKey: modelFlagsSeededKey) else { return }
+        defaults.set(true, forKey: modelFlagsSeededKey)
         let polish = CleanupOptions.Flag.polish.defaultsKey, professional = CleanupOptions.Flag.professional.defaultsKey
         guard defaults.object(forKey: polish) == nil, defaults.object(forKey: professional) == nil else { return }
         guard style.needsModel else { return }
@@ -65,8 +70,9 @@ enum CleanupSettings {
     }
 
     /// A phone that had Faithful selected (in Settings or on the keyboard) keeps its words as said: Natural with every switch off.
-    /// Otherwise a style stored by an older build seeds the shared session when it has none yet. The legacy key is removed
-    /// afterwards, leaving the session as the single source of the style.
+    /// Otherwise a style stored by an older build seeds the shared session when the session has none or only the encoded
+    /// default polish, which upgraders already have because `persist()` wrote the whole state. A non-default choice in the
+    /// session wins. The legacy key is removed afterwards, leaving the session as the single source of the style.
     static func migrate(_ defaults: UserDefaults = .standard, session: SharedStore? = nil) {
         let legacy = defaults.string(forKey: styleKey)
         let rawSession = session.flatMap { rawStyle(in: $0) }
@@ -74,13 +80,14 @@ enum CleanupSettings {
             defaults.set(Style.strict.rawValue, forKey: styleKey)
             store(.allOff, defaults)
         }
-        let resolved = Style.stored(legacy, fallback: .polish)
-        if let session {
-            if rawSession == nil, legacy != nil {
-                var s = session.session; s.style = resolved; session.session = s
-            } else if rawSession == "faithful" {
-                var s = session.session; s.style = .strict; session.session = s
-            }
+        let legacyStyle = legacy.map { Style.stored($0) }
+        let sessionStyle = rawSession.map { Style.stored($0) }
+        let resolved: Style
+        if let sessionStyle, sessionStyle != .polish { resolved = sessionStyle }
+        else if let legacyStyle { resolved = legacyStyle }
+        else { resolved = sessionStyle ?? .polish }
+        if let session, rawSession != nil || legacy != nil, rawSession != resolved.rawValue {
+            var s = session.session; s.style = resolved; session.session = s
         }
         seedModelFlags(defaults, style: resolved)
         defaults.removeObject(forKey: styleKey)
@@ -113,8 +120,10 @@ final class VoicePreference: ObservableObject {
         self.defaults = defaults
         let stored = CleanupSettings.rawStyle(in: store).map { Style.stored($0) }
             ?? Style.stored(defaults.string(forKey: CleanupSettings.styleKey))
-        // Every switch off means Word for word, whatever style an older build or another writer left behind.
-        style = CleanupSettings.options(defaults).anyEnabled ? stored : .strict
+        let normalized = Self.normalized(stored, defaults: defaults)
+        style = normalized
+        // Every switch off is Word for word in the session too, so the keyboard and pipeline agree.
+        if normalized != stored || CleanupSettings.rawStyle(in: store) != nil { write(normalized) }
     }
 
     var options: CleanupOptions { CleanupSettings.options(defaults) }
@@ -157,8 +166,15 @@ final class VoicePreference: ObservableObject {
     }
 
     /// The keyboard writes the shared session directly; call when the app becomes active or a screen appears.
+    /// Normalizes every switch off to Word for word and persists it, so the app, Settings, keyboard and pipeline agree.
     func refresh() {
-        if let raw = CleanupSettings.rawStyle(in: store) { set(Style.stored(raw)) }
+        let raw = CleanupSettings.rawStyle(in: store).map { Style.stored($0) } ?? style
+        write(Self.normalized(raw, defaults: defaults))
+    }
+
+    /// Every switch off means Word for word, whatever style an older build or another writer left behind.
+    private static func normalized(_ style: Style, defaults: UserDefaults) -> Style {
+        CleanupSettings.options(defaults).anyEnabled ? style : .strict
     }
 
     private func set(_ s: Style) {
