@@ -39,8 +39,10 @@ final class MurmurUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Use a Sample Sentence"].waitForExistence(timeout: 20)); shot("2-say-sample")
         app.buttons["Use a Sample Sentence"].tap()
         XCTAssertTrue(app.staticTexts["What do you want to sound like?"].waitForExistence(timeout: 20))
-        XCTAssertTrue(app.staticTexts["Here’s a sample sentence four ways."].exists)
-        XCTAssertTrue(app.buttons["Word for word"].exists || app.staticTexts["Word for word"].exists)
+        XCTAssertTrue(app.staticTexts["Here’s a sample sentence three ways."].exists)
+        for label in ["Natural", "Polish", "Professional"] {
+            XCTAssertTrue(app.buttons[label].exists || app.staticTexts[label].exists, "\(label) style is offered")
+        }
         shot("3-voice-sample")
     }
 
@@ -59,6 +61,8 @@ final class MurmurUITests: XCTestCase {
         app.buttons["Delete Murmur"].tap()
         app.tabBars.buttons["Settings"].tap()
         XCTAssertTrue(app.buttons["Diagnostics"].waitForExistence(timeout: 20)); shot("settings")
+        XCTAssertTrue(app.switches["Remove filler words"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.switches["Fix punctuation and capitalization"].exists)
     }
 
     func testLargerText() {

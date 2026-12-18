@@ -27,6 +27,7 @@ Work is paused. This file is what a new agent needs to pick it up. The App Revie
 - The Live Activity ends when a dictation finishes; listening continues without it.
 - After the keyboard opens Murmur, a full screen says how to swipe back and offers "Start recording now". The keyboard adopts that recording and inserts its text.
 - App Store name "Murmur: Private Dictation". No "keyboard" in the name.
+- Cleanup styles match Mac 0.5.0: Natural, Polish, Professional. Natural with every switch off keeps the words as dictated; a phone that had Faithful selected lands on Natural with every switch off.
 
 ## Platform facts, measured or checked
 

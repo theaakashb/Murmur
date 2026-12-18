@@ -15,8 +15,16 @@ public enum Murmur {
     }
 }
 
-/// Mirrors the Mac CleanupStyle (faithful, strict = "Natural", polish, professional). Codable and free of CleanupOptions so the keyboard stays small; the app maps it to CleanupStyle.
-public enum Style: String, Codable, CaseIterable { case faithful, strict, polish, professional }
+/// Mirrors the Mac CleanupStyle (strict = "Natural", polish, professional). Codable and free of CleanupOptions so the keyboard stays small; the app maps it to CleanupStyle.
+public enum Style: String, Codable, CaseIterable {
+    case strict, polish, professional
+
+    /// A removed `faithful` value decodes as Natural; an unknown value falls back to Polish, the app's default voice.
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Style(rawValue: raw) ?? (raw == "faithful" ? .strict : .polish)
+    }
+}
 
 public struct SessionState: Codable, Equatable {
     public var listening = false          // listening session alive

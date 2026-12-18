@@ -11,24 +11,35 @@ actor DictationCleanup {
     private static let punctuationOnly = CleanupOptions(fillers: false, corrections: false, lists: false, punctuation: true)
     private let cleaner: CleanupEngine
     private let modelURL: () -> URL?
+    private let storedOptions: () -> CleanupOptions
     private var loading: Task<Void, Error>?
     /// Dictionary terms the guard may respell to, and the model's `[vocab:]` line.
     var terms: [String] = []
 
-    init(cleaner: CleanupEngine, modelURL: @escaping () -> URL?) { self.cleaner = cleaner; self.modelURL = modelURL }
+    init(cleaner: CleanupEngine, modelURL: @escaping () -> URL?, options: @escaping () -> CleanupOptions = { CleanupSettings.options() }) {
+        self.cleaner = cleaner; self.modelURL = modelURL; self.storedOptions = options
+    }
 
-    /// Faithful leaves the words alone. Natural (`.strict`) is one Polish model pass held to the full guard; Polish and Professional are trusted (malfunction checks only), as on the Mac.
-    static func settings(_ style: Style) -> (options: CleanupOptions, trusted: Bool) {
+    /// Natural with every switch off keeps the words as said. Natural (`.strict`) is one Polish model pass held to the full guard; Polish and Professional are trusted (malfunction checks only), as on the Mac. Choosing Polish or Professional over every switch off restores the standard edits.
+    static func settings(_ style: Style, options: CleanupOptions) -> (options: CleanupOptions, trusted: Bool) {
+        var o = options
+        if style.needsModel, !o.anyEnabled { o = .standard }
         switch style {
-        case .faithful: (.faithful, false)
-        case .strict: (CleanupOptions(punctuation: true, polish: true, spoken: true), false)
-        case .polish: (CleanupOptions(punctuation: true, polish: true, spoken: true), true)
-        case .professional: (CleanupOptions(punctuation: true, professional: true, spoken: true), true)
+        case .strict:
+            if o.anyEnabled { o.polish = true }
+            o.professional = false
+            return (o, false)
+        case .polish:
+            o.polish = true; o.professional = false
+            return (o, true)
+        case .professional:
+            o.polish = true; o.professional = true
+            return (o, true)
         }
     }
 
-    func cleanup(raw: String, style: Style) async throws -> String {
-        let (options, trusted) = Self.settings(style)
+    func cleanup(raw: String, style: Style, options: CleanupOptions? = nil) async throws -> String {
+        let (options, trusted) = Self.settings(style, options: options ?? storedOptions())
         if !options.anyEnabled || raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return raw }
         guard let url = modelURL() else { throw DictationCleanupError.modelMissing }
         try await ready(url)
@@ -47,15 +58,15 @@ actor DictationCleanup {
         do { try await loading?.value } catch { loading = nil; throw error }
     }
     /// Loads the cleanup model ahead of the first cleanup, when this style uses it.
-    func warm(style: Style) async {
-        if Self.settings(style).options.anyEnabled, let url = modelURL() { try? await ready(url) }
+    func warm(style: Style, options: CleanupOptions? = nil) async {
+        if Self.settings(style, options: options ?? storedOptions()).options.anyEnabled, let url = modelURL() { try? await ready(url) }
     }
 
     private func clean(_ section: String, style: Style, options: CleanupOptions, trusted: Bool) async -> String {
         let sent = options.professional && options.corrections ? CleanupGuard.applyCommaFreeCorrections(section) : section
         let output: String
         do { output = try await cleaner.clean(sent, style: style).0 } catch { return Self.localRules(section, terms: terms, options: options).text }
-        switch CleanupPipeline.judge(raw: section, cleaned: output, options: options, trusted: trusted, allowedTerms: terms) {
+        switch CleanupPipeline.judge(raw: section, cleaned: output, options: options, trusted: trusted, checksProfessional: true, allowedTerms: terms, soundsLike: DictionaryStore.soundsLike) {
         case .cleaned(let text), .unchanged(let text): return text
         case .rejected: break
         }

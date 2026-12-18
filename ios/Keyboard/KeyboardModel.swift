@@ -3,7 +3,7 @@ import UIKit
 
 extension Style {
     var chipTitle: String {
-        switch self { case .faithful: return "Word for word"; case .strict: return "Strict"; case .polish: return "Tidied up"; case .professional: return "Professional" }
+        switch self { case .strict: return "Natural"; case .polish: return "Polish"; case .professional: return "Professional" }
     }
 }
 

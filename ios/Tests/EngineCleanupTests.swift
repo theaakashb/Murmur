@@ -34,11 +34,33 @@ final class EngineCleanupTests: XCTestCase {
     }
 
     func testTrustFollowsTheMacPolicy() {
-        XCTAssertFalse(DictationCleanup.settings(.strict).trusted)
-        XCTAssertTrue(DictationCleanup.settings(.polish).trusted)
-        XCTAssertTrue(DictationCleanup.settings(.professional).trusted)
-        XCTAssertTrue(DictationCleanup.settings(.strict).options.polish)
-        XCTAssertTrue(DictationCleanup.settings(.professional).options.professional)
+        XCTAssertFalse(DictationCleanup.settings(.strict, options: .standard).trusted)
+        XCTAssertTrue(DictationCleanup.settings(.polish, options: .standard).trusted)
+        XCTAssertTrue(DictationCleanup.settings(.professional, options: .standard).trusted)
+        XCTAssertTrue(DictationCleanup.settings(.strict, options: .standard).options.polish)
+        XCTAssertTrue(DictationCleanup.settings(.professional, options: .standard).options.professional)
+        XCTAssertTrue(DictationCleanup.settings(.professional, options: .standard).options.polish)
+    }
+
+    func testNaturalWithEverySwitchOffKeepsTheWords() async throws {
+        let cleanup = DictationCleanup(cleaner: StubCleaner { _ in "Changed." }, modelURL: { someModel }, options: { .allOff })
+        let out = try await cleanup.cleanup(raw: "um hello", style: .strict)
+        XCTAssertEqual(out, "um hello")
+        XCTAssertFalse(DictationCleanup.settings(.strict, options: .allOff).options.anyEnabled)
+        XCTAssertFalse(DictationCleanup.settings(.strict, options: .allOff).trusted)
+    }
+
+    func testPolishOverEverySwitchOffRestoresTheStandardEdits() {
+        let s = DictationCleanup.settings(.polish, options: .allOff)
+        XCTAssertEqual(s.options, CleanupOptions(fillers: true, corrections: true, lists: true, punctuation: true, polish: true, spoken: true))
+        XCTAssertTrue(s.trusted)
+    }
+
+    func testProfessionalDriftCheckHoldsAnExpandedWord() async throws {
+        let cleanup = DictationCleanup(cleaner: StubCleaner { _ in "We shipped the repositories today." }, modelURL: { someModel })
+        let out = try await cleanup.cleanup(raw: "we shipped the repos today", style: .professional, options: .standard)
+        XCTAssertFalse(out.contains("repositories"))
+        XCTAssertTrue(out.lowercased().contains("repos"))
     }
 
     func testAcceptedModelOutputIsUsed() async throws {
@@ -70,12 +92,6 @@ final class EngineCleanupTests: XCTestCase {
         let cleanup = DictationCleanup(cleaner: StubCleaner { $0 }, modelURL: { nil })
         do { _ = try await cleanup.cleanup(raw: "hello there", style: .polish); XCTFail("expected modelMissing") }
         catch { XCTAssertTrue(error is DictationCleanupError) }
-    }
-
-    func testFaithfulIsUntouched() async throws {
-        let cleanup = DictationCleanup(cleaner: StubCleaner { _ in "x" }, modelURL: { nil })
-        let out = try await cleanup.cleanup(raw: "um hello", style: .faithful)
-        XCTAssertEqual(out, "um hello")
     }
 
     func testBlankInputIsReturnedUntouched() async throws {
