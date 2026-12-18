@@ -49,7 +49,37 @@ public struct DictationResult: Codable, Equatable, Identifiable {
 }
 
 /// Written by the keyboard before it asks the app to record; results are typed only into the request that asked for them.
-public struct KeyboardRequest: Codable, Equatable { public var id: UUID; public var field: UUID?; public var at = Date(); public init(id: UUID, field: UUID?) { self.id = id; self.field = field } }
+/// `adopted` marks a field the keyboard claimed for an app-started recording, where the target field was not known at the start.
+public struct KeyboardRequest: Codable, Equatable {
+    public var id: UUID
+    public var field: UUID?
+    public var adopted: Bool?
+    public var at = Date()
+    public init(id: UUID, field: UUID?, adopted: Bool? = nil) { self.id = id; self.field = field; self.adopted = adopted }
+}
+
+/// Binds a delivery to the immutable request that asked and the result (recording) that answered.
+/// The app records one when it hands a keyboard result over; the keyboard acknowledges only after inserting that result into the field that asked.
+public struct DeliveryAck: Codable, Equatable {
+    public var request: UUID
+    public var result: UUID
+    public init(request: UUID, result: UUID) { self.request = request; self.result = result }
+}
+
+/// The keyboard's finish or cancel command for one immutable request; the app acts on it only for the request it is recording.
+public struct KeyboardCommand: Codable, Equatable {
+    public var request: UUID
+    public var finish: Bool
+    public var at = Date()
+    public init(request: UUID, finish: Bool) { self.request = request; self.finish = finish }
+}
+
+public enum DeliveryContract {
+    /// How long unclaimed pending text and its recovery copy are kept.
+    public static let pendingLifetime: TimeInterval = 300
+    public static func ackName(_ request: UUID) -> String { "delivered-\(request.uuidString).json" }
+    public static func recordName(_ recording: UUID) -> String { "delivery-\(recording.uuidString).json" }
+}
 
 /// File-backed store in the App Group container (JSON). Darwin notes wake the other side.
 public struct SharedStore {
@@ -79,6 +109,14 @@ public struct SharedStore {
         if let v = newValue { write(v, "request.json") } else { try? FileManager.default.removeItem(at: dir.appendingPathComponent("request.json")) } } }
     public var pending: DictationResult? { get { read(DictationResult.self, "pending.json") } nonmutating set {
         if let v = newValue { write(v, "pending.json") } else { try? FileManager.default.removeItem(at: dir.appendingPathComponent("pending.json")) } } }
+    public var command: KeyboardCommand? { get { read(KeyboardCommand.self, "command.json") } nonmutating set {
+        if let v = newValue { write(v, "command.json") } else { try? FileManager.default.removeItem(at: dir.appendingPathComponent("command.json")) } } }
+    /// The keyboard's acknowledgement for a request; only a matching request and result releases the recovery copy.
+    func writeAck(_ ack: DeliveryAck) { write(ack, DeliveryContract.ackName(ack.request)) }
+    func readAck(request: UUID) -> DeliveryAck? { read(DeliveryAck.self, DeliveryContract.ackName(request)) }
+    /// The app's record tying a retained recording to the request that produced it.
+    func writeDeliveryRecord(_ record: DeliveryAck) { write(record, DeliveryContract.recordName(record.result)) }
+    func readDeliveryRecord(recording: UUID) -> DeliveryAck? { read(DeliveryAck.self, DeliveryContract.recordName(recording)) }
     public func readHistoryChecked() throws -> [DictationResult] {
         let url = dir.appendingPathComponent("history.json")
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }

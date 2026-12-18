@@ -7,12 +7,38 @@ extension Style {
     }
 }
 
+/// The field the keyboard types into, so the model can be driven by a fake host in tests.
+@MainActor
+protocol KeyboardHost: AnyObject {
+    var hasFullAccess: Bool { get }
+    var documentIdentifier: UUID? { get }
+    var contextBeforeInput: String? { get }
+    func insertText(_ text: String)
+    func deleteBackward()
+    func nextKeyboard()
+    func openContainingApp(_ url: URL, completion: @escaping (Bool) -> Void)
+}
+
+extension UIInputViewController: KeyboardHost {
+    var documentIdentifier: UUID? { textDocumentProxy.documentIdentifier }
+    var contextBeforeInput: String? { textDocumentProxy.documentContextBeforeInput }
+    func insertText(_ text: String) { textDocumentProxy.insertText(text) }
+    func deleteBackward() { textDocumentProxy.deleteBackward() }
+    func nextKeyboard() { advanceToNextInputMode() }
+    func openContainingApp(_ url: URL, completion: @escaping (Bool) -> Void) {
+        var r: UIResponder? = self
+        while let n = r, !(n is UIApplication) { r = n.next }
+        guard let app = r as? UIApplication else { completion(false); return }
+        app.open(url, options: [:]) { ok in DispatchQueue.main.async { completion(ok) } }
+    }
+}
+
 /// Keyboard state. One instance per process so Darwin observers are registered once.
 @MainActor
 final class KeyboardModel: ObservableObject {
     static let shared = KeyboardModel()
 
-    enum Phase: Equatable { case keys, talking, processing, off, setup, failed(String) }
+    enum Phase: Equatable { case keys, talking, processing, confirm, off, setup, failed(String) }
     struct Undo { var typed: String; var rawTyped: String }
 
     @Published var phase = Phase.keys
@@ -21,47 +47,56 @@ final class KeyboardModel: ObservableObject {
     @Published var levels = [Float](repeating: 0, count: 7)
     @Published var undo: Undo?
     @Published var hasFullAccess = false
+    @Published var confirmationText = ""
     private(set) var startedAt = Date()
 
-    private weak var controller: UIInputViewController?
+    private weak var host: (any KeyboardHost)?
     private var store: SharedStore?
     private var awaiting = false
+    private var confirmed = false              // the user confirmed inserting into a field the keyboard adopted
     private var request: KeyboardRequest?   // survives detach: the text goes in only if the user comes back to the same field
     private var timeout: DispatchWorkItem?
     static let processingTimeout: TimeInterval = 90
     private var sawDictating = false
 
-    private init() {
-        Darwin.observe(Murmur.Note.stateChanged) { Task { @MainActor in KeyboardModel.shared.sessionChanged() } }
-        Darwin.observe(Murmur.Note.resultReady) { Task { @MainActor in KeyboardModel.shared.resultReady() } }
+    init() {
+        Darwin.observe(Murmur.Note.stateChanged) { [weak self] in Task { @MainActor in self?.sessionChanged() } }
+        Darwin.observe(Murmur.Note.resultReady) { [weak self] in Task { @MainActor in self?.resultReady() } }
     }
 
     func attach(_ c: UIInputViewController) {
-        controller = c
-        hasFullAccess = c.hasFullAccess
+        attach(host: c, store: c.hasFullAccess ? SharedStore() : nil)
+    }
+
+    /// Internal seam: tests attach a fake host and an isolated store instead of the App Group container.
+    func attach(host: any KeyboardHost, store injected: SharedStore?) {
+        self.host = host
+        hasFullAccess = host.hasFullAccess
         // Without Full Access the App Group container is unavailable: never touch the store.
-        store = hasFullAccess ? SharedStore() : nil
+        store = injected
         // Tell the app (onboarding) the keyboard loaded. Needs the container, which may be missing without Full Access.
-        if let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Murmur.appGroup) {
+        if let store {
+            store.write(KeyboardSeen(seen: true, fullAccess: hasFullAccess), "keyboard.json")
+        } else if let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Murmur.appGroup) {
             SharedStore(dir: dir).write(KeyboardSeen(seen: true, fullAccess: hasFullAccess), "keyboard.json")
         }
         if let s = store?.session, phase == .keys { style = s.style }
         if phase == .setup, hasFullAccess { phase = .keys }
         if awaiting, let r = request {
-            if r.field == c.textDocumentProxy.documentIdentifier { resultReady() }   // same field: insert if the answer is already there
+            if r.field == host.documentIdentifier { resultReady() }   // same field: insert if the answer is already there
             else { if phase == .talking { Darwin.post(Murmur.Note.finishDictation) }; forget() }                                                          // other field: it stays in History only
         }
         adopt()
-        if !awaiting, var s = store, s.pending != nil { s.pending = nil }              // never leave dictation text lying around
+        recoverPending()
     }
 
     func detach(_ c: UIInputViewController) {
-        guard controller === c else { return }
-        controller = nil   // a dictation in flight keeps going; attach() decides what to do with its text
+        guard let h = host, (h as AnyObject) === c else { return }
+        host = nil   // a dictation in flight keeps going; attach() decides what to do with its text
     }
 
     private func forget() {
-        awaiting = false; request = nil; timeout?.cancel(); timeout = nil
+        awaiting = false; confirmed = false; request = nil; timeout?.cancel(); timeout = nil
         phase = .keys
     }
 
@@ -82,11 +117,14 @@ final class KeyboardModel: ObservableObject {
 
     func micTapped() {
         guard let store, hasFullAccess else { phase = .setup; return }
+        guard !awaiting else { return }   // a second tap never replaces an in-flight request
         let s = store.session
         guard s.listening, s.expiresAt.map({ $0 > Date() }) ?? true else { openApp(); return }
-        let req = KeyboardRequest(id: UUID(), field: controller?.textDocumentProxy.documentIdentifier)
+        // Another keyboard's request is still being recorded or processed: leave it alone.
+        guard s.request == nil else { Haptics.warn(); phase = .failed("Murmur is already recording."); return }
+        let req = KeyboardRequest(id: UUID(), field: host?.documentIdentifier)
         request = req; store.request = req
-        awaiting = true; sawDictating = false; startedAt = Date()
+        awaiting = true; confirmed = false; sawDictating = false; startedAt = Date()
         levels = [Float](repeating: 0, count: 7)
         phase = .talking; undo = nil
         Haptics.medium()
@@ -94,6 +132,7 @@ final class KeyboardModel: ObservableObject {
         // The app may have been killed while the file still says "listening".
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             guard let self, self.awaiting, self.phase == .talking, !self.sawDictating else { return }
+            if let store = self.store, let req = self.request { store.command = KeyboardCommand(request: req.id, finish: false) }
             Darwin.post(Murmur.Note.cancelDictation)
             self.forget(); self.openApp()   // same as a tap with listening off: open Murmur, not a dead-end panel
         }
@@ -103,16 +142,22 @@ final class KeyboardModel: ObservableObject {
     /// App Review 4.4.1 risk: keyboards must not launch other apps; reviewers may read this as a violation.
     /// The no-hop alternative is the "Listening is off. Open Murmur to start." panel alone (set phase = .off here instead of opening).
     private func openApp() {
-        var r: UIResponder? = controller
-        while let n = r, !(n is UIApplication) { r = n.next }
-        guard let app = r as? UIApplication, let url = URL(string: "\(Murmur.urlScheme)://listen") else { phase = .off; Haptics.warn(); return }
-        app.open(url, options: [:]) { [weak self] ok in
-            DispatchQueue.main.async { if !ok { self?.phase = .off; Haptics.warn() } }
+        guard let url = URL(string: "\(Murmur.urlScheme)://listen"), let host else { phase = .off; Haptics.warn(); return }
+        host.openContainingApp(url) { [weak self] ok in
+            guard !ok else { return }
+            self?.phase = .off; Haptics.warn()
         }
     }
 
-    func finishTapped() { Haptics.medium(); Darwin.post(Murmur.Note.finishDictation); phase = .processing; armTimeout() }
-    func cancelTapped() { Haptics.light(); Darwin.post(Murmur.Note.cancelDictation); forget() }
+    func finishTapped() {
+        guard let store, let req = request else { return }
+        store.command = KeyboardCommand(request: req.id, finish: true)
+        Haptics.medium(); Darwin.post(Murmur.Note.finishDictation); phase = .processing; armTimeout()
+    }
+    func cancelTapped() {
+        if let store, let req = request { store.command = KeyboardCommand(request: req.id, finish: false) }
+        Haptics.light(); Darwin.post(Murmur.Note.cancelDictation); forget()
+    }
     func dismissPanel() { Haptics.light(); forget() }
 
     func setStyle(_ s: Style) {
@@ -121,7 +166,7 @@ final class KeyboardModel: ObservableObject {
         var v = store.session; v.style = s; store.session = v
     }
 
-    private func sessionChanged() {
+    func sessionChanged() {
         guard let s = store?.session else { return }
         switch phase {
         case .talking:
@@ -130,54 +175,104 @@ final class KeyboardModel: ObservableObject {
             if sawDictating, !s.listening { forget(); return }
             if sawDictating, !s.dictating { phase = .processing; armTimeout(); return }
             levels.removeFirst(); levels.append(s.level)
-        case .keys: style = s.style; adopt()
-        case .off: adopt()
+        case .keys: style = s.style; adopt(); recoverPending()
+        case .off: adopt(); recoverPending()
         default: break
         }
     }
 
     /// A recording the user started in the app after the hop: show it here and put its text in this field.
     private func adopt() {
-        guard !awaiting, let store, let c = controller, phase == .keys || phase == .off else { return }
+        guard !awaiting, let store, let host, let field = host.documentIdentifier, phase == .keys || phase == .off else { return }
         let s = store.session
         guard s.dictating, var r = store.request, r.field == nil, s.request == r.id else { return }
-        r.field = c.textDocumentProxy.documentIdentifier
+        r.field = field
+        r.adopted = true   // the target field was not known when recording started: ask before inserting
         request = r; store.request = r
-        awaiting = true; sawDictating = true; startedAt = r.at
+        awaiting = true; confirmed = false; sawDictating = true; startedAt = r.at
         levels = [Float](repeating: 0, count: 7)
         phase = .talking; undo = nil
     }
 
-    private func resultReady() {
-        guard awaiting, var store, let r = store.pending, r.request == request?.id, let proxy = controller?.textDocumentProxy else { return }
+    /// A result that arrived while this extension was not alive (or for a field the user has come back to):
+    /// insert it only into the document that asked, while it is still fresh.
+    private func recoverPending() {
+        guard !awaiting, let store, let host, phase == .keys || phase == .off else { return }
+        guard let r = store.pending, let req = store.request, r.request == req.id else { return }
+        guard Date().timeIntervalSince(r.at) <= DeliveryContract.pendingLifetime else {
+            store.pending = nil
+            if store.request?.id == req.id { store.request = nil }
+            return
+        }
+        guard let field = req.field, field == host.documentIdentifier else { return }   // other field: leave it until it expires
+        request = req; awaiting = true; confirmed = false
+        phase = .processing
+        resultReady()
+    }
+
+    func resultReady() {
+        guard awaiting, let store, let r = store.pending, r.request == request?.id else {
+            if !awaiting { recoverPending() }
+            return
+        }
         if let f = r.failure { forget(); phase = .failed(f); store.pending = nil; return }
+        guard let host, let req = request, let field = req.field, field == host.documentIdentifier else {
+            // The field changed: never insert into a different document. The text stays in History and the pending result until it expires.
+            forget()
+            return
+        }
+        if req.adopted == true, !confirmed { confirmationText = r.cleaned; phase = .confirm; return }
+        insert(r, request: req, store: store)
+    }
+
+    /// Confirms insertion of a result whose target field the keyboard adopted without knowing it at the start.
+    func confirmInsert() {
+        guard let store, let r = store.pending, r.request == request?.id, let req = request, let host, req.field == host.documentIdentifier else {
+            forget(); return
+        }
+        if let f = r.failure { forget(); phase = .failed(f); store.pending = nil; return }
+        confirmed = true
+        insert(r, request: req, store: store)
+    }
+
+    func confirmDiscard() {
+        guard let store else { forget(); return }
+        if let req = request, store.pending?.request == req.id { store.pending = nil }
+        if let req = request, store.request?.id == req.id { store.request = nil }
         forget()
-        let lead = (proxy.documentContextBeforeInput?.last).map { $0.isWhitespace ? "" : " " } ?? ""
-        proxy.insertText(lead + r.cleaned)
-        undo = Undo(typed: lead + r.cleaned, rawTyped: lead + r.raw)
-        store.write(r.id.uuidString, "delivered-\(r.id.uuidString).json")
+    }
+
+    private func insert(_ r: DictationResult, request req: KeyboardRequest, store: SharedStore) {
+        guard let host else { return }
+        let lead = (host.contextBeforeInput?.last).map { $0.isWhitespace ? "" : " " } ?? ""
+        host.insertText(lead + r.cleaned)
+        undo = Undo(typed: lead + r.cleaned, rawTyped: r.raw)
+        // Acknowledge the immutable request/result pair so the app can release its recovery copy.
+        store.writeAck(DeliveryAck(request: req.id, result: r.id))
         store.pending = nil
+        if store.request?.id == req.id { store.request = nil }
+        forget()
         Darwin.post(Murmur.Note.resultDelivered)
         Haptics.success()
     }
 
     // MARK: Typing
 
-    func type(_ s: String) { undo = nil; controller?.textDocumentProxy.insertText(s) }
-    func backspace() { undo = nil; controller?.textDocumentProxy.deleteBackward() }
-    func nextKeyboard() { controller?.advanceToNextInputMode() }
+    func type(_ s: String) { undo = nil; host?.insertText(s) }
+    func backspace() { undo = nil; host?.deleteBackward() }
+    func nextKeyboard() { host?.nextKeyboard() }
 
     func undoTapped() {
-        guard let u = undo, let p = controller?.textDocumentProxy, p.documentContextBeforeInput?.hasSuffix(u.typed) == true else { undo = nil; return }
-        for _ in u.typed { p.deleteBackward() }
-        p.insertText(u.rawTyped)
+        guard let u = undo, let host, host.contextBeforeInput?.hasSuffix(u.typed) == true else { undo = nil; return }
+        for _ in u.typed { host.deleteBackward() }
+        host.insertText(u.rawTyped)
         undo = nil
         Haptics.light()
     }
 
     func refreshUndo() {
         guard let u = undo else { return }
-        if controller?.textDocumentProxy.documentContextBeforeInput?.hasSuffix(u.typed) != true { undo = nil }
+        if host?.contextBeforeInput?.hasSuffix(u.typed) != true { undo = nil }
     }
 }
 
