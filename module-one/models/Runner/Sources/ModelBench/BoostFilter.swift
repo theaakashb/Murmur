@@ -10,8 +10,9 @@ import Foundation
 /// - it is a "heard as" alias the user listed for that term,
 /// - at least one replaced word is not an ordinary dictionary word ("cubectal" -> "kubectl"), and
 ///   the span is spelled more than half like the term, so a name is never swallowed with its
-///   neighbours ("Priya about" -> "Notion"), and no replaced word is a known name: a correctly heard
-///   "Steven" stays unless the user listed it as heard-as for "Stephen". Exactly half is not enough:
+///   neighbours ("Priya about" -> "Notion"), and no replaced word is a known name, whatever its
+///   case or possessive form: a correctly heard "Steven", "steven", "STEVEN" or "Steven's" stays
+///   unless the user listed it as heard-as for "Stephen". Exactly half is not enough:
 ///   a correctly heard 5-letter word the lexicon lacks would otherwise yield to a 6-letter term.
 /// The output is the raw transcript with only the kept replacements applied, so punctuation the
 /// rescorer drops around a replacement ("I mean," -> "I Sean") is never lost.
@@ -51,6 +52,13 @@ enum BoostFilter {
     static func fold(_ text: String) -> String { text.replacingOccurrences(of: "\u{2019}", with: "'").lowercased() }
     static func letters(_ text: String) -> String { String(fold(text).filter { $0.isLetter || $0.isNumber }) }
 
+    /// A word in the form `isKnownName` takes: Capitalized, without a possessive suffix
+    /// ("steven's" -> "Steven", "STEVEN" -> "Steven").
+    static func nameForm(_ word: String) -> String {
+        let folded = fold(word)
+        return (folded.hasSuffix("'s") ? String(folded.dropLast(2)) : folded).capitalized
+    }
+
     struct Replacement { let range: Range<String.Index>; let from: String; let to: String }
 
     /// `aliases`: folded alias phrases ("cube cuddle"). `isCommonWord` receives one folded word.
@@ -63,7 +71,7 @@ enum BoostFilter {
     }
 
     /// The kept replacements, in order: `range` and `from` in `raw`, `to` from `rescored`.
-    /// `isKnownName` receives one word as written ("Steven").
+    /// `isKnownName` receives one word in `nameForm` ("steven's" -> "Steven").
     static func replacements(raw: String, rescored: String, aliases: Set<String>, isCommonWord: (String) -> Bool,
                              isKnownName: (String) -> Bool = { _ in false }) -> [Replacement] {
         guard raw != rescored else { return [] }
@@ -87,11 +95,16 @@ enum BoostFilter {
             guard i > i0, j > j0 else { continue }
             let rawSpan = String(raw[a[i0].start..<a[i - 1].end]); var newSpan = String(rescored[b[j0].start..<b[j - 1].end])
             let rawWords = a[i0..<i].map(\.folded)
-            let keep = letters(rawSpan) == letters(newSpan) || aliases.contains(rawWords.joined(separator: " "))
+            // A heard-as alias is typed without a possessive ("steven"), so "Steven's" matches it too.
+            let phrase = rawWords.joined(separator: " ")
+            let withoutPossessive = rawWords.last?.hasSuffix("'s") == true
+                ? (rawWords.dropLast() + [String(rawWords[rawWords.count - 1].dropLast(2))]).joined(separator: " ") : phrase
+            let keep = letters(rawSpan) == letters(newSpan) || aliases.contains(phrase) || aliases.contains(withoutPossessive)
                 || (rawWords.contains { !isCommonWord($0) } && similarity(letters(rawSpan), letters(newSpan)) > 0.5
-                    && !a[i0..<i].contains { isKnownName(String(raw[$0.start..<$0.end])) })
+                    && !a[i0..<i].contains { isKnownName(nameForm(String(raw[$0.start..<$0.end]))) })
             // The rescorer's vocabulary has no apostrophe, so "Wallace's" comes back "Wallace": keep the possessive.
-            if keep, let last = rawWords.last, last.hasSuffix("'s"), !b[j - 1].folded.hasSuffix("'s") { newSpan += String(rawSpan.suffix(2)) }
+            // The restored suffix is lowercase: "STEVEN'S" -> "Stephen's", not "Stephen'S".
+            if keep, let last = rawWords.last, last.hasSuffix("'s"), !b[j - 1].folded.hasSuffix("'s") { newSpan += String(rawSpan.suffix(2)).lowercased() }
             if keep { kept.append(Replacement(range: a[i0].start..<a[i - 1].end, from: rawSpan, to: newSpan)) }
         }
         return kept
