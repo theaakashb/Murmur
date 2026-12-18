@@ -41,7 +41,7 @@ targets:
   MurmurWidgets:
     type: app-extension
     platform: iOS
-    sources: [Widgets, Shared, App/Session/ListeningActivityAttributes.swift, App/Intents/StopListeningIntent.swift]
+    sources: [Widgets, Shared, App/Session/ListeningActivityAttributes.swift, App/Intents/StopListeningIntent.swift, App/Intents/ColdStartIntents.swift]
     info:
       path: Plists/Widgets.plist
       properties:
