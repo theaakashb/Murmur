@@ -28,6 +28,10 @@ internal sealed class WelcomeWindow : Window
     readonly ModelRow speechRow, cleanupRow;
     readonly Dictionary<CleanupStyle, string> previews = [];
     readonly HashSet<CleanupStyle> previewing = [];
+    // The user's own previews came out the same, so page 3 shows the sample sentence as each style writes it instead.
+    readonly Dictionary<CleanupStyle, string> samplePreviews = [];
+    readonly HashSet<CleanupStyle> samplePreviewing = [];
+    bool previewsSame;
     readonly Grid root;
 
     GuidePage page;
@@ -89,7 +93,7 @@ internal sealed class WelcomeWindow : Window
         Closed += (_, _) =>
         {
             poll.Stop(); typing.Stop(); closed.Cancel();
-            dictation = real = null; latest = null; previews.Clear(); // nothing said outlives the window
+            dictation = real = null; latest = null; previews.Clear(); samplePreviews.Clear(); // nothing said outlives the window
             controller.CancelGuideDictation(); // only the dictation the guide itself started (page 2); first, while the capture flags still hold, so it is delivered nowhere
             controller.SetupDictated -= OnDictated; controller.ShortcutPressed -= OnKeyPressed; s.DataReopened -= OnWiped;
             controller.SetupShowing = false; controller.SetupCapture = false;
@@ -149,6 +153,13 @@ internal sealed class WelcomeWindow : Window
             case '3':
                 page = GuidePage.Voice; Heard(8, 1); if (code == "3b") style = CleanupStyle.Natural;
                 previewFailed = code == "3f";
+                if (code == "3g")
+                {
+                    dictation = new SetupDictation("Hi, Sam, how are you?", "Hi, Sam, how are you?", 3);
+                    previews[CleanupStyle.Natural] = "Hi Sam, how are you?"; previews[CleanupStyle.Polish] = "Hi Sam, how are you!"; previews[CleanupStyle.Professional] = "hi sam, how are you";
+                    previewsSame = true;
+                    foreach (var st in Enum.GetValues<CleanupStyle>()) samplePreviews[st] = u.Sample[(int)st + 1];
+                }
                 presetCleanup = code == "3c" ? ModelState.Wait : code == "3d" ? ModelState.Failed : code == "3e" ? ModelState.Ready : code == "3f" ? ModelState.Ready : null;
                 break;
             default:
@@ -266,7 +277,7 @@ internal sealed class WelcomeWindow : Window
     FirstTry? landed;   // how the try was received when it landed: a later change of own speed never flips it into coaching
     int dictationId;    // late previews of an earlier dictation are dropped
 
-    void NewDictation() { dictationId++; previews.Clear(); previewing.Clear(); previewFailed = false; }
+    void NewDictation() { dictationId++; previews.Clear(); previewing.Clear(); samplePreviews.Clear(); samplePreviewing.Clear(); previewsSame = false; previewFailed = false; }
 
     /// <summary>Delete All or Restore with the guide open: nothing said is kept, and a page that needs it goes back to the first words.</summary>
     void OnWiped() => s.UI.TryEnqueue(() =>
@@ -740,12 +751,15 @@ internal sealed class WelcomeWindow : Window
         var styles = Styles;
         style = WelcomeGuide.Visible(style, styles); if (style is null && guide.Style is not null && WelcomeGuide.Visible(guide.Style, styles) is null) guide.Style = null;
         var useSample = sample || dictation is null;
+        var swapped = previewsSame && !useSample; // the user's own sentence came out the same in the styles: the sample sentence shows their difference
         var u = UseText;
-        var panel = new StackPanel { Spacing = 16, Children = { Head(GuideText.VoiceTitle, GuideText.VoiceShort(useSample, styles.Count), GuideText.VoiceMore) } };
+        var panel = new StackPanel { Spacing = 16, Children = { Head(GuideText.VoiceTitle, GuideText.VoiceShort(useSample || swapped, styles.Count), GuideText.VoiceMore) } };
+        if (swapped) panel.Children.Add(new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Informational, Message = GuideText.AlreadyClean });
         var list = new StackPanel { Spacing = 8 };
         foreach (var st in styles)
         {
-            var text = useSample ? u.Sample[(int)st + 1] : previews.GetValueOrDefault(st);
+            var text = useSample ? u.Sample[(int)st + 1] : swapped ? samplePreviews.GetValueOrDefault(st) ?? u.Sample[(int)st + 1] : previews.GetValueOrDefault(st);
+            if (swapped && !samplePreviews.ContainsKey(st)) SamplePreview(st);
             if (text is null && !useSample) Preview(st);
             var who = new StackPanel { Width = 150, Children = { T(GuideText.StyleName(st), 15, true) } };
             if (guide.Details) who.Children.Add(T(GuideText.Tone(st), 12, false, "MurmurCaption"));
@@ -796,7 +810,31 @@ internal sealed class WelcomeWindow : Window
             try { text = await controller.PreviewStyleAsync(d.Raw, st, closed.Token); }
             catch (Exception) { text = WelcomeGuide.PreviewsThroughOwnProvider(RouteSettings.Load(s.Settings).Cleanup) && st.NeedsModel() ? null : d.Final; }
             // A Custom Provider that cannot answer is a failed preview (Retry); the local routes fall back to the transcript as before.
-            s.UI.TryEnqueue(() => { if (id != dictationId || closed.IsCancellationRequested) return; previewing.Remove(st); if (text is null) previewFailed = true; else previews[st] = text; if (page == GuidePage.Voice) Render(); });
+            s.UI.TryEnqueue(() =>
+            {
+                if (id != dictationId || closed.IsCancellationRequested) return;
+                previewing.Remove(st); if (text is null) previewFailed = true; else previews[st] = text;
+                // An already-clean sentence comes out the same in the offered styles (any two alike), so the list shows the sample sentence instead.
+                var offered = Styles;
+                if (!previewFailed && !previewsSame && offered.All(previews.ContainsKey) && WelcomeGuide.PreviewsMatch(offered.Select(x => previews[x]).ToList())) previewsSame = true;
+                if (page == GuidePage.Voice) Render();
+            });
+        });
+    }
+
+    /// <summary>The sample sentence as <paramref name="st"/> writes it, through the same route as the user's own; the stored sample stands in where that route cannot produce one.</summary>
+    void SamplePreview(CleanupStyle st)
+    {
+        if (!samplePreviewing.Add(st)) return;
+        var id = dictationId;
+        var raw = UseText.Sample[0];
+        var stored = UseText.Sample[(int)st + 1];
+        _ = Task.Run(async () =>
+        {
+            string? text;
+            try { text = await controller.PreviewStyleAsync(raw, st, closed.Token); }
+            catch (Exception) { text = null; }
+            s.UI.TryEnqueue(() => { if (id != dictationId || closed.IsCancellationRequested) return; samplePreviews[st] = text ?? stored; if (page == GuidePage.Voice) Render(); });
         });
     }
 

@@ -87,6 +87,29 @@ public sealed class WelcomeGuide(ISettingsStore settings)
     /// <summary>A try too short to judge is not counted, so it does not use up the one coached retry.</summary>
     public static int CountTry(Pace pace, int tries) => pace.EnoughWords ? tries + 1 : tries;
 
+    /// <summary>A preview as it reads for comparison: trimmed, lowercased, final punctuation dropped.</summary>
+    public static string ReadAlike(string text)
+    {
+        var read = SwiftText.Characters(SwiftText.Lowercased(SwiftText.TrimWhitespaceAndNewlines(text)));
+        while (read.Count > 0 && (IsPunctuation(read[^1]) || SwiftText.IsWhitespace(read[^1]))) read.RemoveAt(read.Count - 1);
+        return string.Concat(read);
+    }
+
+    // Swift Character.isPunctuation: the first scalar's general category is punctuation.
+    static bool IsPunctuation(string c) => System.Text.Rune.TryGetRuneAt(c, 0, out var r) && System.Text.Rune.GetUnicodeCategory(r) is
+        System.Globalization.UnicodeCategory.ConnectorPunctuation or System.Globalization.UnicodeCategory.DashPunctuation or System.Globalization.UnicodeCategory.OpenPunctuation
+        or System.Globalization.UnicodeCategory.ClosePunctuation or System.Globalization.UnicodeCategory.InitialQuotePunctuation or System.Globalization.UnicodeCategory.FinalQuotePunctuation
+        or System.Globalization.UnicodeCategory.OtherPunctuation;
+
+    /// <summary>Whether the styles' previews read the same on an already-clean sentence (any two of the offered previews matching counts), so
+    /// page three shows the sample sentence instead, where the styles' difference is visible. A single preview is never a match.</summary>
+    public static bool PreviewsMatch(IReadOnlyList<string> previews)
+    {
+        var read = previews.Select(ReadAlike).ToList();
+        for (int i = 0; i < read.Count; i++) for (int j = i + 1; j < read.Count; j++) if (read[i] == read[j]) return true;
+        return false;
+    }
+
     /// <summary>Whether the footer's main button is enabled on a page.</summary>
     public static bool CanContinue(GuidePage page, bool usesChosen, bool heard, bool tooShort, bool styleChosen, bool realDone) => page switch
     {

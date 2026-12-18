@@ -8,6 +8,46 @@ public class WelcomeGuideTests
     static (WelcomeGuide Guide, InMemorySettingsStore Store) Make() { var store = new InMemorySettingsStore(); return (new(store), store); }
     static string Chars(int n) => new('x', n);
 
+    // An already-clean sentence comes out the same in the styles' previews; page three then shows the sample sentence instead.
+    [Fact]
+    public void APreviewReadsTrimmedLowercasedWithoutFinalPunctuation()
+    {
+        Assert.Equal("hi, sam, how are you", WelcomeGuide.ReadAlike("  Hi, Sam, how are you? "));
+        Assert.Equal("really", WelcomeGuide.ReadAlike("Really?!"));
+    }
+
+    [Fact]
+    public void PreviewsTheSameInEveryStyleWhateverTheCaseOrFinalPunctuationAreOne() =>
+        Assert.True(WelcomeGuide.PreviewsMatch(["Hi, Sam, how are you?", "hi, sam, how are you.", "HI SAM, HOW ARE YOU?"]));
+
+    [Fact]
+    public void AnyTwoPreviewsReadingTheSameLeavesNoComparison()
+    {
+        Assert.True(WelcomeGuide.PreviewsMatch(["Different.", "Same?", "same!"]));
+        Assert.True(WelcomeGuide.PreviewsMatch(["Same.", "Same.", "Different."]));
+    }
+
+    [Fact]
+    public void ThreeDifferentPreviewsKeepTheUsersOwnSentence() =>
+        Assert.False(WelcomeGuide.PreviewsMatch(["Um, hey Sam, so I'm running late.", "Hey Sam, running fifteen minutes late.", "Hi Sam, I'm running late."]));
+
+    [Fact]
+    public void ASingleOfferedPreviewOrNoneIsNeverAMatch()
+    {
+        Assert.False(WelcomeGuide.PreviewsMatch(["Only Natural, before the model is ready."]));
+        Assert.False(WelcomeGuide.PreviewsMatch([]));
+    }
+
+    [Fact]
+    public void PunctuationInsideTheSentenceStillTellsTheStylesApart() => Assert.False(WelcomeGuide.PreviewsMatch(["Hi Sam.", "Hi, Sam."]));
+
+    [Fact]
+    public void TheSwappedLineSaysTheSentenceWasAlreadyCleanAndASampleStandsIn()
+    {
+        Assert.Contains("already clean", GuideText.AlreadyClean);
+        Assert.Contains("sample", GuideText.AlreadyClean);
+    }
+
     [Fact]
     public void RatioUsesFiveCharacterWordsAndInsightsTypingSpeed()
     {
