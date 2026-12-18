@@ -108,13 +108,13 @@ final class ColdStartTests: XCTestCase {
     private func makeController(_ h: Harness,
                                 enabled: Bool = true,
                                 permission: AVAudioApplication.recordPermission = .granted,
-                                modelReady: Bool = true,
+                                modelState: SpeechModelState = .ready,
                                 activitiesEnabled: Bool = true) -> (ColdStartController, Messages) {
         let messages = Messages()
         let controller = ColdStartController(dependencies: .init(
             enabled: { enabled },
             micPermission: { permission },
-            speechModelReady: { modelReady },
+            speechModelState: { modelState },
             liveActivitiesEnabled: { activitiesEnabled },
             begin: { try await h.session.beginColdStart() },
             showFailure: { messages.failures.append($0); h.session.showFailureNotice($0) },
@@ -178,7 +178,7 @@ final class ColdStartTests: XCTestCase {
     func testSpeechModelAndLiveActivitiesMustBeAvailable() async {
         do {
             let h = makeSession(root: tempDir())
-            let (controller, messages) = makeController(h, modelReady: false)
+            let (controller, messages) = makeController(h, modelState: .notDownloaded)
             await assertThrows(.speechModelMissing) { try await controller.start() }
             XCTAssertFalse(h.audio.started)
             XCTAssertEqual(messages.failures, [ColdStartError.speechModelMissing.message])
@@ -189,6 +189,33 @@ final class ColdStartTests: XCTestCase {
             await assertThrows(.liveActivitiesOff) { try await controller.start() }
             XCTAssertFalse(h.audio.started)
             XCTAssertEqual(messages.failures, [ColdStartError.liveActivitiesOff.message])
+        }
+    }
+
+    /// Regression: a download in progress can already have files on disk, so the gate must follow the shared
+    /// model's state, not file existence. Downloading and not downloaded are refused; preparing can wait on the load.
+    func testSpeechModelGateRejectsDownloadingAndNotDownloaded() async {
+        XCTAssertFalse(ColdStartController.speechModelAvailable(.notDownloaded))
+        XCTAssertFalse(ColdStartController.speechModelAvailable(.downloading(progress: nil)))
+        XCTAssertFalse(ColdStartController.speechModelAvailable(.downloading(progress: 0.5)))
+        XCTAssertTrue(ColdStartController.speechModelAvailable(.preparing))
+        XCTAssertTrue(ColdStartController.speechModelAvailable(.ready))
+        XCTAssertTrue(ColdStartController.speechModelAvailable(.failed("boom")))
+
+        for state in [SpeechModelState.notDownloaded, .downloading(progress: nil), .downloading(progress: 0.9)] {
+            let h = makeSession(root: tempDir())
+            let (controller, messages) = makeController(h, modelState: state)
+            await assertThrows(.speechModelMissing) { try await controller.start() }
+            XCTAssertEqual(h.session.state, .off, "\(state) must not start capture")
+            XCTAssertFalse(h.audio.started)
+            XCTAssertEqual(messages.failures, [ColdStartError.speechModelMissing.message])
+        }
+        for state in [SpeechModelState.preparing, .ready, .failed("boom")] {
+            let h = makeSession(root: tempDir())
+            let (controller, _) = makeController(h, modelState: state)
+            do { try await controller.start() } catch { XCTFail("\(state) should pass the gate, got \(error)") }
+            XCTAssertEqual(h.session.state, .dictating)
+            h.session.stop()
         }
     }
 
