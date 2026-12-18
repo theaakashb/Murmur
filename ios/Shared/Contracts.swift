@@ -110,6 +110,9 @@ public struct SharedStore {
         if let v = newValue { write(v, "request.json") } else { try? FileManager.default.removeItem(at: dir.appendingPathComponent("request.json")) } } }
     public var pending: DictationResult? { get { read(DictationResult.self, "pending.json") } nonmutating set {
         if let v = newValue { write(v, "pending.json") } else { try? FileManager.default.removeItem(at: dir.appendingPathComponent("pending.json")) } } }
+    /// A failure note for a request, kept apart from pending.json while that holds a delivered result still waiting for its field.
+    public var failure: DictationResult? { get { read(DictationResult.self, "failure.json") } nonmutating set {
+        if let v = newValue { write(v, "failure.json") } else { try? FileManager.default.removeItem(at: dir.appendingPathComponent("failure.json")) } } }
     public var command: KeyboardCommand? { get { read(KeyboardCommand.self, "command.json") } nonmutating set {
         if let v = newValue { write(v, "command.json") } else { try? FileManager.default.removeItem(at: dir.appendingPathComponent("command.json")) } } }
     /// The keyboard's acknowledgement for a request; only a matching request and result releases the recovery copy.

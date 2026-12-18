@@ -399,6 +399,49 @@ final class DeliveryReliabilityTests: XCTestCase {
         session.stop()
     }
 
+    /// Regression: a failure note for a newer request must not replace, or delete the audio of, an older
+    /// delivered result still waiting for its field. Only a newer delivered result may replace it.
+    func testFailureNoteDoesNotReplaceOlderDeliveredResult() async throws {
+        let root = tempDir()
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        KeepListening.fifteen.store(defaults)
+        let store = SharedStore(dir: root.appendingPathComponent("shared"))
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let audio = FakeSessionAudio(); audio.samples = speech
+        let session = session(store: store, archive: archive, audio: audio, defaults: defaults)
+        let first = try addRecording(archive)
+        await session.process(samples: speech, source: .keyboard, recording: first, request: UUID())
+        let delivered = try XCTUnwrap(store.pending)
+
+        // Another field asks for a dictation.
+        var s = store.session; s.listening = true; store.session = s
+        let model = KeyboardModel()
+        model.attach(host: FakeKeyboardHost(documentIdentifier: UUID()), store: store)
+        model.micTapped()
+        let req2 = try XCTUnwrap(store.request?.id)
+
+        let second = try addRecording(archive)
+        await session.process(samples: [0.1], source: .keyboard, recording: second, request: req2)   // too short: "Nothing heard"
+
+        XCTAssertEqual(store.pending, delivered, "a failure note replaced a delivered result still waiting for its field")
+        XCTAssertEqual(store.failure?.request, req2)
+        XCTAssertEqual(store.failure?.failure, "Nothing heard. Try again.")
+        XCTAssertTrue(try archive.recordings().contains(first), "a failure note deleted the audio of an older delivered result")
+        XCTAssertNotNil(store.readDeliveryRecord(recording: first))
+
+        // The keyboard waiting for the failed request reads its note without touching the older result.
+        model.resultReady()
+        XCTAssertEqual(model.phase, .failed("Nothing heard. Try again."))
+        XCTAssertNil(store.failure)
+        XCTAssertEqual(store.pending, delivered)
+
+        // A newer delivered result still replaces the older one and releases its audio.
+        let third = try addRecording(archive)
+        await session.process(samples: speech, source: .keyboard, recording: third, request: UUID())
+        XCTAssertFalse(try archive.recordings().contains(first))
+        session.stop()
+    }
+
     /// Regression: retained keyboard audio awaiting an acknowledgement must not appear as "Saved recording"
     /// on Home or be re-run by Recover into a duplicate History entry.
     func testRetainedKeyboardRecordingIsNotOfferedForRecovery() async throws {
@@ -555,14 +598,15 @@ final class DeliveryReliabilityTests: XCTestCase {
         let store = SharedStore(dir: root.appendingPathComponent("shared"))
         let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
         let audio = FakeSessionAudio(); audio.samples = speech
-        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { SlowPipeline(delay: 3_000_000_000) },
+        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { SlowPipeline(delay: 9_000_000_000) },
                                        audio: audio, defaults: defaults)
         store.request = KeyboardRequest(id: UUID(), field: UUID())
         await session.beginDictation(source: .keyboard)
         session.finishDictation()
         XCTAssertEqual(session.state, .processing)
         var worst: TimeInterval = 0
-        for _ in 0..<4 {
+        // Sample past the freshness limit: with the heartbeat off, updatedAt would be ~7 s old by the last sample.
+        for _ in 0..<14 {
             try await Task.sleep(nanoseconds: 500_000_000)
             worst = max(worst, Date().timeIntervalSince(try XCTUnwrap(store.session.updatedAt)))
         }
@@ -588,7 +632,8 @@ final class DeliveryReliabilityTests: XCTestCase {
         await session.beginDictation(source: .keyboard)
         XCTAssertEqual(session.state, .dictating)
         var worst: TimeInterval = 0
-        for _ in 0..<4 {
+        // Sample past the freshness limit: with the heartbeat off, updatedAt would be ~7 s old by the last sample.
+        for _ in 0..<14 {
             try await Task.sleep(nanoseconds: 500_000_000)
             worst = max(worst, Date().timeIntervalSince(try XCTUnwrap(store.session.updatedAt)))
         }

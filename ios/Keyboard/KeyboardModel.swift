@@ -114,7 +114,7 @@ final class KeyboardModel: ObservableObject {
         timeout?.cancel()
         let w = DispatchWorkItem { [weak self] in
             guard let self, self.awaiting, case .processing = self.phase else { return }
-            if self.store?.pending?.request == self.request?.id { self.resultReady(); return }
+            if let store = self.store, Self.answer(store, for: self.request?.id) != nil { self.resultReady(); return }
             self.awaiting = false; self.request = nil
             self.phase = .failed("Murmur did not answer. Check History.")
         }
@@ -229,12 +229,28 @@ final class KeyboardModel: ObservableObject {
         resultReady()
     }
 
+    /// The app's answer for a request: a delivered result in pending.json, or a failure note it kept apart in
+    /// failure.json because pending.json still holds an older delivered result waiting for its field.
+    static func answer(_ store: SharedStore, for id: UUID?) -> DictationResult? {
+        guard let id else { return nil }
+        if let p = store.pending, p.request == id { return p }
+        if let f = store.failure, f.request == id { return f }
+        return nil
+    }
+
+    /// A failure note is read once; clearing it never touches another request's delivered result.
+    private func showFailure(_ r: DictationResult, _ why: String, store: SharedStore) {
+        if store.pending?.id == r.id { store.pending = nil }
+        if store.failure?.id == r.id { store.failure = nil }
+        forget(); phase = .failed(why)
+    }
+
     func resultReady() {
-        guard awaiting, let store, let r = store.pending, r.request == request?.id else {
+        guard awaiting, let store, let r = Self.answer(store, for: request?.id) else {
             if !awaiting { recoverPending() }
             return
         }
-        if let f = r.failure { forget(); phase = .failed(f); store.pending = nil; return }
+        if let f = r.failure { showFailure(r, f, store: store); return }
         guard let host, let req = request, let field = req.field, field == host.documentIdentifier else {
             // The field changed: never insert into a different document. The text stays in History and the pending result until it expires.
             forget()
@@ -246,10 +262,10 @@ final class KeyboardModel: ObservableObject {
 
     /// Confirms insertion of a result whose target field the keyboard adopted without knowing it at the start.
     func confirmInsert() {
-        guard let store, let r = store.pending, r.request == request?.id, let req = request, let host, req.field == host.documentIdentifier else {
+        guard let store, let r = Self.answer(store, for: request?.id), let req = request, let host, req.field == host.documentIdentifier else {
             forget(); return
         }
-        if let f = r.failure { forget(); phase = .failed(f); store.pending = nil; return }
+        if let f = r.failure { showFailure(r, f, store: store); return }
         confirmed = true
         insert(r, request: req, store: store)
     }

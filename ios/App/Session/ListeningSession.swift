@@ -231,7 +231,12 @@ final class ListeningSession: ObservableObject {
     private func tellKeyboard(request: UUID, _ message: String) {
         var r = DictationResult(raw: "", cleaned: "", style: style)
         r.request = request; r.failure = message
-        setPending(r)
+        if let p = store.pending, p.failure == nil, p.request != request {
+            // An older delivered result is still waiting for its field: only a newer delivered result may replace it.
+            store.failure = r
+        } else {
+            setPending(r)
+        }
         Darwin.post(Murmur.Note.resultReady)
     }
 
@@ -373,6 +378,7 @@ final class ListeningSession: ObservableObject {
             store.pending = nil
             if let r = store.request, r.id == p.request { store.request = nil }
         }
+        if let f = store.failure, now.timeIntervalSince(f.at) > deliveryLifetime { store.failure = nil }
         for id in deliveryRecordIDs() {
             guard let written = deliveryRecordDate(id), now.timeIntervalSince(written) > deliveryLifetime else { continue }
             releaseRecording(id)
