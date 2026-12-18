@@ -37,6 +37,8 @@ final class ListeningSession: ObservableObject {
     @Published private(set) var recoverable: [UUID] = []
     private let live: any LiveActivityDriving
     private var expiresAt: Date?
+    private var armedKeep: KeepListening?        // the Keep listening choice the current expiry was computed from
+    private var stopWhenDone = false             // the keyboard asked to stop while a dictation was in flight
     private var source = DictationSource.app
     private var timer: Timer?
     private var expiryTask: Task<Void, Never>?   // releases retained keyboard audio on its own clock, independent of listening
@@ -73,6 +75,7 @@ final class ListeningSession: ObservableObject {
         Darwin.observe(Murmur.Note.finishDictation) { [weak self] in Task { @MainActor in self?.keyboardCommand(finish: true) } }
         Darwin.observe(Murmur.Note.cancelDictation) { [weak self] in Task { @MainActor in self?.keyboardCommand(finish: false) } }
         Darwin.observe(Murmur.Note.resultDelivered) { [weak self] in Task { @MainActor in self?.acknowledgeDeliveries() } }
+        Darwin.observe(Murmur.Note.stopListening) { [weak self] in Task { @MainActor in self?.keyboardStopListening() } }
         self.audio.onWriteFailure = { [weak self] in Task { @MainActor in self?.recordingWriteFailed() } }
         self.audio.onLevel = { [weak self] v in Task { @MainActor in self?.micLevel(v) } }
         self.audio.onLimit = { [weak self] in Task { @MainActor in self?.finishDictation() } }
@@ -89,6 +92,7 @@ final class ListeningSession: ObservableObject {
     /// Starts the real recording session (visible mic indicator, audio background mode). Call while the app is in the foreground.
     func start() async throws {
         guard state == .off, !starting else { return }
+        stopWhenDone = false   // a Stop from an earlier session must never carry over
         starting = true; defer { starting = false }
         lastError = nil
         try await audio.start()
@@ -102,10 +106,23 @@ final class ListeningSession: ObservableObject {
         if let p = pipeline() { let style = store.session.style; Task { await p.warm(style: style) } }
     }
 
+    /// Home's Start listening: the same session the keyboard hop starts, without leaving Murmur.
+    func startListening() async {
+        do { try await start() } catch { lastError = error.localizedDescription }
+    }
+
+    /// A changed Keep listening choice applies now: the idle window restarts from this moment with the new limit
+    /// (Off waits its one minute; "Until I turn it off" drops the deadline). A dictation in flight picks it up when it settles.
+    func applyKeepListening() {
+        guard state == .listening else { return }
+        rearm(); persist(); live.update(liveState)
+    }
+
     /// Ends the session and aborts any dictation in progress. A dictation that already delivered its result has
     /// released its request in settle(), so ending the session after success never tells the keyboard it stopped.
     func stop() {
         epoch += 1   // any task still running belongs to the old dictation
+        stopWhenDone = false
         guard state != .off else { return }
         recoveryWasOff = false
         let aborted = source == .keyboard && state != .listening ? requestID : nil
@@ -127,7 +144,7 @@ final class ListeningSession: ObservableObject {
         }
         audio.stop()
         AudioLog.add("stop: session off")
-        state = .off; expiresAt = nil; remaining = nil; level = 0
+        state = .off; expiresAt = nil; remaining = nil; armedKeep = nil; level = 0
         persist()
         live.end()
     }
@@ -210,6 +227,7 @@ final class ListeningSession: ObservableObject {
         _ = audio.endCapture()
         if let id = recordingID { try? archive.discard(id); recordingID = nil; refreshRecovery() }
         requestID = nil
+        if stopWhenDone { stop(); return }
         state = .listening; level = 0
         rearm(); persist(); live.end()
     }
@@ -261,7 +279,12 @@ final class ListeningSession: ObservableObject {
     private func tellKeyboard(request: UUID, _ message: String) {
         var r = DictationResult(raw: "", cleaned: "", style: style)
         r.request = request; r.failure = message
-        setPending(r)
+        if let p = store.pending, p.failure == nil, p.request != request {
+            // An older delivered result is still waiting for its field: only a newer delivered result may replace it.
+            store.failure = r
+        } else {
+            setPending(r)
+        }
         Darwin.post(Murmur.Note.resultReady)
     }
 
@@ -380,7 +403,8 @@ final class ListeningSession: ObservableObject {
         // The result is delivered (or the failure was reported): this request is no longer in flight,
         // so ending the session now is a successful shutdown, not an abort.
         requestID = nil
-        if recoveryWasOff { recoveryWasOff = false; state = .off; persist(); return }
+        if recoveryWasOff { recoveryWasOff = false; stopWhenDone = false; state = .off; persist(); return }
+        if stopWhenDone { stop(); return }
         if ListeningPace.endsAfterDictation(KeepListening.stored(defaults)) { stop(); return }
         state = .listening
         // The recording is done: the Live Activity goes, listening stays on quietly for the next mic tap.
@@ -394,7 +418,9 @@ final class ListeningSession: ObservableObject {
     }
 
     private func rearm() {
-        let e = ListeningPace.expiry(keep: KeepListening.stored(defaults), lastActivity: Date())
+        let keep = KeepListening.stored(defaults)
+        let e = ListeningPace.expiry(keep: keep, lastActivity: Date())
+        armedKeep = keep
         expiresAt = e; remaining = e.map { ListeningPace.remaining(expiresAt: $0, now: Date()) }
     }
 
@@ -405,6 +431,7 @@ final class ListeningSession: ObservableObject {
             store.pending = nil
             if let r = store.request, r.id == p.request { store.request = nil }
         }
+        if let f = store.failure, now.timeIntervalSince(f.at) > deliveryLifetime { store.failure = nil }
         for id in deliveryRecordIDs() {
             guard let written = deliveryRecordDate(id), now.timeIntervalSince(written) > deliveryLifetime else { continue }
             releaseRecording(id)
@@ -443,6 +470,8 @@ final class ListeningSession: ObservableObject {
     private func tick() {
         expirePending()
         touch()
+        // Any writer of the preference (Settings, a restore) counts, not only the Settings screen's own call.
+        if state == .listening, KeepListening.stored(defaults) != armedKeep { applyKeepListening() }
         guard state == .listening, let e = expiresAt else { return }
         if ListeningPace.isExpired(expiresAt: e, now: Date()) { stop() } else { remaining = ListeningPace.remaining(expiresAt: e, now: Date()) }
     }
@@ -469,6 +498,18 @@ final class ListeningSession: ObservableObject {
         guard keyboardOwnsDictation, let c = store.command, c.finish == finish, c.request == requestID else { return }
         store.command = nil
         if finish { finishDictation() } else { cancelDictation() }
+    }
+
+    /// The keyboard's Stop listening. Idle: stop now. A dictation in flight finishes and delivers first.
+    func keyboardStopListening() {
+        guard let c = store.stopCommand else { return }
+        store.stopCommand = nil
+        guard Date().timeIntervalSince(c.at) < 5 else { return }   // Darwin notes carry no sender: only a fresh command counts
+        switch state {
+        case .off: return
+        case .listening: stop()
+        case .dictating, .processing: stopWhenDone = true
+        }
     }
 
     private func keyboardStart() async {

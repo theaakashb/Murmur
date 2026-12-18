@@ -21,6 +21,7 @@ struct KeyboardShot: View {
             model.phase = .keys; model.undo = nil
             if state == "listening" { model.phase = .talking; model.levels = [0.2, 0.5, 0.9, 0.6, 0.8, 0.4, 0.15] }
             if state == "typed" { model.undo = .init(typed: "", rawTyped: "") }
+            model.listening = state == "idle"; model.listeningUntil = state == "idle" ? Date().addingTimeInterval(12 * 60 + 30) : nil
         }
     }
 }

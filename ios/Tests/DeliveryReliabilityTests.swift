@@ -399,6 +399,49 @@ final class DeliveryReliabilityTests: XCTestCase {
         session.stop()
     }
 
+    /// Regression: a failure note for a newer request must not replace, or delete the audio of, an older
+    /// delivered result still waiting for its field. Only a newer delivered result may replace it.
+    func testFailureNoteDoesNotReplaceOlderDeliveredResult() async throws {
+        let root = tempDir()
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        KeepListening.fifteen.store(defaults)
+        let store = SharedStore(dir: root.appendingPathComponent("shared"))
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let audio = FakeSessionAudio(); audio.samples = speech
+        let session = session(store: store, archive: archive, audio: audio, defaults: defaults)
+        let first = try addRecording(archive)
+        await session.process(samples: speech, source: .keyboard, recording: first, request: UUID())
+        let delivered = try XCTUnwrap(store.pending)
+
+        // Another field asks for a dictation.
+        var s = store.session; s.listening = true; store.session = s
+        let model = KeyboardModel()
+        model.attach(host: FakeKeyboardHost(documentIdentifier: UUID()), store: store)
+        model.micTapped()
+        let req2 = try XCTUnwrap(store.request?.id)
+
+        let second = try addRecording(archive)
+        await session.process(samples: [0.1], source: .keyboard, recording: second, request: req2)   // too short: "Nothing heard"
+
+        XCTAssertEqual(store.pending, delivered, "a failure note replaced a delivered result still waiting for its field")
+        XCTAssertEqual(store.failure?.request, req2)
+        XCTAssertEqual(store.failure?.failure, "Nothing heard. Try again.")
+        XCTAssertTrue(try archive.recordings().contains(first), "a failure note deleted the audio of an older delivered result")
+        XCTAssertNotNil(store.readDeliveryRecord(recording: first))
+
+        // The keyboard waiting for the failed request reads its note without touching the older result.
+        model.resultReady()
+        XCTAssertEqual(model.phase, .failed("Nothing heard. Try again."))
+        XCTAssertNil(store.failure)
+        XCTAssertEqual(store.pending, delivered)
+
+        // A newer delivered result still replaces the older one and releases its audio.
+        let third = try addRecording(archive)
+        await session.process(samples: speech, source: .keyboard, recording: third, request: UUID())
+        XCTAssertFalse(try archive.recordings().contains(first))
+        session.stop()
+    }
+
     /// Regression: retained keyboard audio awaiting an acknowledgement must not appear as "Saved recording"
     /// on Home or be re-run by Recover into a duplicate History entry.
     func testRetainedKeyboardRecordingIsNotOfferedForRecovery() async throws {
@@ -555,14 +598,15 @@ final class DeliveryReliabilityTests: XCTestCase {
         let store = SharedStore(dir: root.appendingPathComponent("shared"))
         let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
         let audio = FakeSessionAudio(); audio.samples = speech
-        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { SlowPipeline(delay: 3_000_000_000) },
+        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { SlowPipeline(delay: 9_000_000_000) },
                                        audio: audio, defaults: defaults)
         store.request = KeyboardRequest(id: UUID(), field: UUID())
         await session.beginDictation(source: .keyboard)
         session.finishDictation()
         XCTAssertEqual(session.state, .processing)
         var worst: TimeInterval = 0
-        for _ in 0..<4 {
+        // Sample past the freshness limit: with the heartbeat off, updatedAt would be ~7 s old by the last sample.
+        for _ in 0..<14 {
             try await Task.sleep(nanoseconds: 500_000_000)
             worst = max(worst, Date().timeIntervalSince(try XCTUnwrap(store.session.updatedAt)))
         }
@@ -588,7 +632,8 @@ final class DeliveryReliabilityTests: XCTestCase {
         await session.beginDictation(source: .keyboard)
         XCTAssertEqual(session.state, .dictating)
         var worst: TimeInterval = 0
-        for _ in 0..<4 {
+        // Sample past the freshness limit: with the heartbeat off, updatedAt would be ~7 s old by the last sample.
+        for _ in 0..<14 {
             try await Task.sleep(nanoseconds: 500_000_000)
             worst = max(worst, Date().timeIntervalSince(try XCTUnwrap(store.session.updatedAt)))
         }
@@ -642,11 +687,11 @@ final class KeyboardDeliveryTests: XCTestCase {
         model.micTapped()
         let first = store.request
         XCTAssertNotNil(first)
-        XCTAssertEqual(model.phase, .talking)
+        XCTAssertEqual(model.phase, .starting)
 
         model.micTapped()
         XCTAssertEqual(store.request, first)
-        XCTAssertEqual(model.phase, .talking)
+        XCTAssertEqual(model.phase, .starting)
     }
 
     func testResultIsNotInsertedIntoAnotherFieldAndRecoversInTheRequestingField() {
@@ -760,7 +805,7 @@ final class KeyboardDeliveryTests: XCTestCase {
         model.attach(host: host, store: store)
         model.micTapped()
         XCTAssertNotEqual(model.phase, .failed("Murmur is already recording."))
-        XCTAssertEqual(model.phase, .talking)
+        XCTAssertEqual(model.phase, .starting)
     }
 
     /// A session file without a heartbeat (older build or never persisted) is treated as stale, not live.
@@ -773,7 +818,7 @@ final class KeyboardDeliveryTests: XCTestCase {
         model.attach(host: host, store: store)
         model.micTapped()
         XCTAssertNotEqual(model.phase, .failed("Murmur is already recording."))
-        XCTAssertEqual(model.phase, .talking)
+        XCTAssertEqual(model.phase, .starting)
     }
 
     /// A fresh heartbeat from a live app still blocks a second keyboard's request.
@@ -828,6 +873,29 @@ final class KeyboardDeliveryTests: XCTestCase {
     }
 }
 
+/// Holds a dictation in processing until the test releases it, so a command can arrive mid-flight.
+private actor GatedPipeline: DictationPipeline {
+    private var started = false
+    private var released = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func run(samples: [Float], style: Style) async throws -> DictationResult {
+        started = true
+        if !released { await withCheckedContinuation { waiters.append($0) } }
+        return DictationResult(raw: "test", cleaned: "Test.", style: style)
+    }
+
+    func waitUntilStarted() async {
+        while !started { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    func release() {
+        released = true
+        for waiter in waiters { waiter.resume() }
+        waiters.removeAll()
+    }
+}
+
 @MainActor
 final class FakeKeyboardHost: KeyboardHost {
     var hasFullAccess = true
@@ -840,4 +908,330 @@ final class FakeKeyboardHost: KeyboardHost {
     func deleteBackward() { if var c = contextBeforeInput, !c.isEmpty { c.removeLast(); contextBeforeInput = c } }
     func nextKeyboard() {}
     func openContainingApp(_ url: URL, completion: @escaping (Bool) -> Void) { opened.append(url); completion(false) }
+}
+
+/// Listening state, time left and Stop on every surface; the keyboard's start confirmation, quick Finish and
+/// re-reads that replace the old 90 s stale wait.
+@MainActor
+final class ListeningStateTests: XCTestCase {
+    private let speech = [Float](repeating: 0.1, count: 8_000)
+
+    private struct Rig {
+        let store: SharedStore, archive: RecordingArchive, audio: FakeSessionAudio, defaults: UserDefaults, session: ListeningSession
+    }
+
+    private func rig(_ keep: KeepListening, pipeline: @escaping () -> DictationPipeline? = { FixedPipeline() }) -> Rig {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        keep.store(defaults)
+        let store = SharedStore(dir: root.appendingPathComponent("shared"))
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let audio = FakeSessionAudio(); audio.samples = speech
+        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: pipeline, audio: audio, defaults: defaults)
+        addTeardownBlock { @MainActor in session.stop() }
+        return Rig(store: store, archive: archive, audio: audio, defaults: defaults, session: session)
+    }
+
+    private func waitUntil(_ condition: @escaping () -> Bool, timeout: TimeInterval = 5) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() && Date() < deadline { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    private func tempStore() -> SharedStore {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return SharedStore(dir: dir)
+    }
+
+    // MARK: Keep listening changes
+
+    func testChangedLimitAppliesToTheRunningSessionAtOnce() async throws {
+        let r = rig(.always)
+        try await r.session.start()
+        XCTAssertNil(r.session.remaining)
+        XCTAssertNil(r.store.session.expiresAt)
+
+        KeepListening.five.store(r.defaults)
+        r.session.applyKeepListening()
+        let five = try XCTUnwrap(r.store.session.expiresAt)
+        XCTAssertEqual(five.timeIntervalSinceNow, 300, accuracy: 2)
+        XCTAssertEqual(try XCTUnwrap(r.session.remaining), 300, accuracy: 2)
+
+        // Off while idle no longer leaves the session without a deadline: it waits its one minute.
+        KeepListening.off.store(r.defaults)
+        r.session.applyKeepListening()
+        XCTAssertEqual(try XCTUnwrap(r.store.session.expiresAt).timeIntervalSinceNow, 60, accuracy: 2)
+
+        KeepListening.always.store(r.defaults)
+        r.session.applyKeepListening()
+        XCTAssertNil(r.store.session.expiresAt)
+        XCTAssertNil(r.session.remaining)
+    }
+
+    func testChangedLimitIsPickedUpByTheSessionTickToo() async throws {
+        let r = rig(.always)
+        try await r.session.start()
+        KeepListening.five.store(r.defaults)   // written by something other than the Settings screen
+        await waitUntil({ r.store.session.expiresAt != nil }, timeout: 3)
+        XCTAssertEqual(try XCTUnwrap(r.store.session.expiresAt).timeIntervalSinceNow, 300, accuracy: 3)
+    }
+
+    func testLimitChangedToOffDuringADictationEndsListeningAfterDelivery() async throws {
+        let r = rig(.fifteen)
+        let req = UUID()
+        r.store.request = KeyboardRequest(id: req, field: UUID())
+        await r.session.beginDictation(source: .keyboard)
+        KeepListening.off.store(r.defaults)
+        r.session.applyKeepListening()   // in flight: nothing changes until it settles
+        XCTAssertEqual(r.session.state, .dictating)
+        r.session.finishDictation()
+        await waitUntil { r.session.state != .processing }
+        XCTAssertEqual(r.session.state, .off)
+        XCTAssertEqual(r.store.pending?.request, req)
+        XCTAssertNil(r.store.pending?.failure)
+    }
+
+    // MARK: Stop from each surface
+
+    /// Home's Stop button and the Live Activity's Stop intent both call stop().
+    func testHomeStopEndsListening() async throws {
+        let r = rig(.fifteen)
+        await r.session.startListening()
+        XCTAssertEqual(r.session.state, .listening)
+        XCTAssertTrue(r.store.session.listening)
+        r.session.stop()
+        XCTAssertEqual(r.session.state, .off)
+        XCTAssertFalse(r.store.session.listening)
+        XCTAssertNil(r.store.session.expiresAt)
+        XCTAssertFalse(r.audio.started)
+    }
+
+    func testHomeStartListeningStartsTheSession() async {
+        let r = rig(.fifteen)
+        await r.session.startListening()
+        XCTAssertEqual(r.session.state, .listening)
+        XCTAssertTrue(r.audio.started)
+        XCTAssertEqual(try XCTUnwrap(r.session.remaining), 900, accuracy: 2)
+    }
+
+    func testKeyboardStopEndsIdleListening() async throws {
+        let r = rig(.fifteen)
+        try await r.session.start()
+        let model = KeyboardModel()
+        model.attach(host: FakeKeyboardHost(documentIdentifier: UUID()), store: r.store)
+        XCTAssertTrue(model.listening)
+        XCTAssertEqual(try XCTUnwrap(model.listeningUntil).timeIntervalSinceNow, 900, accuracy: 2)
+
+        model.statusTapped()
+        XCTAssertEqual(model.phase, .status)
+        model.stopListeningTapped()
+        XCTAssertEqual(model.phase, .keys)
+        XCTAssertNotNil(r.store.stopCommand)
+        r.session.keyboardStopListening()   // what the stop note runs
+        XCTAssertEqual(r.session.state, .off)
+        XCTAssertNil(r.store.stopCommand)
+        model.sessionChanged()
+        XCTAssertFalse(model.listening)
+    }
+
+    func testKeyboardStopDuringADictationStopsAfterDelivery() async throws {
+        let r = rig(.fifteen)
+        let req = UUID()
+        r.store.request = KeyboardRequest(id: req, field: UUID())
+        await r.session.beginDictation(source: .keyboard)
+        r.store.stopCommand = StopCommand()
+        r.session.keyboardStopListening()
+        XCTAssertEqual(r.session.state, .dictating, "Stop listening aborted a dictation in flight")
+        r.session.finishDictation()
+        await waitUntil { r.session.state != .processing }
+        XCTAssertEqual(r.session.state, .off)
+        XCTAssertEqual(r.store.pending?.cleaned, "Test.")
+        XCTAssertNil(r.store.pending?.failure, "a deferred stop told the keyboard it stopped")
+    }
+
+    /// Listening is off, the user taps Recover on a saved recording, and taps Stop listening from the keyboard
+    /// while recovery runs. That Stop must not carry over and end the next session's first dictation.
+    func testKeyboardStopDuringRecoveryWhileOffDoesNotEndTheNextSession() async throws {
+        let gate = GatedPipeline()
+        let r = rig(.fifteen, pipeline: { gate })
+        let (id, handle) = try r.archive.create()
+        try speech.withUnsafeBufferPointer { try handle.write(contentsOf: Data(buffer: $0)) }
+        try handle.close()
+        r.session.retainFailedRecording(id: id, samples: speech)
+        r.session.retryRecording(id)
+        XCTAssertEqual(r.session.state, .processing)
+        await gate.waitUntilStarted()
+        r.store.stopCommand = StopCommand()
+        r.session.keyboardStopListening()   // the keyboard shows the On chip while recovery runs
+        await gate.release()
+        await waitUntil { r.session.state == .off }
+        XCTAssertEqual(r.session.state, .off)
+
+        try await r.session.start()
+        let req = UUID()
+        r.store.request = KeyboardRequest(id: req, field: UUID())
+        await r.session.beginDictation(source: .keyboard)
+        r.session.finishDictation()
+        await waitUntil { r.session.state != .processing }
+        XCTAssertEqual(r.session.state, .listening)
+        XCTAssertTrue(r.store.session.listening)
+    }
+
+    func testStaleKeyboardStopCommandIsIgnored() async throws {
+        let r = rig(.fifteen)
+        try await r.session.start()
+        var c = StopCommand(); c.at = Date().addingTimeInterval(-10)
+        r.store.stopCommand = c
+        r.session.keyboardStopListening()
+        XCTAssertEqual(r.session.state, .listening)
+        XCTAssertNil(r.store.stopCommand)
+    }
+
+    func testKeyboardShowsNoListeningChipForAnExpiredSession() {
+        let store = tempStore()
+        var s = SessionState(); s.listening = true; s.expiresAt = Date().addingTimeInterval(-1); store.session = s
+        let model = KeyboardModel()
+        model.attach(host: FakeKeyboardHost(documentIdentifier: UUID()), store: store)
+        XCTAssertFalse(model.listening)
+        model.statusTapped()
+        XCTAssertEqual(model.phase, .keys)
+    }
+
+    // MARK: Start confirmation and quick Finish
+
+    func testMicTapShowsStartingUntilTheAppConfirmsCapture() async {
+        let r = rig(.fifteen)
+        try? await r.session.start()
+        let model = KeyboardModel()
+        model.attach(host: FakeKeyboardHost(documentIdentifier: UUID()), store: r.store)
+        model.micTapped()
+        XCTAssertEqual(model.phase, .starting)
+        await r.session.beginDictation(source: .keyboard)
+        model.sessionChanged()
+        XCTAssertEqual(model.phase, .talking)
+    }
+
+    /// The state note was missed: the start timeout re-reads session.json and finds the capture instead of opening Murmur.
+    func testStartTimeoutRereadsStateBeforeGivingUp() async {
+        let r = rig(.fifteen)
+        try? await r.session.start()
+        let host = FakeKeyboardHost(documentIdentifier: UUID())
+        let model = KeyboardModel()
+        model.attach(host: host, store: r.store)
+        model.micTapped()
+        await r.session.beginDictation(source: .keyboard)
+        model.checkStart()
+        XCTAssertEqual(model.phase, .talking)
+        XCTAssertTrue(host.opened.isEmpty)
+    }
+
+    /// A stale "listening" flag (app killed): nothing confirms capture, so the keyboard cancels and opens Murmur.
+    func testStaleListeningFlagOpensMurmurAfterTheStartTimeout() {
+        let store = tempStore()
+        var s = SessionState(); s.listening = true; store.session = s
+        let host = FakeKeyboardHost(documentIdentifier: UUID())
+        let model = KeyboardModel()
+        model.attach(host: host, store: store)
+        model.micTapped()
+        let req = store.request?.id
+        model.checkStart()
+        XCTAssertEqual(host.opened, [URL(string: "murmur://listen")!])
+        XCTAssertEqual(store.command, KeyboardCommand(request: req!, finish: false).with(at: store.command?.at))
+        XCTAssertEqual(model.phase, .off)   // the fake host cannot open apps
+    }
+
+    /// Regression: a quick Finish on a stale flag used to skip the start check and spin for 90 s.
+    func testQuickFinishOnAStaleFlagOpensMurmurInsteadOfWaiting() {
+        let store = tempStore()
+        var s = SessionState(); s.listening = true; store.session = s
+        let host = FakeKeyboardHost(documentIdentifier: UUID())
+        let model = KeyboardModel()
+        model.attach(host: host, store: store)
+        model.micTapped()
+        model.finishTapped()
+        XCTAssertEqual(model.phase, .starting)
+        XCTAssertTrue(model.finishQueued)
+        XCTAssertNil(store.command, "finish sent before the app confirmed capture")
+        model.checkStart()
+        XCTAssertNotEqual(model.phase, .processing)
+        XCTAssertEqual(host.opened.count, 1)
+    }
+
+    /// A quick Finish on a live session is held until capture is confirmed, then sent and answered.
+    func testQuickFinishIsSentOnceCaptureIsConfirmed() async throws {
+        let r = rig(.fifteen)
+        try await r.session.start()
+        let host = FakeKeyboardHost(documentIdentifier: UUID())
+        let model = KeyboardModel()
+        model.attach(host: host, store: r.store)
+        model.micTapped()
+        let req = try XCTUnwrap(r.store.request?.id)
+        model.finishTapped()
+        XCTAssertNil(r.store.command)
+
+        await r.session.beginDictation(source: .keyboard)
+        model.sessionChanged()
+        XCTAssertEqual(model.phase, .processing)
+        XCTAssertEqual(r.store.command?.request, req)
+        XCTAssertEqual(r.store.command?.finish, true)
+        r.session.keyboardCommand(finish: true)
+        await waitUntil { r.session.state == .listening }
+        model.resultReady()
+        XCTAssertEqual(host.inserted, ["Test."])
+    }
+
+    // MARK: Processing re-reads
+
+    private func processing(_ store: SharedStore) -> (KeyboardModel, FakeKeyboardHost, UUID) {
+        var s = SessionState(); s.listening = true; store.session = s
+        let host = FakeKeyboardHost(documentIdentifier: UUID())
+        let model = KeyboardModel()
+        model.attach(host: host, store: store)
+        model.micTapped()
+        let req = store.request!.id
+        s.dictating = true; s.request = req; s.updatedAt = Date(); store.session = s
+        model.sessionChanged()
+        model.finishTapped()
+        s.dictating = false; s.updatedAt = Date(); store.session = s   // the app is processing this request
+        return (model, host, req)
+    }
+
+    func testProcessingKeepsWaitingWhileTheAppWorksOnTheRequest() {
+        let store = tempStore()
+        let (model, _, _) = processing(store)
+        XCTAssertEqual(model.phase, .processing)
+        model.checkProcessing()
+        XCTAssertEqual(model.phase, .processing)
+    }
+
+    func testProcessingGivesUpAsSoonAsTheHeartbeatGoesStale() {
+        let store = tempStore()
+        let (model, _, _) = processing(store)
+        model.checkProcessing(now: Date().addingTimeInterval(KeyboardModel.sessionFreshness + 1))
+        XCTAssertEqual(model.phase, .failed("Murmur stopped before answering. Check History."))
+    }
+
+    func testProcessingGivesUpWhenTheAppDropsTheRequest() {
+        let store = tempStore()
+        let (model, _, _) = processing(store)
+        var s = store.session; s.request = nil; s.updatedAt = Date(); store.session = s   // stopped or moved on, no answer
+        model.checkProcessing()
+        XCTAssertEqual(model.phase, .failed("Murmur stopped before answering. Check History."))
+    }
+
+    func testProcessingRereadFindsAnAnswerWhoseNoteWasMissed() {
+        let store = tempStore()
+        let (model, host, req) = processing(store)
+        var result = DictationResult(raw: "hello", cleaned: "Hello.", style: .polish)
+        result.request = req
+        store.pending = result
+        var s = store.session; s.request = nil; store.session = s
+        model.checkProcessing()
+        XCTAssertEqual(host.inserted, ["Hello."])
+    }
+}
+
+private extension KeyboardCommand {
+    func with(at: Date?) -> KeyboardCommand { var c = self; if let at { c.at = at }; return c }
 }
