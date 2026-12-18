@@ -16,6 +16,8 @@ namespace Murmur.App;
 /// so the fourth page checks the hold-to-talk key instead.</summary>
 internal sealed class WelcomeWindow : Window
 {
+    /// <summary>Raised after the guide minimizes itself (the "try it in your app" step): it is off screen, so a ready notice it held back shows now.</summary>
+    internal Action? Minimized;
     readonly AppServices s;
     readonly Controller controller;
     readonly WelcomeGuide guide;
@@ -958,5 +960,6 @@ internal sealed class WelcomeWindow : Window
     void Minimize()
     {
         try { if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter p) p.Minimize(); } catch (Exception) { }
+        Minimized?.Invoke();
     }
 }

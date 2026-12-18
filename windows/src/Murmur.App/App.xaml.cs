@@ -172,8 +172,7 @@ public partial class App : Application
             welcome.Closed += (_, _) => { welcome = null; toast?.GuideClosed(); };
             // Closing, minimizing or hiding the guide takes it off screen; a notice it held back shows now.
             welcome.AppWindow.Changed += (_, args) => { if ((args.DidPresenterChange || args.DidVisibilityChange) && !GuideShowing()) toast?.GuideClosed(); };
-            if (welcome.AppWindow.Presenter is OverlappedPresenter presenter)
-                presenter.StateChanged += (_, _) => { if (!GuideShowing()) toast?.GuideClosed(); };
+            welcome.Minimized += () => toast?.GuideClosed();
         }
         welcome.Activate();
     }
