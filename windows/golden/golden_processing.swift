@@ -1,4 +1,4 @@
-// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner Cleanup CleanupPrompt PrivateFiles Dictionary Learning VoiceCues Retention Settings Credentials ProviderTypes Processing WritingModes ../windows/golden/cleanup_cases
+// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner Cleanup CleanupPrompt PrivateFiles Dictionary Learning VoiceCues Retention Settings Credentials ProviderTypes Processing WritingModes ../windows/golden/cleanup_cases ../module-one/models/Runner/Sources/ModelBench/SpokenNames
 import Foundation
 
 // Golden outcomes of ProcessingCoordinator over every app/cleanup-corpus.json entry, one case per line. Each outcome is

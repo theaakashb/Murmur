@@ -112,6 +112,10 @@ public static class BoostFilter
             if (i <= i0 || j <= j0) continue;
             var rawSpan = raw[a[i0].Start..a[i - 1].End]; var newSpan = rescored[b[j0].Start..b[j - 1].End];
             var rawWords = a.GetRange(i0, i - i0).Select(w => w.Folded).ToList();
+            // A spoken or written file name is never swapped: "dot" in or next to the span, or a "." joining it ("check.sh").
+            if (rawWords.Contains("dot") || (i0 > 0 && a[i0 - 1].Folded == "dot") || (i < a.Count && a[i].Folded == "dot")
+                || (a[i0].Start > 0 && raw[a[i0].Start - 1] == '.')
+                || (a[i - 1].End < raw.Length && raw[a[i - 1].End] == '.' && a[i - 1].End < raw.Length - 1 && char.IsLetter(raw[a[i - 1].End + 1]))) continue;
             bool keep = Letters(rawSpan) == Letters(newSpan) || aliases.Contains(string.Join(" ", rawWords))
                 || (rawWords.Any(w => !isCommonWord(w)) && Similarity(Letters(rawSpan), Letters(newSpan)) > 0.5
                     && !a.GetRange(i0, i - i0).Any(w => isKnownName(raw[w.Start..w.End])));

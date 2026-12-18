@@ -94,6 +94,7 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         try await sectionChecks(ProcessingCoordinator(directory: root.appendingPathComponent("sections"), defaults: defaults))
         try editorChecks(ProcessingCoordinator(directory: root.appendingPathComponent("editor"), defaults: defaults))
         try await cueChecks(ProcessingCoordinator(directory: root.appendingPathComponent("cues"), defaults: defaults))
+        try await fileNameChecks(ProcessingCoordinator(directory: root.appendingPathComponent("file-names"), defaults: defaults))
         try recordingChecks(root.appendingPathComponent("recordings"))
         print("\(passes) checks passed, \(failures) failed")
         if failures > 0 { exit(1) }
@@ -775,6 +776,37 @@ extension ProcessingChecks {
         echo.shape.sectionTarget = CleanupSectioning.defaultTarget
         let sectioned = (await p.processAsync(long)).outcome
         check(sectioned == .insert(expected) && echo.requests == 4, "section target: 3 sections rejoin in order (\(echo.requests))")
+    }
+}
+
+extension ProcessingChecks {
+    /// Spoken file names go through prepare, the cleanup guard and its fallback in every style (synthetic text only).
+    static func fileNameChecks(_ p: ProcessingCoordinator) async throws {
+        func text(_ r: ProcessingResult) -> String { if case .insert(let s) = r.outcome { return s }; return "" }
+        var settings = p.settings
+        // Natural on the local route: a name at a sentence start keeps its case and the local rules pass their own guard.
+        settings.route = .local; settings.options = CleanupOptions(fillers: true, punctuation: true, spoken: true); try p.update(settings, persist: false)
+        for (raw, name) in [("um check dot sh is broken period i'll fix it", "check.sh"), ("dot env is missing", ".env"), ("It failed. check dot sh again", "check.sh")] {
+            let r = p.process(raw)
+            check(text(r).contains(name) && !text(r).lowercased().contains("um ") && r.fallback == nil, "file name, Natural local: \(raw) -> \(text(r)) \(String(describing: r.fallback))")
+        }
+        check(text(p.process("tap the red dot app icon")).contains("red dot app icon"), "file name: everyday ending stays words")
+        // Polish with the full guard: a model that keeps the name is accepted; one that capitalizes or drops it falls back, name intact.
+        settings.route = .cloud; settings.options = .standard; settings.options.polish = true; settings.options.trustModel = false; try p.update(settings, persist: false)
+        p.cloudCleaner = MockCloudCleaner(.success("Run check.sh now."))
+        await expect(p, "run check dot sh now", .insert("Run check.sh now."), "file name, Polish: kept name accepted")
+        for bad in ["Check.sh is broken.", "The check script is broken."] {
+            p.cloudCleaner = MockCloudCleaner(.success(bad))
+            let r = await p.processAsync("check dot sh is broken")
+            check(text(r).hasPrefix("check.sh") && r.fallback == .unexplainedDeletion, "file name, Polish: \(bad) rejected -> \(text(r))")
+        }
+        // Professional on the trusted Local model: still no recased or dropped name.
+        settings.options = CleanupOptions(punctuation: true, professional: true, trustModel: true); try p.update(settings, persist: false)
+        let trusted = MockCloudCleaner(.success("Please run check.sh now.")); trusted.id = .localModel; p.cloudCleaner = trusted
+        await expect(p, "please run check dot sh now", .insert("Please run check.sh now."), "file name, Professional: kept name accepted")
+        let recased = MockCloudCleaner(.success("Please run Check.sh now.")); recased.id = .localModel; p.cloudCleaner = recased
+        let r = await p.processAsync("please run check dot sh now")
+        check(text(r).contains("check.sh") && !text(r).contains("Check.sh") && r.fallback == .unexplainedDeletion, "file name, Professional: recased name rejected -> \(text(r))")
     }
 }
 

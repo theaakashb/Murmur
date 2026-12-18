@@ -1,4 +1,4 @@
-// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner Cleanup CleanupPrompt PrivateFiles Dictionary Learning VoiceCues Retention Settings Credentials ProviderTypes Processing WritingModes Shortcut
+// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner Cleanup CleanupPrompt PrivateFiles Dictionary Learning VoiceCues Retention Settings Credentials ProviderTypes Processing WritingModes Shortcut ../module-one/models/Runner/Sources/ModelBench/SpokenNames
 import Foundation
 
 // Exports every Prefs key with its Mac default, and the Windows default where it differs (spec/settings.md).

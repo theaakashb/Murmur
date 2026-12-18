@@ -1,4 +1,4 @@
-// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner PrivateFiles Dictionary Learning VoiceCues Retention
+// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner PrivateFiles Dictionary Learning VoiceCues Retention ../module-one/models/Runner/Sources/ModelBench/SpokenNames
 import Foundation
 
 // Exports the voice-cue command words, closing punctuation and limits. Sets are sorted arrays.

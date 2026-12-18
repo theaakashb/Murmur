@@ -1,4 +1,4 @@
-// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner CleanupPrompt PrivateFiles Dictionary Learning Retention
+// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner CleanupPrompt PrivateFiles Dictionary Learning Retention ../module-one/models/Runner/Sources/ModelBench/SpokenNames
 import Foundation
 
 // Exports the prompt texts of CleanupPrompt and TransformPrompt. Most of them are built inside functions, so this

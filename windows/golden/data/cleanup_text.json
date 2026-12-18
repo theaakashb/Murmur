@@ -31641,29 +31641,23 @@
     {
       "input" : "email@example.com https://example.org/path?q=1&r=2 #hashtag @handle",
       "joiningParagraphs" : "email@example.com https://example.org/path?q=1&r=2 #hashtag @handle",
-      "nextNonSpace" : "1,2,3,4,6,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,24,24,25,27,27,28,-1",
-      "nextWord" : "0,2,2,4,4,6,6,10,10,10,10,12,12,14,14,16,16,18,18,20,20,22,22,25,25,25,28,28,28",
+      "nextNonSpace" : "1,2,4,4,5,6,7,8,9,10,11,12,13,14,15,16,18,18,19,21,21,22,-1",
+      "nextWord" : "0,2,2,4,4,8,8,8,8,10,10,12,12,14,14,16,16,19,19,19,22,22,22",
       "normalized" : "email@example.com https://example.org/path?q=1&r=2 #hashtag @handle",
-      "prevNonSpace" : "-1,0,1,2,3,4,4,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,22,24,25,25,27",
-      "quotedMask" : "00000000000000000000000000000",
+      "prevNonSpace" : "-1,0,1,2,2,4,5,6,7,8,9,10,11,12,13,14,15,16,16,18,19,19,21",
+      "quotedMask" : "00000000000000000000000",
       "rendered" : "email@example.com https://example.org/path?q=1&r=2 #hashtag @handle",
-      "sentenceStart" : "10001000000010001000000000000",
+      "sentenceStart" : "10000000001000000000000",
       "tokens" : [
         "w|email",
         "p|@",
-        "w|example",
-        "p|.",
-        "w|com",
+        "w|example.com",
         "s| ",
         "w|https",
         "p|:",
         "p|/",
         "p|/",
-        "w|example",
-        "p|.",
-        "w|org",
-        "p|/",
-        "w|path",
+        "w|example.org/path",
         "p|?",
         "w|q",
         "p|=",
@@ -31723,13 +31717,13 @@
     {
       "input" : "C++ C# F# .NET node.js",
       "joiningParagraphs" : "C++ C# F# .NET node.js",
-      "nextNonSpace" : "1,2,4,4,5,7,7,8,10,10,11,13,13,14,15,-1",
-      "nextWord" : "0,4,4,4,4,7,7,7,11,11,11,11,13,13,15,15",
+      "nextNonSpace" : "1,2,4,4,5,7,7,8,10,10,11,13,13,-1",
+      "nextWord" : "0,4,4,4,4,7,7,7,11,11,11,11,13,13",
       "normalized" : "C++ C# F#.NET node.js",
-      "prevNonSpace" : "-1,0,1,2,2,4,5,5,7,8,8,10,11,11,13,14",
-      "quotedMask" : "0000000000000000",
+      "prevNonSpace" : "-1,0,1,2,2,4,5,5,7,8,8,10,11,11",
+      "quotedMask" : "00000000000000",
       "rendered" : "C++ C# F# .NET node.js",
-      "sentenceStart" : "1000000000010001",
+      "sentenceStart" : "10000000000100",
       "tokens" : [
         "w|C",
         "p|+",
@@ -31744,9 +31738,7 @@
         "p|.",
         "w|NET",
         "s| ",
-        "w|node",
-        "p|.",
-        "w|js"
+        "w|node.js"
       ],
       "tone" : {
         "casual" : "C++ C# F# .NET node.js",
@@ -43525,17 +43517,8 @@
       "isDash" : false,
       "isTerminal" : false,
       "kind" : "word",
-      "lower" : "example",
-      "text" : "example"
-    },
-    {
-      "isBoundary" : false,
-      "isComma" : false,
-      "isDash" : false,
-      "isTerminal" : false,
-      "kind" : "word",
-      "lower" : "com",
-      "text" : "com"
+      "lower" : "example.com",
+      "text" : "example.com"
     },
     {
       "isBoundary" : false,
@@ -43561,17 +43544,8 @@
       "isDash" : false,
       "isTerminal" : false,
       "kind" : "word",
-      "lower" : "org",
-      "text" : "org"
-    },
-    {
-      "isBoundary" : false,
-      "isComma" : false,
-      "isDash" : false,
-      "isTerminal" : false,
-      "kind" : "word",
-      "lower" : "path",
-      "text" : "path"
+      "lower" : "example.org/path",
+      "text" : "example.org/path"
     },
     {
       "isBoundary" : false,
@@ -43732,17 +43706,8 @@
       "isDash" : false,
       "isTerminal" : false,
       "kind" : "word",
-      "lower" : "node",
-      "text" : "node"
-    },
-    {
-      "isBoundary" : false,
-      "isComma" : false,
-      "isDash" : false,
-      "isTerminal" : false,
-      "kind" : "word",
-      "lower" : "js",
-      "text" : "js"
+      "lower" : "node.js",
+      "text" : "node.js"
     },
     {
       "isBoundary" : false,
@@ -50221,16 +50186,6 @@
       ]
     },
     {
-      "capitalized" : "Com",
-      "input" : "com",
-      "isNegation" : false,
-      "isWordChar" : [
-        true,
-        true,
-        true
-      ]
-    },
-    {
       "capitalized" : "Come",
       "input" : "come",
       "isNegation" : false,
@@ -51521,13 +51476,40 @@
       ]
     },
     {
-      "capitalized" : "Example",
-      "input" : "example",
+      "capitalized" : "example.com",
+      "input" : "example.com",
       "isNegation" : false,
       "isWordChar" : [
         true,
         true,
         true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "capitalized" : "example.org/path",
+      "input" : "example.org/path",
+      "isNegation" : false,
+      "isWordChar" : [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        true,
+        true,
+        true,
+        false,
         true,
         true,
         true,
@@ -53471,15 +53453,6 @@
       ]
     },
     {
-      "capitalized" : "Js",
-      "input" : "js",
-      "isNegation" : false,
-      "isWordChar" : [
-        true,
-        true
-      ]
-    },
-    {
       "capitalized" : "Json",
       "input" : "json",
       "isNegation" : false,
@@ -55031,12 +55004,15 @@
       ]
     },
     {
-      "capitalized" : "Node",
-      "input" : "node",
+      "capitalized" : "node.js",
+      "input" : "node.js",
       "isNegation" : false,
       "isWordChar" : [
         true,
         true,
+        true,
+        true,
+        false,
         true,
         true
       ]
@@ -55475,16 +55451,6 @@
       ]
     },
     {
-      "capitalized" : "Org",
-      "input" : "org",
-      "isNegation" : false,
-      "isWordChar" : [
-        true,
-        true,
-        true
-      ]
-    },
-    {
       "capitalized" : "Other",
       "input" : "other",
       "isNegation" : false,
@@ -55780,17 +55746,6 @@
       "isNegation" : false,
       "isWordChar" : [
         true,
-        true,
-        true,
-        true,
-        true
-      ]
-    },
-    {
-      "capitalized" : "Path",
-      "input" : "path",
-      "isNegation" : false,
-      "isWordChar" : [
         true,
         true,
         true,

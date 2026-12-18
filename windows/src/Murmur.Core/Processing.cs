@@ -148,7 +148,8 @@ public sealed class ProcessingCoordinator
 
     (string Text, List<string> Terms) Prepare(string raw)
     {
-        var applied = Dictionary.Apply(raw);
+        // Spoken file names and websites are written in every style, after the dictionary so its spellings join in.
+        var applied = RuleCleaner.SpokenFileNames(Dictionary.Apply(raw));
         var seen = new HashSet<Guid>();
         var terms = new List<string>();
         foreach (var entry in Dictionary.RelevantEntries(raw).Concat(Dictionary.RelevantEntries(applied)))

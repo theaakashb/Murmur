@@ -322,19 +322,6 @@
     "you",
     "you'll"
   ],
-  "domainEndings" : [
-    "ai",
-    "app",
-    "co",
-    "com",
-    "dev",
-    "edu",
-    "gov",
-    "io",
-    "net",
-    "org",
-    "uk"
-  ],
   "emailFrame" : {
     "caseInsensitive" : true,
     "dotMatchesLineSeparators" : true,

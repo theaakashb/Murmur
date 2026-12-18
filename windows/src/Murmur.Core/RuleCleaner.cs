@@ -41,7 +41,6 @@ public sealed partial class RuleCleaner : ICleaner
         public string[] CommandBlockersBefore { get; set; } = [];
         public string[] CommandBlockersAfter { get; set; } = [];
         public string[] DashBlockersBefore { get; set; } = [];
-        public string[] DomainEndings { get; set; } = [];
         public Dictionary<string, int> SpokenScales { get; set; } = new();
         public string[] IndianScales { get; set; } = [];
         public PatternData InsteadFragment { get; set; } = null!;
@@ -82,8 +81,12 @@ public sealed partial class RuleCleaner : ICleaner
         var @out = new StringBuilder();
         bool start = true, ended = false;
         var word = new List<string>();
-        foreach (var c in SwiftText.Characters(text))
+        var chars = SwiftText.Characters(text);
+        for (int i = 0; i < chars.Count; i++)
         {
+            var c = chars[i];
+            // A written file name or website keeps its case: "check.sh is broken", ".env is missing".
+            if (start && (SwiftText.IsLetter(c) || c == ".") && SpokenNames.NameEnd(chars, i) is not null) start = false;
             if (start && SwiftText.IsLetter(c)) { @out.Append(SwiftText.Uppercased(c)); word = [c]; start = false; ended = false; continue; }
             if (SwiftText.IsLetter(c) || SwiftText.IsNumber(c)) { start = false; ended = false; }
             else if (c == ".") { if (word.Count == 0 || word[^1] != ".") ended = !word.Contains(".") && !SentenceTitles.Contains(SwiftText.Lowercased(string.Concat(word))); }
@@ -755,7 +758,6 @@ public sealed partial class RuleCleaner
     public static readonly FrozenSet<string> CommandBlockersAfter = Data.CommandBlockersAfter.ToFrozenSet();
     /// <summary>Words a dash or hyphen never follows as a command: "I'll dash home", "we dash off".</summary>
     public static readonly FrozenSet<string> DashBlockersBefore = Data.DashBlockersBefore.ToFrozenSet();
-    public static readonly FrozenSet<string> DomainEndings = Data.DomainEndings.ToFrozenSet();
     public static readonly FrozenDictionary<string, int> SpokenScales = Data.SpokenScales.ToFrozenDictionary();
     public static readonly FrozenSet<string> IndianScales = Data.IndianScales.ToFrozenSet();
 
@@ -993,7 +995,7 @@ public sealed partial class RuleCleaner
             {
                 var parts = new List<CleanupToken> { t[x] };
                 int end = x;
-                while (After(end) is { } d && Word(d) == "dot" && After(d) is { } tld && Word(tld) is { } ending && DomainEndings.Contains(ending))
+                while (After(end) is { } d && Word(d) == "dot" && After(d) is { } tld && Word(tld) is { } ending && SpokenNames.DomainEndings.Contains(ending))
                 {
                     parts.Add(new(TokenKind.Punct, ".")); parts.Add(t[tld]); end = tld;
                 }
@@ -1005,13 +1007,6 @@ public sealed partial class RuleCleaner
                     @out.Add(new(TokenKind.Punct, "@")); @out.AddRange(parts);
                     changed = true; i = end + 1; continue;
                 }
-            }
-            // "example dot com" -> "example.com".
-            if (w == "dot" && After(i) is { } dn && Word(dn) is { } dEnding && DomainEndings.Contains(dEnding) && i >= 2 && t[i - 1].Kind == TokenKind.Space
-                && Word(i - 2) is { } dp && !CleanupGuard.GrammarWords.Contains(dp) && @out.Count > 0 && @out[^1].Kind == TokenKind.Space)
-            {
-                @out.RemoveAt(@out.Count - 1); @out.Add(new(TokenKind.Punct, ".")); @out.Add(t[dn]);
-                changed = true; i = dn + 1; continue;
             }
             // Digits before "percent" too, as the prompt asks: "12 percent" -> "12%".
             if (SwiftText.Characters(w).All(SwiftText.IsNumber) && After(i) is { } pp && Word(pp) == "percent")
@@ -1073,5 +1068,126 @@ public sealed partial class RuleCleaner
         var chars = SwiftText.Characters(body);
         if (chars.Count > 0 && chars[^1] is not ("." or "?" or "!")) body += ".";
         return $"Hi {Titled(recipient)},\n\n{body}" + (closing is null ? "" : "\n\n" + closing);
+    }
+}
+
+public sealed partial class RuleCleaner
+{
+    /// <summary>Verbs that come before a spoken file name: "edit the boost filter dot swift", "open check dot sh".</summary>
+    public static readonly FrozenSet<string> FileNameVerbs = new[]
+    {
+        "open", "edit", "run", "check", "look", "change", "changed", "rename", "copy", "move", "add", "bump", "send", "update",
+        "delete", "remove", "fix", "see", "read", "write", "create", "make", "save", "load", "call", "called", "named", "file",
+        "visit", "go", "review", "push", "upload", "download", "commit", "test", "build", "deploy", "install", "import", "use",
+    }.ToFrozenSet();
+    /// <summary>Adjectives and prepositions that sit left of a file name but are not part of it: "the new config dot json".</summary>
+    public static readonly FrozenSet<string> FileNameModifiers = new[]
+    {
+        "new", "old", "main", "latest", "updated", "current", "other", "same", "final", "last", "next", "first", "whole", "entire",
+        "broken", "empty", "wrong", "missing", "default", "original", "local", "shared", "before", "after", "until", "since",
+        "over", "under", "through", "without", "between", "near", "inside", "behind", "across", "via", "like", "against", "within",
+    }.ToFrozenSet();
+    /// <summary>Words that are never part of a multi-word name: the above, auxiliaries ("I need package dot json") and joins.</summary>
+    public static readonly FrozenSet<string> FileNameStops = FileNameVerbs.Concat(FileNameModifiers).Concat(CleanupGuard.Modals).Concat(new[]
+    {
+        "need", "needs", "want", "wants", "is", "are", "was", "were", "be", "been", "has", "have", "had", "do", "does", "did",
+        "am", "get", "got", "let", "try", "not", "all", "now", "what", "which", "who", "where", "when", "why", "how",
+        "slash", "dot", "underscore", "dash", "hyphen", "please", "then", "and", "or", "also", "rate", "sign",
+    }).ToFrozenSet();
+
+    /// <summary>Spoken file names, paths and websites in written form, in every style and before any model:
+    /// "check dot sh" -> "check.sh", "boost filter dot swift" -> "BoostFilter.swift", "app slash check dot sh" -> "app/check.sh",
+    /// "murmur dictation dot com" -> "murmurdictation.com", "dot env" -> ".env", "report dot p d f" -> "report.pdf".
+    /// Only a known ending (SpokenNames) after "dot" counts, so "a dot on the map" stays. A name is the word before "dot",
+    /// plus up to two more only after a clear left boundary. Email ("at") is left to SpokenCommands.</summary>
+    public static string SpokenFileNames(string text)
+    {
+        if (!text.Contains("dot", StringComparison.OrdinalIgnoreCase)) return text;
+        var t = CleanupText.Tokenize(text);
+        var mask = CleanupText.QuotedMask(t);
+        var ws = Enumerable.Range(0, t.Count).Where(i => t[i].Kind == TokenKind.Word).ToList();
+        string? Lower(int k) => k >= 0 && k < ws.Count && !mask[ws[k]] ? t[ws[k]].Lower : null;
+        // Words k and k + 1 are separated by one plain space.
+        bool Joined(int k) => k >= 0 && k + 1 < ws.Count && ws[k + 1] == ws[k] + 2 && t[ws[k] + 1].Kind == TokenKind.Space && !t[ws[k] + 1].Text.Contains('\n');
+        static bool Plain(string w) => w.Length > 0 && SwiftText.Characters(w).All(c => SwiftText.IsLetter(c) || SwiftText.IsNumber(c));
+        static bool Grammar(string? w) => w is not null && CleanupGuard.GrammarWords.Contains(w);
+        static bool NameWord(string w) => Plain(w) && !Grammar(w) && !FileNameStops.Contains(w);
+        // A word that clearly ends a name on its left: a function word (the, my, in, to), a file verb or a modifier.
+        static bool Boundary(string w) => Grammar(w) || FileNameVerbs.Contains(w) || FileNameModifiers.Contains(w);
+        // An ending at word k: a known word, or spelled letters ("p d f"). Returns the ending and its last word.
+        (string Ending, int Last)? Ending(int k)
+        {
+            string letters = ""; (string, int)? best = null; int j = k;
+            while (Lower(j) is { } w && SwiftText.Count(w) == 1 && SwiftText.IsLetter(w))
+            {
+                letters += w;
+                if (SpokenNames.Endings.Contains(letters)) best = (letters, j);
+                if (!Joined(j)) break;
+                j++;
+            }
+            if (best is { } b && b.Item2 > k) return b;
+            if (Lower(k) is { } e && SpokenNames.Endings.Contains(e)) return (e, k);
+            return null;
+        }
+        var edits = new List<(int From, int To, string Text)>();
+        int k = 0;
+        while (k < ws.Count)
+        {
+            if (Lower(k) != "dot" || !Joined(k) || (t[ws[k]].Text == "Dot" && Joined(k - 1))) { k++; continue; }
+            // A dotfile after a function word or at the start: "the dot env file", "dot git ignore".
+            if (k == 0 || !Joined(k - 1) || Grammar(Lower(k - 1)) || FileNameStops.Contains(Lower(k - 1) ?? ""))
+            {
+                var f = SpokenNames.DotFiles.FirstOrDefault(d => Enumerable.Range(0, d.Length).All(i => Lower(k + 1 + i) == d[i] && (i == d.Length - 1 || Joined(k + 1 + i))));
+                if (f is not null) { edits.Add((k, k + f.Length, "." + string.Concat(f))); k += f.Length + 1; continue; }
+            }
+            // Segments after the name: "dot test dot ts" -> ".test.ts".
+            var segs = new List<string>(); int j = k; int? end = null;
+            while (Lower(j) == "dot" && Joined(j))
+            {
+                if (Ending(j + 1) is { } en && !(Lower(en.Last + 1) == "dot" && Joined(en.Last))) { segs.Add(en.Ending); end = en.Last; break; }
+                if (Lower(j + 1) is not { } w || !Plain(w) || !Joined(j + 1) || Lower(j + 2) != "dot") break;
+                segs.Add(w); j += 2;
+            }
+            if (end is not int last) { k++; continue; }
+            int start = k;
+            // The word right before "dot" is the name, even a verb ("check dot sh").
+            if (k >= 1 && Joined(k - 1) && Lower(k - 1) is { } w0 && Plain(w0) && !Grammar(w0) && w0 != "slash") start = k - 1;
+            // "name at the rate gmail dot com" is an email address.
+            if (start == k || Lower(start - 1) is "rate" or "sign" or "at") { k++; continue; }
+            // Up to two more words join, only after a clear left boundary: "edit the boost filter dot swift" -> "edit the BoostFilter.swift",
+            // but "I need package dot json" -> "I need package.json" and "run lint before check dot sh" -> "run lint before check.sh".
+            int s0 = start;
+            while (s0 - 1 >= 0 && start - s0 < 2 && Joined(s0 - 1) && Lower(s0 - 1) is { } wl && NameWord(wl)) s0--;
+            if (s0 < start && s0 >= 1 && Joined(s0 - 1) && Lower(s0 - 1) is { } bw && Boundary(bw)) start = s0;
+            // An everyday ending ("the red dot app icon") counts only in a path or after a file verb: "open murmur dot app".
+            if (SpokenNames.EverydayEndings.Contains(segs[^1]) && segs.Count == 1 && Lower(start - 1) != "slash" && Lower(last + 1) != "slash"
+                && !(start >= 1 && Joined(start - 1) && Lower(start - 1) is { } vw && FileNameVerbs.Contains(vw))) { k++; continue; }
+            var words = Enumerable.Range(start, k - start).Select(i => t[ws[i]].Text).ToList();
+            bool domain = SpokenNames.DomainEndings.Contains(segs[^1]) && !SpokenNames.FileExtensions.Contains(segs[^1]);
+            var name = words.Count == 1 ? words[0]
+                : domain ? SwiftText.Lowercased(string.Concat(words))
+                : string.Concat(words.Select(x => SwiftText.Uppercased(SwiftText.Prefix(x, 1)) + SwiftText.DropFirst(x)));
+            name += string.Concat(segs.Select(x => "." + x));
+            // "app slash check dot sh" -> "app/check.sh": one word per folder.
+            while (start - 2 >= 0 && Lower(start - 1) == "slash" && Joined(start - 1) && Joined(start - 2) && Lower(start - 2) is { } w && NameWord(w))
+            {
+                name = t[ws[start - 2]].Text + "/" + name; start -= 2;
+            }
+            while (domain && Lower(last + 1) == "slash" && Joined(last) && Joined(last + 1) && Lower(last + 2) is { } w && NameWord(w))
+            {
+                name += "/" + t[ws[last + 2]].Text; last += 2;
+            }
+            edits.RemoveAll(e => e.To >= start);
+            edits.Add((start, last, name)); k = last + 1;
+        }
+        if (edits.Count == 0) return text;
+        var @out = new List<CleanupToken>(t);
+        for (int e = edits.Count - 1; e >= 0; e--)
+        {
+            int a = ws[edits[e].From], b = ws[edits[e].To];
+            @out.RemoveRange(a, b - a + 1);
+            @out.Insert(a, new CleanupToken(TokenKind.Word, edits[e].Text));
+        }
+        return CleanupText.Render(@out);
     }
 }

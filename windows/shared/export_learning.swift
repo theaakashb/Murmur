@@ -1,4 +1,4 @@
-// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner PrivateFiles Dictionary Learning VoiceCues Retention
+// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner PrivateFiles Dictionary Learning VoiceCues Retention ../module-one/models/Runner/Sources/ModelBench/SpokenNames
 import Foundation
 
 // Exports the constant tables and thresholds of CorrectionFilter and the ledger file name. Sets are sorted arrays.

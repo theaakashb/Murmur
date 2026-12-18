@@ -1,4 +1,4 @@
-// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner CleanupPrompt PrivateFiles Dictionary Learning Retention ../windows/golden/cleanup_cases
+// deps: CleanupTypes CleanupText CleanupGuard RuleCleaner CleanupPrompt PrivateFiles Dictionary Learning Retention ../windows/golden/cleanup_cases ../module-one/models/Runner/Sources/ModelBench/SpokenNames
 import Foundation
 import CryptoKit
 

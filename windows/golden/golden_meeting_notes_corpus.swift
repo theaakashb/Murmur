@@ -1,4 +1,4 @@
-// deps: AudioFormat Retention CleanupTypes CleanupText CleanupGuard RuleCleaner CleanupPrompt Cleanup CallApps Meetings MeetingNotes MeetingSpeakers MeetingExport
+// deps: AudioFormat Retention CleanupTypes CleanupText CleanupGuard RuleCleaner CleanupPrompt Cleanup CallApps Meetings MeetingNotes MeetingSpeakers MeetingExport ../module-one/models/Runner/Sources/ModelBench/SpokenNames
 import Foundation
 
 @main struct Gen {

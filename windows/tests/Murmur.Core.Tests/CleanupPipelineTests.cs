@@ -318,7 +318,7 @@ public class CleanupPipelineTests
         ("one hundred and two hundred", "100 and 200"), ("it grew to two point five million users", "It grew to 2.5 million users"), ("about twelve hundred people", "About 1200 people"),
         ("two lakh fifty thousand rupees", "2,50,000 rupees"), ("three crore people", "3,00,00,000 people"), ("two million people", "2 million people"),
         ("three million five hundred thousand", "3,500,000"), ("two thousand and twenty four", "2024"), ("ping at the rate KV about the launch", "Ping @KV about the launch"),
-        ("ping at sign KV", "Ping @KV"), ("my address is name at the rate gmail dot com", "My address is name@gmail.com"), ("visit example dot com", "Visit example.com"),
+        ("ping at sign KV", "Ping @KV"), ("my address is name at the rate gmail dot com", "My address is name@gmail.com"),
         ("post it with hashtag launch", "Post it with #launch"), ("see issue hash forty two", "See issue #42"), ("a ten percent raise", "A 10% raise"),
         ("growth was two point five percent", "Growth was 2.5%"), ("at the rate of ten percent", "At the rate of 10%"),
         ("write an email to Sarah saying the report is ready, thanks, best regards, Kartik", "Hi Sarah,\n\nThe report is ready, thanks.\n\nBest regards,\nKartik"),

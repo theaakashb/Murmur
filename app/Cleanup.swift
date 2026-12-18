@@ -101,6 +101,14 @@ enum CleanupPipeline {
         // Spaces before a line break are markdown hard breaks some models add; pasted text never wants them.
         let output = cleaned.replacingOccurrences(of: #"[ \t]+\n"#, with: "\n", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
         if output == raw.trimmingCharacters(in: .whitespacesAndNewlines) { return .cleaned(output) }
+        // A written file name or website ("check.sh", "app/check.sh") must come through exactly, in every style: "Check.sh" is rejected.
+        let kept = Set(CleanupText.tokenize(output).map(\.text))
+        let missing = CleanupText.tokenize(raw).filter { $0.kind == .word && SpokenNames.isWritten($0.text) && !kept.contains($0.text) }.map(\.text)
+        if !missing.isEmpty {
+            // Unless the local rules drop it too (a spoken repair: "check.sh, I mean, config.sh"), so they never reject their own output.
+            let local = Set(CleanupText.tokenize((try? RuleCleaner().clean(raw, options: options)) ?? raw).map(\.text))
+            if missing.contains(where: { local.contains($0) }) { return .heldForRecovery(raw: raw, reason: .unexplainedDeletion) }
+        }
         // Only filler words ("Um."): nothing to insert, which is not a cleanup failure.
         if output.isEmpty, options.fillers,
            (try? RuleCleaner().clean(raw, options: CleanupOptions(fillers: true, corrections: false, lists: false)))?

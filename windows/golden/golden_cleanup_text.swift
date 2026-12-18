@@ -1,4 +1,4 @@
-// deps: CleanupTypes CleanupText
+// deps: CleanupTypes CleanupText ../module-one/models/Runner/Sources/ModelBench/SpokenNames
 import Foundation
 
 // Golden outputs of CleanupText, Tone.apply, ScreenContext.sanitized and Character predicates over a synthetic input list:
