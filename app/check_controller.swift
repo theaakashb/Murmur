@@ -203,6 +203,23 @@ import Carbon.HIToolbox
         // Tidy at dictation start: no cleanup provider is built, so no model loads and an unconfigured Custom Provider does not refuse.
         controller.cleanupStyle = .tidy
         precondition(!controller.cleanupOptions.usesRoute && controller.routePlan(controller.appliedRoutes, cleanupSendsText: controller.cleanupOptions.usesRoute).cleaner == nil, "Tidy builds no cleanup provider")
+        // Writing modes still rewrite under Tidy: the Local model rewrites presets itself, so its provider is built for an enabled rewrite mode
+        // (as main did for Natural), never for plain Tidy dictation, and a missing provider never refuses the dictation.
+        let keptModes = controller.writingModes, keptChoice = controller.cleanupChoice
+        controller.cleanupChoice = .localModel; controller.cleanupStyle = .tidy; controller.applySettings()
+        precondition(controller.appliedRoutes.cleanup == .localModel && controller.processing?.settings.options.tidy == true, "Tidy on the Local model route is applied")
+        controller.writingModes = []
+        precondition(controller.dictationPlan(sendsCleanup: true).cleaner == nil, "plain Tidy dictation builds no cleanup provider")
+        controller.writingModes = WritingMode.presets
+        precondition(controller.dictationPlan(sendsCleanup: true).cleaner is LocalModelCleanupProvider, "an enabled preset inheriting Tidy still gets the Local model for its rewrite")
+        precondition(controller.dictationPlan(sendsCleanup: false).cleaner == nil, "a voice edit or other language builds none")
+        controller.writingModes = WritingMode.presets.map { var m = $0; m.enabled = false; return m }
+        precondition(controller.dictationPlan(sendsCleanup: true).cleaner == nil, "disabled presets build none")
+        let keptModel = controller.customAPIModel
+        controller.writingModes = WritingMode.presets; controller.cleanupChoice = .customAPI; controller.customAPIModel = ""; controller.cleanupStyle = .tidy; controller.applySettings()
+        precondition(controller.routePlan(controller.appliedRoutes, cleanupSendsText: true).refusal != nil, "a Custom Provider with no model is not set up")
+        precondition(controller.dictationPlan(sendsCleanup: true).refusal == nil, "a rewrite mode never makes an unset Custom Provider refuse Tidy dictation")
+        controller.writingModes = keptModes; controller.cleanupChoice = keptChoice; controller.customAPIModel = keptModel; controller.applySettings()
         controller.cleanupStyle = .strict
         controller.dictationLanguages = ["en"]; controller.meetingLanguages = []
         precondition(controller.effectiveMeetingLanguages == ["en"] && controller.meetingSpeechModel == .parakeetEnglish, "unsaved meeting languages follow dictation")

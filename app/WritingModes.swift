@@ -67,7 +67,8 @@ struct DictationStyle: Equatable, Sendable {
     static func needsScreenContext(mode: WritingMode?, modes: [WritingMode], settings: ProcessingSettings, cleanup: CleanupShape? = nil) -> Bool {
         func needs(_ mode: WritingMode?) -> Bool {
             let style = DictationStyle(mode: mode, settings: settings)
-            return (mode?.screenContext ?? settings.screenContext) && (style.usesModel || style.runsNaturalAsModelPass(on: cleanup))
+            // Tidy drops context (`init(mode:settings:context:)`), so it captures none, even for a preset rewrite.
+            return (mode?.screenContext ?? settings.screenContext) && style.options.usesRoute && (style.usesModel || style.runsNaturalAsModelPass(on: cleanup))
         }
         return needs(mode) || modes.contains { $0.enabled && !$0.triggers.isEmpty && needs($0) }
     }
@@ -75,8 +76,9 @@ struct DictationStyle: Equatable, Sendable {
     /// Natural, with a provider that runs it as one model pass (`CleanupShape.naturalIsModelPass`); a writing mode never does.
     func runsNaturalAsModelPass(on shape: CleanupShape?) -> Bool { !usesEngine && shape?.naturalIsModelPass == true && options.usesRoute }
 
-    /// Only the rewrite styles and preset rewrites use the AI model; Tidy never does, not even for a preset.
-    var usesModel: Bool { !options.tidy && (options.polish || options.professional || transform != nil) }
+    /// Only the rewrite styles and preset rewrites use the AI model. Tidy never does for cleanup, but a mode's rewrite still runs
+    /// (a preset inheriting Tidy included); if it fails, Tidy falls back to local rules (`Processing.processSegmentAsync`).
+    var usesModel: Bool { transform != nil || (!options.tidy && (options.polish || options.professional)) }
 }
 
 enum WritingModes {

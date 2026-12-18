@@ -334,11 +334,35 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         check(p.process(tidyRaw, providers: providers).outcome == tidyGlobal.outcome, "the synchronous path writes the same")
         check(!DictationStyle(mode: nil, settings: p.settings).usesModel && !DictationStyle(mode: nil, settings: p.settings).runsNaturalAsModelPass(on: tidySpy.shape), "Tidy never asks for a model")
         check(!DictationStyle.needsScreenContext(mode: nil, modes: [], settings: p.settings, cleanup: tidySpy.shape), "Tidy captures no screen context")
-        for mode in [WritingMode(options: tidy, tone: .casual, screenContext: true), WritingMode(options: tidy, transform: .email)] {
-            let out = await p.processAsync(tidyRaw, style: DictationStyle(mode: mode, settings: p.settings, context: ScreenContext(selected: "secret", clipboard: "", window: "")), providers: providers)
-            check(out.cleanupPath == .localRoute && out.engine == nil && !out.contextUsed, "a Tidy mode (even a preset) runs local rules: \(out.outcome)")
+        let tidyMode = WritingMode(options: tidy, tone: .casual, screenContext: true)
+        let modeOut = await p.processAsync(tidyRaw, style: DictationStyle(mode: tidyMode, settings: p.settings, context: ScreenContext(selected: "secret", clipboard: "", window: "")), providers: providers)
+        check(modeOut.cleanupPath == .localRoute && modeOut.engine == nil && !modeOut.contextUsed, "a Tidy mode without a rewrite runs local rules: \(modeOut.outcome)")
+        check(tidySpy.messages.isEmpty, "plain Tidy dictation never calls the cleanup provider or the engine")
+
+        // MARK: Writing modes still rewrite under Tidy (owner decision): exactly one rewrite call, as on main; Tidy applies to plain dictation only.
+        let emailText = "Hi Anna,\n\nPlease send the report by Friday.\n\nThanks"
+        let emailRaw = "hi anna please send the report by friday thanks"
+        var allOffEmail = WritingMode.presets[1]; allOffEmail.options = CleanupOptions.allOff.migrated // A mode's own all-off switches, migrated.
+        check(WritingMode.presets[1].options == nil && allOffEmail.options == tidy, "the Email preset inherits Cleanup; its migrated all-off switches are Tidy")
+        for (label, mode) in [("inheriting global Tidy", WritingMode.presets[1]), ("with migrated all-off switches", allOffEmail)] {
+            for shape in [CleanupShape(trustsModel: false), CleanupShape(trustsModel: true, fixedPrompt: true, naturalIsModelPass: true)] {
+                let spy = MockCloudCleaner { _ in emailText }; spy.shape = shape
+                let style = DictationStyle(mode: mode, settings: p.settings, context: ScreenContext(selected: "secret", clipboard: "", window: ""))
+                check(style.usesModel && !DictationStyle.needsScreenContext(mode: mode, modes: [], settings: p.settings, cleanup: shape), "the Email rewrite still uses the model under Tidy, and Tidy captures no screen context")
+                let out = await p.processAsync(emailRaw, style: style, providers: CleanupProviders(route: .custom, custom: spy, engine: spy))
+                check(spy.messages.count == 1 && spy.messages[0].system != "" && !spy.messages[0].system.contains("dictation cleanup filter"), "Email \(label) calls the rewrite once (fixed prompt \(shape.fixedPrompt)): \(spy.messages.count)")
+                check(out.outcome == .insert(emailText) && out.cleanupPath == .modelAccepted && !out.contextUsed, "Email \(label) inserts the rewrite: \(out.outcome)")
+            }
         }
-        check(tidySpy.messages.isEmpty, "Tidy never calls the cleanup provider or the engine")
+        // A rejected rewrite under Tidy falls back to local rules: no second, ordinary-cleanup call to the model.
+        let rejecting = MockCloudCleaner { _ in "Delete the files." } // Drops the number and the negation, so the guard rejects it.
+        let keepRaw = "um do not delete the 3 files"
+        let rejected = await p.processAsync(keepRaw, style: DictationStyle(mode: WritingMode.presets[1], settings: p.settings), providers: CleanupProviders(route: .custom, custom: rejecting, engine: rejecting))
+        let keepRules = ProcessingCoordinator.localRules(keepRaw, terms: [], options: .standard).text
+        check(rejecting.messages.count == 1 && rejected.outcome == .insert(keepRules) && rejected.cleanupPath == .localRules && rejected.fallback == .cleanerFailed, "a rejected rewrite under Tidy writes the local rules' text: \(rejected.outcome)")
+        // No model or provider: the rewrite cannot run, and the dictation gets the local rules.
+        let noModel = await p.processAsync(tidyRaw, style: DictationStyle(mode: WritingMode.presets[1], settings: p.settings), providers: CleanupProviders())
+        check(noModel.outcome == .insert(rules.text), "without a model the Email preset under Tidy writes the local rules' text: \(noModel.outcome)")
         check(CleanupOptions.allOff.migrated == tidy && CleanupOptions(fillers: false, polish: true).migrated == CleanupOptions(punctuation: true, polish: true, spoken: true), "migration: all off is Tidy, otherwise the style with every edit on")
 
         print(failures == 0 ? "\(passes) checks passed, 0 failed" : "\(passes) passed, \(failures) failed")

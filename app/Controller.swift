@@ -558,6 +558,15 @@ enum ScreenRequest: Equatable {
         if phase == .ready, !hasStatusToShow { message = idleMessage }
         updateMenu?()
     }
+    /// The route plan at dictation start. `sendsCleanup` is false for a voice edit or dictation other than English.
+    /// A mode's rewrite runs on the cleanup route's provider when that has a fixed prompt (the Local model), so the provider is built for
+    /// any enabled rewrite mode, under Tidy too. Dictation that would send nothing else is never refused because that provider is not set up.
+    func dictationPlan(sendsCleanup: Bool) -> RoutePlan {
+        let sendsText = sendsCleanup && ((processing?.settings.options.usesRoute ?? false) || writingModes.contains { $0.enabled && $0.options?.usesRoute == true })
+        let rewrites = sendsCleanup && writingModes.contains { $0.enabled && $0.transform != nil }
+        let plan = routePlan(appliedRoutes, cleanupSendsText: sendsText || rewrites)
+        return plan.refusal != nil && !sendsText ? routePlan(appliedRoutes, cleanupSendsText: false) : plan
+    }
     func routePlan(_ routes: RouteSettings, cleanupSendsText: Bool) -> RoutePlan {
         var refusal: String?
         let plan = RoutePlan.make(routes, cleanupSendsText: cleanupSendsText) { provider in
@@ -657,8 +666,7 @@ enum ScreenRequest: Equatable {
             guard let languages = DictationLanguages(codes: Set(dictationLanguages)) else {
                 refuse("Choose at least one supported dictation language.", done: done); return
             }
-            let sendsText = !editing && languages == .english && ((processing?.settings.options.usesRoute ?? false) || writingModes.contains { $0.enabled && $0.options?.usesRoute == true })
-            let plan = routePlan(appliedRoutes, cleanupSendsText: sendsText)
+            let plan = dictationPlan(sendsCleanup: !editing && languages == .english)
             if let refusal = plan.refusal { refuse(refusal, done: done); return }
             let modelPath = speechModelPath(for: languages.localModel)
             if !skipStartGates, plan.usesLocalModel, let refusal = ModelGate.startRefusal(modelAvailable: speechModelReady(languages.localModel), runtimeAvailable: BundledModels.helper != nil, downloadingActiveModel: speechModelInFlight(languages.localModel)) {

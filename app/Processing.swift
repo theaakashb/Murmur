@@ -240,6 +240,8 @@ final class ProcessingCoordinator {
             }
             evidence.fallback = .cleanerFailed // Rewrite failed or was rejected: ordinary cleanup below.
         }
+        // Tidy sends no ordinary cleanup to a model: a mode's rewrite that failed or had no provider falls back to local rules.
+        if options.tidy { evidence.fallback = .cleanerFailed; evidence.cleanupPath = .localRules; evidence.outcome = .insert(toned(localClean(prepared.text, terms: terms, options: options, evidence: &evidence), input: prepared.text, style: style)); return evidence }
         if !options.anyEnabled { evidence.cleanupPath = .off }
         if !options.anyEnabled || prepared.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { evidence.outcome = .insert(toned(prepared.text, input: prepared.text, style: style)); return evidence }
         guard let provider = cleaner else { evidence.fallback = .cleanerFailed; evidence.cleanupPath = .localRules; evidence.outcome = .insert(toned(localClean(prepared.text, terms: terms, options: options, evidence: &evidence), input: prepared.text, style: style)); return evidence }
