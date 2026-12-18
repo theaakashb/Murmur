@@ -74,6 +74,25 @@ final class AudioIdleTests: XCTestCase {
         XCTAssertEqual(sink.levels.count, levelsAfterCapture, "metering ran while idle after a dictation")
     }
 
+    /// Idle buffers skip the converter, so without a reset at the seam the previous dictation's tail leaks into the next one.
+    func testConverterIsResetAtThePreRollSeam() throws {
+        let mic = MicCapture()
+        let conv = try XCTUnwrap(AVAudioConverter(from: inFmt, to: outFmt))
+        let (_, file) = try tempFile()
+        mic.beginCapture(file: file)
+        for _ in 0..<4 { mic.process(pcmBuffer(frames: 4096, value: 0.9), conv, outFmt) }
+        _ = mic.endCapture()
+
+        // Silence while idle, then a silent dictation: nothing loud may appear in it.
+        for _ in 0..<12 { mic.process(pcmBuffer(frames: 4096, value: 0), conv, outFmt) }
+        let (_, file2) = try tempFile()
+        mic.beginCapture(file: file2)
+        mic.process(pcmBuffer(frames: 4096, value: 0), conv, outFmt)
+        let second = mic.endCapture().samples
+        XCTAssertFalse(second.isEmpty)
+        XCTAssertLessThan(second.map(abs).max() ?? 0, 0.01, "audio from the previous dictation leaked in at the pre-roll seam")
+    }
+
     func testPreRollIsBoundedAndClearedByStop() throws {
         let mic = MicCapture()
         let conv = try XCTUnwrap(AVAudioConverter(from: inFmt, to: outFmt))

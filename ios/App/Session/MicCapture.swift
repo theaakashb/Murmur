@@ -40,6 +40,7 @@ final class MicCapture {
     var onWriteFailure: (@Sendable () -> Void)?
     private var capturing = false
     private var pendingPreRoll = false
+    private var seamPending = false   // the next captured buffer starts a dictation: clear the converter's old state first
     private var preRoll: PreRoll?
     private var inputFormat: AVAudioFormat?   // the format the installed tap's converter was built for
     private var installed = false
@@ -94,6 +95,7 @@ final class MicCapture {
         lock.lock()
         samples = []; writeFailure = nil; recording = file; capturing = true
         pendingPreRoll = (preRoll?.count ?? 0) > 0
+        seamPending = true
         lock.unlock()
     }
 
@@ -121,7 +123,12 @@ final class MicCapture {
             flush = takePreRollLocked()
             pendingPreRoll = false
         }
+        let seam = seamPending
+        seamPending = false
         lock.unlock()
+
+        // Idle buffers skip the converter, so its filter still holds the tail of the previous dictation.
+        if seam { conv.reset() }
 
         // A buffer left over from before a route change can arrive after the tap was rebuilt with a new converter:
         // converting a mismatched format is not safe, so drop it rather than feed the new converter.
