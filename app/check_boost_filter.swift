@@ -56,7 +56,13 @@ private func f(_ raw: String, _ rescored: String, aliases: Set<String> = []) -> 
         check(f("Call steven's phone.", "Call Stephen phone.") == "Call steven's phone.", "lowercase possessive known name not swapped")
         check(f("Call Steven\u{2019}s phone.", "Call Stephen phone.") == "Call Steven\u{2019}s phone.", "curly possessive known name not swapped")
         check(f("Call Steven's phone.", "Call Stephen phone.", aliases: ["steven's"]) == "Call Stephen's phone.", "typed possessive variant still boosted")
-        check(f("Ask Martha now.", "Ask Marta now.", aliases: ["steven"]) == "Ask Martha now.", "another entry's variant does not unlock a name")
+        // A user types the heard-as alias without a possessive; it still covers the possessive word.
+        check(f("Call Steven's phone.", "Call Stephen phone.", aliases: ["steven"]) == "Call Stephen's phone.", "typed variant covers straight possessive")
+        check(f("Call steven's phone.", "Call Stephen phone.", aliases: ["steven"]) == "Call Stephen's phone.", "typed variant covers lowercase possessive")
+        check(f("Call Steven\u{2019}s phone.", "Call Stephen phone.", aliases: ["steven"]) == "Call Stephen\u{2019}s phone.", "typed variant covers curly possessive")
+        check(f("Call STEVEN'S phone.", "Call Stephen phone.", aliases: ["steven"]) == "Call Stephen's phone.", "typed variant covers all-caps possessive with lowercase suffix")
+        check(f("Call STEVEN'S phone.", "Call Stephen phone.") == "Call STEVEN'S phone.", "all-caps possessive known name not swapped")
+        check(f("Ask Martha's now.", "Ask Marta now.", aliases: ["steven"]) == "Ask Martha's now.", "another entry's variant does not unlock a possessive name")
         // The model's unknown piece never reaches dictation or meeting text.
         for (heard, written) in [("El Ni<unk>o", "El Nio"), ("<unk> hi", "hi"), ("hi <unk>", "hi"), ("a <unk> b", "a b"), ("hi <unk>.", "hi."),
                                  ("<unk><unk>", ""), ("<unk>", ""), ("No unknown here.", "No unknown here.")] {

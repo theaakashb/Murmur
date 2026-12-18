@@ -95,11 +95,16 @@ enum BoostFilter {
             guard i > i0, j > j0 else { continue }
             let rawSpan = String(raw[a[i0].start..<a[i - 1].end]); var newSpan = String(rescored[b[j0].start..<b[j - 1].end])
             let rawWords = a[i0..<i].map(\.folded)
-            let keep = letters(rawSpan) == letters(newSpan) || aliases.contains(rawWords.joined(separator: " "))
+            // A heard-as alias is typed without a possessive ("steven"), so "Steven's" matches it too.
+            let phrase = rawWords.joined(separator: " ")
+            let withoutPossessive = rawWords.last?.hasSuffix("'s") == true
+                ? (rawWords.dropLast() + [String(rawWords[rawWords.count - 1].dropLast(2))]).joined(separator: " ") : phrase
+            let keep = letters(rawSpan) == letters(newSpan) || aliases.contains(phrase) || aliases.contains(withoutPossessive)
                 || (rawWords.contains { !isCommonWord($0) } && similarity(letters(rawSpan), letters(newSpan)) > 0.5
                     && !a[i0..<i].contains { isKnownName(nameForm(String(raw[$0.start..<$0.end]))) })
             // The rescorer's vocabulary has no apostrophe, so "Wallace's" comes back "Wallace": keep the possessive.
-            if keep, let last = rawWords.last, last.hasSuffix("'s"), !b[j - 1].folded.hasSuffix("'s") { newSpan += String(rawSpan.suffix(2)) }
+            // The restored suffix is lowercase: "STEVEN'S" -> "Stephen's", not "Stephen'S".
+            if keep, let last = rawWords.last, last.hasSuffix("'s"), !b[j - 1].folded.hasSuffix("'s") { newSpan += String(rawSpan.suffix(2)).lowercased() }
             if keep { kept.append(Replacement(range: a[i0].start..<a[i - 1].end, from: rawSpan, to: newSpan)) }
         }
         return kept
