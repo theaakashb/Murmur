@@ -171,8 +171,8 @@ public partial class App : Application
             welcome = new WelcomeWindow(services!, controller!, (pane, tab) => Main().ShowSettingsPane(pane, tab));
             welcome.Closed += (_, _) => { welcome = null; toast?.GuideClosed(); };
             // Closing, minimizing or hiding the guide takes it off screen; a notice it held back shows now.
-            welcome.AppWindow.Changed += (_, args) => { if ((args.DidPresenterChange || args.DidVisibilityChange) && !GuideShowing()) toast?.GuideClosed(); };
-            welcome.Minimized += () => toast?.GuideClosed();
+            welcome.AppWindow.Changed += (_, _) => { if (!GuideShowing()) toast?.GuideClosed(); }; // a plain minimize sets neither change flag, so check every change
+            welcome.Minimized += () => { if (!GuideShowing()) toast?.GuideClosed(); };
         }
         welcome.Activate();
     }

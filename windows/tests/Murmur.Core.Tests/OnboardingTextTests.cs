@@ -64,9 +64,10 @@ public class OnboardingTextTests
         Assert.Contains("new ModelToast(queue, () => this.welcome is not null, GuideShowing, OpenFromToast)", app);
         Assert.Contains("Native.IsWindowVisible(hwnd) && !Native.IsIconic(hwnd)", app); // visible and not minimized
         Assert.Contains("welcome.Closed += (_, _) => { welcome = null; toast?.GuideClosed(); };", app);
-        Assert.Contains("args.DidPresenterChange || args.DidVisibilityChange", app);
+        Assert.Contains("welcome.AppWindow.Changed += (_, _) => { if (!GuideShowing()) toast?.GuideClosed(); };", app);
+        Assert.DoesNotContain("DidPresenterChange", app); // a user minimize sets neither flag
         var welcome = File.ReadAllText(Path.Combine(root, "windows", "src", "Murmur.App", "WelcomeWindow.cs"));
-        Assert.Contains("welcome.Minimized += () => toast?.GuideClosed();", app);
+        Assert.Contains("welcome.Minimized += () => { if (!GuideShowing()) toast?.GuideClosed(); };", app);
         Assert.Contains("Minimized?.Invoke();", welcome); // the guide's own minimize (Go to My App) also releases held notices
         Assert.Contains("IsWindowVisible", native);
         Assert.Contains("IsIconic", native);
