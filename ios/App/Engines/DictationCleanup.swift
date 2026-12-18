@@ -71,8 +71,9 @@ actor DictationCleanup {
         case .rejected: break
         }
         // Transfer punctuation onto the full local cleanup, so rejecting the model's rewrite never skips the enabled local operations.
+        // Only when that switch is on, as on the Mac (Processing.providerClean).
         let fallback = Self.localRules(section, terms: terms, options: options).text
-        if let words = CleanupPipeline.punctuated(raw: fallback, cleaned: output, terms: terms),
+        if options.punctuation, let words = CleanupPipeline.punctuated(raw: fallback, cleaned: output, terms: terms),
            case .cleaned(let text) = CleanupPipeline.judge(raw: fallback, cleaned: words, options: Self.punctuationOnly, allowedTerms: terms) { return text }
         return fallback
     }

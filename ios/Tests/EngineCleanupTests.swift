@@ -76,6 +76,15 @@ final class EngineCleanupTests: XCTestCase {
         XCTAssertTrue(out.lowercased().contains("capital of france"))
     }
 
+    /// With the punctuation switch off, a rejected model output transfers none of its punctuation or capitals onto the
+    /// local rules' text, matching the Mac (Processing.providerClean); the capital M is the local filler rule's own.
+    func testRejectedOutputTransfersNoPunctuationWhenTheSwitchIsOff() async throws {
+        let options = CleanupOptions(fillers: true, corrections: true, lists: true, punctuation: false, spoken: true)
+        let cleanup = DictationCleanup(cleaner: StubCleaner { _ in "Meet at six, Sam. Thanks." }, modelURL: { someModel }, options: { options })
+        let out = try await cleanup.cleanup(raw: "um meet at five sam thanks", style: .strict)
+        XCTAssertEqual(out, "Meet at five sam thanks")
+    }
+
     func testNaturalIsGuardedInFull() async throws {
         let cleanup = DictationCleanup(cleaner: StubCleaner { _ in "Send it to Ana at 5 pm on Friday." }, modelURL: { someModel })
         let out = try await cleanup.cleanup(raw: "send it to ana", style: .strict)
