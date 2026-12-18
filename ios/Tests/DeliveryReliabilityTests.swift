@@ -873,6 +873,29 @@ final class KeyboardDeliveryTests: XCTestCase {
     }
 }
 
+/// Holds a dictation in processing until the test releases it, so a command can arrive mid-flight.
+private actor GatedPipeline: DictationPipeline {
+    private var started = false
+    private var released = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func run(samples: [Float], style: Style) async throws -> DictationResult {
+        started = true
+        if !released { await withCheckedContinuation { waiters.append($0) } }
+        return DictationResult(raw: "test", cleaned: "Test.", style: style)
+    }
+
+    func waitUntilStarted() async {
+        while !started { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    func release() {
+        released = true
+        for waiter in waiters { waiter.resume() }
+        waiters.removeAll()
+    }
+}
+
 @MainActor
 final class FakeKeyboardHost: KeyboardHost {
     var hasFullAccess = true
@@ -897,7 +920,7 @@ final class ListeningStateTests: XCTestCase {
         let store: SharedStore, archive: RecordingArchive, audio: FakeSessionAudio, defaults: UserDefaults, session: ListeningSession
     }
 
-    private func rig(_ keep: KeepListening) -> Rig {
+    private func rig(_ keep: KeepListening, pipeline: @escaping () -> DictationPipeline? = { FixedPipeline() }) -> Rig {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let defaults = UserDefaults(suiteName: UUID().uuidString)!
@@ -905,7 +928,7 @@ final class ListeningStateTests: XCTestCase {
         let store = SharedStore(dir: root.appendingPathComponent("shared"))
         let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
         let audio = FakeSessionAudio(); audio.samples = speech
-        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { FixedPipeline() }, audio: audio, defaults: defaults)
+        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: pipeline, audio: audio, defaults: defaults)
         addTeardownBlock { @MainActor in session.stop() }
         return Rig(store: store, archive: archive, audio: audio, defaults: defaults, session: session)
     }
@@ -1025,6 +1048,34 @@ final class ListeningStateTests: XCTestCase {
         XCTAssertEqual(r.session.state, .off)
         XCTAssertEqual(r.store.pending?.cleaned, "Test.")
         XCTAssertNil(r.store.pending?.failure, "a deferred stop told the keyboard it stopped")
+    }
+
+    /// Listening is off, the user taps Recover on a saved recording, and taps Stop listening from the keyboard
+    /// while recovery runs. That Stop must not carry over and end the next session's first dictation.
+    func testKeyboardStopDuringRecoveryWhileOffDoesNotEndTheNextSession() async throws {
+        let gate = GatedPipeline()
+        let r = rig(.fifteen, pipeline: { gate })
+        let (id, handle) = try r.archive.create()
+        try speech.withUnsafeBufferPointer { try handle.write(contentsOf: Data(buffer: $0)) }
+        try handle.close()
+        r.session.retainFailedRecording(id: id, samples: speech)
+        r.session.retryRecording(id)
+        XCTAssertEqual(r.session.state, .processing)
+        await gate.waitUntilStarted()
+        r.store.stopCommand = StopCommand()
+        r.session.keyboardStopListening()   // the keyboard shows the On chip while recovery runs
+        await gate.release()
+        await waitUntil { r.session.state == .off }
+        XCTAssertEqual(r.session.state, .off)
+
+        try await r.session.start()
+        let req = UUID()
+        r.store.request = KeyboardRequest(id: req, field: UUID())
+        await r.session.beginDictation(source: .keyboard)
+        r.session.finishDictation()
+        await waitUntil { r.session.state != .processing }
+        XCTAssertEqual(r.session.state, .listening)
+        XCTAssertTrue(r.store.session.listening)
     }
 
     func testStaleKeyboardStopCommandIsIgnored() async throws {

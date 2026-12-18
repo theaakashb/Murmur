@@ -90,6 +90,7 @@ final class ListeningSession: ObservableObject {
     /// Starts the real recording session (visible mic indicator, audio background mode). Call while the app is in the foreground.
     func start() async throws {
         guard state == .off, !starting else { return }
+        stopWhenDone = false   // a Stop from an earlier session must never carry over
         starting = true; defer { starting = false }
         lastError = nil
         try await audio.start()
@@ -372,7 +373,7 @@ final class ListeningSession: ObservableObject {
         // The result is delivered (or the failure was reported): this request is no longer in flight,
         // so ending the session now is a successful shutdown, not an abort.
         requestID = nil
-        if recoveryWasOff { recoveryWasOff = false; state = .off; persist(); return }
+        if recoveryWasOff { recoveryWasOff = false; stopWhenDone = false; state = .off; persist(); return }
         if stopWhenDone { stop(); return }
         if ListeningPace.endsAfterDictation(KeepListening.stored(defaults)) { stop(); return }
         state = .listening
