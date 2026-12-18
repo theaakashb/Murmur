@@ -25,8 +25,9 @@ final class ListeningSession: ObservableObject {
     private var store: SharedStore
     private let copy: (String) -> Void
     private let pipeline: () -> DictationPipeline?
-    private let mic = MicCapture()
+    private let audio: any SessionAudio
     private let archive: RecordingArchive
+    private let defaults: UserDefaults
     private let history: HistoryManager
     private var recordingID: UUID?
     private(set) var volatileRecording: (id: UUID, samples: [Float])?
@@ -38,6 +39,8 @@ final class ListeningSession: ObservableObject {
     private var expiresAt: Date?
     private var source = DictationSource.app
     private var timer: Timer?
+    private var expiryTask: Task<Void, Never>?   // releases retained keyboard audio on its own clock, independent of listening
+    private let deliveryLifetime: TimeInterval
     private var work: Task<Void, Never>?
     private var starting = false
     private var lastLevelWrite = Date.distantPast
@@ -47,25 +50,31 @@ final class ListeningSession: ObservableObject {
          archive: RecordingArchive = RecordingArchive(),
          history: HistoryManager? = nil,
          copy: @escaping (String) -> Void = { UIPasteboard.general.string = $0 },
-         pipeline: @escaping () -> DictationPipeline? = { DictationPipelines.current }) {
+         pipeline: @escaping () -> DictationPipeline? = { DictationPipelines.current },
+         audio: (any SessionAudio)? = nil,
+         defaults: UserDefaults = .standard,
+         deliveryLifetime: TimeInterval = DeliveryContract.pendingLifetime) {
         self.store = store
         self.archive = archive
-        self.history = history ?? HistoryManager(store: store)
+        self.defaults = defaults
+        self.deliveryLifetime = deliveryLifetime
+        self.history = history ?? HistoryManager(store: store, defaults: defaults)
         self.copy = copy
         self.pipeline = pipeline
+        self.audio = audio ?? LiveSessionAudio()
         style = store.session.style
         refreshRecovery()
         acknowledgeDeliveries()
         expirePending()
         persist()   // a previous run may have died while "listening"
         Darwin.observe(Murmur.Note.startDictation) { [weak self] in Task { @MainActor in await self?.keyboardStart() } }
-        Darwin.observe(Murmur.Note.finishDictation) { [weak self] in Task { @MainActor in if self?.keyboardOwnsDictation == true { self?.finishDictation() } } }
-        Darwin.observe(Murmur.Note.cancelDictation) { [weak self] in Task { @MainActor in if self?.keyboardOwnsDictation == true { self?.cancelDictation() } } }
+        Darwin.observe(Murmur.Note.finishDictation) { [weak self] in Task { @MainActor in self?.keyboardCommand(finish: true) } }
+        Darwin.observe(Murmur.Note.cancelDictation) { [weak self] in Task { @MainActor in self?.keyboardCommand(finish: false) } }
         Darwin.observe(Murmur.Note.resultDelivered) { [weak self] in Task { @MainActor in self?.acknowledgeDeliveries() } }
-        mic.onWriteFailure = { [weak self] in Task { @MainActor in self?.recordingWriteFailed() } }
-        mic.onLevel = { [weak self] v in Task { @MainActor in self?.micLevel(v) } }
-        mic.onLimit = { [weak self] in Task { @MainActor in self?.finishDictation() } }
-        mic.onConfigChange = { [weak self] in Task { @MainActor in self?.routeChanged() } }
+        self.audio.onWriteFailure = { [weak self] in Task { @MainActor in self?.recordingWriteFailed() } }
+        self.audio.onLevel = { [weak self] v in Task { @MainActor in self?.micLevel(v) } }
+        self.audio.onLimit = { [weak self] in Task { @MainActor in self?.finishDictation() } }
+        self.audio.onConfigChange = { [weak self] in Task { @MainActor in self?.routeChanged() } }
         observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] n in
             let raw = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
             guard raw == AVAudioSession.InterruptionType.began.rawValue else { return }
@@ -80,11 +89,7 @@ final class ListeningSession: ObservableObject {
         guard state == .off, !starting else { return }
         starting = true; defer { starting = false }
         lastError = nil
-        guard await AVAudioApplication.requestRecordPermission() else { throw SessionError.micDenied }
-        let a = AVAudioSession.sharedInstance()
-        try Self.mixable(a)
-        try a.setActive(true)
-        do { try mic.start() } catch { try? a.setActive(false, options: .notifyOthersOnDeactivation); throw error }
+        try await audio.start()
         AudioLog.add("start: listening, mixing with other audio")
         state = .listening
         rearm()
@@ -95,16 +100,20 @@ final class ListeningSession: ObservableObject {
         if let p = pipeline() { let style = store.session.style; Task { await p.warm(style: style) } }
     }
 
-    /// Ends the session and discards any dictation in progress.
+    /// Ends the session and aborts any dictation in progress. A dictation that already delivered its result has
+    /// released its request in settle(), so ending the session after success never tells the keyboard it stopped.
     func stop() {
         epoch += 1   // any task still running belongs to the old dictation
         guard state != .off else { return }
         recoveryWasOff = false
-        if source == .keyboard, state != .listening, let r = requestID { tellKeyboard(request: r, "Listening stopped.") }
+        let aborted = source == .keyboard && state != .listening ? requestID : nil
+        requestID = nil
+        if let r = aborted { tellKeyboard(request: r, "Listening stopped.") }
         work?.cancel(); work = nil
         timer?.invalidate(); timer = nil
         if state == .dictating {
-            let captured = mic.endCapture()
+            // The dictation delivered no text, whatever the source: keep the audio recoverable.
+            let captured = audio.endCapture()
             if !captured.writeFailed, let id = recordingID {
                 do { try archive.markComplete(id) } catch { lastError = error.localizedDescription }
             }
@@ -114,8 +123,7 @@ final class ListeningSession: ObservableObject {
             }
             recordingID = nil
         }
-        mic.stop()
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        audio.stop()
         AudioLog.add("stop: session off")
         state = .off; expiresAt = nil; remaining = nil; level = 0
         persist()
@@ -135,7 +143,7 @@ final class ListeningSession: ObservableObject {
         do {
             let (id, file) = try archive.create()
             recordingID = id
-            mic.beginCapture(file: file)
+            audio.beginCapture(file: file)
             refreshRecovery()
         } catch { lastError = "Could not save recording: \(error.localizedDescription)"; return }
         requestID = source == .keyboard ? store.request?.id : nil
@@ -153,7 +161,7 @@ final class ListeningSession: ObservableObject {
     /// Stops capturing and runs the pipeline in the background of the session.
     func finishDictation() {
         guard state == .dictating else { return }
-        let captured = mic.endCapture()
+        let captured = audio.endCapture()
         if let id = recordingID {
             if captured.writeFailed { retainFailedRecording(id: id, samples: captured.samples) }
             else { do { try archive.markComplete(id) } catch { lastError = error.localizedDescription } }
@@ -169,8 +177,9 @@ final class ListeningSession: ObservableObject {
 
     func cancelDictation() {
         guard state == .dictating else { return }
-        _ = mic.endCapture()
+        _ = audio.endCapture()
         if let id = recordingID { try? archive.discard(id); recordingID = nil; refreshRecovery() }
+        requestID = nil
         state = .listening; level = 0
         rearm(); persist(); live.end()
     }
@@ -180,7 +189,14 @@ final class ListeningSession: ObservableObject {
     /// Runs the engines and delivers the result. Internal so tests can drive it without audio.
     func process(samples: [Float], source: DictationSource, recording: UUID? = nil, request: UUID? = nil) async {
         let mine = epoch
-        defer { if mine == epoch { settle() } }
+        defer {
+            if mine == epoch { settle() }
+            // A keyboard recording that delivered no text is a recovery candidate like an app dictation:
+            // it stays in the archive until the user recovers or discards it or History retention removes it.
+            // A delivered one is kept only while its result awaits acknowledgement or expiry.
+            refreshRecovery()
+            armExpiry()
+        }
         func fail(_ message: String) {
             lastError = message
             if source == .keyboard, let request { tellKeyboard(request: request, message) }
@@ -193,10 +209,19 @@ final class ListeningSession: ObservableObject {
             if let recording { r.id = recording }
             r.request = request
             guard !r.cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { fail("Nothing heard. Try again."); return }
+            if source == .keyboard, let request, let recording {
+                // Tie the retained recording to the request: only that request's acknowledgement releases the recovery copy.
+                store.writeDeliveryRecord(DeliveryAck(request: request, result: recording))
+            }
             deliver(r, source: source)
-            if let recording {   // the text is in History now, so the audio is not kept
+            if let recording {
                 if volatileRecording?.id == recording { volatileRecording = nil }
-                try archive.discard(recording); refreshRecovery()
+                // In-app dictation is on the clipboard now. A keyboard result keeps its audio until the keyboard acknowledges delivery or the user discards it.
+                if source == .app || request == nil {
+                    removeDeliveryFiles(for: recording)
+                    try archive.discard(recording)
+                }
+                refreshRecovery()
             }
         } catch is CancellationError {
         } catch { if mine == epoch { fail(error.localizedDescription) } }
@@ -206,7 +231,17 @@ final class ListeningSession: ObservableObject {
     private func tellKeyboard(request: UUID, _ message: String) {
         var r = DictationResult(raw: "", cleaned: "", style: style)
         r.request = request; r.failure = message
-        store.pending = r; Darwin.post(Murmur.Note.resultReady)
+        setPending(r)
+        Darwin.post(Murmur.Note.resultReady)
+    }
+
+    /// Replaces pending.json. A previous result nobody can claim any more gives up its retained recording now.
+    private func setPending(_ r: DictationResult) {
+        let previous = store.pending
+        store.pending = r
+        if let old = previous, old.id != r.id, store.readDeliveryRecord(recording: old.id) != nil {
+            releaseRecording(old.id)
+        }
     }
 
     func deliver(_ r: DictationResult, source: DictationSource) {
@@ -214,14 +249,65 @@ final class ListeningSession: ObservableObject {
         lastResult = r
         switch source {
         case .app: copy(r.cleaned)
-        case .keyboard: store.pending = r; Darwin.post(Murmur.Note.resultReady)
+        case .keyboard: setPending(r); Darwin.post(Murmur.Note.resultReady)
         }
     }
 
+    private func allRecordings() -> [UUID] { (try? archive.recordings()) ?? [] }
+
     func refreshRecovery() {
-        // Failed recordings follow the History retention rule, so audio never lingers forever.
+        // Failed and unacknowledged recordings follow the History retention rule, so audio never lingers forever.
         if let cutoff = history.retention.cutoff(now: Date()) { try? archive.purge(olderThan: cutoff) }
-        do { recoverable = try archive.recordings() } catch { lastError = error.localizedDescription }
+        let all: [UUID]
+        do { all = try archive.recordings() } catch { lastError = error.localizedDescription; all = [] }
+        // Recordings kept only for a keyboard delivery acknowledgement already produced their text:
+        // they must not appear on Home as "Saved recording" or be re-run by Recover into a duplicate History entry.
+        recoverable = all.filter { store.readDeliveryRecord(recording: $0) == nil }
+        purgeDeliveryFiles(keeping: all)
+    }
+
+    /// Delivery records and acknowledgements for recordings that no longer exist are removed, along with
+    /// acknowledgement files left behind by older builds (`delivered-<recording>.json` holding a bare string).
+    private func purgeDeliveryFiles(keeping ids: [UUID]) {
+        let keep = Set(ids)
+        let files = (try? FileManager.default.contentsOfDirectory(at: store.dir, includingPropertiesForKeys: nil)) ?? []
+        var liveRequests = Set<UUID>()
+        for url in files where url.lastPathComponent.hasPrefix("delivery-") && url.pathExtension == "json" {
+            let name = url.lastPathComponent
+            let idString = String(name.dropFirst("delivery-".count).dropLast(".json".count))
+            guard let id = UUID(uuidString: idString), keep.contains(id), let record = store.readDeliveryRecord(recording: id) else {
+                if let id = UUID(uuidString: idString), let record = store.readDeliveryRecord(recording: id) {
+                    try? FileManager.default.removeItem(at: store.dir.appendingPathComponent(DeliveryContract.ackName(record.request)))
+                }
+                try? FileManager.default.removeItem(at: url)
+                continue
+            }
+            liveRequests.insert(record.request)
+        }
+        for url in files where url.lastPathComponent.hasPrefix("delivered-") && url.pathExtension == "json" {
+            let name = url.lastPathComponent
+            let idString = String(name.dropFirst("delivered-".count).dropLast(".json".count))
+            guard let request = UUID(uuidString: idString), liveRequests.contains(request) else {
+                try? FileManager.default.removeItem(at: url)
+                continue
+            }
+        }
+    }
+
+    private func removeDeliveryFiles(for id: UUID) {
+        guard let record = store.readDeliveryRecord(recording: id) else { return }
+        try? FileManager.default.removeItem(at: store.dir.appendingPathComponent(DeliveryContract.ackName(record.request)))
+        try? FileManager.default.removeItem(at: store.dir.appendingPathComponent(DeliveryContract.recordName(id)))
+    }
+
+    /// Deletes a recording and the delivery/acknowledgement files tied to it.
+    private func releaseRecording(_ id: UUID) {
+        if FileManager.default.fileExists(atPath: archive.path(id).path) {
+            do { try archive.discard(id) } catch { lastError = error.localizedDescription }
+        } else { try? archive.markComplete(id) }
+        if volatileRecording?.id == id { volatileRecording = nil }
+        removeDeliveryFiles(for: id)
+        refreshRecovery()
     }
 
     func retryRecording(_ id: UUID) {
@@ -239,23 +325,33 @@ final class ListeningSession: ObservableObject {
     func isRecordingIncomplete(_ id: UUID) -> Bool { archive.isIncomplete(id) }
 
     func discardRecording(_ id: UUID) {
-        do { try archive.discard(id); if volatileRecording?.id == id { volatileRecording = nil }; refreshRecovery() } catch { lastError = error.localizedDescription }
+        do {
+            try archive.discard(id)
+            if volatileRecording?.id == id { volatileRecording = nil }
+            removeDeliveryFiles(for: id)
+            refreshRecovery()
+        } catch { lastError = error.localizedDescription }
     }
 
+    /// Releases a retained keyboard recording when the keyboard acknowledged inserting, or discarding,
+    /// this exact request and result.
     func acknowledgeDeliveries() {
-        for id in recoverable {
-            let name = "delivered-\(id.uuidString).json"
-            guard store.read(String.self, name) == id.uuidString else { continue }
-            do { try archive.discard(id); if volatileRecording?.id == id { volatileRecording = nil }; try FileManager.default.removeItem(at: store.dir.appendingPathComponent(name)) }
-            catch { lastError = error.localizedDescription }
+        for id in allRecordings() {
+            guard let record = store.readDeliveryRecord(recording: id),
+                  let ack = store.readAck(request: record.request),
+                  ack.request == record.request, ack.result == id else { continue }
+            releaseRecording(id)
         }
         refreshRecovery()
     }
 
     private func settle() {
         guard state == .processing else { return }
+        // The result is delivered (or the failure was reported): this request is no longer in flight,
+        // so ending the session now is a successful shutdown, not an abort.
+        requestID = nil
         if recoveryWasOff { recoveryWasOff = false; state = .off; persist(); return }
-        if ListeningPace.endsAfterDictation(KeepListening.stored()) { stop(); return }
+        if ListeningPace.endsAfterDictation(KeepListening.stored(defaults)) { stop(); return }
         state = .listening
         // The recording is done: the Live Activity goes, listening stays on quietly for the next mic tap.
         rearm(); persist(); live.end()
@@ -266,27 +362,66 @@ final class ListeningSession: ObservableObject {
     private var liveState: ListeningActivityAttributes.ContentState { .init(expiresAt: expiresAt, dictating: state == .dictating) }
 
     private func rearm() {
-        let e = ListeningPace.expiry(keep: KeepListening.stored(), lastActivity: Date())
+        let e = ListeningPace.expiry(keep: KeepListening.stored(defaults), lastActivity: Date())
         expiresAt = e; remaining = e.map { ListeningPace.remaining(expiresAt: $0, now: Date()) }
     }
 
-    /// Result text nobody picked up must not sit in the shared container.
+    /// Result text nobody picked up must not sit in the shared container, and a retained keyboard recording
+    /// is bounded by its delivery record's own age, whether or not pending.json still names it.
     func expirePending(now: Date = Date()) {
-        if let p = store.pending, now.timeIntervalSince(p.at) > 300 { store.pending = nil }
+        if let p = store.pending, now.timeIntervalSince(p.at) > deliveryLifetime {
+            store.pending = nil
+            if let r = store.request, r.id == p.request { store.request = nil }
+        }
+        for id in deliveryRecordIDs() {
+            guard let written = deliveryRecordDate(id), now.timeIntervalSince(written) > deliveryLifetime else { continue }
+            releaseRecording(id)
+        }
+        armExpiry()
+    }
+
+    private func deliveryRecordIDs() -> [UUID] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: store.dir, includingPropertiesForKeys: nil)) ?? []
+        return files.compactMap { url in
+            let name = url.lastPathComponent
+            guard name.hasPrefix("delivery-"), url.pathExtension == "json" else { return nil }
+            return UUID(uuidString: String(name.dropFirst("delivery-".count).dropLast(".json".count)))
+        }
+    }
+
+    private func deliveryRecordDate(_ id: UUID) -> Date? {
+        let url = store.dir.appendingPathComponent(DeliveryContract.recordName(id))
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
+        return attrs[.modificationDate] as? Date
+    }
+
+    /// One-shot expiry for retained keyboard audio. Runs on its own clock so it still fires with Keep listening = Off.
+    private func armExpiry() {
+        expiryTask?.cancel()
+        let soonest = deliveryRecordIDs().compactMap { deliveryRecordDate($0) }.min()
+        guard let soonest else { expiryTask = nil; return }
+        let delay = max(0.05, deliveryLifetime - Date().timeIntervalSince(soonest))
+        expiryTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.expirePending()
+        }
     }
 
     private func tick() {
         expirePending()
+        touch()
         guard state == .listening, let e = expiresAt else { return }
         if ListeningPace.isExpired(expiresAt: e, now: Date()) { stop() } else { remaining = ListeningPace.remaining(expiresAt: e, now: Date()) }
     }
 
-    // MARK: Other apps' audio
-
-    /// Listening mixes with other audio: music keeps playing through a dictation. Measured on an iPhone 16 Pro (iOS 27.3): a background app
-    /// may not interrupt other audio (error 560557684), so pausing music for the dictation is not available. Speaker and A2DP keep music where it was.
-    private static func mixable(_ a: AVAudioSession) throws {
-        try a.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP])
+    /// Refreshes the session heartbeat without broadcasting a state change. Only a dictation or its
+    /// processing writes a request the keyboard checks against updatedAt; idle listening leaves session.json alone.
+    private func touch() {
+        guard state == .dictating || state == .processing else { return }
+        var s = store.session
+        s.updatedAt = Date()
+        store.session = s
     }
 
     /// The keyboard opened the app and the user chose to talk here: record for the keyboard, which adopts the request when the user is back in their field.
@@ -296,6 +431,13 @@ final class ListeningSession: ObservableObject {
     }
 
     private var keyboardOwnsDictation: Bool { source == .keyboard && requestID != nil && requestID == store.request?.id }
+
+    /// A finish or cancel note counts only when its command names the request this session is recording for the keyboard.
+    func keyboardCommand(finish: Bool) {
+        guard keyboardOwnsDictation, let c = store.command, c.finish == finish, c.request == requestID else { return }
+        store.command = nil
+        if finish { finishDictation() } else { cancelDictation() }
+    }
 
     private func keyboardStart() async {
         // Darwin notes carry no sender: only a request the keyboard wrote a moment ago counts.
@@ -319,7 +461,7 @@ final class ListeningSession: ObservableObject {
 
     private func recordingWriteFailed() {
         guard state == .dictating, let id = recordingID else { return }
-        let captured = mic.endCapture()
+        let captured = audio.endCapture()
         retainFailedRecording(id: id, samples: captured.samples)
         recordingID = nil
         stop()
@@ -328,7 +470,7 @@ final class ListeningSession: ObservableObject {
 
     private func routeChanged() {
         guard state != .off else { return }
-        do { try mic.start() } catch { lastError = error.localizedDescription; stop() }
+        do { try audio.restart() } catch { lastError = error.localizedDescription; stop() }
     }
 
     private func interrupted() {
@@ -345,6 +487,7 @@ final class ListeningSession: ObservableObject {
         s.request = state == .listening || state == .off ? nil : requestID
         s.expiresAt = expiresAt
         s.level = level
+        s.updatedAt = Date()
         store.session = s
         Darwin.post(Murmur.Note.stateChanged)
     }

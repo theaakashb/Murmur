@@ -112,9 +112,20 @@ final class RecordingRecoveryTests: XCTestCase {
         let (other, two) = try archive.create(); try two.close()
         let store = SharedStore(dir: root.appendingPathComponent("shared"))
         let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { nil })
-        store.write(delivered.uuidString, "delivered-\(delivered.uuidString).json")
+        let request = UUID()
+        store.writeDeliveryRecord(DeliveryAck(request: request, result: delivered))
+        // An acknowledgement that names another result or another request releases nothing.
+        store.writeAck(DeliveryAck(request: request, result: other))
+        session.acknowledgeDeliveries()
+        XCTAssertEqual(Set(try archive.recordings()), Set([delivered, other]))
+        store.writeAck(DeliveryAck(request: UUID(), result: delivered))
+        session.acknowledgeDeliveries()
+        XCTAssertEqual(Set(try archive.recordings()), Set([delivered, other]))
+        store.writeAck(DeliveryAck(request: request, result: delivered))
         session.acknowledgeDeliveries()
         XCTAssertEqual(Set(try archive.recordings()), Set([other]))
+        XCTAssertNil(store.readDeliveryRecord(recording: delivered))
+        XCTAssertNil(store.readAck(request: request))
     }
 
     func testFailedWriteRecoveryUsesFullMemoryInsteadOfPartialFile() async throws {

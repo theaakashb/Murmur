@@ -17,6 +17,7 @@ struct KeyboardView: View {
             case .keys: TopBar(model: model); Keys(model: model)
             case .talking: TalkingPanel(model: model)
             case .processing: ProcessingPanel(model: model)
+            case .confirm: ConfirmPanel(model: model)
             case .off: MessagePanel(text: "Listening is off. Open Murmur to start.", button: "Cancel", model: model)
             case .failed(let why): MessagePanel(text: why, button: "OK", model: model)
             case .setup: MessagePanel(text: "Allow Full Access in Settings › Keyboards › Murmur.", button: "Back", model: model)
@@ -207,6 +208,21 @@ private struct ProcessingPanel: View {
             Text("Tidying up…").font(.footnote).foregroundStyle(muted)
             Spacer(minLength: 0)
         }
+    }
+}
+
+private struct ConfirmPanel: View {
+    @ObservedObject var model: KeyboardModel
+    var body: some View {
+        VStack(spacing: 10) {
+            Text("Insert this dictation?").font(.footnote).foregroundStyle(muted)
+            Text(model.confirmationText).font(.callout).foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.center)
+            HStack(spacing: 10) {
+                Button { model.confirmDiscard() } label: { Chip(title: "Discard") }
+                Button { model.confirmInsert() } label: { Chip(title: "Insert", fill: blue, ink: .white) }
+            }
+        }
+        .frame(maxWidth: .infinity).padding(.horizontal, 8)
     }
 }
 
