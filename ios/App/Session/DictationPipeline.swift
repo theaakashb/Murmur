@@ -5,8 +5,13 @@ protocol DictationPipeline {
     func run(samples: [Float], style: Style) async throws -> DictationResult
     /// Called when a dictation starts, so the models load while the user talks.
     func warm(style: Style) async
+    /// Frees the speech model under critical memory pressure; the next dictation reloads it.
+    func unloadSpeech() async
 }
-extension DictationPipeline { func warm(style: Style) async {} }
+extension DictationPipeline {
+    func warm(style: Style) async {}
+    func unloadSpeech() async {}
+}
 
 /// Settable holder; the app sets `current` once the engines are ready.
 enum DictationPipelines {
@@ -22,6 +27,11 @@ actor LocalDictationPipeline: DictationPipeline {
         do { try await loading?.value } catch { loading = nil; throw error }
     }
     func warm(style: Style) async { try? await ready(); await DictationCleanup.shared.warm(style: style) }
+    func unloadSpeech() async {
+        loading?.cancel()
+        loading = nil
+        transcriber.unload()
+    }
 
     func run(samples: [Float], style: Style) async throws -> DictationResult {
         try await ready()
