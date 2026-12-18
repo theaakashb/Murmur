@@ -25,6 +25,8 @@ Work is paused. This file is what a new agent needs to pick it up. The App Revie
 - "Keep listening for": Off, 5, 15 (default), "Until I turn it off".
 - Music keeps playing during a dictation.
 - The Live Activity ends when a dictation finishes; listening continues without it.
+- Home shows the listening state, time left and Stop, and has Start listening. The keyboard's top bar shows time left; tapping it offers Stop listening, which stops at once when idle and after the delivery when a dictation is in flight. A changed "Keep listening for" applies to a running session at once: the window restarts from the change.
+- The keyboard says "Starting…" until the app confirms it is recording for that tap. After one second without confirmation it re-reads the session file, then cancels and opens Murmur; a Finish tapped meanwhile waits for the confirmation. While processing it re-reads the app's state every second and gives up when the app stops working on the request; 90 s is only the last resort.
 - After the keyboard opens Murmur, a full screen says how to swipe back and offers "Start recording now". The keyboard adopts that recording and inserts its text.
 - App Store name "Murmur: Private Dictation". No "keyboard" in the name.
 - Cleanup styles match Mac 0.5.0: Natural, Polish, Professional. Natural with every switch off keeps the words as dictated; a phone that had Faithful selected lands on Natural with every switch off.
@@ -42,6 +44,7 @@ Work is paused. This file is what a new agent needs to pick it up. The App Revie
 - "Start recording now" on the go-back screen, and the keyboard adopting that recording.
 - The keyboard opening Murmur one second after a tap when the app was killed.
 - The Live Activity ending after a dictation.
+- The keyboard's time-left chip and Stop listening, Home's Start listening and Stop, and the "Starting…" confirmation with a real app and keyboard process pair.
 - "Until I turn it off" over hours: calls, other recording apps and memory pressure can still end the session.
 - Transcription quality with music playing from the phone's speaker, and any Bluetooth headphone route.
 - Any phone other than the iPhone 16 Pro, in particular ones with less memory.

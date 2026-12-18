@@ -12,6 +12,7 @@ public enum Murmur {
         public static let stateChanged = "cc.clouddev.murmur.ios.state"     // app -> keyboard
         public static let resultDelivered = "cc.clouddev.murmur.ios.delivered"
         public static let resultReady = "cc.clouddev.murmur.ios.result"     // app -> keyboard
+        public static let stopListening = "cc.clouddev.murmur.ios.stop"     // keyboard -> app
     }
 }
 
@@ -75,6 +76,12 @@ public struct KeyboardCommand: Codable, Equatable {
     public init(request: UUID, finish: Bool) { self.request = request; self.finish = finish }
 }
 
+/// The keyboard's Stop listening command. Darwin notes carry no sender: the app acts only on a fresh one.
+public struct StopCommand: Codable, Equatable {
+    public var at = Date()
+    public init() {}
+}
+
 public enum DeliveryContract {
     /// How long unclaimed pending text and its recovery copy are kept.
     public static let pendingLifetime: TimeInterval = 300
@@ -113,6 +120,8 @@ public struct SharedStore {
     /// A failure note for a request, kept apart from pending.json while that holds a delivered result still waiting for its field.
     public var failure: DictationResult? { get { read(DictationResult.self, "failure.json") } nonmutating set {
         if let v = newValue { write(v, "failure.json") } else { try? FileManager.default.removeItem(at: dir.appendingPathComponent("failure.json")) } } }
+    public var stopCommand: StopCommand? { get { read(StopCommand.self, "stop.json") } nonmutating set {
+        if let v = newValue { write(v, "stop.json") } else { try? FileManager.default.removeItem(at: dir.appendingPathComponent("stop.json")) } } }
     public var command: KeyboardCommand? { get { read(KeyboardCommand.self, "command.json") } nonmutating set {
         if let v = newValue { write(v, "command.json") } else { try? FileManager.default.removeItem(at: dir.appendingPathComponent("command.json")) } } }
     /// The keyboard's acknowledgement for a request; only a matching request and result releases the recovery copy.

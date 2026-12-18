@@ -38,7 +38,9 @@ extension UIInputViewController: KeyboardHost {
 final class KeyboardModel: ObservableObject {
     static let shared = KeyboardModel()
 
-    enum Phase: Equatable { case keys, talking, processing, confirm, off, setup, failed(String) }
+    /// `starting` waits for the app to confirm real capture for this request before the panel says Listening.
+    /// `status` is the listening panel behind the top bar's time-left chip, with Stop listening.
+    enum Phase: Equatable { case keys, starting, talking, processing, confirm, off, setup, status, failed(String) }
     struct Undo { var typed: String; var rawTyped: String }
 
     @Published var phase = Phase.keys
@@ -48,6 +50,11 @@ final class KeyboardModel: ObservableObject {
     @Published var undo: Undo?
     @Published var hasFullAccess = false
     @Published var confirmationText = ""
+    /// Whether the app's session is listening, and until when (nil: until the user turns it off), as session.json says.
+    @Published var listening = false
+    @Published var listeningUntil: Date?
+    /// Finish was tapped before the app confirmed capture: it is sent the moment capture is confirmed.
+    @Published private(set) var finishQueued = false
     private(set) var startedAt = Date()
 
     private weak var host: (any KeyboardHost)?
@@ -56,7 +63,12 @@ final class KeyboardModel: ObservableObject {
     private var confirmed = false              // the user confirmed inserting into a field the keyboard adopted
     private var request: KeyboardRequest?   // survives detach: the text goes in only if the user comes back to the same field
     private var timeout: DispatchWorkItem?
+    private var processingDeadline = Date.distantFuture
+    /// Last resort only: while processing, the keyboard re-reads the app's state every second and gives up as soon as
+    /// the app is no longer working on this request.
     static let processingTimeout: TimeInterval = 90
+    /// How long the app has to confirm capture after a mic tap before the keyboard re-reads state and opens Murmur.
+    static let startTimeout: TimeInterval = 1
     /// How old the app's session heartbeat may be before a request in session.json is treated as abandoned.
     static let sessionFreshness: TimeInterval = 5
     private var sawDictating = false
@@ -82,15 +94,17 @@ final class KeyboardModel: ObservableObject {
         } else if let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Murmur.appGroup) {
             SharedStore(dir: dir).write(KeyboardSeen(seen: true, fullAccess: hasFullAccess), "keyboard.json")
         }
-        if let s = store?.session, phase == .keys { style = s.style }
+        if let s = store?.session { readListening(s); if phase == .keys { style = s.style } }
         if phase == .setup, hasFullAccess { phase = .keys }
         if awaiting, let r = request {
             if r.field == host.documentIdentifier { resultReady() }   // same field: insert if the answer is already there
             else {
                 // Other field: finish the app's recording for this request, then forget it here.
-                if phase == .talking, let store {
-                    store.command = KeyboardCommand(request: r.id, finish: true)
-                    Darwin.post(Murmur.Note.finishDictation)
+                if phase == .talking || phase == .starting, let store {
+                    // Unconfirmed capture has nothing worth keeping: cancel it rather than finish it.
+                    let finish = phase == .talking
+                    store.command = KeyboardCommand(request: r.id, finish: finish)
+                    Darwin.post(finish ? Murmur.Note.finishDictation : Murmur.Note.cancelDictation)
                 }
                 forget()                                               // it stays in History only
             }
@@ -105,21 +119,58 @@ final class KeyboardModel: ObservableObject {
     }
 
     private func forget() {
-        awaiting = false; confirmed = false; request = nil; timeout?.cancel(); timeout = nil
+        awaiting = false; confirmed = false; request = nil; timeout?.cancel(); timeout = nil; finishQueued = false
         phase = .keys
     }
 
-    /// The app answered nothing in time: say so instead of spinning.
+    private func readListening(_ s: SessionState) {
+        listening = s.listening && (s.expiresAt.map { $0 > Date() } ?? true)
+        listeningUntil = s.listening ? s.expiresAt : nil
+    }
+
+    /// Waiting for the answer: re-read the app's state every second instead of spinning for the whole timeout.
     private func armTimeout() {
+        processingDeadline = Date().addingTimeInterval(Self.processingTimeout)
+        scheduleProcessingCheck()
+    }
+
+    private func scheduleProcessingCheck() {
         timeout?.cancel()
-        let w = DispatchWorkItem { [weak self] in
-            guard let self, self.awaiting, case .processing = self.phase else { return }
-            if let store = self.store, Self.answer(store, for: self.request?.id) != nil { self.resultReady(); return }
-            self.awaiting = false; self.request = nil
-            self.phase = .failed("Murmur did not answer. Check History.")
-        }
+        let w = DispatchWorkItem { [weak self] in self?.checkProcessing() }
         timeout = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.processingTimeout, execute: w)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: w)
+    }
+
+    /// The answer is there: show it. The app is still working on this request with a fresh heartbeat: keep waiting.
+    /// Otherwise (killed, stopped, moved on, or past the last-resort deadline) say so now.
+    func checkProcessing(now: Date = Date()) {
+        guard awaiting, phase == .processing, let store, let req = request else { return }
+        if Self.answer(store, for: req.id) != nil { resultReady(); return }
+        let s = store.session
+        let fresh = s.updatedAt.map { now.timeIntervalSince($0) < Self.sessionFreshness } ?? false
+        let working = s.listening && s.request == req.id && fresh
+        if working && now < processingDeadline { scheduleProcessingCheck(); return }
+        // The app writes the answer before it clears the request: read once more so a delivery that landed
+        // between the two reads is not reported as lost.
+        if Self.answer(store, for: req.id) != nil { resultReady(); return }
+        awaiting = false; request = nil; timeout?.cancel(); timeout = nil
+        phase = .failed(working ? "Murmur did not answer. Check History." : "Murmur stopped before answering. Check History.")
+    }
+
+    /// The app is recording for this request: only now does the panel say Listening. A Finish tapped meanwhile goes out now.
+    private func confirmCapture() {
+        sawDictating = true; startedAt = Date(); phase = .talking
+        if finishQueued { finishQueued = false; finishTapped() }
+    }
+
+    /// No confirmation within the start timeout. Re-read state first: the app may have started and its note got lost.
+    /// Otherwise the session file was stale (app killed): cancel and open Murmur, Finish queued or not.
+    func checkStart() {
+        guard awaiting, phase == .starting, !sawDictating else { return }
+        if let s = store?.session, s.dictating, s.request == request?.id { confirmCapture(); return }
+        if let store, let req = request { store.command = KeyboardCommand(request: req.id, finish: false) }
+        Darwin.post(Murmur.Note.cancelDictation)
+        forget(); openApp()   // same as a tap with listening off: open Murmur, not a dead-end panel
     }
 
     // MARK: Mic and panel
@@ -140,18 +191,13 @@ final class KeyboardModel: ObservableObject {
         }
         let req = KeyboardRequest(id: UUID(), field: host?.documentIdentifier)
         request = req; store.request = req
-        awaiting = true; confirmed = false; sawDictating = false; startedAt = Date()
+        awaiting = true; confirmed = false; sawDictating = false; finishQueued = false; startedAt = Date()
         levels = [Float](repeating: 0, count: 7)
-        phase = .talking; undo = nil
+        phase = .starting; undo = nil
         Haptics.medium()
         Darwin.post(Murmur.Note.startDictation)
         // The app may have been killed while the file still says "listening".
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            guard let self, self.awaiting, self.phase == .talking, !self.sawDictating else { return }
-            if let store = self.store, let req = self.request { store.command = KeyboardCommand(request: req.id, finish: false) }
-            Darwin.post(Murmur.Note.cancelDictation)
-            self.forget(); self.openApp()   // same as a tap with listening off: open Murmur, not a dead-end panel
-        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.startTimeout) { [weak self] in self?.checkStart() }
     }
 
     /// Hop: open only our own containing app, only on this explicit tap, via the public UIApplication.open reached through the responder chain.
@@ -167,6 +213,7 @@ final class KeyboardModel: ObservableObject {
 
     func finishTapped() {
         guard let store, let req = request else { return }
+        if phase == .starting { finishQueued = true; Haptics.medium(); return }   // sent once the app confirms capture
         store.command = KeyboardCommand(request: req.id, finish: true)
         Haptics.medium(); Darwin.post(Murmur.Note.finishDictation); phase = .processing; armTimeout()
     }
@@ -176,6 +223,18 @@ final class KeyboardModel: ObservableObject {
     }
     func dismissPanel() { Haptics.light(); forget() }
 
+    /// The top bar's time-left chip: show the listening panel with Stop listening.
+    func statusTapped() { guard listening, !awaiting else { return }; phase = .status }
+
+    /// Ends the app's listening session. Idle, it stops at once; a dictation in flight delivers first.
+    func stopListeningTapped() {
+        guard let store else { return }
+        store.stopCommand = StopCommand()
+        Darwin.post(Murmur.Note.stopListening)
+        listening = false; listeningUntil = nil
+        Haptics.light(); forget()
+    }
+
     func setStyle(_ s: Style) {
         style = s
         guard let store else { return }
@@ -184,7 +243,12 @@ final class KeyboardModel: ObservableObject {
 
     func sessionChanged() {
         guard let s = store?.session else { return }
+        readListening(s)
         switch phase {
+        case .starting:
+            if s.dictating, s.request == request?.id { confirmCapture(); return }
+            if s.dictating { forget(); phase = .failed("Murmur is already recording."); return }
+        case .status: if !listening { forget() }
         case .talking:
             if s.dictating, s.request != request?.id { forget(); phase = .failed("Murmur is already recording."); return }
             if s.dictating { sawDictating = true }
