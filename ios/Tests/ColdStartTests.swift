@@ -369,6 +369,7 @@ final class ColdStartTests: XCTestCase {
         XCTAssertNil(h.store.pending)
         XCTAssertNil(h.store.request)
         h.session.acknowledgeDeliveries()
+        await h.session.recoveryScanned()
         XCTAssertEqual(try h.archive.recordings(), [])
         h.session.stop()
     }
@@ -396,6 +397,7 @@ final class ColdStartTests: XCTestCase {
         model.confirmInsert()
         XCTAssertEqual(host.inserted, ["Cold start."])
         h.session.acknowledgeDeliveries()
+        await h.session.recoveryScanned()
         XCTAssertEqual(try h.archive.recordings(), [])
         h.session.stop()
     }
@@ -435,6 +437,7 @@ final class ColdStartTests: XCTestCase {
         h.session.finishDictation()
         await waitUntil { h.session.state != .processing }
         XCTAssertNotNil(h.store.pending?.failure)
+        await h.session.recoveryScanned()
         XCTAssertEqual(h.session.recoverable.count, 1, "the failed recording stays recoverable on Home")
 
         let model = KeyboardModel(coldStartEnabled: { true })
