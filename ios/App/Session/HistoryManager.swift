@@ -90,6 +90,7 @@ final class HistoryFile: @unchecked Sendable {
                     case .failure(let error):
                         self.error = "\(failure): \(error.localizedDescription)"
                         self.loaded = true
+                        if self.insights == nil { self.insights = self.isEnabled ? .empty : .historyOff }
                         done(false)
                     }
                 }

@@ -34,6 +34,8 @@ final class ListeningSession: ObservableObject {
     private var recoveryWasOff = false
     private var epoch = 0                    // bumped by stop() so a cancelled task cannot touch the next dictation
     private var requestID: UUID?
+    private var settledRequest: UUID?        // the last keyboard request answered; a late start note for it is not a new tap
+    private var processingRecording: UUID?   // the recording the pipeline is working on; never offered for recovery meanwhile
     @Published private(set) var recoverable: [UUID] = []
     private let live = LiveActivityController()
     private var expiresAt: Date?
@@ -141,6 +143,7 @@ final class ListeningSession: ObservableObject {
                 lastError = "Recording could not be saved. Recover it before closing Murmur; the saved file may be incomplete."
             }
             recordingID = nil
+            refreshRecovery()   // the aborted recording is no longer being captured: offer it on Home
         }
         audio.stop()
         AudioLog.add("stop: session off")
@@ -191,6 +194,7 @@ final class ListeningSession: ObservableObject {
         let src = source, req = requestID
         let id = recordingID
         recordingID = nil
+        processingRecording = id
         work = Task { await process(samples: samples, source: src, recording: id, request: req) }
     }
 
@@ -209,14 +213,17 @@ final class ListeningSession: ObservableObject {
     /// Runs the engines and delivers the result. Internal so tests can drive it without audio.
     func process(samples: [Float], source: DictationSource, recording: UUID? = nil, request: UUID? = nil) async {
         let mine = epoch
+        processingRecording = recording
         await run(samples: samples, source: source, recording: recording, request: request, epoch: mine)
+        // Settles in the same main-thread turn as the delivery, so a Stop can never land between the two
+        // and replace a delivered result with "Listening stopped.".
+        if mine == epoch { settle() }
+        if processingRecording == recording { processingRecording = nil }
         // A keyboard recording that delivered no text is a recovery candidate like an app dictation:
         // it stays in the archive until the user recovers or discards it or History retention removes it.
         // A delivered one is kept only while its result awaits acknowledgement or expiry.
-        // The scan finishes before the session settles, so Home never offers Recover for audio that already produced text.
         refreshRecovery()
         await recoveryScanned()
-        if mine == epoch { settle() }
         armExpiry()
     }
 
@@ -238,8 +245,9 @@ final class ListeningSession: ObservableObject {
             let saved = await history.append(r)
             // Stopped during the write: nothing is delivered and the audio stays recoverable, as if stopped a moment earlier.
             guard mine == epoch else { return }
-            if source == .keyboard, let request, let recording {
+            if source == .keyboard, let request, let recording, saved {
                 // Tie the retained recording to the request: only that request's acknowledgement releases the recovery copy.
+                // Without a saved History entry there is no record, so the audio stays on Home for Recover instead.
                 store.writeDeliveryRecord(DeliveryAck(request: request, result: recording))
             }
             deliver(r, source: source)
@@ -303,7 +311,9 @@ final class ListeningSession: ObservableObject {
                     guard let self, generation == self.recoveryGeneration else { return }
                     // Recordings kept only for a keyboard delivery acknowledgement already produced their text:
                     // they must not appear on Home as "Saved recording" or be re-run by Recover into a duplicate History entry.
-                    self.recoverable = result.recoverable
+                    // Nor do the recording being captured and the one being processed.
+                    let busy = [self.recordingID, self.processingRecording].compactMap { $0 }
+                    self.recoverable = result.recoverable.filter { !busy.contains($0) }
                     if let error = result.error { self.lastError = error }
                 }
             }
@@ -338,8 +348,10 @@ final class ListeningSession: ObservableObject {
 
     func retryRecording(_ id: UUID) {
         guard state != .processing, state != .dictating else { return }
-        // Checked again at the tap, not only from the last scan: audio that already produced keyboard text is never re-run.
-        guard store.readDeliveryRecord(recording: id) == nil else { refreshRecovery(); return }
+        // Checked again at the tap, not only from the last scan: audio that already produced keyboard text, or that
+        // is already gone, is never re-run.
+        let present = volatileRecording?.id == id || FileManager.default.fileExists(atPath: archive.path(id).path)
+        guard present, store.readDeliveryRecord(recording: id) == nil else { refreshRecovery(); return }
         do {
             let samples: [Float]
             if let volatileRecording, volatileRecording.id == id { samples = volatileRecording.samples }
@@ -382,6 +394,7 @@ final class ListeningSession: ObservableObject {
         guard state == .processing else { return }
         // The result is delivered (or the failure was reported): this request is no longer in flight,
         // so ending the session now is a successful shutdown, not an abort.
+        if let requestID { settledRequest = requestID }
         requestID = nil
         if recoveryWasOff { recoveryWasOff = false; stopWhenDone = false; state = .off; persist(); return }
         if stopWhenDone { stop(); return }
@@ -493,9 +506,9 @@ final class ListeningSession: ObservableObject {
     private func keyboardStart() async {
         // Darwin notes carry no sender: only a request the keyboard wrote a moment ago counts.
         guard let r = store.request, Date().timeIntervalSince(r.at) < 5 else { return }
-        // A late or repeated note for the request already being recorded or processed is not a second start:
-        // answering it "busy" would fail that request's own dictation.
-        guard r.id != requestID else { return }
+        // A late or repeated note for the request being recorded or processed, or just answered, is not a second start:
+        // answering it "busy" would fail that request's own dictation, and starting again would record it twice.
+        guard r.id != requestID, r.id != settledRequest else { return }
         guard state == .listening else {   // nothing launches from the keyboard
             if state != .off { tellKeyboard(request: r.id, "Murmur is busy. Try again in a moment.") }
             return

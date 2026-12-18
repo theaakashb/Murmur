@@ -2,8 +2,10 @@ import XCTest
 @testable import Murmur
 
 private struct EchoPipeline: DictationPipeline {
+    var ran: ManagedFlag? = nil
     func run(samples: [Float], style: Style) async throws -> DictationResult {
-        DictationResult(raw: "test", cleaned: "Test.", style: style)
+        ran?.value = true
+        return DictationResult(raw: "test", cleaned: "Test.", style: style)
     }
 }
 
@@ -261,7 +263,8 @@ private struct EchoPipeline: DictationPipeline {
         let archive = RecordingArchive(directory: dir.appendingPathComponent("audio"))
         let history = HistoryManager(store: store, defaults: defaults)
         let audio = FakeSessionAudio(); audio.samples = [Float](repeating: 0.1, count: 8_000)
-        let session = ListeningSession(store: store, archive: archive, history: history, copy: { _ in }, pipeline: { EchoPipeline() },
+        let ran = ManagedFlag()
+        let session = ListeningSession(store: store, archive: archive, history: history, copy: { _ in }, pipeline: { EchoPipeline(ran: ran) },
                                        audio: audio, defaults: defaults)
         try await session.start()
         let request = UUID()
@@ -272,7 +275,11 @@ private struct EchoPipeline: DictationPipeline {
         let gate = DispatchSemaphore(value: 0)
         history.enqueue({ _ in gate.wait() })
         session.finishDictation()
-        try await Task.sleep(nanoseconds: 100_000_000)   // the pipeline has run; the append is queued
+        // The pipeline has returned; the append is queued in the same main-thread turn that resumes after it.
+        let deadline0 = Date().addingTimeInterval(5)
+        while !ran.value, Date() < deadline0 { try await Task.sleep(nanoseconds: 5_000_000) }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertNil(store.pending, "delivered before the History write finished")
         session.stop()
         gate.signal()
         await history.drain()
@@ -292,6 +299,43 @@ private struct EchoPipeline: DictationPipeline {
         XCTAssertEqual(try store.readHistoryChecked().map(\.id), [recording], "Recover added a second History entry")
         XCTAssertEqual(try archive.recordings(), [])
         XCTAssertEqual(session.recoverable, [])
+    }
+
+    /// A keyboard result whose History entry could not be saved is still delivered, but its audio is not tied to the
+    /// request: the keyboard's acknowledgement cannot release it, and Home offers it for Recover.
+    func testUnsavedHistoryKeepsKeyboardAudioForRecover() async throws {
+        let (store, defaults, dir) = temp()
+        try Data("not valid json".utf8).write(to: dir.appendingPathComponent("history.json"))
+        let archive = RecordingArchive(directory: dir.appendingPathComponent("audio"))
+        let history = HistoryManager(store: store, defaults: defaults)
+        let session = ListeningSession(store: store, archive: archive, history: history, copy: { _ in }, pipeline: { EchoPipeline() },
+                                       audio: FakeSessionAudio(), defaults: defaults)
+        let (id, handle) = try archive.create(); try handle.close(); try archive.markComplete(id)
+        let request = UUID()
+        await session.process(samples: [Float](repeating: 0.1, count: 8_000), source: .keyboard, recording: id, request: request)
+        XCTAssertEqual(store.pending?.cleaned, "Test.")
+        XCTAssertNil(store.readDeliveryRecord(recording: id))
+        store.writeAck(DeliveryAck(request: request, result: id))
+        session.acknowledgeDeliveries()
+        await session.recoveryScanned()
+        XCTAssertEqual(try archive.recordings(), [id])
+        XCTAssertEqual(session.recoverable, [id])
+    }
+
+    /// The recording being captured is not offered for recovery while it is still being recorded.
+    func testRecordingInProgressIsNotOfferedForRecovery() async throws {
+        let (store, defaults, dir) = temp()
+        KeepListening.fifteen.store(defaults)
+        let archive = RecordingArchive(directory: dir.appendingPathComponent("audio"))
+        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { EchoPipeline() },
+                                       audio: FakeSessionAudio(), defaults: defaults)
+        await session.beginDictation(source: .app)
+        await session.recoveryScanned()
+        XCTAssertEqual(try archive.recordings().count, 1)
+        XCTAssertEqual(session.recoverable, [])
+        session.stop()   // aborted: no text, so now it is offered
+        await session.recoveryScanned()
+        XCTAssertEqual(session.recoverable, try archive.recordings())
     }
 
     /// Regression: a late or repeated start note for the request already in flight is not a second start, so the app

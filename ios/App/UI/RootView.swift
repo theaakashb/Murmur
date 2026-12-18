@@ -147,6 +147,7 @@ struct HistoryView: View {
     @State private var copied: UUID?
     @State private var editing: DictationResult?
     @State private var editText = ""
+    @State private var saving = false
     @ObservedObject private var dictionary = PhoneDictionary.shared
     @ObservedObject private var historyManager = HistoryManager.shared
     var body: some View {
@@ -184,12 +185,14 @@ struct HistoryView: View {
                         ToolbarItem(placement: .confirmationAction) { Button("Save") {
                             var updated = item; updated.cleaned = editText
                             let edited = editText
+                            saving = true
                             Task {
+                                defer { saving = false }
                                 guard await historyManager.replace(updated) else { return }
                                 dictionary.learnEdit(original: item.cleaned, edited: edited)
                                 editing = nil
                             }
-                        } }
+                        }.disabled(saving) }
                     }
             }
         }
