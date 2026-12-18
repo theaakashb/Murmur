@@ -104,7 +104,7 @@ final class RecordingRecoveryTests: XCTestCase {
         XCTAssertEqual(try archive.samples(id), samples)
         XCTAssertNotNil(session.lastError)
     }
-    func testKeyboardAcknowledgementRemovesOnlyDeliveredRecording() throws {
+    func testKeyboardAcknowledgementRemovesOnlyDeliveredRecording() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
@@ -117,12 +117,15 @@ final class RecordingRecoveryTests: XCTestCase {
         // An acknowledgement that names another result or another request releases nothing.
         store.writeAck(DeliveryAck(request: request, result: other))
         session.acknowledgeDeliveries()
+        await session.recoveryScanned()
         XCTAssertEqual(Set(try archive.recordings()), Set([delivered, other]))
         store.writeAck(DeliveryAck(request: UUID(), result: delivered))
         session.acknowledgeDeliveries()
+        await session.recoveryScanned()
         XCTAssertEqual(Set(try archive.recordings()), Set([delivered, other]))
         store.writeAck(DeliveryAck(request: request, result: delivered))
         session.acknowledgeDeliveries()
+        await session.recoveryScanned()
         XCTAssertEqual(Set(try archive.recordings()), Set([other]))
         XCTAssertNil(store.readDeliveryRecord(recording: delivered))
         XCTAssertNil(store.readAck(request: request))
