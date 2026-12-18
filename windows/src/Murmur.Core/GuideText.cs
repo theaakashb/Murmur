@@ -77,6 +77,8 @@ public static class GuideText
     // Page 3
     public const string VoiceTitle = "What do you want to sound like?", VoiceMore = "Murmur rewords what you say before typing it. You can change this in Settings.";
     public static string VoiceShort(bool sample, int count) => $"Here’s {(sample ? "a sample sentence" : "your sentence")} {(count switch { 2 => "two", 3 => "three", _ => "four" })} ways.";
+    /// <summary>Page three when the user's own previews came out the same: the sample sentence stands in so the styles' difference is visible.</summary>
+    public const string AlreadyClean = "Your sentence was already clean, so a sample sentence shows how the styles differ.";
     public static string UseStyle(CleanupStyle? style) => style is { } s ? $"Use {s} →" : "Continue →";
     // Page 4
     public const string WhereTitle = "Where will you use it first?", WhereShort = "Pick an app and check your shortcut.", WhereMore = "Until the shortcut is set, Murmur can’t type into other apps.";

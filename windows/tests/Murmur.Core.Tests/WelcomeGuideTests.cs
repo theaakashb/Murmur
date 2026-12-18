@@ -8,6 +8,129 @@ public class WelcomeGuideTests
     static (WelcomeGuide Guide, InMemorySettingsStore Store) Make() { var store = new InMemorySettingsStore(); return (new(store), store); }
     static string Chars(int n) => new('x', n);
 
+    // An already-clean sentence comes out the same in the styles' previews; page three then shows the sample sentence instead.
+    [Fact]
+    public void APreviewReadsTrimmedLowercasedWithoutFinalPunctuation()
+    {
+        Assert.Equal("hi, sam, how are you", WelcomeGuide.ReadAlike("  Hi, Sam, how are you? "));
+        Assert.Equal("really", WelcomeGuide.ReadAlike("Really?!"));
+    }
+
+    [Fact]
+    public void PreviewsTheSameInEveryStyleWhateverTheCaseOrFinalPunctuationAreOne() =>
+        Assert.True(WelcomeGuide.PreviewsMatch(["Hi, Sam, how are you?", "hi, sam, how are you.", "HI SAM, HOW ARE YOU?"]));
+
+    [Fact]
+    public void AnyTwoPreviewsReadingTheSameLeavesNoComparison()
+    {
+        Assert.True(WelcomeGuide.PreviewsMatch(["Different.", "Same?", "same!"]));
+        Assert.True(WelcomeGuide.PreviewsMatch(["Same.", "Same.", "Different."]));
+    }
+
+    [Fact]
+    public void ThreeDifferentPreviewsKeepTheUsersOwnSentence() =>
+        Assert.False(WelcomeGuide.PreviewsMatch(["Um, hey Sam, so I'm running late.", "Hey Sam, running fifteen minutes late.", "Hi Sam, I'm running late."]));
+
+    [Fact]
+    public void ASingleOfferedPreviewOrNoneIsNeverAMatch()
+    {
+        Assert.False(WelcomeGuide.PreviewsMatch(["Only Natural, before the model is ready."]));
+        Assert.False(WelcomeGuide.PreviewsMatch([]));
+    }
+
+    [Fact]
+    public void PunctuationInsideTheSentenceStillTellsTheStylesApart() => Assert.False(WelcomeGuide.PreviewsMatch(["Hi Sam.", "Hi, Sam."]));
+
+    [Fact]
+    public void TheSwappedLineSaysTheSentenceWasAlreadyCleanAndASampleStandsIn()
+    {
+        Assert.Contains("already clean", GuideText.AlreadyClean);
+        Assert.Contains("sample", GuideText.AlreadyClean);
+    }
+
+    // Page three's preview pass: which sentence is shown, where the stored sample stands in, and when a stale pass is dropped.
+    static readonly string[] PassStyles = ["natural", "polish", "pro"];
+    static readonly Dictionary<string, string> Stored = new() { ["natural"] = "Stored N", ["polish"] = "Stored P", ["pro"] = "Stored Pro" };
+    const string SampleRaw = "sample raw";
+
+    static async Task<(WelcomeGuide.PreviewOutcome<string>? Out, List<(string Text, string Style)> Asked)> Pass(string raw, Func<string, string, string?> preview, Func<bool>? current = null)
+    {
+        var asked = new List<(string, string)>();
+        var outcome = await WelcomeGuide.PreviewPass(raw, PassStyles, SampleRaw, Stored, (text, style) => { asked.Add((text, style)); return Task.FromResult(preview(text, style)); }, current ?? (() => true));
+        return (outcome, asked);
+    }
+
+    [Fact]
+    public async Task DistinctPreviewsKeepTheUsersOwnSentenceAndNeverSendTheSample()
+    {
+        var (o, asked) = await Pass("um hi", (text, style) => text == SampleRaw ? "unexpected" : $"{style}: {text}");
+        Assert.NotNull(o);
+        Assert.False(o.Same); Assert.False(o.Failed); Assert.Empty(o.SamplePreviews);
+        Assert.Equal(new Dictionary<string, string> { ["natural"] = "natural: um hi", ["polish"] = "polish: um hi", ["pro"] = "pro: um hi" }, o.Previews);
+        Assert.Equal(["um hi", "um hi", "um hi"], asked.Select(x => x.Text));
+    }
+
+    [Fact]
+    public async Task AlikePreviewsSwapToTheSampleThroughTheSameRoute()
+    {
+        var (all, asked) = await Pass("Hi, Sam.", (text, style) => text == SampleRaw ? $"{style} sample" : "Hi, Sam.");
+        Assert.True(all!.Same);
+        Assert.Equal(new Dictionary<string, string> { ["natural"] = "natural sample", ["polish"] = "polish sample", ["pro"] = "pro sample" }, all.SamplePreviews);
+        Assert.Equal(["Hi, Sam.", "Hi, Sam.", "Hi, Sam.", SampleRaw, SampleRaw, SampleRaw], asked.Select(x => x.Text));
+        var (two, _) = await Pass("Hi, Sam.", (text, style) => text == SampleRaw ? $"{style} sample" : style == "pro" ? "Hi, Sam!" : "Hi, Sam.");
+        Assert.True(two!.Same);
+        Assert.Equal("pro sample", two.SamplePreviews["pro"]);
+    }
+
+    [Fact]
+    public async Task AStyleTheRouteCannotProduceFailsThePassWithoutSwapping()
+    {
+        var (o, asked) = await Pass("um hi", (text, style) => style == "pro" ? null : $"{style}: {text}");
+        Assert.True(o!.Failed); Assert.False(o.Same); Assert.Empty(o.SamplePreviews);
+        Assert.DoesNotContain(asked, x => x.Text == SampleRaw);
+    }
+
+    [Fact]
+    public async Task ASingleOfferedStyleNeverSwaps()
+    {
+        var o = await WelcomeGuide.PreviewPass("um hi", ["natural"], SampleRaw, Stored, (text, _) => Task.FromResult<string?>(text), () => true);
+        Assert.False(o!.Same); Assert.Empty(o.SamplePreviews);
+    }
+
+    [Fact]
+    public async Task TheStoredSampleStandsInForASampleStyleTheRouteCannotProduce()
+    {
+        var (o, _) = await Pass("Hi, Sam.", (text, style) => text == SampleRaw ? (style == "polish" ? null : $"{style} sample") : "Hi, Sam.");
+        Assert.True(o!.Same);
+        Assert.Equal(new Dictionary<string, string> { ["natural"] = "natural sample", ["polish"] = "Stored P", ["pro"] = "pro sample" }, o.SamplePreviews);
+    }
+
+    [Fact]
+    public async Task WhenTheSamplesOwnPreviewsReadAlikeTheStoredSamplesStandInForEveryStyle()
+    {
+        var (all, _) = await Pass("Hi, Sam.", (text, _) => text == SampleRaw ? SampleRaw : "Hi, Sam.");
+        Assert.True(all!.Same); Assert.Equal(Stored, all.SamplePreviews);
+        var (two, _) = await Pass("Hi, Sam.", (text, style) => text == SampleRaw ? (style == "pro" ? "Different" : "Same") : "Hi, Sam.");
+        Assert.True(two!.Same); Assert.Equal(Stored, two.SamplePreviews);
+    }
+
+    [Fact]
+    public async Task APassWhoseSourceChangedBetweenAwaitsDropsItsResult()
+    {
+        var calls = 0;
+        var (o, _) = await Pass("um hi", (text, _) => $"{text} ok", () => ++calls < 2);
+        Assert.Null(o);
+    }
+
+    [Fact]
+    public async Task ACancelledPassDropsItsResult()
+    {
+        using var cts = new CancellationTokenSource();
+        var task = WelcomeGuide.PreviewPass("um hi", PassStyles, SampleRaw, Stored, async (text, _) => { await Task.Delay(20); return (string?)$"{text} ok"; }, () => true, cts.Token);
+        cts.Cancel();
+        Assert.Null(await task);
+    }
+
     [Fact]
     public void RatioUsesFiveCharacterWordsAndInsightsTypingSpeed()
     {
