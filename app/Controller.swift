@@ -191,7 +191,7 @@ enum ScreenRequest: Equatable {
     var pendingVoiceEdit: VoiceEditSession?
     var voiceEdit: VoiceEditSession?
     var voiceEditPressedAt: TimeInterval = 0
-    /// `EditTrigger.sameKey`: the dictation key, when text is selected. Otherwise a recorded `CustomShortcut`.
+    /// `EditTrigger.sameKey`: the dictation key, when text is selected. `EditTrigger.off`: never. Otherwise a recorded `CustomShortcut`.
     @Published var voiceEditShortcut = Prefs.voiceEditShortcut.fallback
     var capture: Capture?
     /// The dictation in progress or last finished; a new one replaces it at start (`DictationSession.swift`).
@@ -530,6 +530,7 @@ enum ScreenRequest: Equatable {
         if meetingRecorder.persists != historyMode.persistsTranscripts { meetingRecorder.persists = historyMode.persistsTranscripts; meetingRecorder.reload() }
         let defaults = UserDefaults.standard
         defaults[Prefs.modelDirectory] = modelDirectory; saveSettings(to: defaults)
+        if !voiceEditEnabled { tips.voiceEditTurnedOff() }
         if liveWords { prepareLiveWords() }
         Capture.preferredInputUID = inputDeviceUID.isEmpty ? nil : inputDeviceUID
         if let processing {
@@ -581,7 +582,7 @@ enum ScreenRequest: Equatable {
         next.onPasteChord = { [weak self] in self?.pasteLastDictation() }
         next.onRevertChord = { [weak self] in self?.revertToRaw() }
         next.revertOffered = { [weak self] in self?.revertOffered == true }
-        if case .custom(let edit) = ShortcutBinding(stored: voiceEditShortcut), voiceEditShortcut != EditTrigger.sameKey {
+        if let edit = VoiceEditTrigger(stored: voiceEditShortcut).separateShortcut {
             next.editBinding = edit; next.editSelectionProbe = editSelectionReadable
             next.onEditPress = { [weak self] in self?.voiceEditPressed() }
             next.onEditRelease = { [weak self] in self?.voiceEditReleased() }
