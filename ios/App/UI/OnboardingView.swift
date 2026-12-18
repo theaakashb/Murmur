@@ -11,11 +11,12 @@ struct OnboardingView: View {
     @State private var sheet: GuideInfoSheet?
     @State private var downloadTask: Task<Void, Never>?
     @ObservedObject private var store = ModelStore.shared
+    @ObservedObject private var speech = SpeechModel.shared
+    @ObservedObject private var voice = VoicePreference.shared
     @State private var guide = GuidePreviewState()
     @State private var recorder = GuideRecorder()
     @State private var recordError: String?
     private var picks: Set<String> { Set(picksRaw.split(separator: "\n").map(String.init)) }
-    @AppStorage("style") private var styleRaw = Style.polish.rawValue
     @AppStorage("keyboardAdded") private var keyboardAdded = false
     @State private var kb = KeyboardFlags()
     @State private var setupError: String?
@@ -31,7 +32,7 @@ struct OnboardingView: View {
             switch page {
             case 0: uses
             case 1: say
-            case 2: voice
+            case 2: voicePage
             case 3: everywhere
             case 4: sayIn
             default: win
@@ -94,7 +95,7 @@ struct OnboardingView: View {
             }
             if !AppEnv.uitest {
                 Button(guide.capture == .recording ? "Finish dictation" : guide.capture == .transcribing ? "Transcribing…" : "Start dictating") { toggleRecording() }
-                    .buttonStyle(PillButton(kind: .blue)).disabled(guide.capture == .transcribing || mic != .granted || !store.parakeetReady)
+                    .buttonStyle(PillButton(kind: .blue)).disabled(guide.capture == .transcribing || mic != .granted || speech.state != .ready)
             }
             if let recordError { Text(recordError).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
             if mic == .denied { Text(GuideText.micDenied.replacingOccurrences(of: "System Settings", with: "Settings")).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
@@ -133,8 +134,8 @@ struct OnboardingView: View {
         setupError = nil
         downloadTask = Task { @MainActor in
             do {
-                if !ModelStore.shared.parakeetReady { try await ModelStore.shared.downloadParakeet() }
-                recorder.warm()
+                // Speech downloads, then prepares in the background while the cleanup model downloads.
+                try await SpeechModel.shared.downloadIfNeeded()
                 try Task.checkCancellation()
                 if ModelStore.shared.localURL(.murmurCleanupQ8) == nil { try await ModelStore.shared.download(.murmurCleanupQ8) }
             } catch is CancellationError { setupError = "Download cancelled." }
@@ -143,10 +144,12 @@ struct OnboardingView: View {
         }
     }
 
-    // 3. Your voice: the sentence in three styles
-    private var voice: some View {
+    // 3. Your voice: the sentence in three styles, or Word for word when cleanup is unavailable
+    private var voicePage: some View {
         let styles = Array(zip(Style.allCases, GuideText.tone))
         let cleanupReady = store.localURL(.murmurCleanupQ8) != nil
+        let rawSentence = guide.heardText ?? sample.samples[0]
+        let offersWordForWord = GuidePreviews.offersWordForWord(cleanupReady: cleanupReady, downloading: downloadTask != nil)
         return VStack(alignment: .leading, spacing: 18) {
             guideHeader(GuideText.voiceTitle, line: guide.header, more: GuideText.voiceMore + " " + GuideText.sampleShort)
             VStack(spacing: 8) {
@@ -156,15 +159,29 @@ struct OnboardingView: View {
                             Text(style.label).font(Fonts.body(16, .medium))
                             Text(tone).font(Fonts.body(12)).foregroundStyle(Palette.muted)
                             RevealText(text: previewText(style)).font(Fonts.body(14)).foregroundStyle(Palette.muted)
-                                .lineLimit(styleRaw == style.rawValue ? nil : 2)
-                        }.foregroundStyle(Palette.ink).row(on: styleRaw == style.rawValue)
-                    }.buttonStyle(.plain).accessibilityAddTraits(styleRaw == style.rawValue ? .isSelected : [])
+                                .lineLimit(voice.style == style && !voice.isWordForWord ? nil : 2)
+                        }.foregroundStyle(Palette.ink).row(on: voice.style == style && !voice.isWordForWord)
+                    }.buttonStyle(.plain).accessibilityAddTraits(voice.style == style && !voice.isWordForWord ? .isSelected : [])
+                }
+                if offersWordForWord {
+                    Button { selectWordForWord() } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(GuideText.wordForWord).font(Fonts.body(16, .medium))
+                            Text(GuideText.wordForWordTone).font(Fonts.body(12)).foregroundStyle(Palette.muted)
+                            RevealText(text: rawSentence).font(Fonts.body(14)).foregroundStyle(Palette.muted)
+                                .lineLimit(voice.isWordForWord ? nil : 2)
+                        }.foregroundStyle(Palette.ink).row(on: voice.isWordForWord)
+                    }.buttonStyle(.plain).accessibilityAddTraits(voice.isWordForWord ? .isSelected : [])
                 }
             }
             if let note = guide.notice(cleanupReady: cleanupReady, cleanupPercent: store.progress[.murmurCleanupQ8].map { Int(($0 * 100).rounded()) }) {
                 Text(note).font(Fonts.body(14)).foregroundStyle(Palette.muted).accessibilityIdentifier("previewNotice")
                 if guide.preview(.polish) == .failed || guide.preview(.professional) == .failed {
-                    Button("Retry") { guide.begin(rules: GuidePreviews.instant(guide.heardText ?? "")); Task { await loadPreviews() } }.font(Fonts.body(14)).foregroundStyle(Palette.blue)
+                    Button("Retry") {
+                        if !cleanupReady { startDownloads() }
+                        guide.begin(rules: GuidePreviews.instant(guide.heardText ?? ""))
+                        Task { await loadPreviews() }
+                    }.font(Fonts.body(14)).foregroundStyle(Palette.blue)
                 }
             }
             Spacer(minLength: 0)
@@ -174,10 +191,11 @@ struct OnboardingView: View {
     }
 
     private func selectStyle(_ style: Style) {
-        CleanupSettings.select(style)
-        styleRaw = style.rawValue
-        // The keyboard reads the style from the shared session state.
-        if !AppEnv.uitest { var s = SharedStore().session; s.style = style; SharedStore().session = s }
+        voice.select(style)
+    }
+
+    private func selectWordForWord() {
+        voice.selectWordForWord()
     }
 
     private func previewText(_ style: Style) -> String {
@@ -191,9 +209,16 @@ struct OnboardingView: View {
             return
         }
         if guide.previews.isEmpty { guide.begin(rules: GuidePreviews.instant(raw)) }
-        // Polish and Professional wait for the cleanup model while it downloads.
-        while store.localURL(.murmurCleanupQ8) == nil, downloadTask != nil { try? await Task.sleep(for: .milliseconds(500)) }
-        for style in [Style.polish, .professional] where guide.preview(style) == .loading { guide.set(style, await GuidePreviews.model(raw, style: style)) }
+        // Polish and Professional wait for the cleanup model while it downloads; leaving the page cancels the wait at once.
+        do {
+            try await GuidePreviews.waitForCleanupModel(ready: { store.localURL(.murmurCleanupQ8) != nil }, downloading: { downloadTask != nil })
+        } catch { return }
+        for style in [Style.polish, .professional] where guide.preview(style) == .loading {
+            guard !Task.isCancelled else { return }
+            let text = await GuidePreviews.model(raw, style: style)
+            guard !Task.isCancelled else { return }
+            guide.set(style, text)
+        }
     }
 
     // 4. Everywhere: keyboard and Full Access
@@ -277,13 +302,12 @@ struct OnboardingView: View {
     private func openSettings() { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } }
 }
 
-/// "Speech model, 62%" under the mic; the figure comes from ModelStore.
+/// "Speech model, 62%" under the mic; the figure comes from the shared SpeechModel's readiness.
 private struct ModelLine: View {
-    @ObservedObject private var store = ModelStore.shared
+    @ObservedObject private var speech = SpeechModel.shared
     var body: some View {
-        let pct = AppEnv.uitest ? 62 : Int(((store.parakeetProgress ?? 0) * 100).rounded())
-        Text(GuideText.modelLine(percent: pct, ready: !AppEnv.uitest && store.parakeetReady, failed: false) + " · 0.5 GB")
-            .font(Fonts.body(14)).foregroundStyle(Palette.muted).accessibilityIdentifier("modelLine")
+        let line = AppEnv.uitest ? GuideText.modelLine(percent: 62, ready: false, failed: false) + " · 0.5 GB" : GuideText.speechLine(speech.state)
+        Text(line).font(Fonts.body(14)).foregroundStyle(Palette.muted).accessibilityIdentifier("modelLine")
     }
 }
 

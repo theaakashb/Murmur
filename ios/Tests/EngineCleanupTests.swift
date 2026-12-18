@@ -1,10 +1,23 @@
 import XCTest
 @testable import Murmur
 
-private struct StubCleaner: CleanupEngine {
+private final class StubCleaner: CleanupEngine, @unchecked Sendable {
     var reply: @Sendable (String) throws -> String
-    func load(model: URL, gpuLayers: Int) async throws {}
-    func clean(_ text: String, style: Style) async throws -> (String, CleanupStats) { (try reply(text), CleanupStats()) }
+    var loadError: Error?
+    private let lock = NSLock()
+    private var _loads = 0, _cleans = 0, _gpuLayers: [Int] = []
+    var loads: Int { lock.lock(); defer { lock.unlock() }; return _loads }
+    var cleans: Int { lock.lock(); defer { lock.unlock() }; return _cleans }
+    var gpuLayers: [Int] { lock.lock(); defer { lock.unlock() }; return _gpuLayers }
+    init(reply: @escaping @Sendable (String) throws -> String) { self.reply = reply }
+    func load(model: URL, gpuLayers: Int) async throws {
+        lock.lock(); _loads += 1; _gpuLayers.append(gpuLayers); lock.unlock()
+        if let loadError { throw loadError }
+    }
+    func clean(_ text: String, style: Style) async throws -> (String, CleanupStats) {
+        lock.lock(); _cleans += 1; lock.unlock()
+        return (try reply(text), CleanupStats())
+    }
     func unload() {}
 }
 private struct Failing: Error {}
@@ -97,10 +110,65 @@ final class EngineCleanupTests: XCTestCase {
         XCTAssertEqual(out, "Please send the report.")
     }
 
-    func testMissingModelThrows() async {
-        let cleanup = DictationCleanup(cleaner: StubCleaner { $0 }, modelURL: { nil })
-        do { _ = try await cleanup.cleanup(raw: "hello there", style: .polish); XCTFail("expected modelMissing") }
-        catch { XCTAssertTrue(error is DictationCleanupError) }
+    /// When the cleanup model is unavailable the local rules alone clean the text instead of failing the dictation.
+    func testMissingModelFallsBackToLocalRules() async throws {
+        let cleaner = StubCleaner { $0 }
+        let cleanup = DictationCleanup(cleaner: cleaner, modelURL: { nil })
+        let out = try await cleanup.cleanup(raw: "Um, please send the report.", style: .polish)
+        XCTAssertEqual(out, "Please send the report.")
+        XCTAssertEqual(cleaner.loads, 0)
+        XCTAssertEqual(cleaner.cleans, 0)
+    }
+
+    /// A model that cannot load also falls back to the local rules, and the next call retries the load.
+    func testLoadFailureFallsBackToLocalRules() async throws {
+        let cleaner = StubCleaner { _ in "Please send the report." }
+        cleaner.loadError = Failing()
+        let cleanup = DictationCleanup(cleaner: cleaner, modelURL: { someModel })
+        let out = try await cleanup.cleanup(raw: "Um, please send the report.", style: .polish)
+        XCTAssertEqual(out, "Please send the report.")
+        XCTAssertEqual(cleaner.loads, 1)
+        XCTAssertEqual(cleaner.cleans, 0)
+        cleaner.loadError = nil
+        let cleaned = try await cleanup.cleanup(raw: "Um, please send the report.", style: .polish)
+        XCTAssertEqual(cleaned, "Please send the report.")
+        XCTAssertEqual(cleaner.loads, 2)
+        XCTAssertEqual(cleaner.cleans, 1)
+    }
+
+    /// Word for word (every switch off) returns the words untouched and never touches the model or its URL.
+    func testWordForWordNeverRunsCleanup() async throws {
+        let cleaner = StubCleaner { _ in "Changed." }
+        var modelLookups = 0
+        let cleanup = DictationCleanup(cleaner: cleaner, modelURL: { modelLookups += 1; return someModel }, options: { .allOff })
+        let out = try await cleanup.cleanup(raw: "um hello, so uh yeah", style: .strict)
+        XCTAssertEqual(out, "um hello, so uh yeah")
+        await cleanup.warm(style: .strict)
+        XCTAssertEqual(cleaner.loads, 0)
+        XCTAssertEqual(cleaner.cleans, 0)
+        XCTAssertEqual(modelLookups, 0)
+    }
+
+    /// The guide asks whether cleanup can run before previewing, so it can offer Word for word when it cannot.
+    func testPrepareModelReportsUnavailableAndLoadsOnCPUWhenPresent() async {
+        let missing = DictationCleanup(cleaner: StubCleaner { $0 }, modelURL: { nil })
+        let available = await missing.prepareModel()
+        XCTAssertFalse(available)
+
+        let cleaner = StubCleaner { $0 }
+        let present = DictationCleanup(cleaner: cleaner, modelURL: { someModel })
+        let loaded = await present.prepareModel()
+        XCTAssertTrue(loaded)
+        XCTAssertEqual(cleaner.gpuLayers, [0])
+    }
+
+    /// Cleanup stays on CPU: the model loads with zero GPU layers (Metal fails in the background on the phone).
+    func testCleanupLoadsOnCPU() async throws {
+        let cleaner = StubCleaner { _ in "Please send the report." }
+        let cleanup = DictationCleanup(cleaner: cleaner, modelURL: { someModel })
+        let out = try await cleanup.cleanup(raw: "um please send the report", style: .polish)
+        XCTAssertEqual(out, "Please send the report.")
+        XCTAssertEqual(cleaner.gpuLayers, [0])
     }
 
     func testBlankInputIsReturnedUntouched() async throws {

@@ -1,0 +1,166 @@
+import Combine
+import XCTest
+@testable import Murmur
+
+private final class FakeTranscriber: Transcriber, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _loads = 0, _transcribes = 0, _loadError: Error?
+    var gate: Gate?
+    var loadError: Error? {
+        get { lock.lock(); defer { lock.unlock() }; return _loadError }
+        set { lock.lock(); _loadError = newValue; lock.unlock() }
+    }
+    var loads: Int { lock.lock(); defer { lock.unlock() }; return _loads }
+    var transcribes: Int { lock.lock(); defer { lock.unlock() }; return _transcribes }
+    var text = "word for word stays as spoken"
+
+    func load() async throws {
+        lock.lock(); _loads += 1; let gate = self.gate; lock.unlock()
+        if let gate { await gate.wait() }
+        if let error = loadError { throw error }
+    }
+    func transcribe(_ samples16k: [Float]) async throws -> String {
+        lock.lock(); _transcribes += 1; lock.unlock()
+        return text
+    }
+}
+
+private final class Gate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var opened = false
+    func wait() async {
+        await withCheckedContinuation { c in
+            lock.lock()
+            if opened { lock.unlock(); c.resume() } else { continuation = c; lock.unlock() }
+        }
+    }
+    func open() {
+        lock.lock(); opened = true; let c = continuation; continuation = nil; lock.unlock()
+        c?.resume()
+    }
+}
+
+private struct FakeError: Error {}
+private let stubModel = URL(fileURLWithPath: "/tmp/stub.gguf")
+
+private final class SpyCleaner: CleanupEngine, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _loads = 0, _cleans = 0
+    var loads: Int { lock.lock(); defer { lock.unlock() }; return _loads }
+    var cleans: Int { lock.lock(); defer { lock.unlock() }; return _cleans }
+    func load(model: URL, gpuLayers: Int) async throws { lock.lock(); _loads += 1; lock.unlock() }
+    func clean(_ text: String, style: Style) async throws -> (String, CleanupStats) {
+        lock.lock(); _cleans += 1; lock.unlock()
+        return ("cleaned", CleanupStats())
+    }
+    func unload() {}
+}
+
+@MainActor
+final class SpeechModelTests: XCTestCase {
+    private func makeModel(_ fake: FakeTranscriber, filesPresent: @escaping () -> Bool = { true }, downloader: @escaping @MainActor (@escaping @MainActor (Double?) -> Void) async throws -> Void = { _ in }) -> SpeechModel {
+        SpeechModel(loader: SpeechModelLoader(transcriber: fake), filesPresent: filesPresent, downloader: downloader)
+    }
+
+    /// The guide and the live pipeline use the same loader; concurrent prepare and transcribe share one load.
+    func testGuideAndLivePipelineShareOneSpeechLoader() async throws {
+        let fake = FakeTranscriber()
+        let shared = makeModel(fake)
+        let guide = GuideRecorder(speech: shared)
+        let pipeline = LocalDictationPipeline(speech: shared, cleanup: DictationCleanup(cleaner: SpyCleaner(), modelURL: { nil }))
+        XCTAssertTrue(guide.speech === shared)
+        let pipelineSpeech = await pipeline.speech
+        XCTAssertTrue(pipelineSpeech === shared)
+        let defaultPipelineSpeech = await LocalDictationPipeline().speech
+        XCTAssertTrue(defaultPipelineSpeech === SpeechModel.shared)
+        XCTAssertTrue(GuideRecorder().speech === SpeechModel.shared)
+
+        async let first: Void = shared.prepare()
+        async let second: Void = shared.prepare()
+        let text = try await shared.transcribe([0.1])
+        try await first
+        try await second
+        XCTAssertEqual(fake.loads, 1, "one load for the guide, the pipeline and the direct calls")
+        XCTAssertEqual(fake.transcribes, 1)
+        XCTAssertEqual(text, fake.text)
+        XCTAssertEqual(shared.state, .ready)
+    }
+
+    func testReadinessGoesFromDownloadingToPreparingToReady() async throws {
+        let gate = Gate()
+        let fake = FakeTranscriber()
+        fake.gate = gate
+        var files = false
+        let model = makeModel(fake, filesPresent: { files }) { progress in
+            progress(0.25)
+            progress(0.75)
+            files = true
+        }
+        var states: [SpeechModelState] = []
+        let sink = model.$state.sink { states.append($0) }
+        XCTAssertEqual(model.state, .notDownloaded)
+
+        try await model.downloadIfNeeded()
+        XCTAssertEqual(model.state, .preparing, "files on disk are not ready until the model is loaded")
+        gate.open()
+        try await model.prepare()
+        XCTAssertEqual(model.state, .ready)
+        sink.cancel()
+        XCTAssertEqual(states, [.notDownloaded, .downloading(progress: 0), .downloading(progress: 0.25), .downloading(progress: 0.75), .preparing, .ready])
+    }
+
+    func testDownloadFailureAndCancellationAreExposed() async {
+        let fake = FakeTranscriber()
+        let failing = makeModel(fake, filesPresent: { false }) { _ in throw FakeError() }
+        do { try await failing.downloadIfNeeded(); XCTFail("expected the download to throw") } catch {}
+        if case .failed = failing.state {} else { XCTFail("a failed download shows as failed, got \(failing.state)") }
+
+        let cancelled = SpeechModel(loader: SpeechModelLoader(transcriber: fake), filesPresent: { false }, downloader: { _ in throw CancellationError() })
+        do { try await cancelled.downloadIfNeeded(); XCTFail("expected cancellation") } catch is CancellationError {} catch { XCTFail("expected CancellationError, got \(error)") }
+        XCTAssertEqual(cancelled.state, .notDownloaded)
+    }
+
+    func testPrepareFailureIsExposedAndCanBeRetried() async throws {
+        let fake = FakeTranscriber()
+        fake.loadError = FakeError()
+        var files = false
+        let model = makeModel(fake, filesPresent: { files })
+        files = true
+        do { try await model.prepare(); XCTFail("expected load failure") } catch {}
+        if case .failed = model.state {} else { XCTFail("a failed load shows as failed, got \(model.state)") }
+        XCTAssertEqual(fake.loads, 1)
+
+        fake.loadError = nil
+        try await model.prepare()
+        XCTAssertEqual(model.state, .ready)
+        XCTAssertEqual(fake.loads, 2, "a failed load is retried, not stuck")
+    }
+
+    func testNotDownloadedCannotPrepare() async {
+        let fake = FakeTranscriber()
+        let model = makeModel(fake, filesPresent: { false })
+        do { try await model.prepare(); XCTFail("expected notDownloaded") } catch SpeechModelError.notDownloaded {} catch { XCTFail("unexpected \(error)") }
+        XCTAssertEqual(model.state, .notDownloaded)
+        XCTAssertEqual(fake.loads, 0)
+    }
+
+    /// Word for word through the live pipeline transcribes with the shared loader and never touches cleanup.
+    func testWordForWordPipelineSkipsCleanup() async throws {
+        let fake = FakeTranscriber()
+        let speech = makeModel(fake)
+        let spy = SpyCleaner()
+        var modelLookups = 0
+        let cleanup = DictationCleanup(cleaner: spy, modelURL: { modelLookups += 1; return stubModel }, options: { .allOff })
+        let pipeline = LocalDictationPipeline(speech: speech, cleanup: cleanup)
+
+        await pipeline.warm(style: .strict)
+        let result = try await pipeline.run(samples: [0.1], style: .strict)
+        XCTAssertEqual(result.raw, fake.text)
+        XCTAssertEqual(result.cleaned, fake.text)
+        XCTAssertEqual(fake.loads, 1, "warm and run share the one load")
+        XCTAssertEqual(spy.loads, 0)
+        XCTAssertEqual(spy.cleans, 0)
+        XCTAssertEqual(modelLookups, 0, "word for word never even looks up the cleanup model")
+    }
+}

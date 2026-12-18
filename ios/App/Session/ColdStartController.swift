@@ -42,7 +42,7 @@ final class ColdStartController {
     struct Dependencies {
         var enabled: @MainActor () -> Bool
         var micPermission: @MainActor () -> AVAudioApplication.recordPermission
-        var speechModelReady: @MainActor () -> Bool
+        var speechModelState: @MainActor () -> SpeechModelState
         var liveActivitiesEnabled: @MainActor () -> Bool
         var begin: @MainActor () async throws -> Void
         var showFailure: @MainActor (String) -> Void
@@ -52,7 +52,7 @@ final class ColdStartController {
     static let shared = ColdStartController(dependencies: .init(
         enabled: { ColdStartFeature.isEnabled() },
         micPermission: { AVAudioApplication.shared.recordPermission },
-        speechModelReady: { ModelStore.shared.parakeetReady },
+        speechModelState: { SpeechModel.shared.state },
         liveActivitiesEnabled: { ActivityAuthorizationInfo().areActivitiesEnabled },
         begin: { try await ListeningSession.shared.beginColdStart() },
         showFailure: { ListeningSession.shared.showFailureNotice($0) },
@@ -61,6 +61,16 @@ final class ColdStartController {
 
     private let dependencies: Dependencies
     init(dependencies: Dependencies) { self.dependencies = dependencies }
+
+    /// Whether the shared speech model is far enough along to start a recording. Files on disk are not ready:
+    /// a download in progress can already have an `.mlmodelc` folder. Preparing can wait on the shared load;
+    /// a failed load is retried by `begin`.
+    static func speechModelAvailable(_ state: SpeechModelState) -> Bool {
+        switch state {
+        case .notDownloaded, .downloading: return false
+        case .preparing, .ready, .failed: return true
+        }
+    }
 
     /// Starts a recording for the keyboard. Throws a `ColdStartError` carrying the message the system can show;
     /// when the flag is on, the failure is also shown in a short Live Activity notice and noted in the app.
@@ -73,7 +83,7 @@ final class ColdStartController {
             case .denied: throw ColdStartError.microphoneDenied
             @unknown default: throw ColdStartError.microphoneUndetermined
             }
-            guard dependencies.speechModelReady() else { throw ColdStartError.speechModelMissing }
+            guard Self.speechModelAvailable(dependencies.speechModelState()) else { throw ColdStartError.speechModelMissing }
             guard dependencies.liveActivitiesEnabled() else { throw ColdStartError.liveActivitiesOff }
             try await dependencies.begin()
         } catch let error as ColdStartError {

@@ -90,9 +90,22 @@ enum GuideText {
     static func sizeLine(_ size: String) -> String { "\(size) to download" }
     static let speechCancelled = "The speech model download was cancelled."
     static let cleanupCancelled = "The cleanup model download was cancelled."
-    static func modelLine(percent: Int?, ready: Bool, failed: Bool, cancelled: Bool = false) -> String {
-        cancelled ? "Speech model cancelled" : failed ? "Speech model stopped at \(percent ?? 0)%" : ready ? "Speech model ready" : "Speech model, \(percent ?? 0)%"
+    static func modelLine(percent: Int?, ready: Bool, failed: Bool, cancelled: Bool = false, preparing: Bool = false) -> String {
+        cancelled ? "Speech model cancelled" : failed ? "Speech model stopped at \(percent ?? 0)%" : preparing ? "Speech model preparing…" : ready ? "Speech model ready" : "Speech model, \(percent ?? 0)%"
     }
+    /// The guide's line for the shared speech model's readiness: downloading, preparing, or ready.
+    static func speechLine(_ state: SpeechModelState) -> String {
+        let size = " · 0.5 GB"
+        switch state {
+        case .notDownloaded: return modelLine(percent: 0, ready: false, failed: false) + size
+        case .downloading(let progress): return modelLine(percent: progress.map { Int(($0 * 100).rounded()) } ?? 0, ready: false, failed: false) + size
+        case .preparing: return modelLine(percent: nil, ready: false, failed: false, preparing: true) + size
+        case .ready: return modelLine(percent: nil, ready: true, failed: false) + size
+        case .failed: return "Speech model stopped" + size
+        }
+    }
+    static let wordForWord = "Word for word"
+    static let wordForWordTone = "Exactly what you said, with no cleanup."
     static func cleanupLine(percent: Int?, ready: Bool, failed: Bool = false, cancelled: Bool = false) -> String {
         cancelled ? "Cleanup model cancelled" : failed ? "Cleanup model stopped at \(percent ?? 0)%" : ready ? "Cleanup model ready" : "Cleanup model, \(percent ?? 0)%"
     }

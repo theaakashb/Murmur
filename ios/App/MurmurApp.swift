@@ -11,7 +11,7 @@ enum AppEnv {
     init() {
         Fonts.register()
         KeepListening.stored().store()   // a removed choice (60 minutes) becomes the default
-        CleanupSettings.migrate(sessionFile: SharedStore().dir.appendingPathComponent("session.json"))   // Faithful becomes Natural with every switch off
+        CleanupSettings.migrate(session: SharedStore())   // Faithful becomes Natural with every switch off; the session becomes the style's single source
         if AppEnv.uitest { UserDefaults.standard.set(ProcessInfo.processInfo.arguments.contains("-onboarded"), forKey: "onboarded"); UserDefaults.standard.removeObject(forKey: "iosGuidePage"); UserDefaults.standard.removeObject(forKey: "iosGuidePicks"); UserDefaults.standard.removeObject(forKey: "iosGuideDetails") }
     }
     var body: some Scene {
@@ -27,6 +27,7 @@ enum AppEnv {
             .onOpenURL { url in if onboarded && !AppEnv.uitest { Task { await ListeningSession.shared.handle(url: url) } } }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active, !AppEnv.uitest else { return }
+                VoicePreference.shared.refresh()   // the keyboard writes the style to the shared session
                 ListeningSession.shared.acknowledgeDeliveries()
                 ListeningSession.shared.expirePending()
             }

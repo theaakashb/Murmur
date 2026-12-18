@@ -6,7 +6,7 @@ enum ModelID: CaseIterable { case murmurCleanupQ8, lfmStockQ4 }
 
 enum ModelStoreError: Error { case badStatus(Int), checksumMismatch }
 
-/// Downloads the cleanup GGUFs into Application Support, verified against the pinned SHA-256, and tracks Parakeet readiness.
+/// Downloads the cleanup GGUFs into Application Support, verified against the pinned SHA-256, and the speech model.
 @MainActor final class ModelStore: ObservableObject {
     // Read from any context; it is only handed out, and every mutation runs on the main actor.
     static let shared = ModelStore()
@@ -24,9 +24,6 @@ enum ModelStoreError: Error { case badStatus(Int), checksumMismatch }
 
     /// 0...1 while a download runs, absent otherwise.
     @Published var progress: [ModelID: Double] = [:]
-    /// Parakeet TDT v3 is fetched and cached by FluidAudio.
-    @Published var parakeetReady = AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory())
-    @Published var parakeetProgress: Double?
 
     private nonisolated let directory: URL
 
@@ -58,13 +55,11 @@ enum ModelStoreError: Error { case badStatus(Int), checksumMismatch }
         var excluded = target; try excluded.setResourceValues(values)
     }
 
-    func downloadParakeet() async throws {
-        parakeetProgress = 0
-        defer { parakeetProgress = nil }
-        try await AsrModels.download(version: .v3) { [weak self] p in
-            Task { @MainActor in self?.parakeetProgress = p.fractionCompleted }
+    /// Parakeet TDT v3 is fetched and cached by FluidAudio; `SpeechModel` owns its readiness state.
+    func downloadParakeet(onProgress: @escaping @MainActor (Double?) -> Void = { _ in }) async throws {
+        try await AsrModels.download(version: .v3) { p in
+            Task { @MainActor in onProgress(p.fractionCompleted) }
         }
-        parakeetReady = AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory())
     }
 
     func delete(_ id: ModelID) { try? FileManager.default.removeItem(at: path(id)) }

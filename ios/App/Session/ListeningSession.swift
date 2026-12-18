@@ -18,8 +18,10 @@ final class ListeningSession: ObservableObject {
     @Published private(set) var lastError: String?
     /// Set when the keyboard opened the app: the UI shows how to get back to the app the user was typing in.
     @Published var cameFromKeyboard = false
-    @Published var style: Style = .polish {
-        didSet { var s = store.session; s.style = style; store.session = s }
+    /// The cleanup style, read and written through the shared session: the one source the keyboard and `VoicePreference` use too.
+    var style: Style {
+        get { store.session.style }
+        set { var s = store.session; if s.style != newValue { s.style = newValue; store.session = s } }
     }
 
     private var store: SharedStore
@@ -71,7 +73,6 @@ final class ListeningSession: ObservableObject {
         self.copy = copy
         self.pipeline = pipeline
         self.audio = audio ?? LiveSessionAudio()
-        style = store.session.style
         expirePending()
         acknowledgeDeliveries()   // one scan off the main thread: releases acknowledged audio, then lists what is recoverable
         persist()   // a previous run may have died while "listening"
@@ -161,7 +162,6 @@ final class ListeningSession: ObservableObject {
         }
         guard state == .listening else { return }
         guard volatileRecording == nil else { lastError = "Recover or discard the unsaved recording first."; return }
-        style = store.session.style
         self.source = source
         lastError = nil
         do {

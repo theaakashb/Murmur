@@ -57,4 +57,46 @@ final class GuidePreviewStateTests: XCTestCase {
         XCTAssertEqual(Set(r.keys), [.strict])
         XCTAssertFalse(r[.strict]!.lowercased().hasPrefix("um"))
     }
+
+    /// When the cleanup model is neither ready nor downloading, the guide offers Word for word instead of waiting.
+    func testWordForWordOfferedWhenCleanupIsUnavailable() {
+        XCTAssertTrue(GuidePreviews.offersWordForWord(cleanupReady: false, downloading: false))
+        XCTAssertFalse(GuidePreviews.offersWordForWord(cleanupReady: false, downloading: true))
+        XCTAssertFalse(GuidePreviews.offersWordForWord(cleanupReady: true, downloading: false))
+    }
+
+    func testWaitForCleanupModelReturnsWhenReadyOrNotDownloading() async throws {
+        var sleeps = 0
+        let sleep: (Duration) async throws -> Void = { _ in sleeps += 1 }
+        try await GuidePreviews.waitForCleanupModel(ready: { true }, downloading: { true }, sleep: sleep)
+        try await GuidePreviews.waitForCleanupModel(ready: { false }, downloading: { false }, sleep: sleep)
+        XCTAssertEqual(sleeps, 0)
+    }
+
+    /// Leaving the guide cancels the preview task: the wait ends at once instead of spinning on a swallowed sleep error.
+    func testWaitForCleanupModelStopsWhenCancelledWithoutSpinning() async {
+        var sleeps = 0
+        let task = Task {
+            try await GuidePreviews.waitForCleanupModel(ready: { false }, downloading: { true }, sleep: { _ in
+                sleeps += 1
+                try await Task.sleep(for: .milliseconds(500))
+            })
+        }
+        try? await Task.sleep(for: .milliseconds(50))
+        task.cancel()
+        let result = await task.result
+        switch result {
+        case .failure(let error): XCTAssertTrue(error is CancellationError, "cancelled wait throws CancellationError, got \(error)")
+        case .success: XCTFail("a cancelled wait must not report success")
+        }
+        XCTAssertEqual(sleeps, 1, "the wait stops on the first cancelled sleep instead of looping")
+    }
+
+    /// Cancellation before the preview loop starts leaves every preview untouched.
+    func testModelPreviewDoesNothingWhenCancelled() async {
+        let task = Task { await GuidePreviews.model("um hello", style: .polish) }
+        task.cancel()
+        let result = await task.value
+        XCTAssertNil(result)
+    }
 }
