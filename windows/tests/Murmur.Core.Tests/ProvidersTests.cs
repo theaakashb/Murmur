@@ -191,6 +191,8 @@ public class ProvidersTests
             Assert.Empty(KeywordValues(endpoint, model, ["Aakash"]));
         var longTerm = new string('a', OpenAITranscriptionFormat.MaxKeywordLength + 1);
         Assert.Equal(["Aakash"], OpenAITranscriptionFormat.Keywords([" Aakash ", "aakash", "", "a<b", "c>d", "x\ny", "p\rq", longTerm]));
+        // Swift's lowercased() folds "İ" to "i" plus a combining dot, where .NET's ToLowerInvariant leaves it unchanged.
+        Assert.Equal(["\u0130stanbul"], OpenAITranscriptionFormat.Keywords(["\u0130stanbul", "i\u0307stanbul"]));
         var many = Enumerable.Range(0, 150).Select(i => $"term{i}").ToList();
         Assert.Equal(OpenAITranscriptionFormat.MaxKeywords, KeywordValues(openAI, "gpt-transcribe", many).Count);
 

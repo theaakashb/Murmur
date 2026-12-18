@@ -53,7 +53,7 @@ public static class OpenAITranscriptionFormat
             var term = SwiftText.TrimWhitespaceAndNewlines(raw);
             // Swift checks unicode scalars: "\r\n" is one Character there, so a Character test would miss a bare CR or LF.
             var usable = term.Length > 0 && SwiftText.Count(term) <= MaxKeywordLength && !term.Any(c => c is '<' or '>' or '\r' or '\n');
-            if (usable && seen.Add(term.ToLowerInvariant())) kept.Add(term);
+            if (usable && seen.Add(SwiftText.Lowercased(term))) kept.Add(term);
         }
         return kept;
     }
