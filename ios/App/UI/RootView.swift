@@ -227,14 +227,8 @@ struct SettingsView: View {
         NavigationStack {
             Screen("Settings") {
                 Menu {
-                    Picker("Cleanup style", selection: $styleRaw) { ForEach(Style.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) } }
+                    Picker("Cleanup style", selection: styleBinding) { ForEach(Style.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) } }
                 } label: { SettingRow(label: "Cleanup style", value: style.label, chevron: "chevron.up.chevron.down") }.ruledRow()
-                    .onChange(of: styleRaw) { _, v in
-                        let style = Style.stored(v)
-                        if style.rawValue != v { styleRaw = style.rawValue; return }
-                        reflect(CleanupSettings.select(style))
-                        syncSession(style)
-                    }
                 Text(options.anyEnabled ? style.help : "Every switch is off: your words stay as dictated, apart from dictionary spellings.").font(Fonts.body(13)).foregroundStyle(Palette.muted).ruledRow()
                 ForEach(CleanupOptions.Flag.toggles, id: \.self) { flag in
                     HStack(spacing: 0) {
@@ -279,6 +273,16 @@ struct SettingsView: View {
         }
         .onAppear { refreshKeyboard() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in refreshKeyboard() }
+    }
+    /// Only a pick in the style menu runs `select` (which stores the Polish and Professional flags). The switches
+    /// write `styleRaw` directly in `switchBinding`, so going all off must not pass through here and clear them.
+    private var styleBinding: Binding<String> {
+        Binding(get: { styleRaw }, set: { v in
+            let style = Style.stored(v)
+            if styleRaw != style.rawValue { styleRaw = style.rawValue }
+            reflect(CleanupSettings.select(style))
+            syncSession(style)
+        })
     }
     private func binding(for flag: CleanupOptions.Flag) -> Binding<Bool> {
         switch flag {

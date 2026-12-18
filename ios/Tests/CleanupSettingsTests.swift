@@ -92,6 +92,44 @@ final class CleanupSettingsTests: XCTestCase {
         XCTAssertEqual(CleanupSettings.style(d), .strict)
     }
 
+    /// Phones upgraded from builds that never stored the Polish and Professional flags still restore their style.
+    func testUpgradedPhoneWithStoredModelStyleRestoresAfterAllOff() {
+        for (stored, expected) in [("polish", Style.polish), ("professional", Style.professional)] {
+            let (d, suite) = defaults(); defer { d.removePersistentDomain(forName: suite) }
+            d.set(stored, forKey: "style")
+            CleanupSettings.migrate(d)
+            var o = CleanupSettings.options(d)
+            for flag in CleanupOptions.Flag.toggles { o[keyPath: flag.path] = false }
+            XCTAssertEqual(CleanupSettings.switchesChanged(o, d), .strict)
+            o.fillers = true
+            XCTAssertEqual(CleanupSettings.switchesChanged(o, d), expected)
+            XCTAssertEqual(CleanupSettings.style(d), expected)
+        }
+    }
+
+    /// The same on first read without a migration pass: the flags come from the stored style before it is cleared.
+    func testFirstReadWithStoredModelStyleRestoresAfterAllOff() {
+        let (d, suite) = defaults(); defer { d.removePersistentDomain(forName: suite) }
+        d.set("professional", forKey: "style")
+        var o = CleanupSettings.options(d)
+        for flag in CleanupOptions.Flag.toggles { o[keyPath: flag.path] = false }
+        XCTAssertEqual(CleanupSettings.switchesChanged(o, d), .strict)
+        o.spoken = true
+        XCTAssertEqual(CleanupSettings.switchesChanged(o, d), .professional)
+    }
+
+    /// A stored Natural with no flags stays Natural when a switch comes back on.
+    func testUpgradedNaturalStaysNatural() {
+        let (d, suite) = defaults(); defer { d.removePersistentDomain(forName: suite) }
+        d.set("strict", forKey: "style")
+        CleanupSettings.migrate(d)
+        var o = CleanupSettings.options(d)
+        for flag in CleanupOptions.Flag.toggles { o[keyPath: flag.path] = false }
+        XCTAssertEqual(CleanupSettings.switchesChanged(o, d), .strict)
+        o.lists = true
+        XCTAssertEqual(CleanupSettings.switchesChanged(o, d), .strict)
+    }
+
     func testRemovedStyleDecodesAsNatural() throws {
         let json = Data(#"{"listening":false,"dictating":false,"level":0,"style":"faithful"}"#.utf8)
         let state = try JSONDecoder().decode(SessionState.self, from: json)

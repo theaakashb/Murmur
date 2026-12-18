@@ -53,9 +53,22 @@ enum CleanupSettings {
         let sessionStyle = sessionFile.flatMap { url in
             (try? Data(contentsOf: url)).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }?["style"] as? String
         }
-        guard storedStyle == "faithful" || sessionStyle == "faithful" else { return }
-        defaults.set(Style.strict.rawValue, forKey: styleKey)
-        store(.allOff, defaults)
+        if storedStyle == "faithful" || sessionStyle == "faithful" {
+            defaults.set(Style.strict.rawValue, forKey: styleKey)
+            store(.allOff, defaults)
+        }
+        seedModelFlags(defaults)
+    }
+
+    /// Phones upgraded from builds that never stored the Polish and Professional flags: store the flags of the stored
+    /// style so a later all-off and one switch back on returns to it, as on the Mac.
+    private static func seedModelFlags(_ defaults: UserDefaults) {
+        let polish = CleanupOptions.Flag.polish.defaultsKey, professional = CleanupOptions.Flag.professional.defaultsKey
+        guard defaults.object(forKey: polish) == nil, defaults.object(forKey: professional) == nil else { return }
+        let style = self.style(defaults)
+        guard style.needsModel else { return }
+        defaults.set(style == .polish, forKey: polish)
+        defaults.set(style == .professional, forKey: professional)
     }
 
     /// Choosing a style. Polish and Professional over every switch off restore the standard edits, as on the Mac.
@@ -75,6 +88,7 @@ enum CleanupSettings {
     /// stored style stands (a fresh phone's Polish default).
     static func switchesChanged(_ options: CleanupOptions, _ defaults: UserDefaults = .standard) -> Style {
         store(options, defaults)
+        seedModelFlags(defaults)
         if !options.anyEnabled { defaults.set(Style.strict.rawValue, forKey: styleKey); return .strict }
         let style = storedModelStyle(defaults) ?? self.style(defaults)
         defaults.set(style.rawValue, forKey: styleKey)
