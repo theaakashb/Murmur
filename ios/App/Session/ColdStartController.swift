@@ -1,0 +1,95 @@
+import AVFAudio
+import ActivityKit
+import Foundation
+import WidgetKit
+
+/// Why a Control Center / Action button start could not begin, with the message the user sees.
+enum ColdStartError: LocalizedError, CustomLocalizedStringResourceConvertible, Equatable {
+    case disabled
+    case microphoneUndetermined
+    case microphoneDenied
+    case speechModelMissing
+    case liveActivitiesOff
+    case alreadyRecording
+    case startFailed(String)
+
+    var errorDescription: String? { message }
+    var localizedStringResource: LocalizedStringResource { LocalizedStringResource(stringLiteral: message) }
+    /// Whether to replace the activity with a failure notice. A recording already in flight keeps its own activity.
+    var showsFailureNotice: Bool {
+        switch self {
+        case .disabled, .alreadyRecording: return false
+        default: return true
+        }
+    }
+    var message: String {
+        switch self {
+        case .disabled: return "Turn on Control Center recording in Murmur Settings."
+        case .microphoneUndetermined: return "Open Murmur once to allow the microphone, then try again."
+        case .microphoneDenied: return "Microphone access is off. Turn it on in Settings."
+        case .speechModelMissing: return "Open Murmur to finish downloading the speech model."
+        case .liveActivitiesOff: return "Turn on Live Activities for Murmur in Settings to record from the control."
+        case .alreadyRecording: return "Murmur is already recording."
+        case .startFailed(let why): return why
+        }
+    }
+}
+
+/// Gate and start for the cold-start prototype: checks availability, starts a keyboard-adopted recording,
+/// and makes a failure visible when the app is not on screen.
+@MainActor
+final class ColdStartController {
+    struct Dependencies {
+        var enabled: @MainActor () -> Bool
+        var micPermission: @MainActor () -> AVAudioApplication.recordPermission
+        var speechModelReady: @MainActor () -> Bool
+        var liveActivitiesEnabled: @MainActor () -> Bool
+        var begin: @MainActor () async throws -> Void
+        var showFailure: @MainActor (String) -> Void
+        var noteError: @MainActor (String) -> Void
+    }
+
+    static let shared = ColdStartController(dependencies: .init(
+        enabled: { ColdStartFeature.isEnabled() },
+        micPermission: { AVAudioApplication.shared.recordPermission },
+        speechModelReady: { ModelStore.shared.parakeetReady },
+        liveActivitiesEnabled: { ActivityAuthorizationInfo().areActivitiesEnabled },
+        begin: { try await ListeningSession.shared.beginColdStart() },
+        showFailure: { ListeningSession.shared.showFailureNotice($0) },
+        noteError: { ListeningSession.shared.noteError($0) }
+    ))
+
+    private let dependencies: Dependencies
+    init(dependencies: Dependencies) { self.dependencies = dependencies }
+
+    /// Starts a recording for the keyboard. Throws a `ColdStartError` carrying the message the system can show;
+    /// when the flag is on, the failure is also shown in a short Live Activity notice and noted in the app.
+    func start() async throws {
+        do {
+            guard dependencies.enabled() else { throw ColdStartError.disabled }
+            switch dependencies.micPermission() {
+            case .granted: break
+            case .undetermined: throw ColdStartError.microphoneUndetermined
+            case .denied: throw ColdStartError.microphoneDenied
+            @unknown default: throw ColdStartError.microphoneUndetermined
+            }
+            guard dependencies.speechModelReady() else { throw ColdStartError.speechModelMissing }
+            guard dependencies.liveActivitiesEnabled() else { throw ColdStartError.liveActivitiesOff }
+            try await dependencies.begin()
+        } catch let error as ColdStartError {
+            if error.showsFailureNotice {
+                dependencies.noteError(error.message)
+                dependencies.showFailure(error.message)
+            }
+            throw error
+        } catch {
+            let message = error.localizedDescription
+            dependencies.noteError(message)
+            dependencies.showFailure(message)
+            throw ColdStartError.startFailed(message)
+        }
+    }
+
+    /// Re-evaluates the control after the Settings switch changes.
+    static func refreshControls() { ControlCenter.shared.reloadAllControls() }
+}
