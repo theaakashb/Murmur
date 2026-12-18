@@ -60,13 +60,6 @@ final class GuidePreviewStateTests: XCTestCase {
         XCTAssertEqual(r[.tidy], r[.strict], "without the cleanup model Tidy and Natural read the same")
     }
 
-    /// When the cleanup model is neither ready nor downloading, Tidy is the offer that works without it.
-    func testTidyOfferedWhenCleanupIsUnavailable() {
-        XCTAssertTrue(GuidePreviews.offersTidy(cleanupReady: false, downloading: false))
-        XCTAssertFalse(GuidePreviews.offersTidy(cleanupReady: false, downloading: true))
-        XCTAssertFalse(GuidePreviews.offersTidy(cleanupReady: true, downloading: false))
-    }
-
     func testWaitForCleanupModelReturnsWhenReadyOrNotDownloading() async throws {
         var sleeps = 0
         let sleep: (Duration) async throws -> Void = { _ in sleeps += 1 }

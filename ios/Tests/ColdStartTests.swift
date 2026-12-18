@@ -65,6 +65,8 @@ private final class FailingAudio: SessionAudio {
     func endCapture() -> (samples: [Float], writeFailed: Bool) { ([], false) }
 }
 
+private final class FlagSwitch { var on = true }
+
 private final class Messages {
     var failures: [String] = []
     var notes: [String] = []
@@ -93,7 +95,8 @@ final class ColdStartTests: XCTestCase {
                              audio: (any SessionAudio)? = nil,
                              fakeAudio: FakeSessionAudio? = nil,
                              pipeline: @escaping () -> DictationPipeline? = { ColdPipeline() },
-                             archive: RecordingArchive? = nil) -> Harness {
+                             archive: RecordingArchive? = nil,
+                             coldStart: @escaping () -> Bool = { true }) -> Harness {
         let defaults = UserDefaults(suiteName: UUID().uuidString)!
         KeepListening.fifteen.store(defaults)
         let store = SharedStore(dir: root.appendingPathComponent("shared"))
@@ -101,7 +104,7 @@ final class ColdStartTests: XCTestCase {
         let live = RecordingLiveActivity()
         let fake = fakeAudio ?? FakeSessionAudio()
         let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: pipeline,
-                                       audio: audio ?? fake, defaults: defaults, live: live)
+                                       audio: audio ?? fake, defaults: defaults, live: live, coldStartEnabled: coldStart)
         return Harness(session: session, store: store, archive: archive, audio: fake, live: live, defaults: defaults)
     }
 
@@ -529,6 +532,53 @@ final class ColdStartTests: XCTestCase {
         guard case .failed = model.phase else { return XCTFail("the adopting keyboard did not show the failure, got \(model.phase)") }
         XCTAssertTrue(h.live.failures.isEmpty, "the keyboard is showing the failure itself; the activity must not duplicate it")
         h.session.stop()
+    }
+
+    /// Regression (review B1): with the switch off, a failed "Start recording now" dictation must not open a
+    /// Live Activity. It ends as it did before the cold-start work.
+    func testFailedStartRecordingNowWithFlagOffLeavesTheLiveActivityAlone() async throws {
+        let h = makeSession(root: tempDir(), pipeline: { ColdBrokenPipeline() }, coldStart: { false })
+        await h.session.beginForKeyboard()
+        XCTAssertEqual(h.session.state, .dictating)
+        let begins = h.live.begins.count
+        h.audio.samples = speech
+        h.session.finishDictation()
+        await waitUntil { h.session.state != .processing }
+        XCTAssertNotNil(h.session.lastError, "the dictation was expected to fail")
+        XCTAssertTrue(h.live.failures.isEmpty, "flag off: the failure must not reach the Live Activity")
+        XCTAssertNil(h.live.notice)
+        XCTAssertNil(h.live.active, "the activity ends when the dictation settles, as before")
+        XCTAssertEqual(h.live.begins.count, begins, "no new activity is started for the failure")
+        h.session.stop()
+    }
+
+    /// With the switch on, only a Control cold start carries its failure to the Live Activity: a "Start recording
+    /// now" dictation keeps the original behaviour, and a cold start whose switch was turned off meanwhile stays quiet.
+    func testFailureNoticeWithFlagOnIsOnlyForColdStarts() async throws {
+        do {
+            let h = makeSession(root: tempDir(), pipeline: { ColdBrokenPipeline() }, coldStart: { true })
+            await h.session.beginForKeyboard()
+            h.audio.samples = speech
+            h.session.finishDictation()
+            await waitUntil { h.session.state != .processing }
+            XCTAssertNotNil(h.session.lastError)
+            XCTAssertTrue(h.live.failures.isEmpty, "Start recording now is not a cold start")
+            XCTAssertNil(h.live.notice)
+            h.session.stop()
+        }
+        do {
+            let flag = FlagSwitch()
+            let h = makeSession(root: tempDir(), pipeline: { ColdBrokenPipeline() }, coldStart: { flag.on })
+            let (controller, _) = makeController(h)
+            try await controller.start()
+            flag.on = false
+            h.audio.samples = speech
+            h.session.finishDictation()
+            await waitUntil { h.session.state != .processing }
+            XCTAssertNotNil(h.session.lastError)
+            XCTAssertTrue(h.live.failures.isEmpty, "the switch was turned off before the failure")
+            h.session.stop()
+        }
     }
 
     // MARK: Flag off: behaviour matches ios

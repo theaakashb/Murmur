@@ -69,7 +69,7 @@ actor DictationCleanup {
         return parts.joined(separator: " ")
     }
 
-    /// Loads the cleanup model on CPU when it is present; false when it is missing or cannot load, so the guide can offer Natural instead.
+    /// Loads the cleanup model on CPU when it is present; false when it is missing or cannot load, so the guide's previews can fall back to the local rules.
     func prepareModel() async -> Bool {
         guard let url = modelURL() else { return false }
         do { try await ready(url); return true } catch { return false }

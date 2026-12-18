@@ -60,13 +60,14 @@ enum CleanupSettings {
     }
 
     /// Retires the pre-switches state into the session: resolves the style (see `resolvedStyle`), writes it when the
-    /// session has a style or a legacy key named one, then clears the legacy key and the old switch keys so later
-    /// passes see a clean state.
+    /// session has a style, a legacy key named one, or the switches alone said Tidy (they are deleted next, so the
+    /// choice would otherwise be lost), then clears the legacy key and the old switch keys so later passes see a
+    /// clean state.
     static func migrate(_ defaults: UserDefaults = .standard, session: SharedStore? = nil) {
         let legacy = defaults.string(forKey: styleKey)
         let rawSession = session.flatMap { rawStyle(in: $0) }
         let resolved = resolvedStyle(sessionStyle: rawSession.map { Style.stored($0) }, legacy: legacy, defaults: defaults)
-        if let session, rawSession != nil || legacy != nil, rawSession != resolved.rawValue {
+        if let session, rawSession != nil || legacy != nil || resolved == .tidy, rawSession != resolved.rawValue {
             var s = session.session; s.style = resolved; session.session = s
         }
         for flag in CleanupOptions.Flag.toggles { defaults.removeObject(forKey: flag.defaultsKey) }

@@ -70,6 +70,8 @@ final class CleanupSettingsTests: XCTestCase {
             let store = SharedStore(dir: dir)
             storeAllOff(d)
             XCTAssertNil(CleanupSettings.rawStyle(in: store))
+            CleanupSettings.migrate(d, session: store)   // as MurmurApp.init does, before VoicePreference exists
+            for flag in CleanupOptions.Flag.toggles { XCTAssertNil(d.object(forKey: flag.defaultsKey), "the switch keys are retired") }
             let voice = VoicePreference(store: store, defaults: d)
             XCTAssertEqual(voice.style, .tidy, "an all-off phone with no stored style defaulted to Polish")
             XCTAssertEqual(store.session.style, .tidy)

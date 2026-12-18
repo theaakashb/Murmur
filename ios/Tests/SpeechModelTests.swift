@@ -201,6 +201,26 @@ final class SpeechModelTests: XCTestCase {
         XCTAssertEqual(speech.state, .ready)
     }
 
+    /// Regression (review N2): after a memory-pressure unload the guide's "Start dictating" stays available, and
+    /// starting warms the model back to ready.
+    func testGuideCanStartAfterAnUnloadAndItsWarmReloads() async throws {
+        let fake = FakeTranscriber()
+        let speech = makeModel(fake)
+        try await speech.prepare()
+        await speech.unload()
+        XCTAssertEqual(speech.state, .unloaded)
+        XCTAssertTrue(GuideRecorder.canStart(speech.state), "the guide's Start dictating stayed disabled after an unload")
+        GuideRecorder(speech: speech).warm()
+        let deadline = Date().addingTimeInterval(5)
+        while speech.state != .ready && Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(speech.state, .ready)
+        XCTAssertEqual(fake.loads, 2, "starting the guide's recording did not reload the model")
+        for state: SpeechModelState in [.notDownloaded, .preparing, .downloading(progress: 0.5), .failed("x")] {
+            XCTAssertFalse(GuideRecorder.canStart(state), "\(state) must keep Start dictating disabled")
+        }
+        XCTAssertTrue(GuideRecorder.canStart(.ready))
+    }
+
     /// The model reports whether its files are on disk, for the cold-start gate (follow-up 3).
     func testHasFilesFollowsTheFilesOnDisk() {
         var files = false

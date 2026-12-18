@@ -36,6 +36,8 @@ final class ListeningSession: ObservableObject {
     private var recoveryWasOff = false
     private var epoch = 0                    // bumped by stop() so a cancelled task cannot touch the next dictation
     private var requestID: UUID?
+    private var coldStartRequest: UUID?      // the request a Control cold start recorded for; only its failure goes to the Live Activity
+    private let coldStartEnabled: () -> Bool
     private var settledRequest: UUID?        // the last keyboard request answered; a late start note for it is not a new tap
     private var processingRecording: UUID?   // the recording the pipeline is working on; never offered for recovery meanwhile
     @Published private(set) var recoverable: [UUID] = []
@@ -69,8 +71,10 @@ final class ListeningSession: ObservableObject {
          defaults: UserDefaults = .standard,
          deliveryLifetime: TimeInterval = DeliveryContract.pendingLifetime,
          live: (any LiveActivityDriving)? = nil,
+         coldStartEnabled: @escaping () -> Bool = { ColdStartFeature.isEnabled() },
          postNote: @escaping (String) -> Void = Darwin.post) {
         self.store = store
+        self.coldStartEnabled = coldStartEnabled
         self.archive = archive
         self.live = live ?? LiveActivityController()
         self.defaults = defaults
@@ -225,8 +229,10 @@ final class ListeningSession: ObservableObject {
         style = store.session.style
         let req = KeyboardRequest(id: UUID(), field: nil)
         store.request = req
+        coldStartRequest = req.id
         await beginDictation(source: .keyboard)
         guard state == .dictating, requestID == req.id else {
+            coldStartRequest = nil
             let message = lastError ?? "Murmur could not start recording."
             if store.request?.id == req.id { store.request = nil }
             if wasOff { stop() }
@@ -295,10 +301,13 @@ final class ListeningSession: ObservableObject {
         refreshRecovery()
         await recoveryScanned()
         armExpiry()
-        // A cold-start (or "Start recording now") dictation that failed while no keyboard field had adopted it:
-        // the user is not in the keyboard, so the Live Activity carries the failure instead of vanishing.
+        // A Control cold-start dictation that failed while no keyboard field had adopted it: the user is not in the
+        // keyboard, so the Live Activity carries the failure instead of vanishing. Only with the cold-start switch on:
+        // "Start recording now" and every other start keep the original behaviour (the activity just ends).
         // Sent after settle()'s end() so the notice is queued behind it and stays up.
-        if let failure, mine == epoch, unadoptedFieldless(request: request) { live.fail(failure) }
+        let wasColdStart = request != nil && request == coldStartRequest
+        if wasColdStart { coldStartRequest = nil }
+        if let failure, mine == epoch, wasColdStart, coldStartEnabled(), unadoptedFieldless(request: request) { live.fail(failure) }
     }
 
     /// Whether the request this dictation answered is still in the shared store with no field: no keyboard ever
@@ -646,7 +655,7 @@ final class ListeningSession: ObservableObject {
 
     static func restartsCapture(for reason: AVAudioSession.RouteChangeReason?) -> Bool {
         switch reason {
-        case .newDeviceAvailable, .oldDeviceUnavailable, .routeConfigurationChange, .unknown: return true
+        case nil, .newDeviceAvailable, .oldDeviceUnavailable, .routeConfigurationChange, .unknown: return true   // nil: no reason given, as before the filter
         default: return false   // .categoryChange (our own setCategory), .override and wake-from-sleep do not move the input
         }
     }

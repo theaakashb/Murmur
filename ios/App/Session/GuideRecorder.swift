@@ -22,6 +22,10 @@ import AVFoundation
     /// Loads the speech model ahead of the first sentence; the first load after an install is slow.
     func warm() { speech.startPreparing() }
 
+    /// Whether "Start dictating" can be tapped. A model freed under memory pressure counts: `start()` warms it,
+    /// so it reloads while the user talks instead of leaving the button disabled with nothing to reload it.
+    static func canStart(_ state: SpeechModelState) -> Bool { state == .ready || state == .unloaded }
+
     func stop() async throws -> (text: String, seconds: Double) {
         let seconds = Date().timeIntervalSince(startedAt)
         let samples = mic.endCapture().samples
@@ -47,9 +51,6 @@ enum GuidePreviews {
         guard !Task.isCancelled else { return nil }
         return text.flatMap { $0.isEmpty ? nil : $0 }
     }
-
-    /// When the cleanup model is neither ready nor downloading, Tidy is the offer that works without it.
-    static func offersTidy(cleanupReady: Bool, downloading: Bool) -> Bool { !cleanupReady && !downloading }
 
     /// Waits while the cleanup model downloads, so the guide's previews can run once it is ready. Cancellation ends the
     /// wait at once instead of spinning: the sleep throws CancellationError and it is not swallowed.

@@ -63,7 +63,7 @@ enum GuideText {
     static let phases = ["Welcome", "First words", "Your voice", "Everywhere"]
     /// In the order of `Style.allCases` (Tidy, Natural, Polish, Professional). Tidy shares the local-rules
     /// sample with Natural: without the cleanup model the two produce the same words.
-    static let tone = ["You, minus the ums and the typos", "You, minus the ums", "You, tidied up", "Rewritten for work"]
+    static let tone = ["You, minus the ums", "You, minus the ums", "You, tidied up", "Rewritten for work"]
     static let anyApp = "Another app"
     static let settings = "Turn on Murmur in System Settings, then come back. Not listed? Press + and add it."
 
