@@ -40,6 +40,7 @@ struct HomeView: View {
             VStack(spacing: 18) {
                 if let error = historyManager.error { Text(error).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
                 if let error = session.lastError { Text(error).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
+                ListeningCard(session: session)
                 ForEach(session.recoverable, id: \.self) { id in
                     HStack {
                         Text(session.isRecordingIncomplete(id) ? "Incomplete recording" : "Saved recording").font(Fonts.body(14))
@@ -91,6 +92,48 @@ struct HomeView: View {
                 Text("Copy").font(Fonts.body(12)).foregroundStyle(Palette.blue)
             }.row()
         }.buttonStyle(.plain).accessibilityHint("Copies this text")
+    }
+}
+
+/// Listening state on Home: what the keyboard can rely on, time left, and the controls to start or stop it here.
+private struct ListeningCard: View {
+    @ObservedObject var session: ListeningSession
+    var body: some View {
+        HStack(spacing: 12) {
+            Circle().fill(session.state == .off ? Palette.muted : Palette.blue).frame(width: 10, height: 10).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(Fonts.body(16, .semibold)).foregroundStyle(Palette.ink)
+                Text(detail).font(Fonts.body(13)).foregroundStyle(Palette.muted).monospacedDigit()
+            }
+            .accessibilityElement(children: .combine).accessibilityIdentifier("listeningState")
+            Spacer(minLength: 8)
+            switch session.state {
+            case .off:
+                Button("Start listening") { Task { await session.startListening() } }
+                    .font(Fonts.body(15, .semibold)).foregroundStyle(Palette.blue).frame(minHeight: 44).accessibilityIdentifier("startListening")
+            case .listening:
+                Button("Stop") { session.stop() }
+                    .font(Fonts.body(15, .semibold)).foregroundStyle(Palette.blue).frame(minWidth: 44, minHeight: 44)
+                    .accessibilityLabel("Stop listening").accessibilityIdentifier("stopListening")
+            case .dictating, .processing: EmptyView()
+            }
+        }.row()
+    }
+    private var title: String {
+        switch session.state {
+        case .off: "Listening is off"
+        case .listening: "Listening"
+        case .dictating: "Recording"
+        case .processing: "Writing it down"
+        }
+    }
+    private var detail: String {
+        switch session.state {
+        case .off: "Start listening to dictate from the Murmur keyboard."
+        case .listening: session.remaining.map { "\(ListeningPace.label($0)) left" } ?? "Until you turn it off"
+        case .dictating: "Finish in the keyboard or here."
+        case .processing: "Your text is on its way."
+        }
     }
 }
 
@@ -239,6 +282,7 @@ struct SettingsView: View {
                 Menu {
                     Picker("Keep listening for", selection: $keep) { Text("Off").tag(0); Text("5 minutes").tag(5); Text("15 minutes").tag(15); Text("Until I turn it off").tag(-1) }
                 } label: { SettingRow(label: "Keep listening for", value: keepLabel, chevron: "chevron.up.chevron.down") }.ruledRow()
+                    .onChange(of: keep) { _, _ in ListeningSession.shared.applyKeepListening() }   // a running session takes the new limit now
                 Button { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } } label: {
                     SettingRow(label: "Keyboard", value: keyboardValue)
                 }.buttonStyle(.plain).ruledRow().accessibilityHint(keyboardValue == "On" ? "" : "Opens Settings to add the keyboard and allow Full Access")
