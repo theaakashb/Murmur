@@ -62,14 +62,9 @@ extension AppController {
     var cleanupStyle: CleanupStyle {
         get {
             guard cleanupOptions.usesRoute else { return .tidy }
-            // Local rules has no model levels: its one cleanup is Natural. A stored level is kept for when a model route is chosen again.
-            return !cleanupChoice.runsModelLevels ? .strict : cleanupProfessional ? .professional : cleanupPolish ? .polish : .strict
+            return cleanupProfessional ? .professional : cleanupPolish ? .polish : .strict
         }
-        set {
-            cleanupOptions = newValue.options
-            // Polish and Professional need a model route; from Local rules they move to the Local model.
-            if newValue.needsModel, !cleanupChoice.runsModelLevels { cleanupChoice = .localModel }
-        }
+        set { cleanupOptions = newValue.options }
     }
 
     func engineProvider() -> CleanupProvider? {

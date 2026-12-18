@@ -560,10 +560,11 @@ enum ScreenRequest: Equatable {
     }
     /// The route plan at dictation start. `sendsCleanup` is false for a voice edit or dictation other than English.
     /// A mode's rewrite runs on the cleanup route's provider when that has a fixed prompt (the Local model), so the provider is built for
-    /// any enabled rewrite mode, under Tidy too. Dictation that would send nothing else is never refused because that provider is not set up.
+    /// any enabled rewrite mode, under Tidy too, once the Local model is downloaded (before that the presets stay on the engine, Apple
+    /// Intelligence, as on the removed Local rules route). Dictation that would send nothing else is never refused because that provider is not set up.
     func dictationPlan(sendsCleanup: Bool) -> RoutePlan {
         let sendsText = sendsCleanup && ((processing?.settings.options.usesRoute ?? false) || writingModes.contains { $0.enabled && $0.options?.usesRoute == true })
-        let rewrites = sendsCleanup && writingModes.contains { $0.enabled && $0.transform != nil }
+        let rewrites = sendsCleanup && (appliedRoutes.cleanup != .localModel || localSlot.row.isReady) && writingModes.contains { $0.enabled && $0.transform != nil }
         let plan = routePlan(appliedRoutes, cleanupSendsText: sendsText || rewrites)
         return plan.refusal != nil && !sendsText ? routePlan(appliedRoutes, cleanupSendsText: false) : plan
     }
@@ -1196,8 +1197,10 @@ enum ScreenRequest: Equatable {
         timingLog.notice("cleanup took=\(ProcessInfo.processInfo.systemUptime - self.dictation.cleanupStartedAt, format: .fixed(precision: 3)) path=\(result.cleanupPath?.rawValue ?? "none", privacy: .public)")
         // A writing-mode dictation ran on the AI engine, whatever the cleanup route is.
         if dictation.languages == .english {
-            entry.cleanupProvider = result.engine?.rawValue ?? (dictation.providers.route == .local ? "local-rules" : dictation.providers.custom?.id.rawValue)
-            entry.cleanupModel = result.engine != nil ? dictation.providers.engine?.modelID : dictation.providers.custom?.modelID
+            // Rules on this Mac (Tidy, or Natural off the Local model) sent nothing, even when a provider was built for a mode's rewrite.
+            let rulesOnly = result.engine == nil && (dictation.providers.route == .local || result.cleanupPath == .localRoute)
+            entry.cleanupProvider = result.engine?.rawValue ?? (rulesOnly ? "local-rules" : dictation.providers.custom?.id.rawValue)
+            entry.cleanupModel = result.engine != nil ? dictation.providers.engine?.modelID : rulesOnly ? nil : dictation.providers.custom?.modelID
         }
         entry.contextUsed = result.contextUsed
         let text = entry.rawText
@@ -1239,7 +1242,7 @@ enum ScreenRequest: Equatable {
             endDictation(done); return
         }
         lastDictationText = processed
-        professionalHint.consider(entryID: entry.id, raw: text, professionalActive: cleanupProfessional && cleanupChoice.runsModelLevels)
+        professionalHint.consider(entryID: entry.id, raw: text, professionalActive: cleanupProfessional)
         if environment.showsTipsAndCallOffers { tips.recordDictation(final: processed, seconds: entry.seconds) }
         if dictation.insert {
             // Murmur never pastes into itself, but a text view in its own window (the Report an Issue box) takes the text directly.

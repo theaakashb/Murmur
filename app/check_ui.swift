@@ -128,10 +128,10 @@ let fixtureNow = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, 
         // Exercise the style binding without capture, providers, or saved user data.
         let styleView = SettingsView(controller: controller)
         let savedChoice = controller.cleanupChoice
-        controller.cleanupChoice = .localRules
+        controller.cleanupChoice = .localModel
         // Every style turns every edit on; Tidy keeps the stored route and uses none.
         styleView.cleanupStyle.wrappedValue = .tidy
-        precondition(styleView.cleanupStyle.wrappedValue == .tidy && controller.cleanupTidy && controller.cleanupFillers && controller.cleanupCorrections && controller.cleanupLists && controller.cleanupPunctuation && controller.cleanupSpoken && controller.cleanupChoice == .localRules)
+        precondition(styleView.cleanupStyle.wrappedValue == .tidy && controller.cleanupTidy && controller.cleanupFillers && controller.cleanupCorrections && controller.cleanupLists && controller.cleanupPunctuation && controller.cleanupSpoken && controller.cleanupChoice == .localModel)
         styleView.cleanupStyle.wrappedValue = .strict
         precondition(styleView.cleanupStyle.wrappedValue == .strict && !controller.cleanupTidy && controller.cleanupFillers && controller.cleanupSpoken)
         controller.cleanupChoice = .customAPI

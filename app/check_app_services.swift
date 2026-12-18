@@ -429,6 +429,9 @@ func checkSettingsSearch() {
     let switches = ["Remove filler words", "Apply spoken corrections", "Format spoken lists", "Fix punctuation and capitalization", "Spoken commands and numbers"]
     let surfaces = views + ["WelcomeGuideView", "WelcomeGuideText", "SettingsView", "HomeView"].compactMap { try? String(contentsOf: dir.appendingPathComponent($0 + ".swift"), encoding: .utf8) }.joined()
     check(!surfaces.contains("Flag.toggles") && !surfaces.contains("dynamicMember: toggle") && switches.allSatisfy { !surfaces.contains($0) }, "no settings view or guide page shows a cleanup switch")
+    // "Cleanup runs on" no longer offers Local rules: Tidy covers it, and the view offers no route picker of its own.
+    let routes = (try? String(contentsOf: dir.appendingPathComponent("Routes.swift"), encoding: .utf8)) ?? ""
+    check(routes.contains("enum CleanupChoice") && !routes.contains("case localRules") && !surfaces.contains("CleanupChoice.allCases") && !surfaces.contains(".localRules"), "Cleanup runs on offers no Local rules choice")
     check(switches.allSatisfy { title in !SettingsSearch.all.contains { $0.title == title } } && SettingsSearch.matches("filler").contains { $0.title == "Cleanup style" } && SettingsSearch.matches("tidy").contains { $0.title == "Cleanup style" }, "search finds the cleanup style, not the old switches")
 }
 

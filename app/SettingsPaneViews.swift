@@ -270,12 +270,12 @@ extension SettingsView {
             // Tidy never uses a route, so there is nothing to choose; the stored route waits for the other styles.
             if cleanupStyle.wrappedValue != .tidy {
                 eyebrow("Cleanup runs on").padding(.top, 20)
-                // Custom Provider is chosen under Advanced, so while it is on none of these is selected.
-                segmented(CleanupChoice.allCases.filter { $0 != .customAPI }.map { ($0, short($0.displayName)) }, $controller.cleanupChoice, size: 14)
-                    .padding(.top, 8).help(controller.cleanupChoice.displayName)
+                // The Local model, or the Custom Provider chosen under Advanced. Tidy covers the removed Local rules route.
+                help(controller.cleanupChoice == .customAPI ? "Your Custom Provider, set up under Advanced." : "\(CleanupChoice.localModel.displayName), unless you choose a Custom Provider under Advanced.")
+                    .padding(.top, 8)
                 if controller.cleanupChoice == .localModel { localModelSection }
                 if cleanupStyle.wrappedValue == .strict {
-                    help(controller.cleanupChoice == .localModel ? "Natural runs the Local model's one cleanup under Murmur's guard." : controller.cleanupChoice == .localRules ? "Natural uses built-in rules on this Mac." : "On this route Natural uses built-in rules on this Mac; choose Polish or Professional to use the AI model.")
+                    help(controller.cleanupChoice == .localModel ? "Natural runs the Local model's one cleanup under Murmur's guard." : "On this route Natural uses built-in rules on this Mac; choose Polish or Professional to use the AI model.")
                         .padding(.top, 8)
                 }
             }
@@ -288,7 +288,7 @@ extension SettingsView {
         // Narrow (compact setup) windows stack the buttons under the name and status instead of squeezing them.
         let hint = !row.isReady && row.progress == nil && row.actions.contains(.download)
         return modelRow(slot, narrow: true, download: controller.downloadLocalModel, remove: controller.removeLocalModel,
-                        extras: hint ? [AnyView(help("Until it is downloaded, dictations are cleaned with Local rules."))] : [])
+                        extras: hint ? [AnyView(help("Until it is downloaded, dictations are cleaned with the built-in rules, as in Tidy."))] : [])
             .padding(.top, 16)
     }
 
@@ -300,7 +300,7 @@ extension SettingsView {
 
             toggleRow("Suggest Professional", "Now and then, in History, Murmur notes when Professional would have tidied a dictation. It decides on this Mac and sends nothing.", isOn: Binding(get: { controller.professionalHint.enabled }, set: { controller.professionalHint.enabled = $0; controller.objectWillChange.send() }))
                 .padding(.top, 12)
-            toggleRow("Use screen context", "AI cleanup also gets the selected text, the clipboard and the focused window's text, as reference for spelling names and terms. Never read under Secure Input, in password fields, or from clipboard items marked as passwords. Not used by Local rules. Modes can turn it on or off.", isOn: $controller.screenContext)
+            toggleRow("Use screen context", "AI cleanup also gets the selected text, the clipboard and the focused window's text, as reference for spelling names and terms. Never read under Secure Input, in password fields, or from clipboard items marked as passwords. Not used by Tidy. Modes can turn it on or off.", isOn: $controller.screenContext)
                 .padding(.top, 12).disabled(!cleanupStyle.wrappedValue.needsModel && !(cleanupStyle.wrappedValue == .strict && controller.cleanupChoice == .localModel)).id(SettingsAnchor.screenContext)
             if cleanupStyle.wrappedValue != .tidy {
                 let customOn = controller.cleanupChoice == .customAPI

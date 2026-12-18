@@ -32,32 +32,30 @@ func makeTranscriptionProvider(key: APIKey?, apiBaseURL: String, model: String) 
     return try? OpenAICompatibleTranscriptionProvider(baseURL: apiBaseURL, model: name, apiKey: key)
 }
 
+/// Where Natural, Polish and Professional run. Tidy runs the built-in rules on any of them. "local-rules" (Local rules) was removed:
+/// a stored one loads as Tidy on the Local model (`Prefs.migrateLocalRulesRoute`).
 enum CleanupChoice: String, CaseIterable, Identifiable, Sendable {
-    /// The built-in RuleCleaner. The default.
-    case localRules = "local-rules"
-    /// The managed local model (LocalCleanup.swift): downloaded on request, runs on this Mac.
+    /// The managed local model (LocalCleanup.swift): downloaded on request, runs on this Mac. The default.
     case localModel = "local-model"
     case customAPI = "custom-api"
 
     var id: String { rawValue }
 
-    /// Polish and Professional need a model: the Local model or a Custom Provider (not Local rules).
-    var runsModelLevels: Bool { self != .localRules }
+    /// How Home and diagnostics name cleanup that runs no model (Tidy, or Natural off the Local model).
+    static let rulesDisplayName = "Local rules (this Mac)"
 
     var displayName: String {
         switch self {
-        case .localRules: return "Local rules (this Mac)"
         case .localModel: return "Local model (this Mac)"
         case .customAPI: return "Custom Provider"
         }
     }
 
-    /// ProcessingCoordinator's route: anything but the rule cleaner goes through a provider.
-    var processingRoute: CleanupRoute { self == .localRules ? .local : .custom }
+    /// ProcessingCoordinator's route: every choice goes through a provider (Tidy still runs only rules).
+    var processingRoute: CleanupRoute { .custom }
 
     var providerID: ProviderID? {
         switch self {
-        case .localRules: return nil
         case .localModel: return .localModel
         case .customAPI: return .customAPI
         }
@@ -66,10 +64,9 @@ enum CleanupChoice: String, CaseIterable, Identifiable, Sendable {
     var credentialID: ProviderID? { self == .customAPI ? .customCleanup : providerID }
 }
 
-/// The one place a cleanup provider is constructed. Nil for local rules or invalid custom settings.
+/// The one place a cleanup provider is constructed. Nil for invalid custom settings.
 func makeCleanupProvider(_ choice: CleanupChoice, key: APIKey?, apiBaseURL: String, model: String, reasoningEffort: String = "") -> CleanupProvider? {
     switch choice {
-    case .localRules: return nil
     case .localModel: return LocalModelCleanupProvider()
     case .customAPI:
         let name = model.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -83,7 +80,7 @@ func makeCleanupProvider(_ choice: CleanupChoice, key: APIKey?, apiBaseURL: Stri
 
 extension Prefs {
     static let transcriptionRoute = Setting("transcriptionRoute", TranscriptionRoute.local)
-    static let cleanupChoice = Setting("cleanupChoice", CleanupChoice.localRules)
+    static let cleanupChoice = Setting("cleanupChoice", CleanupChoice.localModel)
     static let customAPIBaseURL = Setting("customAPIBaseURL", "")
     static let customTranscriptionAPIBaseURL = Setting("customTranscriptionAPIBaseURL", "")
     static let customAPIModel = Setting("customAPIModel", "")
@@ -98,7 +95,7 @@ struct RouteSettings: Equatable, Sendable {
     static let placeholderModel = "model-name"
 
     var transcription: TranscriptionRoute = .local
-    var cleanup: CleanupChoice = .localRules
+    var cleanup: CleanupChoice = .localModel
     var customAPIBaseURL = ""
     var customTranscriptionAPIBaseURL = ""
     var customAPIModel = ""
@@ -117,8 +114,10 @@ struct RouteSettings: Equatable, Sendable {
         }
     }
 
+    /// Migrates a removed Local rules route first (`Prefs.migrateLocalRulesRoute`), so the style loaded after it is Tidy.
     static func load(from defaults: UserDefaults) -> RouteSettings {
-        RouteSettings(transcription: defaults[Prefs.transcriptionRoute], cleanup: defaults[Prefs.cleanupChoice], customAPIBaseURL: defaults[Prefs.customAPIBaseURL],
+        Prefs.migrateLocalRulesRoute(in: defaults)
+        return RouteSettings(transcription: defaults[Prefs.transcriptionRoute], cleanup: defaults[Prefs.cleanupChoice], customAPIBaseURL: defaults[Prefs.customAPIBaseURL],
                       customTranscriptionAPIBaseURL: defaults[Prefs.customTranscriptionAPIBaseURL], customAPIModel: defaults[Prefs.customAPIModel],
                       customTranscriptionModel: defaults[Prefs.customTranscriptionModel], customAPIReasoningEffort: defaults[Prefs.customAPIReasoningEffort])
     }
@@ -201,7 +200,7 @@ struct RoutePlan {
             if let disclosure = transcriber?.disclosure, !disclosure.staysOnThisMac { stages.append(disclosure) }
         }
         var cleaner: CleanupProvider?
-        if settings.cleanup != .localRules && cleanupSendsText, let provider = settings.cleanup.providerID {
+        if cleanupSendsText, let provider = settings.cleanup.providerID {
             let storedKey = settings.cleanup == .localModel ? nil : key(settings.cleanup.credentialID ?? provider)
             cleaner = makeCleanupProvider(settings.cleanup, key: storedKey, apiBaseURL: settings.customAPIBaseURL, model: settings.customAPIModel, reasoningEffort: settings.customAPIReasoningEffort)
             if cleaner == nil, refusal == nil { refusal = ProviderError.invalidConfiguration(provider).userMessage }
