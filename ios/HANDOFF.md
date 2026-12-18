@@ -30,6 +30,7 @@ Work is paused. This file is what a new agent needs to pick it up. The App Revie
 - After the keyboard opens Murmur, a full screen says how to swipe back and offers "Start recording now". The keyboard adopts that recording and inserts its text.
 - App Store name "Murmur: Private Dictation". No "keyboard" in the name.
 - Cleanup styles match Mac 0.5.0: Natural, Polish, Professional. Natural with every switch off keeps the words as dictated; a phone that had Faithful selected lands on Natural with every switch off.
+- One speech model (`SpeechModel`) is shared by the guide and the live pipeline, with readiness shown as downloading, preparing, or ready. The cleanup style lives only in the shared session. Word for word (Natural with every switch off) never runs cleanup and is offered in the guide when the cleanup model is unavailable; cleanup stays on CPU and falls back to the local rules when the model is missing or cannot load.
 
 ## Platform facts, measured or checked
 
