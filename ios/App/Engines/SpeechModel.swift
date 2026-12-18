@@ -112,6 +112,7 @@ final class SpeechModel: ObservableObject {
     /// Loads the model into memory. Concurrent callers share one load.
     func prepare() async throws {
         guard filesPresent() else { set(.notDownloaded); throw SpeechModelError.notDownloaded }
+        if case .downloading = state { throw SpeechModelError.notDownloaded }   // partial files are not a model to load
         if state == .ready { return }
         set(.preparing)
         let task: Task<Void, Error>

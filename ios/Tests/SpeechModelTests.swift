@@ -111,6 +111,30 @@ final class SpeechModelTests: XCTestCase {
         XCTAssertEqual(states, [.notDownloaded, .downloading(progress: 0), .downloading(progress: 0.25), .downloading(progress: 0.75), .preparing, .ready])
     }
 
+    /// Partial files during a download are not a model: prepare neither loads them nor leaves downloading.
+    func testPrepareDuringDownloadKeepsDownloading() async throws {
+        let gate = Gate()
+        let fake = FakeTranscriber()
+        var files = false
+        let model = makeModel(fake, filesPresent: { files }) { progress in
+            files = true   // the first files have landed; the rest are still downloading
+            progress(0.5)
+            await gate.wait()
+        }
+        let download = Task { try await model.downloadIfNeeded() }
+        while model.state != .downloading(progress: 0.5) { await Task.yield() }
+
+        do { try await model.prepare(); XCTFail("prepared a partial download") } catch SpeechModelError.notDownloaded {} catch { XCTFail("unexpected \(error)") }
+        XCTAssertEqual(model.state, .downloading(progress: 0.5), "a load flipped downloading to preparing")
+        XCTAssertEqual(fake.loads, 0, "partial files were loaded")
+
+        gate.open()
+        try await download.value
+        try await model.prepare()
+        XCTAssertEqual(model.state, .ready)
+        XCTAssertEqual(fake.loads, 1)
+    }
+
     func testDownloadFailureAndCancellationAreExposed() async {
         let fake = FakeTranscriber()
         let failing = makeModel(fake, filesPresent: { false }) { _ in throw FakeError() }
