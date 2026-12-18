@@ -48,26 +48,25 @@ extension AppController {
 
     func loadSettings(from defaults: UserDefaults) {
         for setting in Self.persisted { setting.load(defaults, self) }
-        cleanupOptions = CleanupOptions { defaults[$0.setting] }
+        cleanupOptions = CleanupOptions { defaults[$0.setting] }.migrated
     }
     func saveSettings(to defaults: UserDefaults) { for setting in Self.persisted { setting.save(defaults, self) } }
 
-    /// The cleanup switches as options; `ProcessingCoordinator.update` persists them.
+    /// The cleanup style's flags as options; `ProcessingCoordinator.update` persists them.
     var cleanupOptions: CleanupOptions {
         get { CleanupOptions { self[keyPath: $0.global] } }
         set { for flag in CleanupOptions.Flag.allCases { self[keyPath: flag.global] = newValue[keyPath: flag.path] } }
     }
 
-    /// Natural with every switch off keeps the words as dictated; choosing Polish or Professional over that restores the standard edits. The one place the style maps to the cleanup flags and route.
+    /// The one place the style maps to the cleanup flags and route. Every style runs all five edits; Tidy keeps the route stored for the others.
     var cleanupStyle: CleanupStyle {
         get {
-            guard cleanupOptions.anyEnabled else { return .strict }
+            guard cleanupOptions.usesRoute else { return .tidy }
             // Local rules has no model levels: its one cleanup is Natural. A stored level is kept for when a model route is chosen again.
             return !cleanupChoice.runsModelLevels ? .strict : cleanupProfessional ? .professional : cleanupPolish ? .polish : .strict
         }
         set {
-            if newValue.needsModel, !cleanupOptions.anyEnabled { for flag in CleanupOptions.Flag.toggles { self[keyPath: flag.global] = true } }
-            cleanupPolish = newValue.needsModel; cleanupProfessional = newValue == .professional
+            cleanupOptions = newValue.options
             // Polish and Professional need a model route; from Local rules they move to the Local model.
             if newValue.needsModel, !cleanupChoice.runsModelLevels { cleanupChoice = .localModel }
         }
@@ -86,7 +85,7 @@ extension CleanupOptions.Flag {
     var global: ReferenceWritableKeyPath<AppController, Bool> {
         switch self {
         case .fillers: \.cleanupFillers; case .corrections: \.cleanupCorrections; case .lists: \.cleanupLists; case .punctuation: \.cleanupPunctuation
-        case .polish: \.cleanupPolish; case .professional: \.cleanupProfessional; case .spoken: \.cleanupSpoken
+        case .polish: \.cleanupPolish; case .professional: \.cleanupProfessional; case .spoken: \.cleanupSpoken; case .tidy: \.cleanupTidy
         }
     }
 }

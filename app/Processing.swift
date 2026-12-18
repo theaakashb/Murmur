@@ -3,7 +3,7 @@ import Foundation
 // Text processing between transcription and insertion: dictionary, then optional cleanup, then
 // the bound check. Foundation only, so app/check_processing.swift runs on Linux.
 //
-// Order: DictionaryStore.apply runs first and in every mode (Natural with every switch off included), so its
+// Order: DictionaryStore.apply runs first and in every mode (Tidy included), so its
 // preferred spellings are already in the text the cleanup guard compares against. Relevant
 // entries are also passed as allowed terms, and as prompt terms on the Custom Provider route.
 //
@@ -68,10 +68,10 @@ struct ProcessingSettings: Equatable, Sendable {
     var learningEnabled = Prefs.learningEnabled.fallback
     var screenContext = Prefs.screenContext.fallback
 
-    /// Missing or unknown values fall back to the approved defaults (all comforts on, local route).
+    /// Missing or unknown values fall back to the approved defaults (all comforts on, local route); saved switches become a style (`CleanupOptions.migrated`).
     static func load(from defaults: UserDefaults) -> ProcessingSettings {
         var settings = ProcessingSettings()
-        settings.options = CleanupOptions { defaults[$0.setting] }
+        settings.options = CleanupOptions { defaults[$0.setting] }.migrated
         settings.learningEnabled = defaults[Prefs.learningEnabled]
         settings.screenContext = defaults[Prefs.screenContext]
         return settings

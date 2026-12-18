@@ -79,6 +79,8 @@ enum ScreenRequest: Equatable {
     /// Professional above Polish (`CleanupOptions.professional`).
     @Published var cleanupProfessional = Prefs.cleanupProfessional.fallback
     @Published var cleanupSpoken = Prefs.cleanupSpoken.fallback
+    /// Tidy: local rules only, never a model (`CleanupOptions.tidy`).
+    @Published var cleanupTidy = Prefs.cleanupTidy.fallback
     /// Screen context for AI cleanup, opt-in; a writing mode can override it.
     @Published var screenContext = Prefs.screenContext.fallback
     /// Writing modes, saved as soon as they change and read at each recording start.
@@ -485,7 +487,7 @@ enum ScreenRequest: Equatable {
         if panel.runModal() == .OK, let url = panel.url { modelDirectory = url.path }
     }
     /// Settings apply as soon as they change; there is no Apply button. Changes made in the same
-    /// moment (turning every cleanup switch off flips several toggles) apply once. Confirmations still appear,
+    /// moment (choosing a cleanup style sets several flags) apply once. Confirmations still appear,
     /// and Cancel puts the control back.
     func settingsChanged() {
         guard !applyScheduled else { return }
@@ -523,7 +525,7 @@ enum ScreenRequest: Equatable {
             guard alert.runDestructive() == .alertFirstButtonReturn else { historyMode = appliedHistoryMode; return }
         }
         let routes = routeSettings
-        if routes.cleanup == .localModel && appliedRoutes.cleanup != .localModel { LocalModelCleanupProvider().prewarm() }
+        if routes.cleanup == .localModel && appliedRoutes.cleanup != .localModel && !cleanupTidy { LocalModelCleanupProvider().prewarm() }
         appliedRoutes = routes; routes.save(to: .standard)
         appliedRetention = retention
         appliedHistoryMode = historyMode; records?.persistsTranscripts = historyMode.persistsTranscripts
@@ -655,7 +657,7 @@ enum ScreenRequest: Equatable {
             guard let languages = DictationLanguages(codes: Set(dictationLanguages)) else {
                 refuse("Choose at least one supported dictation language.", done: done); return
             }
-            let sendsText = !editing && languages == .english && ((processing?.settings.options.anyEnabled ?? false) || writingModes.contains { $0.enabled && $0.options?.anyEnabled == true })
+            let sendsText = !editing && languages == .english && ((processing?.settings.options.usesRoute ?? false) || writingModes.contains { $0.enabled && $0.options?.usesRoute == true })
             let plan = routePlan(appliedRoutes, cleanupSendsText: sendsText)
             if let refusal = plan.refusal { refuse(refusal, done: done); return }
             let modelPath = speechModelPath(for: languages.localModel)
@@ -1129,7 +1131,8 @@ enum ScreenRequest: Equatable {
         }
         savedEntry.cleanup = detail
         let providers = dictation.providers
-        guard let processing, providers.route != .local || style?.usesEngine == true else {
+        // Tidy runs local rules here on every route, so it never waits on or names a provider.
+        guard let processing, (providers.route != .local && style?.options.tidy != true) || style?.usesEngine == true else {
             complete(processing?.process(text, style: style, providers: providers) ?? ProcessingResult(outcome: .heldForRecovery(raw: text, reason: .cleanerFailed)), entry: savedEntry, store: store, done: done); return
         }
         requestStage = .cleanup; requestDone = done
@@ -1312,7 +1315,6 @@ enum ScreenRequest: Equatable {
         guard let retry else { hasRecoveryAudio = false; return }
         hasRecoveryAudio = ((try? FileManager.default.contentsOfDirectory(at: retry.directory, includingPropertiesForKeys: nil)) ?? []).contains { $0.pathExtension == "wav" }
     }
-    func turnCleanupSwitchesOff() { for flag in CleanupOptions.Flag.toggles { self[keyPath: flag.global] = false } }
     /// Starts (or restarts, when what it loads changed) the warm helper in the background, so the
     /// next dictation does not wait for a model load.
     func prewarm() {

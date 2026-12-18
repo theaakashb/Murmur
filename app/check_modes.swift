@@ -94,7 +94,7 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         let suite = "murmur-modes-check-\(UUID())"
         guard let defaults = UserDefaults(suiteName: suite) else { print("FAIL: no defaults suite"); exit(1) }
         defer { defaults.removePersistentDomain(forName: suite) }
-        let saved = [WritingMode(name: "A", apps: ["a"], websites: ["b.com/c"], triggers: ["d"], options: .allOff, tone: .veryCasual, screenContext: false, instructions: "Short.")]
+        let saved = [WritingMode(name: "A", apps: ["a"], websites: ["b.com/c"], triggers: ["d"], options: CleanupOptions(punctuation: true, spoken: true, tidy: true), tone: .veryCasual, screenContext: false, instructions: "Short.")]
         WritingModes.save(saved, to: defaults)
         check(WritingModes.load(from: defaults) == saved + WritingMode.presets, "modes round-trip through defaults, presets seeded after them")
         check(WritingModes.load(from: UserDefaults(suiteName: suite + "-empty")!) == WritingMode.presets, "no saved modes loads as the presets")
@@ -317,6 +317,29 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         check(!TransformGuard.accepts(input: "do not ship it", output: "Ship it."), "guard rejects a dropped negation")
         check(TransformGuard.accepts(input: "rename the png files actually no make it jpg files too", output: "Rename the PNG and JPG files."), "a correction cue's no is not a negation to keep")
         check(!TransformGuard.accepts(input: "actually no do not rename the png files", output: "Rename the PNG files."), "a real negation after a cue is still kept")
+
+        // MARK: Tidy: local rules only, every rule on, never a model or provider, on every route and in every mode
+        let tidySpy = MockCloudCleaner { _ in "MODEL OUTPUT" }
+        tidySpy.shape = CleanupShape(trustsModel: true, fixedPrompt: true, naturalIsModelPass: true) // The Local model's shape.
+        providers = CleanupProviders(route: .custom, custom: tidySpy, engine: tidySpy)
+        let tidy = CleanupOptions(punctuation: true, spoken: true, tidy: true)
+        check(!tidy.polish && !tidy.professional && !CleanupOptions(professional: true, tidy: true).polish, "Tidy has no model level")
+        var tidySettings = p.settings; tidySettings.options = tidy; tidySettings.screenContext = true
+        try p.update(tidySettings)
+        let tidyRaw = "Um, let's meet Tuesday, no, I mean, Thursday, at the cafe. Two hundred thousand comma one two three."
+        let rules = ProcessingCoordinator.localRules(tidyRaw, terms: [], options: .standard)
+        let tidyGlobal = await p.processAsync(tidyRaw, style: DictationStyle(mode: nil, settings: p.settings, context: ScreenContext(selected: "secret", clipboard: "", window: "")), providers: providers)
+        check(tidyGlobal.outcome == .insert(rules.text) && rules.reason == nil, "Tidy on a model route writes exactly what every local rule writes: \(tidyGlobal.outcome)")
+        check(tidyGlobal.cleanupPath == .localRoute && tidyGlobal.fallback == nil && !tidyGlobal.contextUsed, "Tidy is the local route, not a fallback, and sends no context")
+        check(p.process(tidyRaw, providers: providers).outcome == tidyGlobal.outcome, "the synchronous path writes the same")
+        check(!DictationStyle(mode: nil, settings: p.settings).usesModel && !DictationStyle(mode: nil, settings: p.settings).runsNaturalAsModelPass(on: tidySpy.shape), "Tidy never asks for a model")
+        check(!DictationStyle.needsScreenContext(mode: nil, modes: [], settings: p.settings, cleanup: tidySpy.shape), "Tidy captures no screen context")
+        for mode in [WritingMode(options: tidy, tone: .casual, screenContext: true), WritingMode(options: tidy, transform: .email)] {
+            let out = await p.processAsync(tidyRaw, style: DictationStyle(mode: mode, settings: p.settings, context: ScreenContext(selected: "secret", clipboard: "", window: "")), providers: providers)
+            check(out.cleanupPath == .localRoute && out.engine == nil && !out.contextUsed, "a Tidy mode (even a preset) runs local rules: \(out.outcome)")
+        }
+        check(tidySpy.messages.isEmpty, "Tidy never calls the cleanup provider or the engine")
+        check(CleanupOptions.allOff.migrated == tidy && CleanupOptions(fillers: false, polish: true).migrated == CleanupOptions(punctuation: true, polish: true, spoken: true), "migration: all off is Tidy, otherwise the style with every edit on")
 
         print(failures == 0 ? "\(passes) checks passed, 0 failed" : "\(passes) passed, \(failures) failed")
         exit(failures == 0 ? 0 : 1)

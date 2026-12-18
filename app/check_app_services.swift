@@ -425,6 +425,11 @@ func checkSettingsSearch() {
     let views = ["SettingsView", "SettingsPaneViews", "CleanupStyle"].compactMap { try? String(contentsOf: dir.appendingPathComponent($0 + ".swift"), encoding: .utf8) }.joined()
     let missing = SettingsSearch.all.filter { !SettingsAnchor.all.contains($0.target) && !views.contains("\"\($0.target)\"") }.map(\.title)
     check(views.contains("toggleRow(") && missing.isEmpty, "every search target is an anchor or a label in the settings views: \(missing)")
+    // Users choose only a cleanup style: no view, guide page or search result offers the five cleanup switches.
+    let switches = ["Remove filler words", "Apply spoken corrections", "Format spoken lists", "Fix punctuation and capitalization", "Spoken commands and numbers"]
+    let surfaces = views + ["WelcomeGuideView", "WelcomeGuideText", "SettingsView", "HomeView"].compactMap { try? String(contentsOf: dir.appendingPathComponent($0 + ".swift"), encoding: .utf8) }.joined()
+    check(!surfaces.contains("Flag.toggles") && !surfaces.contains("dynamicMember: toggle") && switches.allSatisfy { !surfaces.contains($0) }, "no settings view or guide page shows a cleanup switch")
+    check(switches.allSatisfy { title in !SettingsSearch.all.contains { $0.title == title } } && SettingsSearch.matches("filler").contains { $0.title == "Cleanup style" } && SettingsSearch.matches("tidy").contains { $0.title == "Cleanup style" }, "search finds the cleanup style, not the old switches")
 }
 
 /// Open at Login is opt-in: launch never registers Murmur, and the Settings toggle decides.

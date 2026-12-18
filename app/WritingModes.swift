@@ -58,8 +58,8 @@ struct DictationStyle: Equatable, Sendable {
                   context: (mode?.screenContext ?? settings.screenContext) ? context : nil)
         transform = mode?.transform
         usesEngine = mode != nil
-        // With every option off nothing runs. Natural keeps it: the Local model cleans Natural with it (the app reads it only then).
-        if !options.anyEnabled { self.context = nil }
+        // With every option off nothing runs, and Tidy sends nothing. Natural keeps it: the Local model cleans Natural with it (the app reads it only then).
+        if !options.usesRoute { self.context = nil }
     }
 
     /// Trigger modes are chosen after transcription, so capture for any enabled candidate that needs it.
@@ -73,10 +73,10 @@ struct DictationStyle: Equatable, Sendable {
     }
 
     /// Natural, with a provider that runs it as one model pass (`CleanupShape.naturalIsModelPass`); a writing mode never does.
-    func runsNaturalAsModelPass(on shape: CleanupShape?) -> Bool { !usesEngine && shape?.naturalIsModelPass == true && options.anyEnabled }
+    func runsNaturalAsModelPass(on shape: CleanupShape?) -> Bool { !usesEngine && shape?.naturalIsModelPass == true && options.usesRoute }
 
-    /// Only the rewrite styles and preset rewrites use the AI model.
-    var usesModel: Bool { options.polish || options.professional || transform != nil }
+    /// Only the rewrite styles and preset rewrites use the AI model; Tidy never does, not even for a preset.
+    var usesModel: Bool { !options.tidy && (options.polish || options.professional || transform != nil) }
 }
 
 enum WritingModes {
@@ -90,7 +90,9 @@ enum WritingModes {
     static func load(from defaults: UserDefaults) -> [WritingMode] {
         var modes: [WritingMode] = []
         if let saved = defaults.data(forKey: defaultsKey) {
-            if let decoded = try? JSONDecoder().decode([WritingMode].self, from: saved) { modes = decoded } else { defaults.set(saved, forKey: unreadableKey) }
+            // A mode's own saved switches become its style (`CleanupOptions.migrated`); "Same as Cleanup" stays nil.
+            if let decoded = try? JSONDecoder().decode([WritingMode].self, from: saved) { modes = decoded.map { var m = $0; m.options = m.options?.migrated; return m } }
+            else { defaults.set(saved, forKey: unreadableKey) }
         }
         if !defaults.bool(forKey: presetsSeededKey) {
             modes += WritingMode.presets.filter { preset in !modes.contains { $0.id == preset.id } }
