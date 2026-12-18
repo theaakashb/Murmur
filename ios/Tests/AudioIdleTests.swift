@@ -101,12 +101,12 @@ final class AudioIdleTests: XCTestCase {
 
 @MainActor
 final class AudioSessionOptionsTests: XCTestCase {
-    /// The iOS 27.3 SDK header says `allowBluetoothA2DP` only adds an output route while recording through the
-    /// category-appropriate input; it does nothing for input and this session plays no audio.
-    func testMixOptionsDoNotUseOutputOnlyBluetoothA2DP() {
+    /// The iOS 27.3 SDK header says `allowBluetoothA2DP` keeps a paired A2DP device as an output route while recording
+    /// through the built-in microphone: other apps' music stays on Bluetooth headphones while listening is on.
+    func testMixOptionsKeepBluetoothA2DPOutputWithoutHFP() {
         XCTAssertTrue(LiveSessionAudio.mixOptions.contains(.mixWithOthers))
         XCTAssertTrue(LiveSessionAudio.mixOptions.contains(.defaultToSpeaker))
-        XCTAssertFalse(LiveSessionAudio.mixOptions.contains(.allowBluetoothA2DP), "A2DP is output only and does not serve input")
-        XCTAssertFalse(LiveSessionAudio.mixOptions.contains(.allowBluetoothHFP), "HFP would move music onto the low-quality HFP route")
+        XCTAssertTrue(LiveSessionAudio.mixOptions.contains(.allowBluetoothA2DP), "without A2DP, music on Bluetooth headphones moves to the speaker")
+        XCTAssertFalse(LiveSessionAudio.mixOptions.contains(.allowBluetoothHFP), "HFP would move music onto the low-quality HFP routeHFP route")
     }
 }

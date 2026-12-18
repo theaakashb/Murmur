@@ -29,13 +29,13 @@ final class LiveSessionAudio: SessionAudio {
     var onLimit: (@Sendable () -> Void)? { get { mic.onLimit } set { mic.onLimit = newValue } }
     var onConfigChange: (@Sendable () -> Void)? { get { mic.onConfigChange } set { mic.onConfigChange = newValue } }
 
-    /// Listening mixes with other audio so music keeps playing through a dictation. Verified against the iOS 27.3 SDK
-    /// headers: `allowBluetoothA2DP` only adds A2DP devices as an *output* route while recording through the
-    /// category-appropriate input, and this session plays nothing, so it is not set. `allowBluetoothHFP` (Bluetooth
-    /// headset microphone input) is also not set: it would move music onto the low-quality HFP route, against the
-    /// owner's "music keeps playing" decision. Measured on an iPhone 16 Pro (iOS 27.3): a background app may not
-    /// interrupt other audio (error 560557684), so pausing music for the dictation is not available.
-    static let mixOptions: AVAudioSession.CategoryOptions = [.mixWithOthers, .defaultToSpeaker]
+    /// Listening mixes with other audio so music keeps playing through a dictation. The iOS 27.3 SDK header says
+    /// `allowBluetoothA2DP` lets a paired A2DP device stay an available output route while recording through the
+    /// category-appropriate input (the built-in microphone), so music playing on Bluetooth headphones stays there.
+    /// `allowBluetoothHFP` (Bluetooth headset microphone input) is not set: it would move music onto the low-quality
+    /// HFP route, against the owner's "music keeps playing" decision. Measured on an iPhone 16 Pro (iOS 27.3): a
+    /// background app may not interrupt other audio (error 560557684), so pausing music for the dictation is not available.
+    static let mixOptions: AVAudioSession.CategoryOptions = [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP]
 
     func start() async throws {
         guard await AVAudioApplication.requestRecordPermission() else { throw SessionError.micDenied }
