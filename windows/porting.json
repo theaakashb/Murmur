@@ -99,7 +99,7 @@
       "csharp": [
         "windows/src/Murmur.Core/Dictionary.cs"
       ],
-      "sha256": "54f6286eeb52afc14125fe2af1aa885598500103c5a36894171cb003051d8435"
+      "sha256": "5fa8acd85e31d08f9580a4ad7d67bc1c400cabbf3cb269261723d3365c9aef78"
     },
     "app/Digests.swift": {
       "csharp": [
@@ -260,7 +260,7 @@
       "csharp": [
         "windows/src/Murmur.Core/OpenAICompatible.cs"
       ],
-      "sha256": "01f3c18e2acb65699dd9179e86bd7a5ddf8928e5e547248c072023f018dc32a7"
+      "sha256": "98444773d33ad70d224f1acd47f833c8dfd28351e5b5684b78293b0558903c58"
     },
     "app/PrivateFiles.swift": {
       "csharp": [
@@ -290,7 +290,7 @@
       "csharp": [
         "windows/src/Murmur.Core/ProviderTypes.cs"
       ],
-      "sha256": "beb3f21556f7d68100468f2efb7f2c66f81015305f66ce8735a323002583a198"
+      "sha256": "191e8ddb21c903f409e8ebb8982443ebb96885950b13a74ee682b0824618b4f0"
     },
     "app/Retention.swift": {
       "csharp": [
@@ -302,7 +302,7 @@
       "csharp": [
         "windows/src/Murmur.Core/Routes.cs"
       ],
-      "sha256": "b6715ef3a98629fd7484e06a6f62225004998a82cd726f34c17407518bcb9241"
+      "sha256": "85a13157c97704467af6899434e9bf130e7f227596921f4aba661eb541fdacd3"
     },
     "app/RuleCleaner.swift": {
       "csharp": [
@@ -502,13 +502,13 @@
       "csharp": [
         "windows/tests/Murmur.Core.Tests/ProvidersTests.cs"
       ],
-      "sha256": "26c4e6c74467237183817c54e00e4e020083c8cf0832609ab9993fa60de06dac"
+      "sha256": "d2236838a42e6ec1fa392f01858d129206574f69fa9812231791ef1337dd8bbb"
     },
     "app/check_routes.swift": {
       "csharp": [
         "windows/tests/Murmur.Core.Tests/RoutesTests.cs"
       ],
-      "sha256": "a38fa4178b94d1a4251e40b7bdedc49c599a743baff9b6492995d3ca7bf1c770"
+      "sha256": "f17cd09e6efc5d3585269a1de46bb73a6d1c5730c1afea30ca364d517a62b5d6"
     },
     "app/check_speakers.swift": {
       "csharp": [

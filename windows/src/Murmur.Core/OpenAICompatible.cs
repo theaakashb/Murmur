@@ -19,13 +19,43 @@ public static class OpenAITranscriptionFormat
         var documented = VerboseJSONHosts.Contains(endpoint.Host.ToLowerInvariant());
         var format = documented && model.ToLowerInvariant().Contains("whisper") ? "verbose_json" : "json";
         var fields = new List<(string, string)> { ("model", model), ("response_format", format), ("temperature", "0") };
-        if (!string.IsNullOrEmpty(audio.Language)) fields.Add(("language", audio.Language));
-        // Whisper treats prompt text as prior transcript context and can echo it. Apply dictionary
-        // spellings after transcription; compatible endpoints have no shared structured vocabulary field.
+        // OpenAI documents `languages[]` (an array) for gpt-transcribe; every other model keeps `language`.
+        if (!string.IsNullOrEmpty(audio.Language))
+            fields.Add(IsGPTTranscribe(endpoint, model) ? ("languages[]", audio.Language) : ("language", audio.Language));
+        // Whisper treats prompt text as prior transcript context and can echo it, so no `prompt` is ever sent.
+        // Compatible endpoints share no vocabulary field; only OpenAI's documented `keywords` goes out (below).
+        if (IsGPTTranscribe(endpoint, model)) fields.AddRange(Keywords(audio.Vocabulary).Select(term => ("keywords[]", term)));
         var request = new ProviderRequest { Method = "POST", Url = endpoint };
         if (LocalEndpoint.Sendable(apiKey, endpoint) is APIKey key) request = request.WithHeader("Authorization", $"Bearer {key.Secret}");
         return request.WithHeader("Content-Type", $"multipart/form-data; boundary={boundary}").WithHeader("Accept", "application/json")
             with { Body = Multipart.Body(boundary, fields, "file", audio.Filename, audio.MimeType, audio.Data) };
+    }
+
+    /// <summary>OpenAI documents <c>languages[]</c> and <c>keywords[]</c> for <c>gpt-transcribe</c> only (keywords are hints, not required output).
+    /// Groq has only <c>prompt</c>, xAI and ElevenLabs use other endpoints, so no other host gets these fields.</summary>
+    public static bool IsGPTTranscribe(ProviderUrl endpoint, string model) =>
+        endpoint.Host.ToLowerInvariant() == "api.openai.com" && model.ToLowerInvariant() == "gpt-transcribe";
+
+    // OpenAI states no count or length limit; these caps are Murmur's own (a dictionary can hold more).
+    // shortcut: first 100 terms in dictionary order, none ranked by relevance; revisit if a limit is documented.
+    public const int MaxKeywords = 100;
+    public const int MaxKeywordLength = 50;
+
+    /// <summary>Trimmed, deduplicated terms that OpenAI accepts: one line, no <c>&lt;</c> or <c>&gt;</c>. The API rejects the whole
+    /// request on those characters, so a term holding one is left out rather than risking the dictation.</summary>
+    public static IReadOnlyList<string> Keywords(IReadOnlyList<string> terms)
+    {
+        var seen = new HashSet<string>();
+        var kept = new List<string>();
+        foreach (var raw in terms)
+        {
+            if (kept.Count >= MaxKeywords) break;
+            var term = SwiftText.TrimWhitespaceAndNewlines(raw);
+            // Swift checks unicode scalars: "\r\n" is one Character there, so a Character test would miss a bare CR or LF.
+            var usable = term.Length > 0 && SwiftText.Count(term) <= MaxKeywordLength && !term.Any(c => c is '<' or '>' or '\r' or '\n');
+            if (usable && seen.Add(term.ToLowerInvariant())) kept.Add(term);
+        }
+        return kept;
     }
 
     // shortcut: Whisper's own defaults (no_speech_threshold, logprob_threshold), not yet calibrated against real dictations; tune with the Mac.
@@ -199,17 +229,19 @@ public sealed record OpenAICompatibleTranscriptionProvider : IDetailedTranscribe
     public ProviderUrl Endpoint => Server.BaseURL.Appending("/v1/audio/transcriptions");
     public string? ModelID => Server.Model;
 
-    public DataDisclosure Disclosure
+    public DataDisclosure Disclosure => DisclosureSending(OpenAITranscriptionFormat.IsGPTTranscribe(Endpoint, Server.Model));
+    /// <summary>Meetings send no dictionary terms (<see cref="CloudTranscription.RunAsync(ITranscriptionProvider, byte[], CancellationToken)"/> passes none), so this drops the spellings clause.</summary>
+    public DataDisclosure MeetingDisclosure => DisclosureSending(false);
+
+    DataDisclosure DisclosureSending(bool terms)
     {
-        get
-        {
-            var locality = Server.Locality;
-            if (locality.IsOnDevice)
-                return new DataDisclosure(Id, ProcessingStage.Transcription, Server.Address, [], ["the recorded audio", "the dictionary", "history"],
-                                          "Audio goes only to the server on this Mac; its logging settings apply.");
-            return new DataDisclosure(Id, ProcessingStage.Transcription, locality.Host!, ["audio"], ["dictionary", "history"], "Server retention applies.",
-                                      locality.Encrypted ? null : "Audio is sent over unencrypted http. Your API key is not sent; use https to send it.");
-        }
+        var locality = Server.Locality;
+        if (locality.IsOnDevice)
+            return new DataDisclosure(Id, ProcessingStage.Transcription, Server.Address, [], ["the recorded audio", "the dictionary", "history"],
+                                      "Audio goes only to the server on this Mac; its logging settings apply.");
+        return new DataDisclosure(Id, ProcessingStage.Transcription, locality.Host!, terms ? ["audio", "dictionary spellings"] : ["audio"],
+                                  terms ? ["history"] : ["dictionary", "history"], "Server retention applies.",
+                                  locality.Encrypted ? null : "Audio is sent over unencrypted http. Your API key is not sent; use https to send it.");
     }
 
     public ProviderRequest MakeRequest(AudioPayload audio, string? boundary = null) =>

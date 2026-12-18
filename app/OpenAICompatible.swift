@@ -15,9 +15,13 @@ enum OpenAITranscriptionFormat {
         let documented = ["api.groq.com", "api.openai.com"].contains(endpoint.host?.lowercased() ?? "")
         let format = documented && model.lowercased().contains("whisper") ? "verbose_json" : "json"
         var fields: [(name: String, value: String)] = [("model", model), ("response_format", format), ("temperature", "0")]
-        if let language = audio.language, !language.isEmpty { fields.append(("language", language)) }
-        // Whisper treats prompt text as prior transcript context and can echo it. Apply dictionary
-        // spellings after transcription; compatible endpoints have no shared structured vocabulary field.
+        // OpenAI documents `languages[]` (an array) for gpt-transcribe; every other model keeps `language`.
+        if let language = audio.language, !language.isEmpty {
+            fields.append(isGPTTranscribe(endpoint: endpoint, model: model) ? ("languages[]", language) : ("language", language))
+        }
+        // Whisper treats prompt text as prior transcript context and can echo it, so no `prompt` is ever sent.
+        // Compatible endpoints share no vocabulary field; only OpenAI's documented `keywords` goes out (below).
+        if isGPTTranscribe(endpoint: endpoint, model: model) { fields += keywords(audio.vocabulary).map { ("keywords[]", $0) } }
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         if let apiKey = LocalEndpoint.sendable(apiKey, to: endpoint) { request.setValue("Bearer \(apiKey.secret)", forHTTPHeaderField: "Authorization") }
@@ -25,6 +29,28 @@ enum OpenAITranscriptionFormat {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.httpBody = Multipart.body(boundary: boundary, fields: fields, fileField: "file", filename: audio.filename, mimeType: audio.mimeType, fileData: audio.data)
         return request
+    }
+
+    /// OpenAI documents `languages[]` and `keywords[]` for `gpt-transcribe` only (keywords are hints, not required output).
+    /// Groq has only `prompt`, xAI and ElevenLabs use other endpoints, so no other host gets these fields.
+    static func isGPTTranscribe(endpoint: URL, model: String) -> Bool {
+        endpoint.host?.lowercased() == "api.openai.com" && model.lowercased() == "gpt-transcribe"
+    }
+    // OpenAI states no count or length limit; these caps are Murmur's own (a dictionary can hold more).
+    // shortcut: first 100 terms in dictionary order, none ranked by relevance; revisit if a limit is documented.
+    static let maxKeywords = 100
+    static let maxKeywordLength = 50
+    /// Trimmed, deduplicated terms that OpenAI accepts: one line, no `<` or `>`. The API rejects the whole
+    /// request on those characters, so a term holding one is left out rather than risking the dictation.
+    static func keywords(_ terms: [String]) -> [String] {
+        var seen = Set<String>(), kept: [String] = []
+        for raw in terms where kept.count < maxKeywords {
+            let term = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Unicode scalars: "\r\n" is one Character, so a Character test would miss a bare CR or LF.
+            let usable = !term.isEmpty && term.count <= maxKeywordLength && !term.unicodeScalars.contains { "<>\r\n".unicodeScalars.contains($0) }
+            if usable && seen.insert(term.lowercased()).inserted { kept.append(term) }
+        }
+        return kept
     }
 
     // ponytail: Whisper's own defaults (no_speech_threshold, logprob_threshold), not yet calibrated
@@ -192,7 +218,10 @@ struct OpenAICompatibleTranscriptionProvider: DetailedTranscriber {
 
     var endpoint: URL { URL(string: server.baseURL.absoluteString + "/v1/audio/transcriptions")! }
     var modelID: String? { server.model }
-    var disclosure: DataDisclosure {
+    var disclosure: DataDisclosure { disclosureSending(terms: OpenAITranscriptionFormat.isGPTTranscribe(endpoint: endpoint, model: server.model)) }
+    /// Meetings send no dictionary terms (`CloudTranscription.run` passes none), so this drops the spellings clause.
+    var meetingDisclosure: DataDisclosure { disclosureSending(terms: false) }
+    private func disclosureSending(terms: Bool) -> DataDisclosure {
         switch server.locality {
         case .onDevice:
             return DataDisclosure(provider: id, stage: .transcription, destinationHost: server.address,
@@ -200,8 +229,8 @@ struct OpenAICompatibleTranscriptionProvider: DetailedTranscriber {
                                   retentionNote: "Audio goes only to the server on this Mac; its logging settings apply.")
         case .leavesDevice(let host, let encrypted):
             return DataDisclosure(provider: id, stage: .transcription, destinationHost: host,
-                                  leavesDevice: ["audio"],
-                                  staysOnDevice: ["dictionary", "history"],
+                                  leavesDevice: terms ? ["audio", "dictionary spellings"] : ["audio"],
+                                  staysOnDevice: terms ? ["history"] : ["dictionary", "history"],
                                   retentionNote: "Server retention applies.",
                                   warning: encrypted ? nil : "Audio is sent over unencrypted http. Your API key is not sent; use https to send it.")
         }

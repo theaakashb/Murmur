@@ -442,6 +442,10 @@ public sealed class DictionaryStore
         }
     }
 
+    /// <summary>Preferred spellings only, never variants, of enabled entries that are not command targets: the
+    /// words a cloud transcriber with a documented vocabulary field may receive with the audio.</summary>
+    public IReadOnlyList<string> TranscriptionTerms => entries.Where(e => e.Enabled && !IsCommandTarget(e)).Select(e => e.Preferred).ToList();
+
     /// <summary>
     /// Entries a cloud stage may receive for this text: enabled entries whose preferred spelling
     /// or a variant occurs in the text as whole words, then up to <see cref="MaxNearMatches"/> entries whose

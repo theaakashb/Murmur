@@ -423,6 +423,17 @@ public class RoutesTests
 
     static ProcessingCoordinator Coordinator(Func<string, bool>? isCommonWord = null) => new(TempDirs.New("routes"), new InMemorySettingsStore(), isCommonWord);
 
+    [Fact]
+    public void MeetingDisclosureOmitsSpellings()
+    {
+        var settings = new RouteSettings { Transcription = TranscriptionRoute.Cloud, CustomTranscriptionAPIBaseURL = "https://api.openai.com", CustomTranscriptionModel = "gpt-transcribe" };
+        var dictation = RoutePlan.Make(settings, false, _ => TestKey);
+        var meeting = RoutePlan.Make(settings, false, _ => TestKey, meeting: true);
+        Assert.Contains("dictionary spellings", DisclosureText.Summary(dictation, ProcessingStage.Transcription));
+        var summary = DisclosureText.Summary(meeting, ProcessingStage.Transcription);
+        Assert.True(summary is not null && !summary.Contains("spellings") && summary.Contains("Sends audio to"), "meeting disclosure names no spellings");
+    }
+
     // MARK: dictionaryTranscriptionChecks
 
     [Fact]
@@ -442,6 +453,20 @@ public class RoutesTests
         Assert.True(p.Process(text).Text == "Call Aakash and spaceyboi.", "manual and learned variants correct without ASR hints or cleanup");
         var body = Encoding.UTF8.GetString(transport.Requests[^1].Body ?? []);
         Assert.True(!body.Contains("name=\"prompt\"") && !body.Contains("Shelfmate"), "whole dictionary stays out of custom ASR");
+        // OpenAI documents `keywords[]` for gpt-transcribe: only enabled preferred spellings go with the audio.
+        var speech = WAVAudio.EncodePCM16(Tone(1, 0.3f), 48_000);
+        var terms = p.Dictionary.TranscriptionTerms;
+        Assert.Equal(["Aakash", "spaceyboi", "Shelfmate"], terms);
+        var openAI = new OpenAICompatibleTranscriptionProvider("https://api.openai.com", "gpt-transcribe", TestKey);
+        var keyed = new CannedTransport(200, JsonSerializer.Serialize(new { text = raw }));
+        var (keyedOutcome, _) = await CloudTranscription.RunDetailedAsync(openAI with { Transport = keyed }, speech, vocabulary: terms);
+        Assert.Equal(raw, Assert.IsType<CloudTranscriptionOutcome.Transcript>(keyedOutcome).Text);
+        var keyedBody = Encoding.UTF8.GetString(keyed.Requests[^1].Body ?? []);
+        foreach (var term in terms) Assert.Contains($"name=\"keywords[]\"\r\n\r\n{term}\r\n", keyedBody);
+        Assert.True(!keyedBody.Contains("Akash") && !keyedBody.Contains("spacey boy") && !keyedBody.Contains(raw) && !keyedBody.Contains("name=\"prompt\""), "variants, transcripts and prompts are not sent");
+        var none = new CannedTransport(200, JsonSerializer.Serialize(new { text = raw }));
+        await CloudTranscription.RunDetailedAsync(openAI with { Transport = none }, speech);
+        Assert.DoesNotContain("keywords", Encoding.UTF8.GetString(none.Requests[^1].Body ?? []));
         Assert.True(p.Process("Send a shelf made report.").Text == "Send a shelf made report.", "preferred-only learned entry does not make all-off correction fuzzy");
         p.Update(p.Settings with { Route = CleanupRoute.Cloud, Options = CleanupOptions.Standard with { Polish = true } });
         p.CloudCleaner = new MockCleaner(text: "Send a Shelfmate report.");

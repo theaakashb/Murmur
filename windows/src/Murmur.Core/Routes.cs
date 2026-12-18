@@ -236,8 +236,9 @@ public sealed record RoutePlan(ITranscriptionProvider? Transcriber, ICleanupProv
     public bool UsesLocalModel => Transcriber is null && Refusal is null;
 
     /// <summary><paramref name="cleanupSendsText"/> is false when every cleanup option is off: the provider is not called
-    /// then, so nothing is sent and no key is needed.</summary>
-    public static RoutePlan Make(RouteSettings settings, bool cleanupSendsText, Func<ProviderID, APIKey?> key)
+    /// then, so nothing is sent and no key is needed. <paramref name="meeting"/> is true for meeting transcription, which
+    /// sends no dictionary terms, so its disclosure is the transcriber's <see cref="ITranscriptionProvider.MeetingDisclosure"/>.</summary>
+    public static RoutePlan Make(RouteSettings settings, bool cleanupSendsText, Func<ProviderID, APIKey?> key, bool meeting = false)
     {
         var stages = new List<DataDisclosure>();
         string? refusal = null;
@@ -247,7 +248,7 @@ public sealed record RoutePlan(ITranscriptionProvider? Transcriber, ICleanupProv
             case TranscriptionRoute.Cloud:
                 transcriber = Routes.MakeTranscriptionProvider(key(ProviderID.CustomTranscription), settings.CustomTranscriptionAPIBaseURL, settings.CustomTranscriptionModel);
                 if (transcriber is null) refusal = ProviderError.InvalidConfiguration(ProviderID.CustomAPI).UserMessage;
-                if (transcriber?.Disclosure is { StaysOnThisMac: false } disclosure) stages.Add(disclosure);
+                if ((meeting ? transcriber?.MeetingDisclosure : transcriber?.Disclosure) is { StaysOnThisMac: false } disclosure) stages.Add(disclosure);
                 break;
         }
         ICleanupProvider? cleaner = null;
@@ -326,7 +327,8 @@ public static class CloudTranscription
     public static async Task<CloudTranscriptionOutcome> RunAsync(ITranscriptionProvider provider, byte[] audioData, CancellationToken cancellationToken = default) =>
         (await RunDetailedAsync(provider, audioData, cancellationToken: cancellationToken).ConfigureAwait(false)).Outcome;
 
-    public static async Task<(CloudTranscriptionOutcome Outcome, CloudTranscriptionDetail Detail)> RunDetailedAsync(ITranscriptionProvider provider, string audioFile, DictationLanguages? languages = null, CancellationToken cancellationToken = default)
+    public static async Task<(CloudTranscriptionOutcome Outcome, CloudTranscriptionDetail Detail)> RunDetailedAsync(ITranscriptionProvider provider, string audioFile, DictationLanguages? languages = null,
+        IReadOnlyList<string>? vocabulary = null, CancellationToken cancellationToken = default)
     {
         byte[] data;
         try { data = await File.ReadAllBytesAsync(audioFile, cancellationToken).ConfigureAwait(false); }
@@ -334,15 +336,18 @@ public static class CloudTranscription
         {
             return (new CloudTranscriptionOutcome.Failed(UnreadableAudio, true), new CloudTranscriptionDetail());
         }
-        return await RunDetailedAsync(provider, data, languages, cancellationToken).ConfigureAwait(false);
+        return await RunDetailedAsync(provider, data, languages, vocabulary, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>One provider call at most: silence pre-check, then one request, no retry, no fallback.
-    /// No dictionary-derived prompt is ever attached (VOCABULARY.md).
+    /// No free-form prompt is ever attached; <paramref name="vocabulary"/> (preferred spellings) reaches only a provider with a
+    /// documented vocabulary field (VOCABULARY.md).
     /// The detail (clip loudness, pre-check, segments) is for History; it never changes the outcome.</summary>
-    public static async Task<(CloudTranscriptionOutcome Outcome, CloudTranscriptionDetail Detail)> RunDetailedAsync(ITranscriptionProvider provider, byte[] audioData, DictationLanguages? languages = null, CancellationToken cancellationToken = default)
+    public static async Task<(CloudTranscriptionOutcome Outcome, CloudTranscriptionDetail Detail)> RunDetailedAsync(ITranscriptionProvider provider, byte[] audioData, DictationLanguages? languages = null,
+        IReadOnlyList<string>? vocabulary = null, CancellationToken cancellationToken = default)
     {
         var prepared = CloudAudio.Prepare(audioData, (languages ?? DictationLanguages.English).CloudHint);
+        if (vocabulary is not null) prepared = prepared with { Payload = prepared.Payload with { Vocabulary = vocabulary } };
         var detail = new CloudTranscriptionDetail { ClipSeconds = prepared.Duration, SilencePeak = prepared.Peak };
         if (prepared.Payload.Levels is { } levels && OpenAITranscriptionFormat.PeakPercentiles(levels) is var (p50, p90)) { detail.PeakP50 = p50; detail.PeakP90 = p90; }
         if (provider is ISilencePrecheckedTranscriber checker && prepared.Peak is float peak)
