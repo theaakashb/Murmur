@@ -28,6 +28,7 @@ final class GuidePreviewStateTests: XCTestCase {
         s.finish(text: "um hello there", seconds: 2)
         s.begin(rules: [.strict: "Hello there."])
         XCTAssertEqual(s.preview(.strict), .ready("Hello there."))
+        XCTAssertEqual(s.preview(.tidy), .loading)
         XCTAssertEqual(s.preview(.polish), .loading)
         XCTAssertEqual(s.header, GuideText.voiceShort(sample: false, styles: 1))
         XCTAssertEqual(s.notice(cleanupReady: false, cleanupPercent: 40), GuideText.cleanupWaiting(40))
@@ -38,31 +39,32 @@ final class GuidePreviewStateTests: XCTestCase {
         XCTAssertEqual(s.styleCount, 2)
     }
 
-    func testThreeStylesWithoutFaithful() {
-        XCTAssertEqual(Style.allCases, [.strict, .polish, .professional])
-        XCTAssertEqual(Style.allCases.map(\.label), ["Natural", "Polish", "Professional"])
+    func testFourStylesInMacOrderWithTidy() {
+        XCTAssertEqual(Style.allCases, [.tidy, .strict, .polish, .professional])
+        XCTAssertEqual(Style.allCases.map(\.label), ["Tidy", "Natural", "Polish", "Professional"])
         XCTAssertEqual(GuideText.tone.count, Style.allCases.count)
     }
 
-    func testSampleShowsThreeWays() {
+    func testSampleShowsEveryStyle() {
         var s = GuidePreviewState()
         s.useSample()
-        s.begin(rules: Dictionary(uniqueKeysWithValues: zip(Style.allCases, ["a", "b", "c"])))
-        XCTAssertEqual(s.header, GuideText.voiceShort(sample: true, styles: 3))
+        s.begin(rules: [.tidy: "a", .strict: "a", .polish: "b", .professional: "c"])
+        XCTAssertEqual(s.header, GuideText.voiceShort(sample: true, styles: 4))
         XCTAssertNil(s.notice(cleanupReady: false, cleanupPercent: nil))
     }
 
-    func testInstantRulesDropFillers() {
+    func testInstantRulesDropFillersForTidyAndNatural() {
         let r = GuidePreviews.instant("um let's meet at noon")
-        XCTAssertEqual(Set(r.keys), [.strict])
+        XCTAssertEqual(Set(r.keys), [.tidy, .strict])
         XCTAssertFalse(r[.strict]!.lowercased().hasPrefix("um"))
+        XCTAssertEqual(r[.tidy], r[.strict], "without the cleanup model Tidy and Natural read the same")
     }
 
-    /// When the cleanup model is neither ready nor downloading, the guide offers Word for word instead of waiting.
-    func testWordForWordOfferedWhenCleanupIsUnavailable() {
-        XCTAssertTrue(GuidePreviews.offersWordForWord(cleanupReady: false, downloading: false))
-        XCTAssertFalse(GuidePreviews.offersWordForWord(cleanupReady: false, downloading: true))
-        XCTAssertFalse(GuidePreviews.offersWordForWord(cleanupReady: true, downloading: false))
+    /// When the cleanup model is neither ready nor downloading, Tidy is the offer that works without it.
+    func testTidyOfferedWhenCleanupIsUnavailable() {
+        XCTAssertTrue(GuidePreviews.offersTidy(cleanupReady: false, downloading: false))
+        XCTAssertFalse(GuidePreviews.offersTidy(cleanupReady: false, downloading: true))
+        XCTAssertFalse(GuidePreviews.offersTidy(cleanupReady: true, downloading: false))
     }
 
     func testWaitForCleanupModelReturnsWhenReadyOrNotDownloading() async throws {

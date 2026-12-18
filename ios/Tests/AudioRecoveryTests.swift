@@ -190,6 +190,7 @@ final class AudioRecoveryTests: XCTestCase {
         let archive: RecordingArchive
         let audio: SpySessionAudio
         let session: ListeningSession
+        let live: RecordingLiveActivity
     }
 
     private func rig() -> Rig {
@@ -200,10 +201,11 @@ final class AudioRecoveryTests: XCTestCase {
         let store = SharedStore(dir: root.appendingPathComponent("shared"))
         let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
         let audio = SpySessionAudio()
+        let live = RecordingLiveActivity()
         let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { AudioFakePipeline() },
-                                       audio: audio, defaults: defaults)
+                                       audio: audio, defaults: defaults, live: live)
         addTeardownBlock { @MainActor in session.stop() }
-        return Rig(store: store, archive: archive, audio: audio, session: session)
+        return Rig(store: store, archive: archive, audio: audio, session: session, live: live)
     }
 
     private func waitUntil(_ condition: @escaping () -> Bool, timeout: TimeInterval = 5) async {
@@ -217,8 +219,9 @@ final class AudioRecoveryTests: XCTestCase {
         NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: nil, userInfo: info)
     }
 
-    private func routeChanged() {
-        NotificationCenter.default.post(name: AVAudioSession.routeChangeNotification, object: nil, userInfo: nil)
+    private func routeChanged(reason: AVAudioSession.RouteChangeReason = .newDeviceAvailable) {
+        NotificationCenter.default.post(name: AVAudioSession.routeChangeNotification, object: nil,
+                                       userInfo: [AVAudioSessionRouteChangeReasonKey: reason.rawValue])
     }
 
     // MARK: Interruptions
@@ -396,5 +399,49 @@ final class AudioRecoveryTests: XCTestCase {
         interrupt(.ended, options: [.shouldResume])
         await waitUntil { r.audio.restartCount == 1 }
         XCTAssertEqual(r.session.state, .listening)
+    }
+
+    /// Regression (follow-up 2): a route change that cannot move the input — our own `setCategory` arrives as
+    /// `.categoryChange`, an output override as `.override` — must not restart capture, because every restart
+    /// clears the pre-roll ring and drops the first half second of a cold-start recording.
+    func testRouteChangeThatDoesNotMoveTheInputDoesNotRestartCapture() async throws {
+        let r = rig()
+        try await r.session.start()
+        routeChanged(reason: .categoryChange)
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(r.audio.restartCount, 0, "our own setCategory restarted capture and dropped the pre-roll")
+        routeChanged(reason: .override)
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(r.audio.restartCount, 0, "an output-only override restarted capture")
+        XCTAssertEqual(r.session.state, .listening)
+        XCTAssertNil(r.session.lastError)
+
+        // A device change still restarts capture once, coalesced as before.
+        routeChanged(reason: .oldDeviceUnavailable)
+        r.audio.onConfigChange?()
+        await waitUntil { r.audio.restartCount == 1 }
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(r.audio.restartCount, 1, "one device change restarted capture more than once")
+        XCTAssertEqual(r.session.state, .listening)
+    }
+
+    /// A dictation in flight across a filtered route change keeps its capture and samples.
+    func testDictationSurvivesACategoryChangeWithoutARestart() async throws {
+        let r = rig()
+        try await r.session.start()
+        let req = UUID()
+        r.store.request = KeyboardRequest(id: req, field: UUID())
+        r.audio.samples = speech
+        await r.session.beginDictation(source: .keyboard)
+        XCTAssertTrue(r.audio.capturing)
+        routeChanged(reason: .categoryChange)
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(r.audio.restartCount, 0, "a category change restarted capture mid-dictation")
+        XCTAssertEqual(r.session.state, .dictating)
+        XCTAssertTrue(r.audio.capturing)
+        r.session.finishDictation()
+        await waitUntil { r.session.state == .listening }
+        XCTAssertEqual(r.store.pending?.cleaned, "Hello there.")
+        XCTAssertNil(r.store.pending?.failure)
     }
 }

@@ -9,20 +9,23 @@ actor DictationCleanup {
     private static let punctuationOnly = CleanupOptions(fillers: false, corrections: false, lists: false, punctuation: true)
     private let cleaner: CleanupEngine
     private let modelURL: () -> URL?
-    private let storedOptions: () -> CleanupOptions
+    private let storedOptions: () -> CleanupOptions?
     private var loading: Task<Void, Error>?
     /// Dictionary terms the guard may respell to, and the model's `[vocab:]` line.
     var terms: [String] = []
 
-    init(cleaner: CleanupEngine, modelURL: @escaping () -> URL?, options: @escaping () -> CleanupOptions = { CleanupSettings.options() }) {
+    init(cleaner: CleanupEngine, modelURL: @escaping () -> URL?, options: @escaping () -> CleanupOptions? = { nil }) {
         self.cleaner = cleaner; self.modelURL = modelURL; self.storedOptions = options
     }
 
-    /// Natural with every switch off keeps the words as said. Natural (`.strict`) is one Polish model pass held to the full guard; Polish and Professional are trusted (malfunction checks only), as on the Mac. Choosing Polish or Professional over every switch off restores the standard edits.
-    static func settings(_ style: Style, options: CleanupOptions) -> (options: CleanupOptions, trusted: Bool) {
-        var o = options
-        if style.needsModel, !o.anyEnabled { o = .standard }
+    /// The iPhone's styles carry their own edits (the switches are gone): every style runs the standard edits.
+    /// Natural (`.strict`) is one Polish model pass held to the full guard; Polish and Professional are trusted
+    /// (malfunction checks only), as on the Mac. Tidy never reaches the model at all (see `cleanup`).
+    static func settings(_ style: Style, options: CleanupOptions?) -> (options: CleanupOptions, trusted: Bool) {
+        var o = options ?? .standard
         switch style {
+        case .tidy:
+            return (o, false)
         case .strict:
             if o.anyEnabled { o.polish = true }
             o.professional = false
@@ -36,9 +39,14 @@ actor DictationCleanup {
         }
     }
 
-    /// Word for word (every switch off) returns the words untouched and never touches the model. When the model is
-    /// missing or cannot load, the local rules alone clean the text instead of failing the dictation.
+    /// Tidy is the local rules alone with every rule on: the cleanup model is never loaded, present or not.
+    /// For the other styles, when the model is missing or cannot load, the local rules alone clean the text
+    /// instead of failing the dictation.
     func cleanup(raw: String, style: Style, options: CleanupOptions? = nil) async throws -> String {
+        if style == .tidy {
+            let o = options ?? .standard
+            return raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? raw : Self.localOnly(raw, terms: terms, options: o)
+        }
         let (options, trusted) = Self.settings(style, options: options ?? storedOptions())
         if !options.anyEnabled || raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return raw }
         guard let url = modelURL() else { return Self.localOnly(raw, terms: terms, options: options) }
@@ -61,7 +69,7 @@ actor DictationCleanup {
         return parts.joined(separator: " ")
     }
 
-    /// Loads the cleanup model on CPU when it is present; false when it is missing or cannot load, so the guide can offer Word for word.
+    /// Loads the cleanup model on CPU when it is present; false when it is missing or cannot load, so the guide can offer Natural instead.
     func prepareModel() async -> Bool {
         guard let url = modelURL() else { return false }
         do { try await ready(url); return true } catch { return false }
@@ -73,9 +81,9 @@ actor DictationCleanup {
         if loading == nil { loading = Task { try await cleaner.load(model: url, gpuLayers: 0) } }
         do { try await loading?.value } catch { loading = nil; throw error }
     }
-    /// Loads the cleanup model ahead of the first cleanup, when this style uses it.
+    /// Loads the cleanup model ahead of the first cleanup, when this style uses it. Tidy never does.
     func warm(style: Style, options: CleanupOptions? = nil) async {
-        if Self.settings(style, options: options ?? storedOptions()).options.anyEnabled, let url = modelURL() { try? await ready(url) }
+        if style != .tidy, let url = modelURL() { try? await ready(url) }
     }
 
     private func clean(_ section: String, style: Style, options: CleanupOptions, trusted: Bool) async -> String {

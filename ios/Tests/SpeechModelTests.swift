@@ -4,7 +4,7 @@ import XCTest
 
 private final class FakeTranscriber: Transcriber, @unchecked Sendable {
     private let lock = NSLock()
-    private var _loads = 0, _transcribes = 0, _loadError: Error?
+    private var _loads = 0, _transcribes = 0, _unloads = 0, _loadError: Error?
     var gate: Gate?
     var loadError: Error? {
         get { lock.lock(); defer { lock.unlock() }; return _loadError }
@@ -12,6 +12,7 @@ private final class FakeTranscriber: Transcriber, @unchecked Sendable {
     }
     var loads: Int { lock.lock(); defer { lock.unlock() }; return _loads }
     var transcribes: Int { lock.lock(); defer { lock.unlock() }; return _transcribes }
+    var unloads: Int { lock.lock(); defer { lock.unlock() }; return _unloads }
     var text = "word for word stays as spoken"
 
     func load() async throws {
@@ -23,7 +24,7 @@ private final class FakeTranscriber: Transcriber, @unchecked Sendable {
         lock.lock(); _transcribes += 1; lock.unlock()
         return text
     }
-    func unload() {}
+    func unload() { lock.lock(); _unloads += 1; lock.unlock() }
 }
 
 private final class Gate: @unchecked Sendable {
@@ -170,22 +171,62 @@ final class SpeechModelTests: XCTestCase {
         XCTAssertEqual(fake.loads, 0)
     }
 
-    /// Word for word through the live pipeline transcribes with the shared loader and never touches cleanup.
-    func testWordForWordPipelineSkipsCleanup() async throws {
+    /// Regression (follow-up 1): after a memory-pressure unload, readiness says unloaded instead of ready,
+    /// and the next use loads the model again.
+    func testUnloadShowsUnloadedAndReloadsOnTheNextUse() async throws {
+        let fake = FakeTranscriber()
+        let model = makeModel(fake)
+        try await model.prepare()
+        XCTAssertEqual(model.state, .ready)
+        await model.unload()
+        XCTAssertEqual(fake.unloads, 1)
+        XCTAssertEqual(model.state, .unloaded, "readiness still said ready after the model was freed")
+        try await model.prepare()
+        XCTAssertEqual(model.state, .ready)
+        XCTAssertEqual(fake.loads, 2, "the next use did not reload the model")
+    }
+
+    /// Regression (follow-up 1): the pipeline's warm-up (listening begins, a dictation starts) reloads an unloaded
+    /// model, so the reload happens while the user talks rather than after they stop.
+    func testWarmReloadsAnUnloadedSpeechModel() async throws {
+        let fake = FakeTranscriber()
+        let speech = makeModel(fake)
+        let pipeline = LocalDictationPipeline(speech: speech, cleanup: DictationCleanup(cleaner: SpyCleaner(), modelURL: { nil }))
+        await pipeline.warm(style: .polish)
+        XCTAssertEqual(fake.loads, 1)
+        await speech.unload()
+        XCTAssertEqual(fake.unloads, 1)
+        await pipeline.warm(style: .polish)
+        XCTAssertEqual(fake.loads, 2, "warm after an unload left the model unloaded until the user stopped talking")
+        XCTAssertEqual(speech.state, .ready)
+    }
+
+    /// The model reports whether its files are on disk, for the cold-start gate (follow-up 3).
+    func testHasFilesFollowsTheFilesOnDisk() {
+        var files = false
+        let model = makeModel(FakeTranscriber(), filesPresent: { files })
+        XCTAssertFalse(model.hasFiles)
+        files = true
+        XCTAssertTrue(model.hasFiles)
+    }
+
+    /// Tidy through the live pipeline transcribes with the shared loader and never touches the cleanup model.
+    func testTidyPipelineSkipsTheCleanupModel() async throws {
         let fake = FakeTranscriber()
         let speech = makeModel(fake)
         let spy = SpyCleaner()
         var modelLookups = 0
-        let cleanup = DictationCleanup(cleaner: spy, modelURL: { modelLookups += 1; return stubModel }, options: { .allOff })
+        let cleanup = DictationCleanup(cleaner: spy, modelURL: { modelLookups += 1; return stubModel })
         let pipeline = LocalDictationPipeline(speech: speech, cleanup: cleanup)
 
-        await pipeline.warm(style: .strict)
-        let result = try await pipeline.run(samples: [0.1], style: .strict)
+        await pipeline.warm(style: .tidy)
+        let result = try await pipeline.run(samples: [0.1], style: .tidy)
         XCTAssertEqual(result.raw, fake.text)
-        XCTAssertEqual(result.cleaned, fake.text)
+        XCTAssertEqual(result.cleaned, DictationCleanup.localRules(fake.text, terms: [], options: .standard).text,
+                       "Tidy did not run the local rules with every rule on")
         XCTAssertEqual(fake.loads, 1, "warm and run share the one load")
         XCTAssertEqual(spy.loads, 0)
         XCTAssertEqual(spy.cleans, 0)
-        XCTAssertEqual(modelLookups, 0, "word for word never even looks up the cleanup model")
+        XCTAssertEqual(modelLookups, 0, "Tidy never even looks up the cleanup model")
     }
 }

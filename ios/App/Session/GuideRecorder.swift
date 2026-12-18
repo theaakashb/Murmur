@@ -31,13 +31,15 @@ import AVFoundation
     }
 }
 
-/// The three styles of one sentence. Natural is the local rules at once; Polish and Professional run the cleanup model through the
-/// same guard as a dictation, and are nil when it cannot (model missing or the run failed). The guide always previews the standard switches.
+/// The four styles of one sentence. Tidy and Natural are the local rules at once (the same words without the
+/// cleanup model); Polish and Professional run the model through the same guard as a dictation, and are nil
+/// when it cannot (model missing or the run failed).
 enum GuidePreviews {
     static let rules = CleanupOptions.standard
 
     static func instant(_ raw: String) -> [Style: String] {
-        [.strict: DictationCleanup.localRules(raw, terms: [], options: rules).text]
+        let text = DictationCleanup.localRules(raw, terms: [], options: rules).text
+        return [.tidy: text, .strict: text]
     }
     static func model(_ raw: String, style: Style) async -> String? {
         guard !Task.isCancelled, await DictationCleanup.shared.prepareModel() else { return nil }
@@ -46,8 +48,8 @@ enum GuidePreviews {
         return text.flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    /// When the cleanup model is neither ready nor downloading, the guide offers Word for word instead of model previews.
-    static func offersWordForWord(cleanupReady: Bool, downloading: Bool) -> Bool { !cleanupReady && !downloading }
+    /// When the cleanup model is neither ready nor downloading, Tidy is the offer that works without it.
+    static func offersTidy(cleanupReady: Bool, downloading: Bool) -> Bool { !cleanupReady && !downloading }
 
     /// Waits while the cleanup model downloads, so the guide's previews can run once it is ready. Cancellation ends the
     /// wait at once instead of spinning: the sleep throws CancellationError and it is not swallowed.

@@ -144,12 +144,11 @@ struct OnboardingView: View {
         }
     }
 
-    // 3. Your voice: the sentence in three styles, or Word for word when cleanup is unavailable
+    // 3. Your voice: the sentence in the four styles. Tidy and Natural need no cleanup model, so the page always
+    // offers a working choice; Polish and Professional wait for the download and show "Not available" without it.
     private var voicePage: some View {
         let styles = Array(zip(Style.allCases, GuideText.tone))
         let cleanupReady = store.localURL(.murmurCleanupQ8) != nil
-        let rawSentence = guide.heardText ?? sample.samples[0]
-        let offersWordForWord = GuidePreviews.offersWordForWord(cleanupReady: cleanupReady, downloading: downloadTask != nil)
         return VStack(alignment: .leading, spacing: 18) {
             guideHeader(GuideText.voiceTitle, line: guide.header, more: GuideText.voiceMore + " " + GuideText.sampleShort)
             VStack(spacing: 8) {
@@ -159,19 +158,9 @@ struct OnboardingView: View {
                             Text(style.label).font(Fonts.body(16, .medium))
                             Text(tone).font(Fonts.body(12)).foregroundStyle(Palette.muted)
                             RevealText(text: previewText(style)).font(Fonts.body(14)).foregroundStyle(Palette.muted)
-                                .lineLimit(voice.style == style && !voice.isWordForWord ? nil : 2)
-                        }.foregroundStyle(Palette.ink).row(on: voice.style == style && !voice.isWordForWord)
-                    }.buttonStyle(.plain).accessibilityAddTraits(voice.style == style && !voice.isWordForWord ? .isSelected : [])
-                }
-                if offersWordForWord {
-                    Button { selectWordForWord() } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(GuideText.wordForWord).font(Fonts.body(16, .medium))
-                            Text(GuideText.wordForWordTone).font(Fonts.body(12)).foregroundStyle(Palette.muted)
-                            RevealText(text: rawSentence).font(Fonts.body(14)).foregroundStyle(Palette.muted)
-                                .lineLimit(voice.isWordForWord ? nil : 2)
-                        }.foregroundStyle(Palette.ink).row(on: voice.isWordForWord)
-                    }.buttonStyle(.plain).accessibilityAddTraits(voice.isWordForWord ? .isSelected : [])
+                                .lineLimit(voice.style == style ? nil : 2)
+                        }.foregroundStyle(Palette.ink).row(on: voice.style == style)
+                    }.buttonStyle(.plain).accessibilityAddTraits(voice.style == style ? .isSelected : [])
                 }
             }
             if let note = guide.notice(cleanupReady: cleanupReady, cleanupPercent: store.progress[.murmurCleanupQ8].map { Int(($0 * 100).rounded()) }) {
@@ -194,18 +183,18 @@ struct OnboardingView: View {
         voice.select(style)
     }
 
-    private func selectWordForWord() {
-        voice.selectWordForWord()
-    }
-
     private func previewText(_ style: Style) -> String {
         switch guide.preview(style) { case .ready(let t): t; case .loading: "…"; case .failed: "Not available" }
     }
 
     private func loadPreviews() async {
         if guide.capture == .idle || guide.capture == .nothingHeard { guide.useSample() }
+        // Tidy shares the local-rules sample with Natural: without the cleanup model the two read the same.
+        let rules: [Style: String] = [
+            .tidy: sample.samples[1], .strict: sample.samples[1], .polish: sample.samples[2], .professional: sample.samples[3]
+        ]
         guard let raw = guide.heardText else {
-            if guide.previews.isEmpty { guide.begin(rules: Dictionary(uniqueKeysWithValues: zip(Style.allCases, sample.samples.dropFirst()))) }
+            if guide.previews.isEmpty { guide.begin(rules: rules) }
             return
         }
         if guide.previews.isEmpty { guide.begin(rules: GuidePreviews.instant(raw)) }

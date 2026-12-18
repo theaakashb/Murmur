@@ -25,14 +25,15 @@ public struct WaveformLevel: Codable, Equatable {
     public init(level: Float, at: Date = Date()) { self.level = level; self.at = at }
 }
 
-/// Mirrors the Mac CleanupStyle (strict = "Natural", polish, professional). Codable and free of CleanupOptions so the keyboard stays small; the app maps it to CleanupStyle.
+/// The iPhone's cleanup styles: Tidy (local rules only, every rule on), then the Mac's three (strict = "Natural",
+/// polish, professional). Codable and free of CleanupOptions so the keyboard stays small; the app maps it to CleanupStyle.
 public enum Style: String, Codable, CaseIterable {
-    case strict, polish, professional
+    case tidy, strict, polish, professional
 
-    /// A removed `faithful` value decodes as Natural; an unknown value falls back to Polish, the app's default voice.
+    /// A removed `faithful` value decodes as Tidy, its closest replacement; an unknown value falls back to Polish, the app's default voice.
     public init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
-        self = Style(rawValue: raw) ?? (raw == "faithful" ? .strict : .polish)
+        self = Style(rawValue: raw) ?? (raw == "faithful" ? .tidy : .polish)
     }
 }
 

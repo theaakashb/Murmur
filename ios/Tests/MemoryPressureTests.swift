@@ -191,6 +191,7 @@ final class MemoryPressureTests: XCTestCase {
         let result = try await run.value
         XCTAssertEqual(result.raw, "please send the report")
         XCTAssertEqual(fake.unloads, 1)
+        XCTAssertEqual(speech.state, .unloaded, "the deferred unload ran but readiness still said ready")
 
         let again = try await pipeline.run(samples: [0.1], style: .strict)
         XCTAssertEqual(again.raw, "please send the report")

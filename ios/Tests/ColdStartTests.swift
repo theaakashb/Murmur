@@ -109,6 +109,7 @@ final class ColdStartTests: XCTestCase {
                                 enabled: Bool = true,
                                 permission: AVAudioApplication.recordPermission = .granted,
                                 modelState: SpeechModelState = .ready,
+                                filesPresent: Bool = true,
                                 activitiesEnabled: Bool = true) -> (ColdStartController, Messages) {
         let messages = Messages()
         let controller = ColdStartController(dependencies: .init(
@@ -118,7 +119,8 @@ final class ColdStartTests: XCTestCase {
             liveActivitiesEnabled: { activitiesEnabled },
             begin: { try await h.session.beginColdStart() },
             showFailure: { messages.failures.append($0); h.session.showFailureNotice($0) },
-            noteError: { h.session.noteError($0); messages.notes.append($0) }
+            noteError: { h.session.noteError($0); messages.notes.append($0) },
+            speechFilesPresent: { filesPresent }
         ))
         return (controller, messages)
     }
@@ -193,13 +195,15 @@ final class ColdStartTests: XCTestCase {
     }
 
     /// Regression: a download in progress can already have files on disk, so the gate must follow the shared
-    /// model's state, not file existence. Downloading and not downloaded are refused; preparing can wait on the load.
+    /// model's state, not file existence. Downloading and not downloaded are refused; preparing can wait on the load,
+    /// an unloaded model reloads when the recording warms up, and a failed load is retried by `begin`.
     func testSpeechModelGateRejectsDownloadingAndNotDownloaded() async {
         XCTAssertFalse(ColdStartController.speechModelAvailable(.notDownloaded))
         XCTAssertFalse(ColdStartController.speechModelAvailable(.downloading(progress: nil)))
         XCTAssertFalse(ColdStartController.speechModelAvailable(.downloading(progress: 0.5)))
         XCTAssertTrue(ColdStartController.speechModelAvailable(.preparing))
         XCTAssertTrue(ColdStartController.speechModelAvailable(.ready))
+        XCTAssertTrue(ColdStartController.speechModelAvailable(.unloaded))
         XCTAssertTrue(ColdStartController.speechModelAvailable(.failed("boom")))
 
         for state in [SpeechModelState.notDownloaded, .downloading(progress: nil), .downloading(progress: 0.9)] {
@@ -210,13 +214,28 @@ final class ColdStartTests: XCTestCase {
             XCTAssertFalse(h.audio.started)
             XCTAssertEqual(messages.failures, [ColdStartError.speechModelMissing.message])
         }
-        for state in [SpeechModelState.preparing, .ready, .failed("boom")] {
+        for state in [SpeechModelState.preparing, .ready, .unloaded, .failed("boom")] {
             let h = makeSession(root: tempDir())
             let (controller, _) = makeController(h, modelState: state)
             do { try await controller.start() } catch { XCTFail("\(state) should pass the gate, got \(error)") }
             XCTAssertEqual(h.session.state, .dictating)
             h.session.stop()
         }
+    }
+
+    /// Regression (follow-up 3): a failed download that left no files behind is gated like "not downloaded":
+    /// nothing records, and the user is told to finish the download instead of getting a generic error afterwards.
+    func testFailedDownloadWithNoFilesIsGatedLikeNotDownloaded() async {
+        XCTAssertFalse(ColdStartController.speechModelAvailable(.failed("offline"), filesPresent: false))
+        XCTAssertTrue(ColdStartController.speechModelAvailable(.failed("load"), filesPresent: true), "a failed load over files on disk is retried")
+
+        let h = makeSession(root: tempDir())
+        let (controller, messages) = makeController(h, modelState: .failed("The Internet connection appears to be offline."), filesPresent: false)
+        await assertThrows(.speechModelMissing) { try await controller.start() }
+        XCTAssertEqual(h.session.state, .off, "a phone with no speech model recorded first")
+        XCTAssertFalse(h.audio.started)
+        XCTAssertEqual(messages.failures, ["Open Murmur to finish downloading the speech model."])
+        XCTAssertEqual(h.session.lastError, "Open Murmur to finish downloading the speech model.")
     }
 
     func testAudioStartFailureIsReportedAndShown() async {
@@ -473,6 +492,42 @@ final class ColdStartTests: XCTestCase {
         guard case .failed = model.phase else { return XCTFail("expected failure panel, got \(model.phase)") }
         XCTAssertNil(h.store.pending)
         XCTAssertNil(h.store.request)
+        h.session.stop()
+    }
+
+    /// Regression (follow-up 4): a failed cold-start dictation with no keyboard field adopted shows its failure in
+    /// the Live Activity instead of the activity vanishing without a word.
+    func testFailedColdStartDictationShowsTheFailureInTheLiveActivity() async throws {
+        let h = makeSession(root: tempDir(), pipeline: { ColdBrokenPipeline() })
+        let (controller, _) = makeController(h)
+        try await controller.start()
+        h.audio.samples = speech
+        h.session.finishDictation()
+        await waitUntil { h.session.state != .processing }
+        XCTAssertEqual(h.session.state, .listening)
+        let message = try XCTUnwrap(h.session.lastError)
+        XCTAssertEqual(h.live.failures, [message], "the Live Activity disappeared without showing the failure")
+        XCTAssertEqual(h.live.notice, message, "the failure notice stays up after the session's activity ended")
+        XCTAssertNil(h.live.active)
+        h.session.stop()
+    }
+
+    /// A keyboard that adopted the recording shows the failure in its own panel, so the Live Activity stays quiet.
+    func testFailedColdStartDictationAdoptedByTheKeyboardKeepsTheActivityQuiet() async throws {
+        let h = makeSession(root: tempDir(), pipeline: { ColdBrokenPipeline() })
+        let (controller, _) = makeController(h)
+        try await controller.start()
+        let model = KeyboardModel(coldStartEnabled: { true })
+        let field = UUID()
+        model.attach(host: FakeKeyboardHost(documentIdentifier: field), store: h.store)   // adopts: the field is known
+        XCTAssertEqual(h.store.request?.field, field)
+        h.audio.samples = speech
+        h.session.finishDictation()
+        await waitUntil { h.session.state != .processing }
+        XCTAssertNotNil(h.session.lastError, "the dictation was expected to fail")
+        if h.store.pending != nil { model.resultReady() }   // the result note may already have been handled
+        guard case .failed = model.phase else { return XCTFail("the adopting keyboard did not show the failure, got \(model.phase)") }
+        XCTAssertTrue(h.live.failures.isEmpty, "the keyboard is showing the failure itself; the activity must not duplicate it")
         h.session.stop()
     }
 

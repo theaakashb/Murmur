@@ -11,7 +11,7 @@ enum AppEnv {
     init() {
         Fonts.register()
         KeepListening.stored().store()   // a removed choice (60 minutes) becomes the default
-        CleanupSettings.migrate(session: SharedStore())   // Faithful becomes Natural with every switch off; the session becomes the style's single source
+        CleanupSettings.migrate(session: SharedStore())   // Faithful and every-switch-off become Tidy; the session becomes the style's single source
         MemoryPressureRelief.shared.install()   // unload the cleanup model first, then speech under critical pressure
         if AppEnv.uitest { UserDefaults.standard.set(ProcessInfo.processInfo.arguments.contains("-onboarded"), forKey: "onboarded"); UserDefaults.standard.removeObject(forKey: "iosGuidePage"); UserDefaults.standard.removeObject(forKey: "iosGuidePicks"); UserDefaults.standard.removeObject(forKey: "iosGuideDetails") }
     }

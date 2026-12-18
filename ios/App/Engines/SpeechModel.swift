@@ -5,11 +5,13 @@ import Foundation
 enum SpeechModelError: Error { case notDownloaded }
 
 /// Where the speech model is: files downloading, loading into memory (preparing), or ready to transcribe.
+/// `unloaded` is a model that was ready and was freed under memory pressure: it reloads on the next use.
 enum SpeechModelState: Equatable {
     case notDownloaded
     case downloading(progress: Double?)
     case preparing
     case ready
+    case unloaded
     case failed(String)
 }
 
@@ -24,6 +26,10 @@ actor SpeechModelLoader {
     private var unloadPending = false
 
     init(transcriber: Transcriber = ParakeetTranscriber()) { self.transcriber = transcriber }
+
+    /// Whether the model is in memory right now; `prepare` re-checks this before announcing ready, because a
+    /// memory-pressure unload can free the model right after a load finishes.
+    var isLoaded: Bool { loaded }
 
     /// Loads the model once; concurrent callers share the same load, and a failed load can be retried.
     func prepare() async throws {
@@ -52,9 +58,12 @@ actor SpeechModelLoader {
 
     /// Frees the loaded model under memory pressure; the next transcription loads it again. Deferred while a
     /// transcription is in flight or a load is running, so a dictation never fails because memory was relieved.
-    func unload() {
+    /// Never waits: returns true when nothing is loaded any more, false when the free was deferred.
+    @discardableResult
+    func unload() -> Bool {
         unloadPending = true
         unloadIfIdle()
+        return !loaded
     }
 
     private func unloadIfIdle() {
@@ -113,7 +122,7 @@ final class SpeechModel: ObservableObject {
     func prepare() async throws {
         guard filesPresent() else { set(.notDownloaded); throw SpeechModelError.notDownloaded }
         if case .downloading = state { throw SpeechModelError.notDownloaded }   // partial files are not a model to load
-        if state == .ready { return }
+        if state == .ready, await loader.isLoaded { return }
         set(.preparing)
         let task: Task<Void, Error>
         if let preparing {
@@ -125,7 +134,9 @@ final class SpeechModel: ObservableObject {
         }
         do {
             try await task.value
-            set(.ready)
+            // Memory relief can free the model in the moment the load finishes: readiness follows the loader,
+            // so a freed model shows as unloaded instead of promising a ready one, and the next use loads again.
+            if await loader.isLoaded { set(.ready) } else { preparing = nil; set(.unloaded) }
         } catch {
             preparing = nil
             set(.failed(error.localizedDescription))
@@ -148,14 +159,34 @@ final class SpeechModel: ObservableObject {
             try await prepare()
             let text = try await loader.transcribe(samples)
             await loader.release()
+            await noteIfFreed()
             return text
         } catch {
             await loader.release()
+            await noteIfFreed()
             throw error
         }
     }
 
-    /// Frees the speech model under critical memory pressure, after any dictation in flight. Readiness is unchanged:
-    /// the next transcription reloads it.
-    func unload() async { await loader.unload() }
+    /// Frees the speech model under critical memory pressure, after any dictation in flight. Readiness then says
+    /// unloaded, and the reload starts when listening begins or a dictation starts (`warm`), not after the user
+    /// has finished talking. A free deferred behind a dictation is reported when that dictation releases the loader.
+    func unload() async {
+        if await loader.unload() { markUnloaded() }
+    }
+
+    /// A deferred unload runs when the last transcription releases the loader: readiness follows it.
+    private func noteIfFreed() async {
+        if state == .ready, !(await loader.isLoaded) { markUnloaded() }
+    }
+
+    /// The finished load task is dropped too, so the next `prepare` starts a new load instead of reusing it.
+    private func markUnloaded() {
+        guard state == .ready else { return }
+        preparing = nil
+        set(.unloaded)
+    }
+
+    /// Whether the model's files are on disk. A failed download that left none is gated like not downloaded.
+    var hasFiles: Bool { filesPresent() }
 }
