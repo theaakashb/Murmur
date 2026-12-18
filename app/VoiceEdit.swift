@@ -21,8 +21,8 @@ struct VoiceEditSession {
 extension AppController {
     /// Why the dictation shortcut can't be this key: it is the separate voice edit shortcut.
     func voiceEditConflict(keyCode: Int64, modifiers: CGEventFlags) -> String? {
-        ShortcutBinding(stored: voiceEditShortcut).matches(keyCode: keyCode, modifiers: modifiers) && voiceEditShortcut != EditTrigger.sameKey
-            ? "That is your voice edit shortcut. Pick another key." : nil
+        guard let edit = VoiceEditTrigger(stored: voiceEditShortcut).separateShortcut, edit.matches(keyCode: keyCode, modifiers: modifiers) else { return nil }
+        return "That is your voice edit shortcut. Pick another key."
     }
 
     /// The separate shortcut was pressed on a selection (the tap captured it): starts a voice edit, or finishes the one listening.
@@ -50,7 +50,7 @@ extension AppController {
     /// The dictation key was pressed: with "same key" and a readable selection this recording is a voice edit, started by
     /// the normal start. Nil means dictate as before; a refusal that must not dictate over the selection is returned to show.
     func voiceEditForDictationKey() -> Result<VoiceEditSession, VoiceEditRefusal>? {
-        guard voiceEditShortcut == EditTrigger.sameKey else { return nil }
+        guard VoiceEditTrigger(stored: voiceEditShortcut).usesDictationKey else { return nil }
         switch voiceEditSession() {
         case .success(let edit): return .success(edit)
         case .failure(let refusal): return refusal.dictates ? nil : .failure(refusal)
@@ -93,6 +93,12 @@ extension AppController {
         if case .success = voiceEditEngine(appliedRoutes) { return true }
         return false
     }
+
+    /// Voice edit is on (not Off). When off, the dictation key always dictates and the tip stays hidden.
+    var voiceEditEnabled: Bool { VoiceEditTrigger(stored: voiceEditShortcut).isOn }
+
+    /// Voice edit is on and has an engine, so the voice-edit tip may be queued or shown.
+    var voiceEditTipAvailable: Bool { voiceEditEnabled && voiceEditReady }
 
     /// The engine the cleanup choice has, or the line that says why voice edit cannot use one. Both read the applied route, the one in force.
     private func voiceEditEngine(_ routes: RouteSettings) -> Result<AIEngine, VoiceEditRefusal> {
