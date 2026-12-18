@@ -326,9 +326,14 @@ final class ListeningSession: ObservableObject {
                     try archive.discard(recording)
                 }
             }
-        } catch is CancellationError {
-        } catch { if mine == epoch { fail(error.localizedDescription) } }
+        } catch {
+            // A Stop moves the epoch on and keeps the audio; anything else, a cancelled load included, is reported.
+            guard mine == epoch else { return }
+            fail(error is CancellationError ? Self.interruptedMessage : error.localizedDescription)
+        }
     }
+
+    static let interruptedMessage = "Murmur could not finish this dictation. Recover it on Home."
 
     /// Tells the waiting keyboard that its request produced no text, so it can stop spinning.
     private func tellKeyboard(request: UUID, _ message: String) {

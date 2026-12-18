@@ -16,6 +16,56 @@ private final class UnloadSpyCleaner: CleanupEngine, @unchecked Sendable {
     func unload() { lock.lock(); _unloads += 1; lock.unlock() }
 }
 
+/// A speech engine like Parakeet: a cancelled load keeps nothing, and transcribing after an unload fails.
+private final class GatedTranscriber: Transcriber, @unchecked Sendable {
+    struct NotLoaded: Error {}
+    private let lock = NSLock()
+    private var _loads = 0, _unloads = 0, _loaded = false, _transcribing = false
+    let loadGate = OpenGate(), transcribeGate = OpenGate()
+    var loads: Int { lock.lock(); defer { lock.unlock() }; return _loads }
+    var unloads: Int { lock.lock(); defer { lock.unlock() }; return _unloads }
+    var transcribing: Bool { lock.lock(); defer { lock.unlock() }; return _transcribing }
+
+    init(gateLoad: Bool, gateTranscribe: Bool) {
+        if !gateLoad { loadGate.open() }
+        if !gateTranscribe { transcribeGate.open() }
+    }
+    func load() async throws {
+        lock.lock(); _loads += 1; lock.unlock()
+        await loadGate.wait()
+        try Task.checkCancellation()
+        lock.lock(); _loaded = true; lock.unlock()
+    }
+    func transcribe(_ samples16k: [Float]) async throws -> String {
+        lock.lock(); _transcribing = true; lock.unlock()
+        await transcribeGate.wait()
+        lock.lock(); defer { lock.unlock() }
+        guard _loaded else { throw NotLoaded() }
+        return "please send the report"
+    }
+    func unload() { lock.lock(); _unloads += 1; _loaded = false; lock.unlock() }
+}
+
+private final class OpenGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var opened = false
+    func wait() async {
+        await withCheckedContinuation { c in
+            lock.lock()
+            if opened { lock.unlock(); c.resume() } else { continuation = c; lock.unlock() }
+        }
+    }
+    func open() {
+        lock.lock(); opened = true; let c = continuation; continuation = nil; lock.unlock()
+        c?.resume()
+    }
+}
+
+private struct CancelledLoadPipeline: DictationPipeline {
+    func run(samples: [Float], style: Style) async throws -> DictationResult { throw CancellationError() }
+}
+
 @MainActor
 final class MemoryPressureTests: XCTestCase {
     private func waitUntil(_ condition: @escaping () -> Bool, timeout: TimeInterval = 5) async {
@@ -103,6 +153,70 @@ final class MemoryPressureTests: XCTestCase {
         await relief.relieve(.critical)
         XCTAssertEqual(order, ["cleanup", "speech"])
         XCTAssertEqual(cleaner.unloads, 1)
+    }
+
+    private func livePipeline(_ fake: GatedTranscriber) -> (SpeechModel, LocalDictationPipeline) {
+        let speech = SpeechModel(loader: SpeechModelLoader(transcriber: fake), filesPresent: { true }, downloader: { _ in })
+        let cleanup = DictationCleanup(cleaner: UnloadSpyCleaner(), modelURL: { nil }, options: { .allOff })
+        return (speech, LocalDictationPipeline(speech: speech, cleanup: cleanup))
+    }
+
+    /// Critical pressure while a dictation waits on the speech load: the load is not cancelled, the dictation gets
+    /// its text, and the model is freed only once the dictation is done.
+    func testSpeechUnloadWaitsForADictationWaitingOnTheLoad() async throws {
+        let fake = GatedTranscriber(gateLoad: true, gateTranscribe: false)
+        let (speech, pipeline) = livePipeline(fake)
+        await waitUntil { fake.loads == 1 }   // the launch warm-up started the load
+        let run = Task { try await pipeline.run(samples: [0.1], style: .strict) }
+        try await Task.sleep(nanoseconds: 50_000_000)   // the dictation is now waiting on that load
+        await speech.unload()
+        XCTAssertEqual(fake.unloads, 0, "speech unloaded under a dictation waiting on its load")
+        fake.loadGate.open()
+        let result = try await run.value
+        XCTAssertEqual(result.raw, "please send the report")
+        XCTAssertEqual(fake.loads, 1, "the load was cancelled and had to start again")
+        XCTAssertEqual(fake.unloads, 1, "the deferred unload did not run after the dictation")
+    }
+
+    /// Critical pressure during a transcription: the model stays loaded until it returns, then is freed and reloads on demand.
+    func testSpeechUnloadWaitsForATranscriptionInFlight() async throws {
+        let fake = GatedTranscriber(gateLoad: false, gateTranscribe: true)
+        let (speech, pipeline) = livePipeline(fake)
+        try await speech.prepare()
+        let run = Task { try await pipeline.run(samples: [0.1], style: .strict) }
+        await waitUntil { fake.transcribing }
+        await speech.unload()
+        XCTAssertEqual(fake.unloads, 0, "speech unloaded under a transcription in flight")
+        fake.transcribeGate.open()
+        let result = try await run.value
+        XCTAssertEqual(result.raw, "please send the report")
+        XCTAssertEqual(fake.unloads, 1)
+
+        let again = try await pipeline.run(samples: [0.1], style: .strict)
+        XCTAssertEqual(again.raw, "please send the report")
+        XCTAssertEqual(fake.loads, 2, "an unloaded model loads again for the next dictation")
+    }
+
+    /// A cancelled load is never silent: the keyboard and Home get a message and the audio stays recoverable.
+    func testCancelledLoadReportsAnErrorAndKeepsTheAudio() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        KeepListening.fifteen.store(defaults)
+        let store = SharedStore(dir: root.appendingPathComponent("shared"))
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let audio = FakeSessionAudio(); audio.samples = [Float](repeating: 0.1, count: 8_000)
+        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { CancelledLoadPipeline() }, audio: audio, defaults: defaults)
+        store.request = KeyboardRequest(id: UUID(), field: UUID())
+        await session.beginDictation(source: .keyboard)
+        session.finishDictation()
+        await waitUntil { session.state != .processing }
+        XCTAssertEqual(store.pending?.failure, ListeningSession.interruptedMessage, "the keyboard was not told")
+        XCTAssertEqual(session.lastError, ListeningSession.interruptedMessage, "Home shows no error")
+        let recording = try XCTUnwrap(try archive.recordings().first)
+        await session.recoveryScanned()
+        XCTAssertEqual(session.recoverable, [recording], "the audio is not recoverable")
+        session.stop()
     }
 }
 
