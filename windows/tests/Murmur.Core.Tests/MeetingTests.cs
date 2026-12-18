@@ -199,4 +199,79 @@ public sealed class MeetingTests : IDisposable
         Assert.Equal("Stop and Quit", MeetingQuit.Check(true, 0)?.Confirm);
         Assert.Equal("Quit and Lose Them", MeetingQuit.Check(true, 2)?.Confirm);
     }
+
+    /// <summary>Silence while an app plays may be a quiet or muted call, so the notice states the condition; hearing any
+    /// sample latches for the rest of the meeting, across tap rebuilds (app/check_meetings.swift SystemAudioWatch).</summary>
+    [Fact]
+    public void SystemAudioWatchStatesTheConditionAndLatchesHeardAcrossARebuild()
+    {
+        var watch = new SystemAudioWatch();
+        watch.Update(heardSignal: false, playing: true, now: 10);
+        Assert.False(watch.NoAudio); // playing with no signal is not yet a notice
+        watch.Update(false, true, 14.9);
+        Assert.False(watch.NoAudio); // under 5 s of silence is not yet a notice
+        watch.Update(false, true, 15);
+        Assert.True(watch.NoAudio); // 5 s of playing audio with no non-zero sample shows the conditional notice
+        watch.Update(true, true, 16);
+        Assert.False(watch.NoAudio);
+        Assert.True(watch.Heard); // hearing the call clears the notice and latches heard
+        // A headset switch rebuilds the tap, whose own HeardSignal starts false again.
+        for (double t = 17; t <= 40; t += 0.15) watch.Update(false, true, t);
+        Assert.False(watch.NoAudio); // after hearing the call, quiet silence never re-arms the notice across a tap rebuild
+
+        var idle = new SystemAudioWatch();
+        idle.Update(false, false, 0);
+        idle.Update(false, false, 60);
+        Assert.False(idle.NoAudio); // nothing playing is not a notice
+
+        var paused = new SystemAudioWatch();
+        paused.Update(false, true, 0);
+        paused.Update(false, false, 3);
+        paused.Update(false, true, 4);
+        paused.Update(false, true, 8);
+        Assert.False(paused.NoAudio);
+        Assert.False(paused.Heard); // a pause resets the silence
+
+        const string message = SystemAudioWatch.NoAudioMessage;
+        Assert.Contains("If someone in the call is talking", message);
+        Assert.Contains("Windows may be blocking Murmur from capturing it", message);
+        Assert.Contains("record only your microphone", message);
+        Assert.DoesNotContain("isn't getting", message);
+        Assert.DoesNotContain("denied", message);
+        Assert.DoesNotContain("missing", message);
+        Assert.Equal("No call audio yet. If someone in the call is talking, Windows may be blocking Murmur from capturing it.", SystemAudioWatch.NoAudioWarning);
+
+        // The stall-and-rebuild watch must keep running while the no-call-audio notice shows, or a quiet tap that
+        // then stalls is never rebuilt and the notice never clears. Only a tap that never started skips it.
+        Assert.True(SystemAudioWatch.RunsStallWatch(null));
+        Assert.True(SystemAudioWatch.RunsStallWatch(message));
+        Assert.False(SystemAudioWatch.RunsStallWatch("The call's audio could not be recorded (boom). You can record only your microphone."));
+    }
+
+    /// <summary>The recorder never switches to microphone only on its own, and a microphone-only meeting never rebuilds
+    /// the call tap or restarts it after a failed write (source checks, as in app/check_meetings.swift).</summary>
+    [Fact]
+    public void OnlyTheUsersButtonSwitchesToMicrophoneOnlyAndItStopsTheCallTapForGood()
+    {
+        var root = ModelTestSupport.RepoRoot();
+        var recorder = File.ReadAllText(Path.Combine(root, "windows", "src", "Murmur.Core", "MeetingRecorder.cs"));
+        Assert.Equal(2, recorder.Split("MicOnly = true").Length); // only ContinueWithMicrophoneOnly sets it
+        Assert.Equal(2, recorder.Split("ContinueWithMicrophoneOnly").Length); // only defined here; the panel button calls it
+        Assert.Contains("if (SystemAudioWatch.RunsStallWatch(SystemAudioProblem)) Watch(MeetingStream.Them,", recorder); // the notice does not switch the stall watch off
+        var rebuild = Between(recorder, "void Rebuild(MeetingStream stream)", "/// <summary>A stall marks one gap");
+        Assert.Contains("MicOnly", rebuild);
+        Assert.DoesNotContain("audioWatch", rebuild); // a rebuild keeps the meeting's heard latch
+        var failed = Between(recorder, "void StreamFailed(MeetingStream stream)", "void Gap()");
+        Assert.Contains("MicOnly", failed); // a failed write on a microphone-only meeting does not restart the call stream
+        var panel = File.ReadAllText(Path.Combine(root, "windows", "src", "Murmur.App", "LiveMeetingPanel.cs"));
+        Assert.Contains("Quiet(\"Record Only My Microphone\", r.ContinueWithMicrophoneOnly)", panel);
+    }
+
+    static string Between(string text, string start, string end)
+    {
+        var from = text.IndexOf(start, StringComparison.Ordinal);
+        var to = text.IndexOf(end, from + start.Length, StringComparison.Ordinal);
+        Assert.True(from >= 0 && to > from, $"could not find {start} .. {end}");
+        return text[from..to];
+    }
 }

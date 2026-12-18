@@ -13,11 +13,13 @@ internal sealed class ModelToast
     readonly DispatcherQueue queue;
     readonly Action<ModelNoticeTarget> open;
     readonly Func<bool> welcomeOpen;
+    readonly Func<bool> guideShowing;
+    readonly NoticeGate gate = new();
     bool registered;
 
-    internal ModelToast(DispatcherQueue queue, Func<bool> welcomeOpen, Action<ModelNoticeTarget> open)
+    internal ModelToast(DispatcherQueue queue, Func<bool> welcomeOpen, Func<bool> guideShowing, Action<ModelNoticeTarget> open)
     {
-        this.queue = queue; this.welcomeOpen = welcomeOpen; this.open = open;
+        this.queue = queue; this.welcomeOpen = welcomeOpen; this.guideShowing = guideShowing; this.open = open;
     }
 
     /// <summary>Registers for notifications. The click's target when this process was itself started by a notification click (Murmur was not running), else null.</summary>
@@ -58,17 +60,31 @@ internal sealed class ModelToast
         catch (Exception e) { CrashLog.Write(e); }
     }
 
-    /// <summary>Called for every finished download; shows nothing unless OnboardingText says so.</summary>
+    /// <summary>Called for every finished download; shows nothing unless OnboardingText says so. A notice that finishes while
+    /// the welcome guide is on screen is held and shown by <see cref="GuideClosed"/>.</summary>
     internal void Finished(ModelNoticeKind kind, string modelName, ModelDownloadError? error, string shortcut)
     {
-        if (!registered || !OnboardingText.ShouldNotify(error, Native.ForegroundIsThisProcess())) return;
+        if (!registered) return;
+        var notice = new ModelNotice(kind, modelName, shortcut);
+        if (gate.Arrive(notice, error, Native.ForegroundIsThisProcess(), guideShowing()) == NoticeAction.Post) Show(notice);
+    }
+
+    /// <summary>The welcome guide left the screen (closed or minimized): show the notices it held back.</summary>
+    internal void GuideClosed()
+    {
+        if (!registered) return;
+        foreach (var notice in gate.GuideClosed()) Show(notice);
+    }
+
+    void Show(ModelNotice notice)
+    {
         try
         {
             var logo = new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", "murmur-logo.png"));
             var notification = new AppNotificationBuilder()
                 .AddArgument("action", "open")
                 .AddText(OnboardingText.NoticeTitle)
-                .AddText(OnboardingText.NoticeBody(kind, modelName, shortcut))
+                .AddText(OnboardingText.NoticeBody(notice.Kind, notice.ModelName, notice.Shortcut))
                 .SetAppLogoOverride(logo, AppNotificationImageCrop.Default)
                 .AddButton(new AppNotificationButton(OnboardingText.NoticeButton).AddArgument("action", "open"))
                 .BuildNotification();

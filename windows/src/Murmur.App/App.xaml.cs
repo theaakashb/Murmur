@@ -86,13 +86,13 @@ public partial class App : Application
         _ = new TipPanel(services, controller.TipCards, (pane, tab) => Main().ShowSettingsPane(pane, tab), () => Main().ShowHome()); // held by the presenter's events
         liveMeetingPanel = new LiveMeetingPanel(services, controller, queue);
         // Registered only here, after the single-instance check: a second process started by a notification click has already exited above, so it never takes over the clicks.
-        toast = new ModelToast(queue, () => this.welcome is not null, OpenFromToast);
+        toast = new ModelToast(queue, () => this.welcome is not null, GuideShowing, OpenFromToast);
         var startedByToast = toast.Start();
         controller.ModelDownloadFinished += (kind, model, error) => toast.Finished(kind, model, error, ShortcutSpec.Label(services.Settings.Get(Prefs.Shortcut)));
         AnnounceModelUpdate();
 
-        // Mac parity (main.swift:28): start at login is on after the first launch, then the user's choice.
-        if (!services.Settings.Get(Prefs.OpenAtLoginDefaulted)) { if (LoginItem.Set(true)) services.Settings.Set(Prefs.OpenAtLoginDefaulted, true); }
+        // Open at login is opt-in: launch never registers Murmur, and the Settings → Updates toggle decides. A login item an
+        // existing user already has stays in the registry and keeps showing as on.
         Updater = new Updater(Updater.ProductionSource(), () => services.Settings.Get(Prefs.UpdateChecks), () => controller.IsBusy);
         Updater.UpdateReady += version => TestEvents.Emit("update-ready", ("version", version));
         Updater.Start();
@@ -155,9 +155,25 @@ public partial class App : Application
         OpenWelcome();
     }
 
+    /// <summary>Whether the welcome guide is on screen now: its window exists, is visible and is not minimized (the Mac's
+    /// <c>window.isVisible &amp;&amp; !window.isMiniaturized</c>). Only then is a ready notice held back.</summary>
+    bool GuideShowing()
+    {
+        if (welcome is null) return false;
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(welcome);
+        return Native.IsWindowVisible(hwnd) && !Native.IsIconic(hwnd);
+    }
+
     void OpenWelcome()
     {
-        if (welcome is null) { welcome = new WelcomeWindow(services!, controller!, (pane, tab) => Main().ShowSettingsPane(pane, tab)); welcome.Closed += (_, _) => welcome = null; }
+        if (welcome is null)
+        {
+            welcome = new WelcomeWindow(services!, controller!, (pane, tab) => Main().ShowSettingsPane(pane, tab));
+            welcome.Closed += (_, _) => { welcome = null; toast?.GuideClosed(); };
+            // Closing, minimizing or hiding the guide takes it off screen; a notice it held back shows now.
+            welcome.AppWindow.Changed += (_, _) => { if (!GuideShowing()) toast?.GuideClosed(); }; // a plain minimize sets neither change flag, so check every change
+            welcome.Minimized += () => { if (!GuideShowing()) toast?.GuideClosed(); };
+        }
         welcome.Activate();
     }
 

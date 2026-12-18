@@ -195,6 +195,25 @@ public class SettingsTests
         File.WriteAllText(folder, "x");
         Assert.Throws<StoreError>(() => new JsonSettingsStore(Path.Combine(folder, "settings.json")));
     }
+
+    /// <summary>Open at login is opt-in: launch never registers Murmur, and the Settings toggle decides. A login item an
+    /// existing user already has stays in the registry (LoginItem.IsOn reads it).</summary>
+    [Fact]
+    public void OpenAtLoginIsOptInAndLaunchNeverTurnsItOn()
+    {
+        Assert.DoesNotContain("openAtLoginDefaulted", Prefs.Keys);
+        var root = ModelTestSupport.RepoRoot();
+        var app = File.ReadAllText(Path.Combine(root, "windows", "src", "Murmur.App", "App.xaml.cs"));
+        Assert.DoesNotContain("LoginItem.Set(true)", app);
+        Assert.DoesNotContain("OpenAtLoginDefaulted", app);
+        var updates = File.ReadAllText(Path.Combine(root, "windows", "src", "Murmur.App", "SettingsView.Updates.cs"));
+        Assert.Contains("\"Open at login\"", updates);
+        Assert.Contains("LoginItem.Set(login.IsOn)", updates);
+        var updater = File.ReadAllText(Path.Combine(root, "windows", "src", "Murmur.App", "Updater.cs"));
+        Assert.Contains("public static bool IsOn", updater);
+        var shared = File.ReadAllText(Path.Combine(root, "windows", "shared", "settings.json"));
+        Assert.DoesNotContain("openAtLoginDefaulted", shared);
+    }
 }
 
 public class JsonSettingsStoreBomTests

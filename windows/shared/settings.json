@@ -139,11 +139,6 @@
       "type" : "string"
     },
     {
-      "key" : "openAtLoginDefaulted",
-      "mac" : false,
-      "type" : "bool"
-    },
-    {
       "key" : "pasteLastShortcut",
       "mac" : "",
       "type" : "string",

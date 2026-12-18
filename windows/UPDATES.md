@@ -6,7 +6,7 @@ Murmur for Windows installs and updates through [Velopack](https://velopack.io),
 
 - App: `%LOCALAPPDATA%\MurmurApp\current\`, with `Update.exe` beside it. An update replaces `current\`.
 - User data: `%LOCALAPPDATA%\Murmur\`. Updates and uninstall never touch it; Delete All Data in Settings removes it.
-- Start at login: an `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value `Murmur` pointing at `Update.exe --processStart Murmur.exe`, which keeps working after each update. `LoginItem.Set(bool)` toggles it. It is switched on at the first installed launch (as on the Mac) and recorded in `openAtLoginDefaulted`. A build not installed by Velopack has no launcher, so `Set(true)` returns false.
+- Start at login: an `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value `Murmur` pointing at `Update.exe --processStart Murmur.exe`, which keeps working after each update. `LoginItem.Set(bool)` toggles it. It is opt-in: launch never registers Murmur (the Settings → Updates switch decides), and a login item an existing user already has stays in the registry and shows as on. A build not installed by Velopack has no launcher, so `Set(true)` returns false.
 
 ## Client behaviour (`Updater.cs`)
 

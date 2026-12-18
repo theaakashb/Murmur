@@ -61,6 +61,7 @@ public sealed class MeetingRecorder
     string? callApp;
     bool callWasUsingMic, themPlaying = true;
     StreamWatch meWatch = new(0), themWatch = new(0);
+    SystemAudioWatch audioWatch = new();
     MeterScale meScale = new(), themScale = new();
     bool Persists => w.Persists;
     readonly Dictionary<string, CancellationTokenSource> separations = [];
@@ -148,6 +149,7 @@ public sealed class MeetingRecorder
         var pump = MakePump(meeting.Id, cloud, meeting.Speakers is not null && cloud is null, source.SpeakerStream);
         started = lastVoice = lastSave = Now;
         SystemAudioProblem = null; Warning = null; AskEnded = false; Behind = false; Elapsed = 0; Message = null;
+        audioWatch = new();
         callApp = source.BundleID; callWasUsingMic = false;
         meWatch = new(started); themWatch = new(started);
         meScale = new(); themScale = new(); themPlaying = true; lastPlayingCheck = 0;
@@ -201,12 +203,16 @@ public sealed class MeetingRecorder
 
     static void StopStream(ref IMeetingStream? stream) { stream?.Stop(); stream = null; }
 
+    /// <summary>Continues with the microphone only after the call's audio failed or stayed silent. Only the user's button calls
+    /// this; the recorder never switches on its own.</summary>
     public void ContinueWithMicrophoneOnly()
     {
         if (Live is not { } meeting) return;
         meeting.Source = meeting.Source with { MicOnly = true };
         meeting.Speakers = null;
-        SystemAudioProblem = null; Save(true);
+        SystemAudioProblem = null; audioWatch = new();
+        StopStream(ref them);
+        Save(true);
         DeleteKeptAudio(meeting.Id);
     }
 
@@ -223,7 +229,7 @@ public sealed class MeetingRecorder
         Write(meeting);
         if (manual) askOnDone.Add(meeting.Id);
         if (Busy(meeting.Id)) Finishing.Add(meeting.Id); else { pumps.Remove(meeting.Id); Separate(meeting.Id); }
-        AskEnded = false; Warning = null; MeLevel = ThemLevel = 0;
+        AskEnded = false; Warning = null; audioWatch = new(); MeLevel = ThemLevel = 0;
         Notify(); RefreshLeftovers();
         if (!pumps.ContainsKey(meeting.Id)) TranscriptDone(meeting.Id);
     }
@@ -235,7 +241,7 @@ public sealed class MeetingRecorder
         if (pumps.Remove(meeting.Id, out var pump)) pump.Stop();
         if (w.AudioRoot is { } root) try { FileLinks.DeleteTree(MeetingAudio.Folder(root, meeting.Id)); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         Unsaved.Remove(meeting.Id); Erase(meeting.Id); DeleteKeptAudio(meeting.Id);
-        Live = null; AskEnded = false; Warning = null; SystemAudioProblem = null;
+        Live = null; AskEnded = false; Warning = null; SystemAudioProblem = null; audioWatch = new();
         Notify();
     }
 
@@ -397,7 +403,8 @@ public sealed class MeetingRecorder
     /// <summary>A chunk file could not be written: mark the gap and rebuild the stream with a new chunker.</summary>
     void StreamFailed(MeetingStream stream)
     {
-        if (Live is null) return;
+        // Microphone-only has no call stream: stopping its tap flushes a chunk, and a failed write must not restart it.
+        if (Live is not { } meeting || (stream == MeetingStream.Them && meeting.Source.MicOnly)) return;
         Gap();
         Rebuild(stream);
     }
@@ -408,6 +415,7 @@ public sealed class MeetingRecorder
     {
         if (Live is not { } meeting) return;
         if (stream == MeetingStream.Me) { StartMe(); meWatch.Rebuilt(Now); }
+        else if (meeting.Source.MicOnly) { }
         else { StartCall(meeting.Source); themWatch.Rebuilt(Now); }
     }
 
@@ -438,17 +446,28 @@ public sealed class MeetingRecorder
         if (Math.Max(meRaw, themRaw) > MeetingLimits.SilenceLevel) { lastVoice = now; AskEnded = false; }
         Watch(MeetingStream.Me, meWatch.Update(me?.Buffers ?? 0, now).Kind);
         if (Live is null) return;
-        if (!meeting.Source.MicOnly && SystemAudioProblem is null)
+        if (!meeting.Source.MicOnly)
         {
             // Process loopback delivers nothing while no captured app plays (a call not yet connected): idle, not a stall.
             if (now - lastPlayingCheck >= 1) { lastPlayingCheck = now; themPlaying = them?.IsPlaying ?? true; }
-            Watch(MeetingStream.Them, themWatch.Update(them?.Buffers ?? 0, now, !themPlaying).Kind);
+            if (SystemAudioWatch.RunsStallWatch(SystemAudioProblem)) Watch(MeetingStream.Them, themWatch.Update(them?.Buffers ?? 0, now, !themPlaying).Kind);
+            if (them is { } call)
+            {
+                bool sample = call.HeardSignal;
+                // Silence while an app plays may be a blocked capture or a quiet or muted call: state the condition, never switch.
+                if (SystemAudioProblem is null || SystemAudioProblem == SystemAudioWatch.NoAudioMessage)
+                {
+                    audioWatch.Update(sample, themPlaying, now);
+                    if (audioWatch.NoAudio && SystemAudioProblem is null) SystemAudioProblem = SystemAudioWatch.NoAudioMessage;
+                    else if (audioWatch.Heard && SystemAudioProblem == SystemAudioWatch.NoAudioMessage) SystemAudioProblem = null;
+                }
+                // Still no call audio after a minute: say so even if nothing played yet.
+                if (SystemAudioProblem is null && Elapsed > 60 && !audioWatch.Heard && Warning is null)
+                    Warning = SystemAudioWatch.NoAudioWarning;
+                else if (Warning == SystemAudioWatch.NoAudioWarning && audioWatch.Heard) Warning = null;
+            }
         }
         Behind = (livePump?.Backlog ?? 0) > MeetingLimits.Behind;
-        // A denied capture may deliver silence rather than an error: say so after 60 s without call audio.
-        if (them is { } call && SystemAudioProblem is null && Elapsed > 60 && !call.HeardSignal && Warning is null)
-            Warning = "No call audio yet. If the call is playing, Windows may be blocking Murmur from capturing it.";
-        else if (them is { HeardSignal: true } && Warning?.StartsWith("No call audio", StringComparison.Ordinal) == true) Warning = null;
         if (now - lastRefresh >= 2)
         {
             lastRefresh = now;

@@ -29,10 +29,6 @@ import Combine
         controller.meetingPanelChanged = { [weak self] in self?.meetingPanel.update() }
         meetingPanel.onPlacement = { [weak self] in self?.refreshMenu() }
         meetingClock = controller.meetingRecorder.$elapsed.sink { [weak self] seconds in self?.showMeetingClock(seconds) }
-        // Open at login is on by default once; after that the Settings toggle decides.
-        if !options.preview && options.testAudio == nil && !UserDefaults.standard[Prefs.openAtLoginDefaulted] {
-            controller.setOpenAtLogin(true); UserDefaults.standard[Prefs.openAtLoginDefaulted] = true
-        }
         // A login-item launch starts quietly; any launch the user makes opens Settings.
         let event = NSAppleEventManager.shared().currentAppleEvent
         let launchedAtLogin = event?.eventID == kAEOpenApplication
