@@ -6,7 +6,9 @@ protocol DictationPipeline {
     /// Called when a dictation starts, so the models load while the user talks.
     func warm(style: Style) async
 }
-extension DictationPipeline { func warm(style: Style) async {} }
+extension DictationPipeline {
+    func warm(style: Style) async {}
+}
 
 /// Settable holder; the app sets `current` once the engines are ready.
 enum DictationPipelines {

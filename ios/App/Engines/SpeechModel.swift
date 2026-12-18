@@ -14,10 +14,14 @@ enum SpeechModelState: Equatable {
 }
 
 /// The one speech-model loader shared by the guide and the live pipeline: one Parakeet manager and one load in flight.
+/// Memory relief never cancels a load or pulls the model out from under a transcription: an unload asked for while
+/// a transcription is running or waiting on the load waits until the last one finishes.
 actor SpeechModelLoader {
     private let transcriber: Transcriber
     private var loading: Task<Void, Error>?
     private var loaded = false
+    private var transcribing = 0   // transcriptions in flight, including those still waiting on the load
+    private var unloadPending = false
 
     init(transcriber: Transcriber = ParakeetTranscriber()) { self.transcriber = transcriber }
 
@@ -29,14 +33,37 @@ actor SpeechModelLoader {
             loading = Task {
                 try await transcriber.load()
                 loaded = true
+                unloadIfIdle()   // relief asked for during a warm-up with nobody waiting to transcribe
             }
         }
-        do { try await loading?.value } catch { loading = nil; throw error }
+        do { try await loading?.value } catch { loading = nil; unloadIfIdle(); throw error }
     }
 
     func transcribe(_ samples: [Float]) async throws -> String {
+        hold()
+        defer { release() }
         try await prepare()
         return try await transcriber.transcribe(samples)
+    }
+
+    /// Marks a transcription as in flight from before it waits on the load, so a pending unload waits for it.
+    func hold() { transcribing += 1 }
+    func release() { transcribing -= 1; unloadIfIdle() }
+
+    /// Frees the loaded model under memory pressure; the next transcription loads it again. Deferred while a
+    /// transcription is in flight or a load is running, so a dictation never fails because memory was relieved.
+    func unload() {
+        unloadPending = true
+        unloadIfIdle()
+    }
+
+    private func unloadIfIdle() {
+        guard unloadPending, transcribing == 0, loaded || loading == nil else { return }
+        unloadPending = false
+        guard loaded else { return }
+        loaded = false
+        loading = nil
+        transcriber.unload()
     }
 }
 
@@ -85,6 +112,7 @@ final class SpeechModel: ObservableObject {
     /// Loads the model into memory. Concurrent callers share one load.
     func prepare() async throws {
         guard filesPresent() else { set(.notDownloaded); throw SpeechModelError.notDownloaded }
+        if case .downloading = state { throw SpeechModelError.notDownloaded }   // partial files are not a model to load
         if state == .ready { return }
         set(.preparing)
         let task: Task<Void, Error>
@@ -113,8 +141,21 @@ final class SpeechModel: ObservableObject {
         Task { try? await self.prepare() }
     }
 
+    /// Holds the loader from before the wait on the load, so memory relief cannot unload the model under this dictation.
     func transcribe(_ samples: [Float]) async throws -> String {
-        try await prepare()
-        return try await loader.transcribe(samples)
+        await loader.hold()
+        do {
+            try await prepare()
+            let text = try await loader.transcribe(samples)
+            await loader.release()
+            return text
+        } catch {
+            await loader.release()
+            throw error
+        }
     }
+
+    /// Frees the speech model under critical memory pressure, after any dictation in flight. Readiness is unchanged:
+    /// the next transcription reloads it.
+    func unload() async { await loader.unload() }
 }

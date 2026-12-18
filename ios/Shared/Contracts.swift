@@ -13,7 +13,16 @@ public enum Murmur {
         public static let resultDelivered = "cc.clouddev.murmur.ios.delivered"
         public static let resultReady = "cc.clouddev.murmur.ios.result"     // app -> keyboard
         public static let stopListening = "cc.clouddev.murmur.ios.stop"     // keyboard -> app
+        /// Waveform samples only. Throttled apart from control notes so level traffic can never delay or drop a state change.
+        public static let levelChanged = "cc.clouddev.murmur.ios.level"     // app -> keyboard
     }
+}
+
+/// The latest waveform level, kept in its own file so control state (`session.json`) is written only on real state changes.
+public struct WaveformLevel: Codable, Equatable {
+    public var level: Float
+    public var at = Date()
+    public init(level: Float, at: Date = Date()) { self.level = level; self.at = at }
 }
 
 /// Mirrors the Mac CleanupStyle (strict = "Natural", polish, professional). Codable and free of CleanupOptions so the keyboard stays small; the app maps it to CleanupStyle.
@@ -113,6 +122,9 @@ public struct SharedStore {
         if let d = try? enc.encode(v) { try? d.write(to: dir.appendingPathComponent(name), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
     }
     public var session: SessionState { get { read(SessionState.self, "session.json") ?? SessionState() } nonmutating set { write(newValue, "session.json") } }
+    /// The waveform channel, separate from the control state in session.json.
+    public var waveform: WaveformLevel? { get { read(WaveformLevel.self, "waveform.json") } nonmutating set {
+        if let v = newValue { write(v, "waveform.json") } else { try? FileManager.default.removeItem(at: dir.appendingPathComponent("waveform.json")) } } }
     public var request: KeyboardRequest? { get { read(KeyboardRequest.self, "request.json") } nonmutating set {
         if let v = newValue { write(v, "request.json") } else { try? FileManager.default.removeItem(at: dir.appendingPathComponent("request.json")) } } }
     public var pending: DictationResult? { get { read(DictationResult.self, "pending.json") } nonmutating set {
@@ -159,6 +171,6 @@ public enum Darwin {
 }
 
 /// Engines. App target implements; benchmark and dictation use these.
-public protocol Transcriber { func load() async throws; func transcribe(_ samples16k: [Float]) async throws -> String }
+public protocol Transcriber { func load() async throws; func transcribe(_ samples16k: [Float]) async throws -> String; func unload() }
 public struct CleanupStats { public var promptTPS = 0.0, genTPS = 0.0, firstTokenSec = 0.0, totalSec = 0.0, loadSec = 0.0, threads = 0 }
 public protocol CleanupEngine { func load(model: URL, gpuLayers: Int) async throws; func clean(_ text: String, style: Style) async throws -> (String, CleanupStats); func unload() }

@@ -79,6 +79,7 @@ final class KeyboardModel: ObservableObject {
     init(coldStartEnabled: @escaping () -> Bool = { ColdStartFeature.isEnabled() }) {
         self.coldStartEnabled = coldStartEnabled
         Darwin.observe(Murmur.Note.stateChanged) { [weak self] in Task { @MainActor in self?.sessionChanged() } }
+        Darwin.observe(Murmur.Note.levelChanged) { [weak self] in Task { @MainActor in self?.levelChanged() } }
         Darwin.observe(Murmur.Note.resultReady) { [weak self] in Task { @MainActor in self?.resultReady() } }
     }
 
@@ -258,11 +259,18 @@ final class KeyboardModel: ObservableObject {
             if s.dictating { sawDictating = true }
             if sawDictating, !s.listening { forget(); return }
             if sawDictating, !s.dictating { phase = .processing; armTimeout(); return }
-            levels.removeFirst(); levels.append(s.level)
         case .keys: style = s.style; adopt(); recoverPending()
         case .off: adopt(); recoverPending()
         default: break
         }
+    }
+
+    /// Waveform samples arrive on their own note and file, apart from control state changes.
+    /// A missing file, or a level older than a few seconds (its write was lost), leaves the waveform as it was.
+    /// The file's time is ISO 8601 to the whole second, so the window allows for that truncation.
+    func levelChanged(now: Date = Date()) {
+        guard phase == .talking, let store, let w = store.waveform, now.timeIntervalSince(w.at) < 3 else { return }
+        levels.removeFirst(); levels.append(w.level)
     }
 
     /// A recording the user started in the app, or from a system Control, with no field known yet:

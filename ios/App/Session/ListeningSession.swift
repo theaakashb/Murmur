@@ -50,6 +50,9 @@ final class ListeningSession: ObservableObject {
     private var work: Task<Void, Never>?
     private var starting = false
     private var lastLevelWrite = Date.distantPast
+    private var interrupted = false              // another app took the microphone; listening resumes on interruption end
+    private var restartScheduled = false         // coalesces the route-change and engine-configuration notifications
+    private let postNote: (String) -> Void
     private var observers: [NSObjectProtocol] = []
     /// Recovery scans run here, off the main thread, in the order they were asked for.
     private let recoveryQueue = DispatchQueue(label: "cc.clouddev.murmur.recovery", qos: .userInitiated)
@@ -63,7 +66,8 @@ final class ListeningSession: ObservableObject {
          audio: (any SessionAudio)? = nil,
          defaults: UserDefaults = .standard,
          deliveryLifetime: TimeInterval = DeliveryContract.pendingLifetime,
-         live: (any LiveActivityDriving)? = nil) {
+         live: (any LiveActivityDriving)? = nil,
+         postNote: @escaping (String) -> Void = Darwin.post) {
         self.store = store
         self.archive = archive
         self.live = live ?? LiveActivityController()
@@ -73,6 +77,7 @@ final class ListeningSession: ObservableObject {
         self.copy = copy
         self.pipeline = pipeline
         self.audio = audio ?? LiveSessionAudio()
+        self.postNote = postNote
         expirePending()
         acknowledgeDeliveries()   // one scan off the main thread: releases acknowledged audio, then lists what is recoverable
         persist()   // a previous run may have died while "listening"
@@ -86,9 +91,20 @@ final class ListeningSession: ObservableObject {
         self.audio.onLimit = { [weak self] in Task { @MainActor in self?.finishDictation() } }
         self.audio.onConfigChange = { [weak self] in Task { @MainActor in self?.routeChanged() } }
         observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] n in
-            let raw = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-            guard raw == AVAudioSession.InterruptionType.began.rawValue else { return }
-            Task { @MainActor in self?.interrupted() }
+            let rawType = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let rawOptions = n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
+            let type = rawType.flatMap { AVAudioSession.InterruptionType(rawValue: $0) }
+            let options = rawOptions.map { AVAudioSession.InterruptionOptions(rawValue: $0) } ?? []
+            Task { @MainActor in
+                switch type {
+                case .began: self?.interruptionBegan()
+                case .ended: self?.interruptionEnded(shouldResume: options.contains(.shouldResume))
+                default: break
+                }
+            }
+        })
+        observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.routeChanged() }
         })
     }
 
@@ -101,6 +117,7 @@ final class ListeningSession: ObservableObject {
         starting = true; defer { starting = false }
         lastError = nil
         try await audio.start()
+        interrupted = false
         AudioLog.add("start: listening, mixing with other audio")
         state = .listening
         rearm()
@@ -150,6 +167,7 @@ final class ListeningSession: ObservableObject {
         }
         audio.stop()
         AudioLog.add("stop: session off")
+        interrupted = false; restartScheduled = false; lastLevelWrite = .distantPast
         state = .off; expiresAt = nil; remaining = nil; armedKeep = nil; level = 0
         persist()
         live.end()
@@ -162,8 +180,19 @@ final class ListeningSession: ObservableObject {
         }
         guard state == .listening else { return }
         guard volatileRecording == nil else { lastError = "Recover or discard the unsaved recording first."; return }
+        if interrupted {   // the microphone was taken by another app: try to get it back rather than record into a stopped engine
+            do { try audio.restart(); interrupted = false }
+            catch {
+                let message = "Listening stopped: another app took the microphone."
+                lastError = message
+                if source == .keyboard, let r = store.request?.id { tellKeyboard(request: r, message) }
+                stop()
+                return
+            }
+        }
         self.source = source
         lastError = nil
+        lastLevelWrite = .distantPast
         do {
             let (id, file) = try archive.create()
             recordingID = id
@@ -226,7 +255,7 @@ final class ListeningSession: ObservableObject {
             else { do { try archive.markComplete(id) } catch { lastError = error.localizedDescription } }
         }
         let samples = captured.samples
-        state = .processing; level = 0
+        state = .processing; level = 0; lastLevelWrite = .distantPast
         persist(); live.update(liveState)
         let src = source, req = requestID
         let id = recordingID
@@ -241,7 +270,7 @@ final class ListeningSession: ObservableObject {
         if let id = recordingID { try? archive.discard(id); recordingID = nil; refreshRecovery() }
         requestID = nil
         if stopWhenDone { stop(); return }
-        state = .listening; level = 0
+        state = .listening; level = 0; lastLevelWrite = .distantPast
         rearm(); persist(); live.end()
     }
 
@@ -297,9 +326,14 @@ final class ListeningSession: ObservableObject {
                     try archive.discard(recording)
                 }
             }
-        } catch is CancellationError {
-        } catch { if mine == epoch { fail(error.localizedDescription) } }
+        } catch {
+            // A Stop moves the epoch on and keeps the audio; anything else, a cancelled load included, is reported.
+            guard mine == epoch else { return }
+            fail(error is CancellationError ? Self.interruptedMessage : error.localizedDescription)
+        }
     }
+
+    static let interruptedMessage = "Murmur could not finish this dictation. Recover it on Home."
 
     /// Tells the waiting keyboard that its request produced no text, so it can stop spinning.
     private func tellKeyboard(request: UUID, _ message: String) {
@@ -555,10 +589,16 @@ final class ListeningSession: ObservableObject {
         await beginDictation(source: .keyboard)
     }
 
-    private func micLevel(_ v: Float) {
+    /// Waveform samples go over their own throttled channel (`waveform.json` + `levelChanged`). Control state
+    /// (`session.json` + `stateChanged`) is written only by `persist()`, so waveform traffic can never delay,
+    /// coalesce or drop a control message. Internal so tests can drive the throttle clock.
+    func micLevel(_ v: Float, now: Date = Date()) {
         guard state == .dictating else { return }
         level = v
-        if Date().timeIntervalSince(lastLevelWrite) >= 0.1 { lastLevelWrite = Date(); persist() }
+        guard now.timeIntervalSince(lastLevelWrite) >= 0.1 else { return }
+        lastLevelWrite = now
+        store.waveform = WaveformLevel(level: v, at: now)
+        postNote(Murmur.Note.levelChanged)
     }
 
     func retainFailedRecording(id: UUID, samples: [Float]) {
@@ -574,16 +614,54 @@ final class ListeningSession: ObservableObject {
         lastError = "Recording could not be saved. Recover it before closing Murmur; the saved file may be incomplete."
     }
 
+    /// A route change (headphones, Bluetooth, speaker) arrives as an audio-session route change and/or an engine
+    /// configuration change. Coalesce them into one capture restart; a failed restart ends listening instead of
+    /// leaving a dead session marked as listening.
     private func routeChanged() {
-        guard state != .off else { return }
-        do { try audio.restart() } catch { lastError = error.localizedDescription; stop() }
+        guard state != .off, !interrupted, !restartScheduled else { return }
+        restartScheduled = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            guard let self else { return }
+            self.restartScheduled = false
+            guard self.state != .off, !self.interrupted else { return }
+            do {
+                try self.audio.restart()
+                AudioLog.add("restarted after route change")
+            } catch {
+                self.lastError = error.localizedDescription
+                self.stop()
+            }
+        }
     }
 
-    private func interrupted() {
-        guard state != .off else { return }
+    /// Another app took the microphone (call, another recorder). Keep the listening session and any recording in
+    /// progress; the interruption end event decides whether to resume.
+    private func interruptionBegan() {
+        guard state != .off, !interrupted else { return }
+        interrupted = true
         AudioLog.add("interrupted by another app")
-        lastError = "Listening stopped: another app took the microphone."
-        stop()
+        level = 0
+        audio.suspend()
+    }
+
+    /// The system says the interruption is over. With `.shouldResume`, reactivate the audio session and restart
+    /// capture, restoring listening (or the dictation in flight). Without it, end listening with the old message.
+    private func interruptionEnded(shouldResume: Bool) {
+        guard state != .off, interrupted else { return }
+        interrupted = false
+        guard shouldResume else {
+            lastError = "Listening stopped: another app took the microphone."
+            stop()
+            return
+        }
+        do {
+            try audio.restart()
+            AudioLog.add("resumed after interruption")
+        } catch {
+            lastError = "Listening stopped: another app took the microphone."
+            stop()
+        }
     }
 
     private func persist() {
@@ -595,7 +673,7 @@ final class ListeningSession: ObservableObject {
         s.level = level
         s.updatedAt = Date()
         store.session = s
-        Darwin.post(Murmur.Note.stateChanged)
+        postNote(Murmur.Note.stateChanged)
     }
 }
 
