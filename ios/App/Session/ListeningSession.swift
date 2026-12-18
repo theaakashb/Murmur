@@ -39,6 +39,8 @@ final class ListeningSession: ObservableObject {
     private var expiresAt: Date?
     private var source = DictationSource.app
     private var timer: Timer?
+    private var expiryTask: Task<Void, Never>?   // releases retained keyboard audio on its own clock, independent of listening
+    private let deliveryLifetime: TimeInterval
     private var work: Task<Void, Never>?
     private var starting = false
     private var lastLevelWrite = Date.distantPast
@@ -50,10 +52,12 @@ final class ListeningSession: ObservableObject {
          copy: @escaping (String) -> Void = { UIPasteboard.general.string = $0 },
          pipeline: @escaping () -> DictationPipeline? = { DictationPipelines.current },
          audio: (any SessionAudio)? = nil,
-         defaults: UserDefaults = .standard) {
+         defaults: UserDefaults = .standard,
+         deliveryLifetime: TimeInterval = DeliveryContract.pendingLifetime) {
         self.store = store
         self.archive = archive
         self.defaults = defaults
+        self.deliveryLifetime = deliveryLifetime
         self.history = history ?? HistoryManager(store: store, defaults: defaults)
         self.copy = copy
         self.pipeline = pipeline
@@ -109,14 +113,22 @@ final class ListeningSession: ObservableObject {
         timer?.invalidate(); timer = nil
         if state == .dictating {
             let captured = audio.endCapture()
-            if !captured.writeFailed, let id = recordingID {
-                do { try archive.markComplete(id) } catch { lastError = error.localizedDescription }
+            if source == .keyboard {
+                // An aborted keyboard dictation never delivered text: drop its audio instead of offering recovery.
+                if let id = recordingID { try? archive.discard(id) }
+                if let v = volatileRecording { try? archive.discard(v.id); volatileRecording = nil }
+                recordingID = nil
+                refreshRecovery()
+            } else {
+                if !captured.writeFailed, let id = recordingID {
+                    do { try archive.markComplete(id) } catch { lastError = error.localizedDescription }
+                }
+                if captured.writeFailed, let id = recordingID {
+                    retainFailedRecording(id: id, samples: captured.samples)
+                    lastError = "Recording could not be saved. Recover it before closing Murmur; the saved file may be incomplete."
+                }
+                recordingID = nil
             }
-            if captured.writeFailed, let id = recordingID {
-                retainFailedRecording(id: id, samples: captured.samples)
-                lastError = "Recording could not be saved. Recover it before closing Murmur; the saved file may be incomplete."
-            }
-            recordingID = nil
         }
         audio.stop()
         AudioLog.add("stop: session off")
@@ -166,6 +178,11 @@ final class ListeningSession: ObservableObject {
         persist(); live.update(liveState)
         let src = source, req = requestID
         let id = recordingID
+        // Bind the keyboard recording to its request as soon as capture ends, so it is excluded from recovery
+        // and expires even if the app dies before the pipeline finishes.
+        if src == .keyboard, let req, let id {
+            store.writeDeliveryRecord(DeliveryAck(request: req, result: id))
+        }
         recordingID = nil
         work = Task { await process(samples: samples, source: src, recording: id, request: req) }
     }
@@ -184,7 +201,19 @@ final class ListeningSession: ObservableObject {
     /// Runs the engines and delivers the result. Internal so tests can drive it without audio.
     func process(samples: [Float], source: DictationSource, recording: UUID? = nil, request: UUID? = nil) async {
         let mine = epoch
-        defer { if mine == epoch { settle() } }
+        var delivered = false
+        defer {
+            if mine == epoch { settle() }
+            // A keyboard recording is kept only while its delivered result awaits acknowledgement or expiry.
+            // Failure, cancellation and stop drop it: it is not a recovery candidate.
+            if source == .keyboard, let recording, !delivered {
+                try? archive.discard(recording)
+                if volatileRecording?.id == recording { volatileRecording = nil }
+                removeDeliveryFiles(for: recording)
+                refreshRecovery()
+            }
+            armExpiry()
+        }
         func fail(_ message: String) {
             lastError = message
             if source == .keyboard, let request { tellKeyboard(request: request, message) }
@@ -202,6 +231,7 @@ final class ListeningSession: ObservableObject {
                 store.writeDeliveryRecord(DeliveryAck(request: request, result: recording))
             }
             deliver(r, source: source)
+            delivered = true
             if let recording {
                 if volatileRecording?.id == recording { volatileRecording = nil }
                 // In-app dictation is on the clipboard now. A keyboard result keeps its audio until the keyboard acknowledges delivery or the user discards it.
@@ -219,7 +249,17 @@ final class ListeningSession: ObservableObject {
     private func tellKeyboard(request: UUID, _ message: String) {
         var r = DictationResult(raw: "", cleaned: "", style: style)
         r.request = request; r.failure = message
-        store.pending = r; Darwin.post(Murmur.Note.resultReady)
+        setPending(r)
+        Darwin.post(Murmur.Note.resultReady)
+    }
+
+    /// Replaces pending.json. A previous result nobody can claim any more gives up its retained recording now.
+    private func setPending(_ r: DictationResult) {
+        let previous = store.pending
+        store.pending = r
+        if let old = previous, old.id != r.id, store.readDeliveryRecord(recording: old.id) != nil {
+            releaseRecording(old.id)
+        }
     }
 
     func deliver(_ r: DictationResult, source: DictationSource) {
@@ -227,29 +267,48 @@ final class ListeningSession: ObservableObject {
         lastResult = r
         switch source {
         case .app: copy(r.cleaned)
-        case .keyboard: store.pending = r; Darwin.post(Murmur.Note.resultReady)
+        case .keyboard: setPending(r); Darwin.post(Murmur.Note.resultReady)
         }
     }
+
+    private func allRecordings() -> [UUID] { (try? archive.recordings()) ?? [] }
 
     func refreshRecovery() {
         // Failed and unacknowledged recordings follow the History retention rule, so audio never lingers forever.
         if let cutoff = history.retention.cutoff(now: Date()) { try? archive.purge(olderThan: cutoff) }
-        do { recoverable = try archive.recordings() } catch { lastError = error.localizedDescription }
-        purgeDeliveryFiles(keeping: recoverable)
+        let all: [UUID]
+        do { all = try archive.recordings() } catch { lastError = error.localizedDescription; all = [] }
+        // Recordings kept only for a keyboard delivery acknowledgement already produced their text:
+        // they must not appear on Home as "Saved recording" or be re-run by Recover into a duplicate History entry.
+        recoverable = all.filter { store.readDeliveryRecord(recording: $0) == nil }
+        purgeDeliveryFiles(keeping: all)
     }
 
-    /// Delivery records and acknowledgements for recordings that no longer exist are removed.
+    /// Delivery records and acknowledgements for recordings that no longer exist are removed, along with
+    /// acknowledgement files left behind by older builds (`delivered-<recording>.json` holding a bare string).
     private func purgeDeliveryFiles(keeping ids: [UUID]) {
         let keep = Set(ids)
         let files = (try? FileManager.default.contentsOfDirectory(at: store.dir, includingPropertiesForKeys: nil)) ?? []
+        var liveRequests = Set<UUID>()
         for url in files where url.lastPathComponent.hasPrefix("delivery-") && url.pathExtension == "json" {
             let name = url.lastPathComponent
             let idString = String(name.dropFirst("delivery-".count).dropLast(".json".count))
-            guard let id = UUID(uuidString: idString), !keep.contains(id) else { continue }
-            if let record = store.readDeliveryRecord(recording: id) {
-                try? FileManager.default.removeItem(at: store.dir.appendingPathComponent(DeliveryContract.ackName(record.request)))
+            guard let id = UUID(uuidString: idString), keep.contains(id), let record = store.readDeliveryRecord(recording: id) else {
+                if let id = UUID(uuidString: idString), let record = store.readDeliveryRecord(recording: id) {
+                    try? FileManager.default.removeItem(at: store.dir.appendingPathComponent(DeliveryContract.ackName(record.request)))
+                }
+                try? FileManager.default.removeItem(at: url)
+                continue
             }
-            try? FileManager.default.removeItem(at: url)
+            liveRequests.insert(record.request)
+        }
+        for url in files where url.lastPathComponent.hasPrefix("delivered-") && url.pathExtension == "json" {
+            let name = url.lastPathComponent
+            let idString = String(name.dropFirst("delivered-".count).dropLast(".json".count))
+            guard let request = UUID(uuidString: idString), liveRequests.contains(request) else {
+                try? FileManager.default.removeItem(at: url)
+                continue
+            }
         }
     }
 
@@ -257,6 +316,16 @@ final class ListeningSession: ObservableObject {
         guard let record = store.readDeliveryRecord(recording: id) else { return }
         try? FileManager.default.removeItem(at: store.dir.appendingPathComponent(DeliveryContract.ackName(record.request)))
         try? FileManager.default.removeItem(at: store.dir.appendingPathComponent(DeliveryContract.recordName(id)))
+    }
+
+    /// Deletes a recording and the delivery/acknowledgement files tied to it.
+    private func releaseRecording(_ id: UUID) {
+        if FileManager.default.fileExists(atPath: archive.path(id).path) {
+            do { try archive.discard(id) } catch { lastError = error.localizedDescription }
+        } else { try? archive.markComplete(id) }
+        if volatileRecording?.id == id { volatileRecording = nil }
+        removeDeliveryFiles(for: id)
+        refreshRecovery()
     }
 
     func retryRecording(_ id: UUID) {
@@ -282,18 +351,14 @@ final class ListeningSession: ObservableObject {
         } catch { lastError = error.localizedDescription }
     }
 
-    /// Releases a retained keyboard recording only when the keyboard acknowledged inserting this exact request and result.
+    /// Releases a retained keyboard recording when the keyboard acknowledged inserting, or discarding,
+    /// this exact request and result.
     func acknowledgeDeliveries() {
-        for id in recoverable {
+        for id in allRecordings() {
             guard let record = store.readDeliveryRecord(recording: id),
                   let ack = store.readAck(request: record.request),
                   ack.request == record.request, ack.result == id else { continue }
-            do {
-                try archive.discard(id)
-                if volatileRecording?.id == id { volatileRecording = nil }
-                try? FileManager.default.removeItem(at: store.dir.appendingPathComponent(DeliveryContract.recordName(id)))
-                try? FileManager.default.removeItem(at: store.dir.appendingPathComponent(DeliveryContract.ackName(record.request)))
-            } catch { lastError = error.localizedDescription }
+            releaseRecording(id)
         }
         refreshRecovery()
     }
@@ -319,24 +384,61 @@ final class ListeningSession: ObservableObject {
         expiresAt = e; remaining = e.map { ListeningPace.remaining(expiresAt: $0, now: Date()) }
     }
 
-    /// Result text nobody picked up must not sit in the shared container, and its recovery copy is bounded by the same window.
+    /// Result text nobody picked up must not sit in the shared container, and a retained keyboard recording
+    /// is bounded by its delivery record's own age, whether or not pending.json still names it.
     func expirePending(now: Date = Date()) {
-        guard let p = store.pending, now.timeIntervalSince(p.at) > DeliveryContract.pendingLifetime else { return }
-        store.pending = nil
-        if let r = store.request, r.id == p.request { store.request = nil }
-        // The keyboard can no longer claim this result: drop the recovery copy kept for it.
-        if store.readDeliveryRecord(recording: p.id) != nil {
-            try? archive.discard(p.id)
-            if volatileRecording?.id == p.id { volatileRecording = nil }
-            removeDeliveryFiles(for: p.id)
-            refreshRecovery()
+        if let p = store.pending, now.timeIntervalSince(p.at) > deliveryLifetime {
+            store.pending = nil
+            if let r = store.request, r.id == p.request { store.request = nil }
+        }
+        for id in deliveryRecordIDs() {
+            guard let written = deliveryRecordDate(id), now.timeIntervalSince(written) > deliveryLifetime else { continue }
+            releaseRecording(id)
+        }
+        armExpiry()
+    }
+
+    private func deliveryRecordIDs() -> [UUID] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: store.dir, includingPropertiesForKeys: nil)) ?? []
+        return files.compactMap { url in
+            let name = url.lastPathComponent
+            guard name.hasPrefix("delivery-"), url.pathExtension == "json" else { return nil }
+            return UUID(uuidString: String(name.dropFirst("delivery-".count).dropLast(".json".count)))
+        }
+    }
+
+    private func deliveryRecordDate(_ id: UUID) -> Date? {
+        let url = store.dir.appendingPathComponent(DeliveryContract.recordName(id))
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
+        return attrs[.modificationDate] as? Date
+    }
+
+    /// One-shot expiry for retained keyboard audio. Runs on its own clock so it still fires with Keep listening = Off.
+    private func armExpiry() {
+        expiryTask?.cancel()
+        let soonest = deliveryRecordIDs().compactMap { deliveryRecordDate($0) }.min()
+        guard let soonest else { expiryTask = nil; return }
+        let delay = max(0.05, deliveryLifetime - Date().timeIntervalSince(soonest))
+        expiryTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.expirePending()
         }
     }
 
     private func tick() {
         expirePending()
+        touch()
         guard state == .listening, let e = expiresAt else { return }
         if ListeningPace.isExpired(expiresAt: e, now: Date()) { stop() } else { remaining = ListeningPace.remaining(expiresAt: e, now: Date()) }
+    }
+
+    /// Refreshes the session heartbeat without broadcasting a state change.
+    private func touch() {
+        guard state != .off else { return }
+        var s = store.session
+        s.updatedAt = Date()
+        store.session = s
     }
 
     /// The keyboard opened the app and the user chose to talk here: record for the keyboard, which adopts the request when the user is back in their field.
@@ -402,6 +504,7 @@ final class ListeningSession: ObservableObject {
         s.request = state == .listening || state == .off ? nil : requestID
         s.expiresAt = expiresAt
         s.level = level
+        s.updatedAt = Date()
         store.session = s
         Darwin.post(Murmur.Note.stateChanged)
     }

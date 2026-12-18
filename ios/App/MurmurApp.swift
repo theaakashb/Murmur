@@ -7,6 +7,7 @@ enum AppEnv {
 
 @main struct MurmurApp: App {
     @AppStorage("onboarded") private var onboarded = false
+    @Environment(\.scenePhase) private var scenePhase
     init() {
         Fonts.register()
         KeepListening.stored().store()   // a removed choice (60 minutes) becomes the default
@@ -24,6 +25,11 @@ enum AppEnv {
             .task { if ProcessInfo.processInfo.arguments.contains("-loadbench") { await BenchRunner().runLoads() } }
             #endif
             .onOpenURL { url in if onboarded && !AppEnv.uitest { Task { await ListeningSession.shared.handle(url: url) } } }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .active, !AppEnv.uitest else { return }
+                ListeningSession.shared.acknowledgeDeliveries()
+                ListeningSession.shared.expirePending()
+            }
         }
     }
 }

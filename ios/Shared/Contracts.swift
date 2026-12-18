@@ -33,6 +33,7 @@ public struct SessionState: Codable, Equatable {
     public var request: UUID?             // keyboard request being recorded or processed
     public var level: Float = 0           // 0...1 for the keyboard waveform
     public var style: Style = .polish
+    public var updatedAt: Date? = nil     // app heartbeat while the session is alive; lets the keyboard spot a killed app
     public init() {}
 }
 

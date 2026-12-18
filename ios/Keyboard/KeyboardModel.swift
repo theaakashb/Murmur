@@ -57,6 +57,8 @@ final class KeyboardModel: ObservableObject {
     private var request: KeyboardRequest?   // survives detach: the text goes in only if the user comes back to the same field
     private var timeout: DispatchWorkItem?
     static let processingTimeout: TimeInterval = 90
+    /// How old the app's session heartbeat may be before a request in session.json is treated as abandoned.
+    static let sessionFreshness: TimeInterval = 5
     private var sawDictating = false
 
     init() {
@@ -84,7 +86,14 @@ final class KeyboardModel: ObservableObject {
         if phase == .setup, hasFullAccess { phase = .keys }
         if awaiting, let r = request {
             if r.field == host.documentIdentifier { resultReady() }   // same field: insert if the answer is already there
-            else { if phase == .talking { Darwin.post(Murmur.Note.finishDictation) }; forget() }                                                          // other field: it stays in History only
+            else {
+                // Other field: finish the app's recording for this request, then forget it here.
+                if phase == .talking, let store {
+                    store.command = KeyboardCommand(request: r.id, finish: true)
+                    Darwin.post(Murmur.Note.finishDictation)
+                }
+                forget()                                               // it stays in History only
+            }
         }
         adopt()
         recoverPending()
@@ -121,7 +130,14 @@ final class KeyboardModel: ObservableObject {
         let s = store.session
         guard s.listening, s.expiresAt.map({ $0 > Date() }) ?? true else { openApp(); return }
         // Another keyboard's request is still being recorded or processed: leave it alone.
-        guard s.request == nil else { Haptics.warn(); phase = .failed("Murmur is already recording."); return }
+        // A session file whose heartbeat is stale belongs to an app that was killed mid-dictation:
+        // fall through to the start + watchdog path, which opens Murmur instead of dead-ending the mic.
+        if s.request != nil {
+            let lastSeen = s.updatedAt ?? store.request?.at
+            if let lastSeen, Date().timeIntervalSince(lastSeen) < Self.sessionFreshness {
+                Haptics.warn(); phase = .failed("Murmur is already recording."); return
+            }
+        }
         let req = KeyboardRequest(id: UUID(), field: host?.documentIdentifier)
         request = req; store.request = req
         awaiting = true; confirmed = false; sawDictating = false; startedAt = Date()
@@ -200,8 +216,11 @@ final class KeyboardModel: ObservableObject {
         guard !awaiting, let store, let host, phase == .keys || phase == .off else { return }
         guard let r = store.pending, let req = store.request, r.request == req.id else { return }
         guard Date().timeIntervalSince(r.at) <= DeliveryContract.pendingLifetime else {
+            // Expired: release the app's recovery copy the same way a delivery acknowledgement does.
+            store.writeAck(DeliveryAck(request: req.id, result: r.id))
             store.pending = nil
             if store.request?.id == req.id { store.request = nil }
+            Darwin.post(Murmur.Note.resultDelivered)
             return
         }
         guard let field = req.field, field == host.documentIdentifier else { return }   // other field: leave it until it expires
@@ -237,8 +256,15 @@ final class KeyboardModel: ObservableObject {
 
     func confirmDiscard() {
         guard let store else { forget(); return }
-        if let req = request, store.pending?.request == req.id { store.pending = nil }
-        if let req = request, store.request?.id == req.id { store.request = nil }
+        if let req = request {
+            if let p = store.pending, p.request == req.id {
+                // Discard is a release too: tell the app the retained recording can go.
+                store.writeAck(DeliveryAck(request: req.id, result: p.id))
+                store.pending = nil
+                Darwin.post(Murmur.Note.resultDelivered)
+            }
+            if store.request?.id == req.id { store.request = nil }
+        }
         forget()
     }
 
@@ -246,7 +272,7 @@ final class KeyboardModel: ObservableObject {
         guard let host else { return }
         let lead = (host.contextBeforeInput?.last).map { $0.isWhitespace ? "" : " " } ?? ""
         host.insertText(lead + r.cleaned)
-        undo = Undo(typed: lead + r.cleaned, rawTyped: r.raw)
+        undo = Undo(typed: lead + r.cleaned, rawTyped: lead + r.raw)
         // Acknowledge the immutable request/result pair so the app can release its recovery copy.
         store.writeAck(DeliveryAck(request: req.id, result: r.id))
         store.pending = nil

@@ -220,6 +220,250 @@ final class DeliveryReliabilityTests: XCTestCase {
         XCTAssertNil(store.readDeliveryRecord(recording: recording))
         session.stop()
     }
+
+    private func addRecording(_ archive: RecordingArchive) throws -> UUID {
+        let (id, handle) = try archive.create()
+        try handle.close()
+        try archive.markComplete(id)
+        return id
+    }
+
+    private func backdateDeliveryRecord(_ recording: UUID, store: SharedStore, by seconds: TimeInterval) throws {
+        let url = store.dir.appendingPathComponent(DeliveryContract.recordName(recording))
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-seconds)], ofItemAtPath: url.path)
+    }
+
+    /// Regression: switching fields while talking must send the request-bound finish command the app requires,
+    /// otherwise the app ignores the bare finish note and keeps recording.
+    func testFieldSwitchWhileTalkingSendsRequestBoundFinishCommand() async {
+        let root = tempDir()
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        KeepListening.fifteen.store(defaults)
+        let store = SharedStore(dir: root.appendingPathComponent("shared"))
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let audio = FakeSessionAudio(); audio.samples = speech
+        let session = session(store: store, archive: archive, audio: audio, defaults: defaults)
+        var s = store.session; s.listening = true; store.session = s
+        let model = KeyboardModel()
+        let h1 = FakeKeyboardHost(documentIdentifier: UUID()); model.attach(host: h1, store: store)
+        model.micTapped()
+        guard let req = store.request?.id else { return XCTFail("no request written") }
+        await session.beginDictation(source: .keyboard)
+        XCTAssertEqual(session.state, .dictating)
+        model.sessionChanged()
+
+        let h2 = FakeKeyboardHost(documentIdentifier: UUID()); model.attach(host: h2, store: store)
+        XCTAssertEqual(store.command?.request, req)
+        XCTAssertEqual(store.command?.finish, true)
+        session.keyboardCommand(finish: true)
+        XCTAssertNotEqual(session.state, .dictating, "app keeps recording after the user left the field")
+        await waitUntil { session.state != .processing }
+        XCTAssertEqual(store.pending?.request, req)
+        XCTAssertEqual(store.pending?.cleaned, "Test.")
+        session.stop()
+    }
+
+    /// Regression: Discard in the keyboard's Insert/Discard panel must release the retained recording.
+    func testKeyboardDiscardReleasesRetainedRecording() async throws {
+        let root = tempDir()
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        KeepListening.fifteen.store(defaults)
+        let store = SharedStore(dir: root.appendingPathComponent("shared"))
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let audio = FakeSessionAudio(); audio.samples = speech
+        let session = session(store: store, archive: archive, audio: audio, defaults: defaults)
+        await session.beginForKeyboard()
+        XCTAssertEqual(session.state, .dictating)
+        let model = KeyboardModel()
+        let h = FakeKeyboardHost(documentIdentifier: UUID()); model.attach(host: h, store: store)
+        session.finishDictation()
+        await waitUntil { session.state != .processing }
+        model.resultReady()
+        XCTAssertEqual(model.phase, .confirm)
+
+        model.confirmDiscard()
+        session.acknowledgeDeliveries()
+        XCTAssertEqual(try archive.recordings(), [], "audio kept after the user discarded the dictation")
+        XCTAssertNil(store.pending)
+        session.stop()
+    }
+
+    /// Regression: the keyboard clears expired pending text itself, so the app must still release the retained audio.
+    func testKeyboardSideExpiryReleasesRetainedRecording() async throws {
+        let root = tempDir()
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        KeepListening.fifteen.store(defaults)
+        let store = SharedStore(dir: root.appendingPathComponent("shared"))
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let audio = FakeSessionAudio(); audio.samples = speech
+        let session = session(store: store, archive: archive, audio: audio, defaults: defaults)
+        store.request = KeyboardRequest(id: UUID(), field: UUID())
+        await session.beginDictation(source: .keyboard)
+        session.finishDictation()
+        await waitUntil { session.state != .processing }
+        var p = try XCTUnwrap(store.pending)
+        p.at = Date().addingTimeInterval(-(DeliveryContract.pendingLifetime + 1))
+        store.pending = p
+
+        let model = KeyboardModel()
+        let h = FakeKeyboardHost(documentIdentifier: UUID()); model.attach(host: h, store: store)   // drops expired text
+        XCTAssertNil(store.pending)
+        session.expirePending()
+        session.acknowledgeDeliveries()
+        XCTAssertEqual(try archive.recordings(), [], "audio outlives the 300 s window")
+        session.stop()
+    }
+
+    /// Regression: even if pending.json is gone (keyboard cleared it), a delivery record older than the
+    /// lifetime is expired when the app launches.
+    func testExpiredDeliveryRecordReleasesRecordingAtLaunch() async throws {
+        let root = tempDir()
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        KeepListening.fifteen.store(defaults)
+        let store = SharedStore(dir: root.appendingPathComponent("shared"))
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let audio = FakeSessionAudio(); audio.samples = speech
+        let session = session(store: store, archive: archive, audio: audio, defaults: defaults)
+        store.request = KeyboardRequest(id: UUID(), field: UUID())
+        await session.beginDictation(source: .keyboard)
+        session.finishDictation()
+        await waitUntil { session.state != .processing }
+        let recording = try XCTUnwrap(store.pending?.id)
+        store.pending = nil
+        store.request = nil
+        try backdateDeliveryRecord(recording, store: store, by: DeliveryContract.pendingLifetime + 1)
+
+        _ = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { FixedPipeline() },
+                             audio: FakeSessionAudio(), defaults: defaults)
+        XCTAssertEqual(try archive.recordings(), [], "expired keyboard audio survived app launch")
+        XCTAssertNil(store.readDeliveryRecord(recording: recording))
+        session.stop()
+    }
+
+    /// Regression: the 300 s expiry must fire even when Keep listening = Off stopped the listening timer.
+    func testKeyboardRecordingExpiresWithKeepListeningOff() async throws {
+        let root = tempDir()
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        KeepListening.off.store(defaults)
+        let store = SharedStore(dir: root.appendingPathComponent("shared"))
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let audio = FakeSessionAudio(); audio.samples = speech
+        let req = UUID()
+        store.request = KeyboardRequest(id: req, field: UUID())
+        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { FixedPipeline() },
+                                       audio: audio, defaults: defaults, deliveryLifetime: 0.1)
+        await session.beginDictation(source: .keyboard)
+        session.finishDictation()
+        await waitUntil { session.state != .processing }
+        XCTAssertEqual(session.state, .off)
+        XCTAssertEqual(try archive.recordings().count, 1)
+
+        await waitUntil { (try? archive.recordings())?.isEmpty == true }
+        XCTAssertEqual(try archive.recordings(), [], "audio not released on its own expiry clock with Keep listening Off")
+    }
+
+    /// Regression: a newer result overwrites pending.json; the previous result's recording must be released.
+    func testNewerResultReleasesPreviousKeyboardRecording() async throws {
+        let root = tempDir()
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        KeepListening.fifteen.store(defaults)
+        let store = SharedStore(dir: root.appendingPathComponent("shared"))
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let audio = FakeSessionAudio(); audio.samples = speech
+        let session = session(store: store, archive: archive, audio: audio, defaults: defaults)
+        let first = try addRecording(archive)
+        let req1 = UUID(), req2 = UUID()
+
+        await session.process(samples: speech, source: .keyboard, recording: first, request: req1)
+        XCTAssertEqual(try archive.recordings(), [first])
+        XCTAssertNotNil(store.readDeliveryRecord(recording: first))
+        let second = try addRecording(archive)
+        await session.process(samples: speech, source: .keyboard, recording: second, request: req2)
+
+        XCTAssertEqual(store.pending?.request, req2)
+        XCTAssertEqual(try archive.recordings(), [second])
+        XCTAssertNil(store.readDeliveryRecord(recording: first))
+        session.stop()
+    }
+
+    /// Regression: retained keyboard audio awaiting an acknowledgement must not appear as "Saved recording"
+    /// on Home or be re-run by Recover into a duplicate History entry.
+    func testRetainedKeyboardRecordingIsNotOfferedForRecovery() async throws {
+        let root = tempDir()
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        KeepListening.fifteen.store(defaults)
+        let store = SharedStore(dir: root.appendingPathComponent("shared"))
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let audio = FakeSessionAudio(); audio.samples = speech
+        let session = session(store: store, archive: archive, audio: audio, defaults: defaults)
+        store.request = KeyboardRequest(id: UUID(), field: UUID())
+        await session.beginDictation(source: .keyboard)
+        session.finishDictation()
+        await waitUntil { session.state != .processing }
+        let recording = try XCTUnwrap(store.pending?.id)
+
+        XCTAssertEqual(try archive.recordings(), [recording])
+        XCTAssertFalse(session.recoverable.contains(recording))
+        session.stop()
+    }
+
+    /// Regression: aborting a keyboard dictation that never delivered text drops its audio instead of offering recovery.
+    func testAbortedKeyboardDictationDropsItsAudio() async throws {
+        let root = tempDir()
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        KeepListening.fifteen.store(defaults)
+        let store = SharedStore(dir: root.appendingPathComponent("shared"))
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let audio = FakeSessionAudio(); audio.samples = speech
+        let session = session(store: store, archive: archive, audio: audio, defaults: defaults)
+        store.request = KeyboardRequest(id: UUID(), field: UUID())
+        await session.beginDictation(source: .keyboard)
+        XCTAssertEqual(try archive.recordings().count, 1)
+        session.stop()
+        XCTAssertEqual(try archive.recordings(), [])
+        XCTAssertTrue(session.recoverable.isEmpty)
+    }
+
+    /// Regression: a keyboard dictation that failed to produce text drops its audio and leaves no recovery copy.
+    func testFailedKeyboardDictationDropsItsAudio() async throws {
+        let root = tempDir()
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        KeepListening.fifteen.store(defaults)
+        let store = SharedStore(dir: root.appendingPathComponent("shared"))
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let audio = FakeSessionAudio(); audio.samples = speech
+        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { nil }, audio: audio, defaults: defaults)
+        store.request = KeyboardRequest(id: UUID(), field: UUID())
+        await session.beginDictation(source: .keyboard)
+        session.finishDictation()
+        await waitUntil { session.state != .processing }
+        XCTAssertEqual(try archive.recordings(), [])
+        XCTAssertTrue(session.recoverable.isEmpty)
+        session.stop()
+    }
+
+    /// Regression: acknowledgement files from older builds (`delivered-<recording>.json`, a bare string)
+    /// are swept without touching a live acknowledgement.
+    func testLegacyAcknowledgementFilesAreCleaned() throws {
+        let root = tempDir()
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let store = SharedStore(dir: root.appendingPathComponent("shared"))
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { nil }, defaults: defaults)
+        let live = try addRecording(archive), req = UUID()
+        store.writeDeliveryRecord(DeliveryAck(request: req, result: live))
+        store.writeAck(DeliveryAck(request: req, result: live))
+        let legacyID = UUID()
+        let legacy = store.dir.appendingPathComponent("delivered-\(legacyID.uuidString).json")
+        try Data("\"\(legacyID.uuidString)\"".utf8).write(to: legacy)
+
+        session.refreshRecovery()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
+        XCTAssertNotNil(store.readAck(request: req))
+
+        session.acknowledgeDeliveries()
+        XCTAssertEqual(try archive.recordings(), [])
+    }
 }
 
 @MainActor
@@ -348,6 +592,61 @@ final class KeyboardDeliveryTests: XCTestCase {
         XCTAssertEqual(host.inserted, ["Hello."])
         XCTAssertEqual(store.readAck(request: req.id), DeliveryAck(request: req.id, result: result.id))
         XCTAssertNil(store.pending)
+    }
+
+    /// Regression: a stale session request (app killed mid-dictation) must not dead-end the mic button.
+    func testStaleSessionRequestAfterAppKilledDoesNotDeadEndMic() {
+        let store = tempStore()
+        var s = SessionState(); s.listening = true; s.request = UUID()
+        s.updatedAt = Date().addingTimeInterval(-(KeyboardModel.sessionFreshness + 1))
+        store.session = s
+        let host = FakeKeyboardHost(documentIdentifier: UUID())
+        let model = KeyboardModel()
+        model.attach(host: host, store: store)
+        model.micTapped()
+        XCTAssertNotEqual(model.phase, .failed("Murmur is already recording."))
+        XCTAssertEqual(model.phase, .talking)
+    }
+
+    /// A session file without a heartbeat (older build or never persisted) is treated as stale, not live.
+    func testSessionRequestWithoutHeartbeatDoesNotDeadEndMic() {
+        let store = tempStore()
+        var s = SessionState(); s.listening = true; s.request = UUID()
+        store.session = s
+        let host = FakeKeyboardHost(documentIdentifier: UUID())
+        let model = KeyboardModel()
+        model.attach(host: host, store: store)
+        model.micTapped()
+        XCTAssertNotEqual(model.phase, .failed("Murmur is already recording."))
+        XCTAssertEqual(model.phase, .talking)
+    }
+
+    /// A fresh heartbeat from a live app still blocks a second keyboard's request.
+    func testFreshSessionRequestStillBlocksAnotherKeyboard() {
+        let store = tempStore()
+        var s = SessionState(); s.listening = true; s.request = UUID(); s.updatedAt = Date()
+        store.session = s
+        let host = FakeKeyboardHost(documentIdentifier: UUID())
+        let model = KeyboardModel()
+        model.attach(host: host, store: store)
+        model.micTapped()
+        XCTAssertEqual(model.phase, .failed("Murmur is already recording."))
+    }
+
+    /// Regression: Undo restores the raw words with the same leading space it removes.
+    func testUndoRestoresRawWordsWithLeadingSpace() {
+        let store = tempStore(); listeningSession(store)
+        let host = FakeKeyboardHost(documentIdentifier: UUID()); host.contextBeforeInput = "Hi"
+        let model = KeyboardModel()
+        model.attach(host: host, store: store)
+        model.micTapped()
+        var r = DictationResult(raw: "hello", cleaned: "Hello.", style: .polish)
+        r.request = store.request!.id
+        store.pending = r
+        model.resultReady()
+        XCTAssertEqual(host.contextBeforeInput, "Hi Hello.")
+        model.undoTapped()
+        XCTAssertEqual(host.contextBeforeInput, "Hi hello")
     }
 
     func testConfirmDoesNotInsertAfterFieldChanges() {
