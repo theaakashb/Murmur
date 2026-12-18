@@ -1,7 +1,5 @@
 import Foundation
 
-enum DictationCleanupError: Error { case modelMissing }
-
 /// The Mac's local-model route (Processing.providerClean) for the phone: Murmur Cleanup 1.2B on CPU, every output judged by CleanupPipeline.judge,
 /// the model's punctuation on the local rules when its words are rejected, and the local rules alone when the model fails.
 /// Named apart from the Mac's `CleanupPipeline`, which this compiles in and calls.
@@ -38,17 +36,35 @@ actor DictationCleanup {
         }
     }
 
+    /// Word for word (every switch off) returns the words untouched and never touches the model. When the model is
+    /// missing or cannot load, the local rules alone clean the text instead of failing the dictation.
     func cleanup(raw: String, style: Style, options: CleanupOptions? = nil) async throws -> String {
         let (options, trusted) = Self.settings(style, options: options ?? storedOptions())
         if !options.anyEnabled || raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return raw }
-        guard let url = modelURL() else { throw DictationCleanupError.modelMissing }
-        try await ready(url)
+        guard let url = modelURL() else { return Self.localOnly(raw, terms: terms, options: options) }
+        do { try await ready(url) } catch { return Self.localOnly(raw, terms: terms, options: options) }
         var parts: [String] = []
         for section in CleanupSections.split(raw, target: 150, keepingCorrectionsAttached: true) {
             let text = await clean(section, style: style, options: options, trusted: trusted)
             if !text.isEmpty { parts.append(text) }
         }
         return parts.joined(separator: " ")
+    }
+
+    /// The local rules over the same sections, used when the cleanup model is unavailable.
+    private static func localOnly(_ raw: String, terms: [String], options: CleanupOptions) -> String {
+        var parts: [String] = []
+        for section in CleanupSections.split(raw, target: 150, keepingCorrectionsAttached: true) {
+            let text = localRules(section, terms: terms, options: options).text
+            if !text.isEmpty { parts.append(text) }
+        }
+        return parts.joined(separator: " ")
+    }
+
+    /// Loads the cleanup model on CPU when it is present; false when it is missing or cannot load, so the guide can offer Word for word.
+    func prepareModel() async -> Bool {
+        guard let url = modelURL() else { return false }
+        do { try await ready(url); return true } catch { return false }
     }
 
     func unload() { cleaner.unload(); loading = nil }

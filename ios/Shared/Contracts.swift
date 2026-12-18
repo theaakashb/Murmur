@@ -171,6 +171,6 @@ public enum Darwin {
 }
 
 /// Engines. App target implements; benchmark and dictation use these.
-public protocol Transcriber { func load() async throws; func transcribe(_ samples16k: [Float]) async throws -> String }
+public protocol Transcriber { func load() async throws; func transcribe(_ samples16k: [Float]) async throws -> String; func unload() }
 public struct CleanupStats { public var promptTPS = 0.0, genTPS = 0.0, firstTokenSec = 0.0, totalSec = 0.0, loadSec = 0.0, threads = 0 }
 public protocol CleanupEngine { func load(model: URL, gpuLayers: Int) async throws; func clean(_ text: String, style: Style) async throws -> (String, CleanupStats); func unload() }

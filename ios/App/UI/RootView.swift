@@ -104,6 +104,7 @@ struct HomeView: View {
 /// Listening state on Home: what the keyboard can rely on, time left, and the controls to start or stop it here.
 private struct ListeningCard: View {
     @ObservedObject var session: ListeningSession
+    @ObservedObject private var speech = SpeechModel.shared
     var body: some View {
         HStack(spacing: 12) {
             Circle().fill(session.state == .off ? Palette.muted : Palette.blue).frame(width: 10, height: 10).accessibilityHidden(true)
@@ -136,7 +137,7 @@ private struct ListeningCard: View {
     private var detail: String {
         switch session.state {
         case .off: "Start listening to dictate from the Murmur keyboard."
-        case .listening: session.remaining.map { "\(ListeningPace.label($0)) left" } ?? "Until you turn it off"
+        case .listening: speech.state == .preparing ? "Preparing the speech model…" : session.remaining.map { "\(ListeningPace.label($0)) left" } ?? "Until you turn it off"
         case .dictating: "Finish in the keyboard or here."
         case .processing: "Your text is on its way."
         }
@@ -258,7 +259,7 @@ struct DictionaryView: View {
 }
 
 struct SettingsView: View {
-    @AppStorage("style") private var styleRaw = Style.polish.rawValue
+    @ObservedObject private var voice = VoicePreference.shared
     @AppStorage("cleanupFillers") private var fillers = true
     @AppStorage("cleanupCorrections") private var corrections = true
     @AppStorage("cleanupLists") private var lists = true
@@ -270,10 +271,21 @@ struct SettingsView: View {
     @AppStorage("historyEnabled") private var historyEnabled = true
     @AppStorage("historyRetention") private var historyRetention = PhoneHistoryRetention.thirtyDays.rawValue
     @ObservedObject private var models = ModelStore.shared
+    @ObservedObject private var speech = SpeechModel.shared
     @State private var kb = KeyboardFlags()
     @State private var modelRev = 0
     @State private var modelError: String?
-    private var style: Style { Style.stored(styleRaw) }
+    private var style: Style { voice.style }
+    private var speechValue: String {
+        if AppEnv.uitest { return "Ready, 0.5 GB" }
+        switch speech.state {
+        case .notDownloaded: return "Not downloaded"
+        case .downloading(let p): return "\(Int(((p ?? 0) * 100).rounded()))%"
+        case .preparing: return "Preparing…"
+        case .ready: return "Ready, 0.5 GB"
+        case .failed: return "Stopped"
+        }
+    }
     private var options: CleanupOptions { CleanupOptions(fillers: fillers, corrections: corrections, lists: lists, punctuation: punctuation, spoken: spoken) }
     private var keepLabel: String { keep == 0 ? "Off" : keep < 0 ? "Until I turn it off" : "\(keep) minutes" }
     private var retentionLabel: String { PhoneHistoryRetention(rawValue: historyRetention)?.label ?? "" }
@@ -284,6 +296,7 @@ struct SettingsView: View {
             Screen("Settings") {
                 Menu {
                     Picker("Cleanup style", selection: styleBinding) { ForEach(Style.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) } }
+                    Button(GuideText.wordForWord) { voice.selectWordForWord(); reflect(.allOff) }
                 } label: { SettingRow(label: "Cleanup style", value: style.label, chevron: "chevron.up.chevron.down") }.ruledRow()
                 Text(options.anyEnabled ? style.help : "Every switch is off: your words stay as dictated, apart from dictionary spellings.").font(Fonts.body(13)).foregroundStyle(Palette.muted).ruledRow()
                 ForEach(CleanupOptions.Flag.toggles, id: \.self) { flag in
@@ -320,7 +333,7 @@ struct SettingsView: View {
                         Picker("Keep history for", selection: $historyRetention) { ForEach(PhoneHistoryRetention.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) } }
                     } label: { SettingRow(label: "Keep history for", value: retentionLabel, chevron: "chevron.up.chevron.down") }.ruledRow()
                 }
-                SettingRow(label: "Speech model", value: AppEnv.uitest || models.parakeetReady ? "Ready, 0.5 GB" : models.parakeetProgress.map { "\(Int($0 * 100))%" } ?? "Not downloaded", chevron: nil).ruledRow()
+                SettingRow(label: "Speech model", value: speechValue, chevron: nil).ruledRow()
                 Menu {
                     Button("Download again") { redownload() }
                     if cleanupReady { Button("Delete", role: .destructive) { models.delete(.murmurCleanupQ8); modelRev += 1 } }
@@ -336,17 +349,14 @@ struct SettingsView: View {
                 Button("Clear History", role: .destructive) { HistoryManager.shared.clear() }
             }
         }
-        .onAppear { refreshKeyboard() }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in refreshKeyboard() }
+        .onAppear { refreshKeyboard(); voice.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in refreshKeyboard(); voice.refresh() }
     }
     /// Only a pick in the style menu runs `select` (which stores the Polish and Professional flags). The switches
-    /// write `styleRaw` directly in `switchBinding`, so going all off must not pass through here and clear them.
+    /// write the switches directly in `switchBinding`, so going all off must not pass through here and clear them.
     private var styleBinding: Binding<String> {
-        Binding(get: { styleRaw }, set: { v in
-            let style = Style.stored(v)
-            if styleRaw != style.rawValue { styleRaw = style.rawValue }
-            reflect(CleanupSettings.select(style))
-            syncSession(style)
+        Binding(get: { style.rawValue }, set: { v in
+            reflect(voice.select(Style.stored(v)))
         })
     }
     private func binding(for flag: CleanupOptions.Flag) -> Binding<Bool> {
@@ -364,9 +374,7 @@ struct SettingsView: View {
             value.wrappedValue = new
             var o = options
             o[keyPath: flag.path] = new
-            let style = CleanupSettings.switchesChanged(o)
-            if styleRaw != style.rawValue { styleRaw = style.rawValue }
-            syncSession(style)
+            voice.switchesChanged(o)
         })
     }
     /// Toggles changed from a style change (Polish or Professional restores the standard edits).
@@ -376,10 +384,6 @@ struct SettingsView: View {
         if lists != o.lists { lists = o.lists }
         if punctuation != o.punctuation { punctuation = o.punctuation }
         if spoken != o.spoken { spoken = o.spoken }
-    }
-    /// The keyboard reads the style from the shared session state.
-    private func syncSession(_ style: Style) {
-        if !AppEnv.uitest { var s = SharedStore().session; s.style = style; SharedStore().session = s }
     }
     private func refreshKeyboard() {
         if AppEnv.uitest { kb = KeyboardFlags(seen: true, fullAccess: true); return }

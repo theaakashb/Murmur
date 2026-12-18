@@ -10,7 +10,7 @@ enum MemoryPressureLevel: Equatable { case warning, critical }
 final class MemoryPressureRelief {
     static let shared = MemoryPressureRelief(
         unloadCleanup: { await DictationCleanup.shared.unload() },
-        unloadSpeech: { await DictationPipelines.current?.unloadSpeech() }
+        unloadSpeech: { await SpeechModel.shared.unload() }
     )
 
     private let unloadCleanup: @MainActor () async -> Void
