@@ -15,7 +15,7 @@ Work is paused. This file is what a new agent needs to pick it up. The App Revie
 - Xcode 27.2. The project is generated: edit `project.yml`, then run `xcodegen generate` in `ios/`.
 - `ios/build-llama.sh` builds the ignored `Packages/LlamaBinary/llama.xcframework` (skips when present). A new worktree has to run it once; it clones and builds llama.cpp.
 - Tests: `xcodebuild -project Murmur.xcodeproj -scheme Murmur -destination 'platform=iOS Simulator,name=iPhone 17e' test`. About three minutes; the UI tests take most of it.
-- Device builds need the ignored `ios/Local.xcconfig` with one line, `DEVELOPMENT_TEAM = <team id>`. The owner's copy and the three ignored `Resources/BenchClips/*.wav` files are kept outside git in `private-handoff/ios-local-files/` of the main checkout. Without the clips the app builds, and only Diagnostics fails.
+- Device builds need the ignored `ios/Local.xcconfig` with one line, `DEVELOPMENT_TEAM = <team id>`. The owner's copy and the three ignored `Resources/BenchClips/*.wav` files are kept outside git in `private-handoff/ios-local-files/` of the main checkout. Without the clips the app builds and only Diagnostics fails at runtime, but `xcodebuild test` fails to build ("clip12s.wav couldn't be opened"): copy the clips in from `private-handoff/ios-local-files/BenchClips/` before running the tests in a fresh worktree.
 - `ios/testflight.sh` archives a Release build; `ios/testflight.sh upload` sends it to App Store Connect. The build number is the commit count.
 - From a Mac with the phone attached, a Debug build launched with `-loadbench` writes `Documents/bench-loads.json`; `Documents/audio-log.txt` records audio-session events. Both are read with `xcrun devicectl device copy from`.
 
