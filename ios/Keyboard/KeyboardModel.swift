@@ -72,8 +72,12 @@ final class KeyboardModel: ObservableObject {
     /// How old the app's session heartbeat may be before a request in session.json is treated as abandoned.
     static let sessionFreshness: TimeInterval = 5
     private var sawDictating = false
+    /// Whether the Control Center cold-start prototype is on (App Group setting). Only then does the keyboard
+    /// adopt a fieldless recording while it is processing or after it finished.
+    private let coldStartEnabled: () -> Bool
 
-    init() {
+    init(coldStartEnabled: @escaping () -> Bool = { ColdStartFeature.isEnabled() }) {
+        self.coldStartEnabled = coldStartEnabled
         Darwin.observe(Murmur.Note.stateChanged) { [weak self] in Task { @MainActor in self?.sessionChanged() } }
         Darwin.observe(Murmur.Note.resultReady) { [weak self] in Task { @MainActor in self?.resultReady() } }
     }
@@ -261,24 +265,32 @@ final class KeyboardModel: ObservableObject {
         }
     }
 
-    /// A recording the user started in the app after the hop: show it here and put its text in this field.
+    /// A recording the user started in the app, or from a system Control, with no field known yet:
+    /// show it here and put its text in this field.
     private func adopt() {
         guard !awaiting, let store, let host, let field = host.documentIdentifier, phase == .keys || phase == .off else { return }
         let s = store.session
-        guard s.dictating, var r = store.request, r.field == nil, s.request == r.id else { return }
+        guard var r = store.request, r.field == nil, s.request == r.id else { return }
+        if !s.dictating {
+            // A Control-started recording that already finished and is processing: wait for its result like a
+            // request the keyboard started. With the prototype off, only a recording in flight is adopted.
+            guard coldStartEnabled() else { return }
+            guard let seen = s.updatedAt, Date().timeIntervalSince(seen) < Self.sessionFreshness else { return }
+        }
         r.field = field
         r.adopted = true   // the target field was not known when recording started: ask before inserting
         request = r; store.request = r
         awaiting = true; confirmed = false; sawDictating = true; startedAt = r.at
         levels = [Float](repeating: 0, count: 7)
-        phase = .talking; undo = nil
+        undo = nil
+        if s.dictating { phase = .talking } else { phase = .processing; armTimeout() }
     }
 
     /// A result that arrived while this extension was not alive (or for a field the user has come back to):
     /// insert it only into the document that asked, while it is still fresh.
     private func recoverPending() {
         guard !awaiting, let store, let host, phase == .keys || phase == .off else { return }
-        guard let r = store.pending, let req = store.request, r.request == req.id else { return }
+        guard let r = store.pending, var req = store.request, r.request == req.id else { return }
         guard Date().timeIntervalSince(r.at) <= DeliveryContract.pendingLifetime else {
             // Expired: release the app's recovery copy the same way a delivery acknowledgement does.
             store.writeAck(DeliveryAck(request: req.id, result: r.id))
@@ -286,6 +298,22 @@ final class KeyboardModel: ObservableObject {
             if store.request?.id == req.id { store.request = nil }
             Darwin.post(Murmur.Note.resultDelivered)
             return
+        }
+        if req.field == nil {
+            // Adopting a fieldless result after the fact belongs to the Control Center prototype; with the flag
+            // off a fieldless request is left alone, as before.
+            guard coldStartEnabled() else { return }
+            if r.failure != nil {
+                // A recording started from a system Control that produced no text: show why, then forget its request.
+                request = req; awaiting = true; confirmed = false; phase = .processing
+                resultReady()
+                if store.request?.id == req.id { store.request = nil }
+                return
+            }
+            // A recording started from a system Control while no field was known: adopt this field and ask before inserting.
+            guard let field = host.documentIdentifier else { return }
+            req.field = field; req.adopted = true
+            store.request = req
         }
         guard let field = req.field, field == host.documentIdentifier else { return }   // other field: leave it until it expires
         request = req; awaiting = true; confirmed = false
