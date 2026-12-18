@@ -112,23 +112,16 @@ final class ListeningSession: ObservableObject {
         work?.cancel(); work = nil
         timer?.invalidate(); timer = nil
         if state == .dictating {
+            // The dictation delivered no text, whatever the source: keep the audio recoverable.
             let captured = audio.endCapture()
-            if source == .keyboard {
-                // An aborted keyboard dictation never delivered text: drop its audio instead of offering recovery.
-                if let id = recordingID { try? archive.discard(id) }
-                if let v = volatileRecording { try? archive.discard(v.id); volatileRecording = nil }
-                recordingID = nil
-                refreshRecovery()
-            } else {
-                if !captured.writeFailed, let id = recordingID {
-                    do { try archive.markComplete(id) } catch { lastError = error.localizedDescription }
-                }
-                if captured.writeFailed, let id = recordingID {
-                    retainFailedRecording(id: id, samples: captured.samples)
-                    lastError = "Recording could not be saved. Recover it before closing Murmur; the saved file may be incomplete."
-                }
-                recordingID = nil
+            if !captured.writeFailed, let id = recordingID {
+                do { try archive.markComplete(id) } catch { lastError = error.localizedDescription }
             }
+            if captured.writeFailed, let id = recordingID {
+                retainFailedRecording(id: id, samples: captured.samples)
+                lastError = "Recording could not be saved. Recover it before closing Murmur; the saved file may be incomplete."
+            }
+            recordingID = nil
         }
         audio.stop()
         AudioLog.add("stop: session off")
@@ -178,11 +171,6 @@ final class ListeningSession: ObservableObject {
         persist(); live.update(liveState)
         let src = source, req = requestID
         let id = recordingID
-        // Bind the keyboard recording to its request as soon as capture ends, so it is excluded from recovery
-        // and expires even if the app dies before the pipeline finishes.
-        if src == .keyboard, let req, let id {
-            store.writeDeliveryRecord(DeliveryAck(request: req, result: id))
-        }
         recordingID = nil
         work = Task { await process(samples: samples, source: src, recording: id, request: req) }
     }
@@ -201,17 +189,12 @@ final class ListeningSession: ObservableObject {
     /// Runs the engines and delivers the result. Internal so tests can drive it without audio.
     func process(samples: [Float], source: DictationSource, recording: UUID? = nil, request: UUID? = nil) async {
         let mine = epoch
-        var delivered = false
         defer {
             if mine == epoch { settle() }
-            // A keyboard recording is kept only while its delivered result awaits acknowledgement or expiry.
-            // Failure, cancellation and stop drop it: it is not a recovery candidate.
-            if source == .keyboard, let recording, !delivered {
-                try? archive.discard(recording)
-                if volatileRecording?.id == recording { volatileRecording = nil }
-                removeDeliveryFiles(for: recording)
-                refreshRecovery()
-            }
+            // A keyboard recording that delivered no text is a recovery candidate like an app dictation:
+            // it stays in the archive until the user recovers or discards it or History retention removes it.
+            // A delivered one is kept only while its result awaits acknowledgement or expiry.
+            refreshRecovery()
             armExpiry()
         }
         func fail(_ message: String) {
@@ -231,7 +214,6 @@ final class ListeningSession: ObservableObject {
                 store.writeDeliveryRecord(DeliveryAck(request: request, result: recording))
             }
             deliver(r, source: source)
-            delivered = true
             if let recording {
                 if volatileRecording?.id == recording { volatileRecording = nil }
                 // In-app dictation is on the clipboard now. A keyboard result keeps its audio until the keyboard acknowledges delivery or the user discards it.
@@ -433,9 +415,10 @@ final class ListeningSession: ObservableObject {
         if ListeningPace.isExpired(expiresAt: e, now: Date()) { stop() } else { remaining = ListeningPace.remaining(expiresAt: e, now: Date()) }
     }
 
-    /// Refreshes the session heartbeat without broadcasting a state change.
+    /// Refreshes the session heartbeat without broadcasting a state change. Only a dictation or its
+    /// processing writes a request the keyboard checks against updatedAt; idle listening leaves session.json alone.
     private func touch() {
-        guard state != .off else { return }
+        guard state == .dictating || state == .processing else { return }
         var s = store.session
         s.updatedAt = Date()
         store.session = s

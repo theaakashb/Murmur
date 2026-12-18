@@ -8,6 +8,19 @@ private struct FixedPipeline: DictationPipeline {
     }
 }
 
+private struct SlowPipeline: DictationPipeline {
+    var delay: UInt64 = 0
+    func run(samples: [Float], style: Style) async throws -> DictationResult {
+        if delay > 0 { try await Task.sleep(nanoseconds: delay) }
+        return DictationResult(raw: "test", cleaned: "Test.", style: style)
+    }
+}
+
+private struct BrokenPipeline: DictationPipeline {
+    struct Boom: Error {}
+    func run(samples: [Float], style: Style) async throws -> DictationResult { throw Boom() }
+}
+
 /// Fake capture for entering the live recording state without hardware audio.
 @MainActor
 final class FakeSessionAudio: SessionAudio {
@@ -407,8 +420,9 @@ final class DeliveryReliabilityTests: XCTestCase {
         session.stop()
     }
 
-    /// Regression: aborting a keyboard dictation that never delivered text drops its audio instead of offering recovery.
-    func testAbortedKeyboardDictationDropsItsAudio() async throws {
+    /// Regression: aborting a keyboard dictation (listening stopped mid-dictation: another app took the mic,
+    /// a route failed, the user switched off) delivered no text, so the audio must stay recoverable on Home.
+    func testAbortedKeyboardDictationKeepsItsAudioForRecovery() async throws {
         let root = tempDir()
         let defaults = UserDefaults(suiteName: UUID().uuidString)!
         KeepListening.fifteen.store(defaults)
@@ -418,14 +432,14 @@ final class DeliveryReliabilityTests: XCTestCase {
         let session = session(store: store, archive: archive, audio: audio, defaults: defaults)
         store.request = KeyboardRequest(id: UUID(), field: UUID())
         await session.beginDictation(source: .keyboard)
-        XCTAssertEqual(try archive.recordings().count, 1)
+        let recording = try XCTUnwrap(try archive.recordings().first)
         session.stop()
-        XCTAssertEqual(try archive.recordings(), [])
-        XCTAssertTrue(session.recoverable.isEmpty)
+        XCTAssertEqual(try archive.recordings(), [recording], "speech lost when listening stopped mid-dictation")
+        XCTAssertEqual(session.recoverable, [recording])
     }
 
-    /// Regression: a keyboard dictation that failed to produce text drops its audio and leaves no recovery copy.
-    func testFailedKeyboardDictationDropsItsAudio() async throws {
+    /// Regression: a keyboard dictation whose engine is not ready delivered no text, so its audio stays recoverable.
+    func testFailedKeyboardDictationKeepsItsAudioForRecovery() async throws {
         let root = tempDir()
         let defaults = UserDefaults(suiteName: UUID().uuidString)!
         KeepListening.fifteen.store(defaults)
@@ -437,8 +451,149 @@ final class DeliveryReliabilityTests: XCTestCase {
         await session.beginDictation(source: .keyboard)
         session.finishDictation()
         await waitUntil { session.state != .processing }
-        XCTAssertEqual(try archive.recordings(), [])
-        XCTAssertTrue(session.recoverable.isEmpty)
+        let recording = try XCTUnwrap(try archive.recordings().first)
+        XCTAssertEqual(try archive.recordings(), [recording], "speech lost after an engine failure")
+        XCTAssertEqual(session.recoverable, [recording])
+        XCTAssertEqual(store.pending?.failure, "The dictation engine is not ready.")
+        session.stop()
+    }
+
+    /// Regression: a pipeline error on a keyboard dictation delivered no text, so its audio stays recoverable.
+    func testEngineErrorKeepsKeyboardAudioForRecovery() async throws {
+        let root = tempDir()
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        KeepListening.fifteen.store(defaults)
+        let store = SharedStore(dir: root.appendingPathComponent("shared"))
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let audio = FakeSessionAudio(); audio.samples = speech
+        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { BrokenPipeline() }, audio: audio, defaults: defaults)
+        store.request = KeyboardRequest(id: UUID(), field: UUID())
+        await session.beginDictation(source: .keyboard)
+        session.finishDictation()
+        await waitUntil { session.state != .processing }
+        let recording = try XCTUnwrap(try archive.recordings().first)
+        XCTAssertEqual(try archive.recordings(), [recording], "speech lost after an engine error")
+        XCTAssertEqual(session.recoverable, [recording])
+        XCTAssertNotNil(store.pending?.failure)
+        session.stop()
+    }
+
+    /// Regression: a disk write failure mid keyboard dictation keeps the memory copy and asks the user to recover it,
+    /// so what the message promises must actually be recoverable.
+    func testWriteFailureDuringKeyboardDictationKeepsTheMemoryCopy() async throws {
+        let root = tempDir()
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        KeepListening.fifteen.store(defaults)
+        let store = SharedStore(dir: root.appendingPathComponent("shared"))
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let audio = FakeSessionAudio(); audio.samples = speech
+        let session = session(store: store, archive: archive, audio: audio, defaults: defaults)
+        store.request = KeyboardRequest(id: UUID(), field: UUID())
+        await session.beginDictation(source: .keyboard)
+        let recording = try XCTUnwrap(try archive.recordings().first)
+        audio.onWriteFailure?()
+        await waitUntil { session.state == .off }
+        XCTAssertEqual(session.state, .off)
+        XCTAssertTrue(session.lastError?.contains("Recover") == true)
+        XCTAssertEqual(session.volatileRecording?.id, recording, "the UI says Recover it, but nothing was kept")
+        XCTAssertEqual(session.recoverable, [recording])
+    }
+
+    /// Regression: the app killed while processing a keyboard dictation must leave the audio recoverable on relaunch,
+    /// not hidden from Home and not deleted 300 s later.
+    func testKilledWhileProcessingKeyboardDictationIsRecoverableOnRelaunch() async throws {
+        let root = tempDir()
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        KeepListening.fifteen.store(defaults)
+        let store = SharedStore(dir: root.appendingPathComponent("shared"))
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let audio = FakeSessionAudio(); audio.samples = speech
+        let first = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { SlowPipeline(delay: 60_000_000_000) },
+                                     audio: audio, defaults: defaults)
+        store.request = KeyboardRequest(id: UUID(), field: UUID())
+        await first.beginDictation(source: .keyboard)
+        first.finishDictation()
+        XCTAssertEqual(first.state, .processing)
+        let recording = try XCTUnwrap(try archive.recordings().first)
+        XCTAssertNil(store.readDeliveryRecord(recording: recording), "the delivery record must exist only once text is delivered")
+
+        let relaunched = session(store: store, archive: archive, audio: FakeSessionAudio(), defaults: defaults)   // what the next launch sees
+        XCTAssertEqual(relaunched.recoverable, [recording], "undelivered keyboard audio hidden from recovery after a kill")
+        relaunched.expirePending(now: Date().addingTimeInterval(DeliveryContract.pendingLifetime + 1))
+        XCTAssertEqual(try archive.recordings(), [recording], "undelivered keyboard audio deleted 300 s after a kill")
+        XCTAssertEqual(relaunched.recoverable, [recording])
+        first.stop()
+    }
+
+    /// Regression: with listening idle there is no request for the keyboard to check against the heartbeat,
+    /// so the 1 s tick must not rewrite session.json.
+    func testIdleListeningDoesNotRewriteSessionFile() async throws {
+        let root = tempDir()
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        KeepListening.always.store(defaults)
+        let store = SharedStore(dir: root.appendingPathComponent("shared"))
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let audio = FakeSessionAudio()
+        let session = session(store: store, archive: archive, audio: audio, defaults: defaults)
+        try await session.start()
+        XCTAssertEqual(session.state, .listening)
+        let url = store.dir.appendingPathComponent("session.json")
+        func mtime() -> Date? { (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let before = try XCTUnwrap(mtime())
+        try await Task.sleep(nanoseconds: 2_200_000_000)
+        XCTAssertEqual(mtime(), before, "session.json rewritten every second while idle listening")
+        session.stop()
+    }
+
+    /// Regression: the heartbeat must stay fresh while processing, or a second keyboard treats the app as dead
+    /// and replaces a live in-flight request.
+    func testHeartbeatStaysFreshWhileProcessing() async throws {
+        let root = tempDir()
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        KeepListening.fifteen.store(defaults)
+        let store = SharedStore(dir: root.appendingPathComponent("shared"))
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let audio = FakeSessionAudio(); audio.samples = speech
+        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { SlowPipeline(delay: 3_000_000_000) },
+                                       audio: audio, defaults: defaults)
+        store.request = KeyboardRequest(id: UUID(), field: UUID())
+        await session.beginDictation(source: .keyboard)
+        session.finishDictation()
+        XCTAssertEqual(session.state, .processing)
+        var worst: TimeInterval = 0
+        for _ in 0..<4 {
+            try await Task.sleep(nanoseconds: 500_000_000)
+            worst = max(worst, Date().timeIntervalSince(try XCTUnwrap(store.session.updatedAt)))
+        }
+        XCTAssertEqual(session.state, .processing)
+        XCTAssertLessThan(worst, KeyboardModel.sessionFreshness, "heartbeat went stale while processing")
+        let model = KeyboardModel()
+        model.attach(host: FakeKeyboardHost(documentIdentifier: UUID()), store: store)
+        model.micTapped()
+        XCTAssertEqual(model.phase, .failed("Murmur is already recording."), "second tap replaced a live request during processing")
+        session.stop()
+    }
+
+    /// Regression: a quiet dictation with no level callbacks must keep the heartbeat fresh too.
+    func testHeartbeatStaysFreshWhileDictating() async throws {
+        let root = tempDir()
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        KeepListening.fifteen.store(defaults)
+        let store = SharedStore(dir: root.appendingPathComponent("shared"))
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let audio = FakeSessionAudio()
+        let session = session(store: store, archive: archive, audio: audio, defaults: defaults)
+        store.request = KeyboardRequest(id: UUID(), field: UUID())
+        await session.beginDictation(source: .keyboard)
+        XCTAssertEqual(session.state, .dictating)
+        var worst: TimeInterval = 0
+        for _ in 0..<4 {
+            try await Task.sleep(nanoseconds: 500_000_000)
+            worst = max(worst, Date().timeIntervalSince(try XCTUnwrap(store.session.updatedAt)))
+        }
+        XCTAssertEqual(session.state, .dictating)
+        XCTAssertLessThan(worst, KeyboardModel.sessionFreshness, "heartbeat went stale during a quiet dictation")
         session.stop()
     }
 
