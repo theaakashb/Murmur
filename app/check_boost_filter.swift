@@ -62,6 +62,7 @@ private func f(_ raw: String, _ rescored: String, aliases: Set<String> = []) -> 
         check(f("Call Steven\u{2019}s phone.", "Call Stephen phone.", aliases: ["steven"]) == "Call Stephen\u{2019}s phone.", "typed variant covers curly possessive")
         check(f("Call STEVEN'S phone.", "Call Stephen phone.", aliases: ["steven"]) == "Call Stephen's phone.", "typed variant covers all-caps possessive with lowercase suffix")
         check(f("Call STEVEN'S phone.", "Call Stephen phone.") == "Call STEVEN'S phone.", "all-caps possessive known name not swapped")
+        check(f("Ask Martha now.", "Ask Marta now.", aliases: ["steven"]) == "Ask Martha now.", "another entry's variant does not unlock a name")
         check(f("Ask Martha's now.", "Ask Marta now.", aliases: ["steven"]) == "Ask Martha's now.", "another entry's variant does not unlock a possessive name")
         // The model's unknown piece never reaches dictation or meeting text.
         for (heard, written) in [("El Ni<unk>o", "El Nio"), ("<unk> hi", "hi"), ("hi <unk>", "hi"), ("a <unk> b", "a b"), ("hi <unk>.", "hi."),
