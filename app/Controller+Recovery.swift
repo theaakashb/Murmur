@@ -132,9 +132,17 @@ extension AppController {
     func showInsertionResult(_ result: InsertionResult, entryID: String?, text: String) {
         switch result.status {
         case .verified, .unverified: setPhase(.ready, idleMessage, announcement: "Dictation finished.")
-        case .failed: setPhase(.error, "Could not paste the dictation. Copy it here, select a text field and press ⌃⌘V, or copy it from History. Check the field first to avoid a duplicate.",
+        case .failed:
+            if let app = result.blockedApp {
+                setPhase(.error, Self.blockedAppMessage(app.name), pasteFailure: PasteFailure(entryID: entryID, text: text, title: "Not allowed in \(app.name)", allowApp: app))
+                return
+            }
+            setPhase(.error, "Could not paste the dictation. Copy it here, select a text field and press ⌃⌘V, or copy it from History. Check the field first to avoid a duplicate.",
                                pasteFailure: PasteFailure(entryID: entryID, text: text))
         }
+    }
+    nonisolated static func blockedAppMessage(_ name: String) -> String {
+        "Murmur is not allowed to control \(name), so nothing was pasted. Copy the text here, or choose Allow to let Murmur paste into \(name). You can also allow it in System Settings → Privacy & Security → Accessibility."
     }
     enum NotPasted { case insertionOff, unsaved }
     /// Murmur deliberately did not paste: the card shows the text with Copy.

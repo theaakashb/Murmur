@@ -52,7 +52,8 @@ enum ScreenRequest: Equatable {
     @Published var permissionsSummary = ""
     @Published var hasRecoveryAudio = false
     var microphoneAuthorized: Bool { permission() == .authorized }
-    var accessibilityAuthorized: Bool { AXIsProcessTrusted() }
+    /// Every app: Murmur dictates wherever the cursor is. On macOS 27.3 a grant for some apps only reads as needed.
+    var accessibilityAuthorized: Bool { accessibilityAllowedForAllApps() }
     var inputMonitoringAuthorized: Bool { CGPreflightListenEventAccess() }
     var modelAvailable: Bool { modelFilesAvailable() }
     @Published var intelligentLeadingSpace = Prefs.intelligentLeadingSpace.fallback
@@ -442,7 +443,7 @@ enum ScreenRequest: Equatable {
     func refreshPermissions() {
         // Login Items can be changed in System Settings; this runs whenever Murmur is reactivated.
         if environment.managesLoginItem { openAtLogin = SMAppService.mainApp.status == .enabled }
-        permissionsSummary = "Microphone: \(permission().rawValue) · Accessibility: \(AXIsProcessTrusted() ? "allowed" : "needed") · Input Monitoring: \(CGPreflightListenEventAccess() ? "allowed" : "needed")"
+        permissionsSummary = "Microphone: \(permission().rawValue) · Accessibility: \(accessibilityAllowedForAllApps() ? "allowed" : AXIsProcessTrusted() ? "some apps" : "needed") · Input Monitoring: \(CGPreflightListenEventAccess() ? "allowed" : "needed")"
     }
     func requestMicrophone() {
         AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in DispatchQueue.main.async { self?.refreshPermissions() } }
@@ -454,11 +455,23 @@ enum ScreenRequest: Equatable {
             if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined { requestMicrophone() }
             else { openPermissionSettings(.microphone) }
         case .accessibility:
-            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(options)
+            var options: [CFString: CFTypeRef] = [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): kCFBooleanTrue]
+            // On macOS 27.3 the prompt without a target is skipped once any one app is allowed; this asks for all apps.
+            if #available(macOS 27.3, *) { options[kAXTrustedCheckOptionTargetBundleIdentifier] = kAXTrustedCheckTargetAllApplications }
+            _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
         case .inputMonitoring:
             if CGRequestListenEventAccess() { refreshPermissionsAndShortcut() }
         }
+    }
+
+    /// The paste card's Allow button (macOS 27.3+): asks the user to let Murmur control the app that refused the paste.
+    func requestAccessibility(forApp bundleID: String) {
+        guard environment.promptsForPermissions else { return }
+        if #available(macOS 27.3, *) {
+            let options: [CFString: CFTypeRef] = [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): kCFBooleanTrue,
+                                                  kAXTrustedCheckOptionTargetBundleIdentifier: bundleID as CFString]
+            _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+        } else { openPermissionSettings(.accessibility) }
     }
 
     func openPermissionSettings(_ permission: Permission) {
@@ -884,7 +897,11 @@ enum ScreenRequest: Equatable {
     }
     /// A dictation that could not be pasted, shown in the bubble with Copy. Any other status replaces it.
     /// `title` names why: a failed paste, or a paste Murmur did not attempt.
-    struct PasteFailure: Equatable { let entryID: String?; let text: String; var title = "Couldn’t paste here" }
+    struct PasteFailure: Equatable {
+        let entryID: String?; let text: String; var title = "Couldn’t paste here"
+        /// macOS 27.3+: the app Murmur is not allowed to control; the card offers to allow it.
+        var allowApp: AccessibilityBlockedApp? = nil
+    }
     @Published private(set) var pasteFailure: PasteFailure?
     /// Voice edit's processing bubble shows where the text goes; other processing bubbles stay as dots.
     private(set) var processingLabel: String?

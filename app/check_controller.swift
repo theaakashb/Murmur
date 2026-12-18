@@ -457,6 +457,16 @@ import AVFoundation
         precondition(controller.phase == .error && controller.message.contains("⌃⌘V") && controller.lastDictationText == entry.finalText)
         precondition(controller.pasteFailure == AppController.PasteFailure(entryID: entry.id, text: entry.finalText), "a failed paste shows the text card")
         precondition(controller.pasteFailure?.title == "Couldn’t paste here", "a failed paste (app quit, focus moved, secure field, Secure Input) is titled as a failure")
+        // macOS 27.3 per-app Accessibility: an app the user has not allowed refuses the paste; the card names it and offers Allow.
+        let blocked = AccessibilityBlockedApp(bundleID: "com.example.Editor", name: "Editor")
+        var refused = InsertionResult(status: .failed, detail: "Accessibility is not allowed for com.example.Editor; no paste attempted", snapshot: nil)
+        refused.blockedApp = blocked
+        controller.showInsertionResult(refused, entryID: entry.id, text: entry.finalText)
+        precondition(controller.phase == .error && controller.message == AppController.blockedAppMessage("Editor") && controller.message.contains("Privacy & Security → Accessibility"))
+        precondition(controller.pasteFailure == AppController.PasteFailure(entryID: entry.id, text: entry.finalText, title: "Not allowed in Editor", allowApp: blocked), "a refused app gets the text card with Allow")
+        controller.requestAccessibility(forApp: blocked.bundleID) // the check environment never prompts
+        controller.showInsertionResult(InsertionResult(status: .failed, detail: "synthetic", snapshot: nil), entryID: entry.id, text: entry.finalText)
+        precondition(controller.pasteFailure?.allowApp == nil, "other failures offer no Allow")
         controller.setPhase(.error, "Another failure")
         precondition(controller.pasteFailure == nil, "any later status replaces the card")
         // Paths where Murmur deliberately did not paste also show the card.
