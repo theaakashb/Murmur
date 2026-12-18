@@ -518,7 +518,8 @@ internal sealed partial class Controller : IDisposable
         ss.Transcribing = true;
         var (outcome, detail) = provider is null
             ? await TranscribeLocalWithinDeadline(ss, capture)
-            : await CloudTranscription.RunDetailedAsync(provider, WAVAudio.EncodePCM16(capture.Samples16k, AudioConverter.TargetRate), ss.Languages, ss.Cts.Token);
+            : await CloudTranscription.RunDetailedAsync(provider, WAVAudio.EncodePCM16(capture.Samples16k, AudioConverter.TargetRate), ss.Languages,
+                s.Dictionary?.TranscriptionTerms ?? [], ss.Cts.Token);
         ss.Transcribing = false;
         if (Stale(ss)) return;
         if (outcome is not CloudTranscriptionOutcome.Transcript transcript)

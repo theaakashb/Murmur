@@ -14,6 +14,8 @@ public sealed record AudioPayload(byte[] Data, string Filename = "audio.wav", st
     /// <summary>Peak level of each 100 ms window of the audio sent, so a transcript segment can be checked against the sound under it.
     /// Null when the audio was not decoded. Never sent.</summary>
     public IReadOnlyList<float>? Levels { get; init; }
+    /// <summary>Enabled dictionary preferred spellings. Only a transcription format that documents a vocabulary field sends them.</summary>
+    public IReadOnlyList<string> Vocabulary { get; init; } = [];
 }
 
 /// <summary>Why a transcript was judged no speech. Raw values are only logged, never stored.</summary>
@@ -251,6 +253,8 @@ public interface ITranscriptionProvider
 {
     ProviderID Id { get; }
     DataDisclosure Disclosure { get; }
+    /// <summary>The disclosure for meetings, which send no dictionary terms. Defaults to <see cref="Disclosure"/>.</summary>
+    DataDisclosure MeetingDisclosure => Disclosure;
     /// <summary>The model's identifier for History; null where there is none.</summary>
     string? ModelID => null;
     /// <summary>One request, no retry. Throws <see cref="ProviderException"/>; <see cref="ProviderError.Cancelled"/> if the token is cancelled.</summary>

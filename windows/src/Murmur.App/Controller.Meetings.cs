@@ -154,7 +154,7 @@ internal sealed partial class Controller
         string? cloudName = null;
         if (MeetingRoute.Load(s.Settings) == MeetingTranscription.Cloud)
         {
-            var plan = RoutePlan.Make(RouteSettings.Load(s.Settings) with { Transcription = TranscriptionRoute.Cloud }, false, s.Key);
+            var plan = RoutePlan.Make(RouteSettings.Load(s.Settings) with { Transcription = TranscriptionRoute.Cloud }, false, s.Key, meeting: true);
             if (plan.Transcriber is not { } provider)
             {
                 meetings.Message = (plan.Refusal ?? "The cloud transcriber is not set up.") + " Set it up under Advanced in Settings > Transcription, or turn off the Custom Provider in Settings > Meetings.";

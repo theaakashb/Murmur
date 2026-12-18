@@ -69,7 +69,9 @@ extension AppController {
     var meetingCloudNote: (disclosure: String, note: String)? {
         var routes = routeSettings; routes.transcription = .cloud
         let plan = RoutePlan.make(routes, cleanupSendsText: false) { _ in nil }
-        guard let disclosure = plan.stages.first(where: { $0.stage == .transcription }) else { return nil }
+        // Meetings send no dictionary terms, so the meeting disclosure never names dictionary spellings.
+        guard let transcriber = plan.transcriber, !transcriber.meetingDisclosure.staysOnThisMac else { return nil }
+        let disclosure = transcriber.meetingDisclosure
         return (disclosure.summary, MeetingRoute.cloudNote(provider: disclosure.provider.displayName, host: disclosure.destinationHost))
     }
 

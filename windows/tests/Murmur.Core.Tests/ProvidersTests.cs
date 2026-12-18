@@ -171,6 +171,51 @@ public class ProvidersTests
         Assert.False(SplitMultipart(B(hostileBody), boundary).ContainsKey("language"), "nil language omitted");
     }
 
+    /// <summary>OpenAI's <c>keywords[]</c> (documented for gpt-transcribe only) and nothing else carries dictionary terms.</summary>
+    [Fact]
+    public void KeywordsAndLanguageForGPTTranscribe()
+    {
+        byte[] audioBytes = [0x52, 0x49, 0x46, 0x46, 0x00, 0xFF, 0x0D, 0x0A, 0x2D, 0x2D];
+        const string boundary = "TESTBOUNDARY";
+        List<string> KeywordValues(string endpoint, string model, IReadOnlyList<string> terms)
+        {
+            var audio = new AudioPayload(audioBytes, "clip.wav", "audio/wav", "en") { Vocabulary = terms };
+            var body = Encoding.UTF8.GetString(OpenAITranscriptionFormat.MakeRequest(ProviderUrl.Parse(endpoint), Key, model, audio, boundary).Body ?? []);
+            return [.. body.Split("name=\"keywords[]\"\r\n\r\n").Skip(1).Select(p => p.Split("\r\n")[0])];
+        }
+        const string openAI = "https://api.openai.com/v1/audio/transcriptions";
+        Assert.Equal(["Aakash", "Open Router"], KeywordValues(openAI, "gpt-transcribe", ["Aakash", "Open Router"]));
+        Assert.Empty(KeywordValues(openAI, "gpt-transcribe", []));
+        foreach (var (endpoint, model) in new[] { (openAI, "whisper-1"), (openAI, "gpt-4o-transcribe"), ("https://api.groq.com/openai/v1/audio/transcriptions", "gpt-transcribe"),
+                                                   ("https://stt.example.test/v1/audio/transcriptions", "gpt-transcribe"), ("http://localhost:8000/v1/audio/transcriptions", "gpt-transcribe") })
+            Assert.Empty(KeywordValues(endpoint, model, ["Aakash"]));
+        var longTerm = new string('a', OpenAITranscriptionFormat.MaxKeywordLength + 1);
+        Assert.Equal(["Aakash"], OpenAITranscriptionFormat.Keywords([" Aakash ", "aakash", "", "a<b", "c>d", "x\ny", "p\rq", longTerm]));
+        var many = Enumerable.Range(0, 150).Select(i => $"term{i}").ToList();
+        Assert.Equal(OpenAITranscriptionFormat.MaxKeywords, KeywordValues(openAI, "gpt-transcribe", many).Count);
+
+        // gpt-transcribe sends the language as languages[]; every other model and host keeps language.
+        string Body(string endpoint, string model, string? language)
+        {
+            var audio = new AudioPayload(audioBytes, "clip.wav", "audio/wav", language);
+            return Encoding.UTF8.GetString(OpenAITranscriptionFormat.MakeRequest(ProviderUrl.Parse(endpoint), Key, model, audio, boundary).Body ?? []);
+        }
+        var gpt = Body(openAI, "gpt-transcribe", "en");
+        Assert.True(gpt.Contains("name=\"languages[]\"\r\n\r\nen\r\n") && !gpt.Contains("name=\"language\""), "gpt-transcribe sends languages[] and no language");
+        foreach (var (endpoint, model) in new[] { (openAI, "whisper-1"), (openAI, "gpt-4o-transcribe"), ("https://api.groq.com/openai/v1/audio/transcriptions", "gpt-transcribe"),
+                                                   ("https://stt.example.test/v1/audio/transcriptions", "gpt-transcribe") })
+        {
+            var other = Body(endpoint, model, "en");
+            Assert.True(other.Contains("name=\"language\"\r\n\r\nen\r\n") && !other.Contains("name=\"languages[]\""), $"{model} at {ProviderUrl.Parse(endpoint).Host} keeps language");
+        }
+        var unset = Body(openAI, "gpt-transcribe", null);
+        Assert.True(!unset.Contains("name=\"language\"") && !unset.Contains("name=\"languages[]\""), "no language field when the language is unset");
+
+        var provider = new OpenAICompatibleTranscriptionProvider("https://api.openai.com/v1", "gpt-transcribe", Key);
+        Assert.True(provider.Disclosure.LeavesDevice.Contains("dictionary spellings") && !provider.Disclosure.StaysOnDevice.Contains("dictionary"), "disclosure names the spellings sent to OpenAI");
+        Assert.True(provider.MeetingDisclosure.LeavesDevice.SequenceEqual(["audio"]) && !provider.MeetingDisclosure.Summary.Contains("spellings"), "meeting disclosure names no spellings, since meetings send none");
+    }
+
     // MARK: Parsing
 
     static string Segmented((string Text, double NoSpeech, double Logprob)[] segments)

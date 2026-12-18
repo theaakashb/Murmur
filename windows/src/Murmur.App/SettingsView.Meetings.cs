@@ -172,7 +172,7 @@ internal sealed partial class SettingsView
         var disclosure = Caption("");
         void Disclose()
         {
-            var plan = RoutePlan.Make(Routes with { Transcription = TranscriptionRoute.Cloud }, false, s.Key);
+            var plan = RoutePlan.Make(Routes with { Transcription = TranscriptionRoute.Cloud }, false, s.Key, meeting: true);
             var routes = Routes;
             var host = Uri.TryCreate(routes.CustomAPIBaseURL, UriKind.Absolute, out var uri) ? uri.Host : null;
             var transcription = plan.Transcriber is null ? (plan.Refusal ?? "No cloud transcriber is set up.") + " Enter the address, model and key above."
