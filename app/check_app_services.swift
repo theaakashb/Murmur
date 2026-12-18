@@ -381,6 +381,9 @@ func checkWelcomeGuide() {
     check(!WelcomeGuide.previewsMatch(["Only Natural, before the model is ready."]) && !WelcomeGuide.previewsMatch([]), "a single offered preview, or none, is never a match")
     check(!WelcomeGuide.previewsMatch(["Hi Sam.", "Hi, Sam."]), "punctuation inside the sentence still tells the styles apart")
     check(GuideText.alreadyClean.contains("already clean") && GuideText.alreadyClean.contains("sample"), "the swapped line says the sentence was already clean and a sample stands in")
+    // Page 3's preview pass: the swap decision, the per-style fallback, the sample's own match, and dropping a stale pass.
+    // Covered in `checkPreviewPass()` (async).
+
     // Permission wording: the guide says when the microphone is used and names the Accessibility caption only where macOS shows it.
     check(GuideText.sayMore.contains("once") && GuideText.sayMore.contains("while you dictate or take meeting notes"), "the microphone line says it is asked once and covers dictation and meeting notes")
     let ax273 = GuideText.axWhy(version: OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0))
@@ -435,11 +438,76 @@ func checkLoginItemOptIn() {
     check(views.contains("\"Open at login\"") && views.contains("controller.setOpenAtLogin"), "the Settings toggle still controls Open at Login")
 }
 
+/// Page 3's preview pass: which sentence is shown, where the stored sample stands in, and when a stale pass is dropped.
+func checkPreviewPass() async {
+    let styles = ["natural", "polish", "pro"], stored = ["natural": "Stored N", "polish": "Stored P", "pro": "Stored Pro"]
+    let sample = "sample raw"
+    var asked: [(String, String)] = []
+    func pass(_ raw: String, _ preview: @escaping (String, String) async -> String?, current: @escaping () -> Bool = { true }) async -> WelcomeGuide.PreviewOutcome<String>? {
+        asked = []
+        return await WelcomeGuide.previewPass(raw: raw, styles: styles, sample: sample, stored: stored,
+            preview: { text, style in asked.append((text, style)); return await preview(text, style) }, isCurrent: current)
+    }
+
+    // Three distinct previews: the user's own sentence, sample never sent.
+    let distinct = await pass("um hi") { text, style in text == sample ? "unexpected" : "\(style): \(text)" }
+    check(distinct == WelcomeGuide.PreviewOutcome(previews: ["natural": "natural: um hi", "polish": "polish: um hi", "pro": "pro: um hi"]), "distinct previews keep the user's own sentence and do not swap")
+    check(asked.map(\.0) == ["um hi", "um hi", "um hi"], "a distinct sentence never sends the sample")
+
+    // All alike or any two alike: swap to the sample through the same route.
+    let allSame = await pass("Hi, Sam.") { text, style in text == sample ? "\(style) sample" : "Hi, Sam." }
+    check(allSame?.same == true && allSame?.samplePreviews == ["natural": "natural sample", "polish": "polish sample", "pro": "pro sample"], "alike previews swap to the sample sentence in every style")
+    check(asked.map(\.0) == ["Hi, Sam.", "Hi, Sam.", "Hi, Sam.", sample, sample, sample], "the sample runs through the same route as the user's own")
+    let twoSame = await pass("Hi, Sam.") { text, style in text == sample ? "\(style) sample" : style == "pro" ? "Hi, Sam!" : "Hi, Sam." }
+    check(twoSame?.same == true && twoSame?.samplePreviews["pro"] == "pro sample", "any two alike previews swap to the sample")
+
+    // One style the route cannot produce: failed, no swap, sample not sent.
+    let failed = await pass("um hi") { text, style in style == "pro" ? nil : "\(style): \(text)" }
+    check(failed?.failed == true && failed?.same == false && failed?.samplePreviews.isEmpty == true, "a style the route cannot produce fails the pass without swapping")
+    check(asked.allSatisfy { $0.0 != sample }, "a failed pass sends no sample")
+
+    // A single offered style never matches, so never swaps.
+    let single = await WelcomeGuide.previewPass(raw: "um hi", styles: ["natural"], sample: sample, stored: stored,
+        preview: { text, _ in text }, isCurrent: { true })
+    check(single?.same == false && single?.samplePreviews.isEmpty == true, "a single offered style never swaps")
+
+    // Sample route returns nil for one style: the stored sample stands in there only.
+    let nilSample = await pass("Hi, Sam.") { text, style in
+        if text == sample { return style == "polish" ? nil : "\(style) sample" }
+        return "Hi, Sam."
+    }
+    check(nilSample?.same == true && nilSample?.samplePreviews == ["natural": "natural sample", "polish": "Stored P", "pro": "pro sample"], "the stored sample stands in for a sample style the route cannot produce")
+
+    // Sample previews also alike (e.g. processing == nil returns the raw text for every style): stored samples for every row.
+    let sameSample = await pass("Hi, Sam.") { text, _ in text == sample ? sample : "Hi, Sam." }
+    check(sameSample?.same == true && sameSample?.samplePreviews == stored, "when the sample's own previews read alike, the stored samples stand in for every style")
+    let twoSameSample = await pass("Hi, Sam.") { text, style in
+        if text == sample { return style == "pro" ? "Different" : "Same" }
+        return "Hi, Sam."
+    }
+    check(twoSameSample?.same == true && twoSameSample?.samplePreviews == stored, "when any two of the sample's previews read alike, the stored samples stand in for every style")
+
+    // A stale pass (dictation or picks changed mid-flight) drops its result.
+    var calls = 0
+    let stale = await pass("um hi", { text, _ in "\(text) ok" }, current: { calls += 1; return calls < 2 })
+    check(stale == nil, "a pass whose source changed between awaits drops its result")
+
+    // A cancelled pass drops its result too.
+    let task = Task { () -> WelcomeGuide.PreviewOutcome<String>? in
+        await WelcomeGuide.previewPass(raw: "um hi", styles: styles, sample: sample, stored: stored,
+            preview: { text, _ in try? await Task.sleep(nanoseconds: 20_000_000); return "\(text) ok" }, isCurrent: { true })
+    }
+    task.cancel()
+    let cancelled = await task.value
+    check(cancelled == nil, "a cancelled pass drops its result")
+}
+
 @main struct AppServicesChecks {
     static func main() async throws {
         checkModelRow()
         checkLiveWordsSplit()
         checkWelcomeGuide()
+        await checkPreviewPass()
         checkSettingsSearch()
         checkLoginItemOptIn()
         try checkHistoryRouter()

@@ -15,6 +15,7 @@ extension GuideState {
     mutating func takeSample(_ use: GuideText.Use) {
         heard = true; sample = true; cheer = false; listening = false; notice = nil
         text = use.samples[0]; seconds = use.secs
+        previewGen += 1
     }
 }
 
@@ -49,6 +50,12 @@ struct GuideState {
     var sheet: GuideSheet?
     /// The cleanup provider could not preview the sentence (no key, offline, model missing).
     var previewFailed = false
+    /// Bumped whenever the previews are cleared, so a pass still in flight for the old sentence or picks is dropped when it returns.
+    var previewGen = 0
+    /// Forgets the last sentence's previews and drops any pass still in flight.
+    mutating func clearPreviews() {
+        previewGen += 1; previews = [:]; samplePreviews = [:]; previewsSame = false; previewFailed = false
+    }
     /// Fixtures: whether "Open <app>" would launch the chosen app on this Mac.
     var opens: Bool?
     var micDenied: Bool?, model: GuideModel?, ax: GuidePerm?, im: GuidePerm?, cleanup: GuideModel?, styles: [CleanupStyle]?
@@ -157,7 +164,7 @@ struct WelcomeGuideView: View {
         }
         .onChange(of: controller.lastDictationText) {
             // A wipe or a deleted entry with the guide open: forget the words shown and their previews.
-            if controller.lastDictationText == nil, !s.sample, s.heard { s.text = ""; s.previews = [:]; s.samplePreviews = [:]; s.previewsSame = false; s.previewFailed = false; if s.page == .firstWords { s.heard = false; s.cheer = false } }
+            if controller.lastDictationText == nil, !s.sample, s.heard { s.text = ""; s.clearPreviews(); if s.page == .firstWords { s.heard = false; s.cheer = false } }
             dictatedInApp()
         }
         .onReceive(poll) { _ in if s.page == .everywhere { controller.refreshPermissionsAndShortcut() } else { controller.refreshPermissions() }; tick() }
@@ -168,7 +175,6 @@ struct WelcomeGuideView: View {
 
     private func go(_ page: WelcomeGuide.Page) {
         s.page = page; s.tip = nil; burst = nil; s.fresh = false; awaiting = false
-        if page == .voice { Task { await loadPreviews() } }
         if page == .everywhere { detectApps() }
         announce(page.title)
     }
@@ -394,7 +400,7 @@ struct WelcomeGuideView: View {
     }
     private func resetDictation() {
         s.heard = false; s.sample = false; s.cheer = false; s.style = nil; s.tries = 0; s.text = ""; s.seconds = 0
-        s.previews = [:]; s.samplePreviews = [:]; s.previewsSame = false; s.previewFailed = false
+        s.clearPreviews()
     }
 
     private var wordsPage: some View {
@@ -502,7 +508,7 @@ struct WelcomeGuideView: View {
         guard WelcomeGuide.isUsable(text: result.text, seconds: result.seconds), let seconds = result.seconds else { s.notice = GuideText.nothingHeard; announce(GuideText.nothingHeard); return }
         s.notice = nil; s.text = result.text; s.seconds = seconds; s.listening = false; s.heard = true; s.sample = false; s.cheer = false
         // The new sentence's previews are loaded on page 3; the last sentence's, sample or not, no longer apply.
-        s.previews = [:]; s.samplePreviews = [:]; s.previewsSame = false; s.previewFailed = false
+        s.clearPreviews()
         let words = result.text.split(separator: " ").count
         let done = {
             s.typed = nil; s.cheer = true; grown = false
@@ -569,18 +575,18 @@ struct WelcomeGuideView: View {
     /// The stored sample as `style` writes it, standing in for any the route cannot preview.
     private func storedSample(_ style: CleanupStyle) -> String { use.samples[(CleanupStyle.allCases.firstIndex(of: style) ?? 0) + 1] }
     private func loadPreviews() async {
-        guard !s.sample, !s.heard || !s.text.isEmpty, let raw = controller.setupResult?.raw ?? (s.text.isEmpty ? nil : s.text) else { return }
-        for style in styles where s.previews[style] == nil {
-            if let text = await controller.guidePreview(raw, style: style) { s.previews[style] = text } else { s.previewFailed = true }
-        }
-        // An already-clean sentence comes out the same in every offered style, so the list shows the sample sentence instead: run through
-        // the same route as the user's own, with the stored samples standing in where that route cannot produce one.
-        if !s.previewFailed, !s.previewsSame, WelcomeGuide.previewsMatch(styles.compactMap { s.previews[$0] }) { s.previewsSame = true }
-        if s.previewsSame {
-            for style in styles where s.samplePreviews[style] == nil {
-                s.samplePreviews[style] = await controller.guidePreview(use.samples[0], style: style) ?? storedSample(style)
-            }
-        }
+        guard !fixed, !s.sample, !s.heard || !s.text.isEmpty, let raw = controller.setupResult?.raw ?? (s.text.isEmpty ? nil : s.text) else { return }
+        let gen = s.previewGen, sample = use.samples[0]
+        let stored = Dictionary(uniqueKeysWithValues: styles.map { ($0, storedSample($0)) })
+        // The sentence and sample are snapshotted here; a pass whose generation moved on (new dictation, picks change, wipe) is dropped.
+        guard let out = await WelcomeGuide.previewPass(
+            raw: raw, styles: styles, sample: sample, stored: stored,
+            preview: { await controller.guidePreview($0, style: $1) },
+            isCurrent: { s.previewGen == gen }
+        ) else { return }
+        let swapped = out.same && !s.previewsSame
+        s.previews = out.previews; s.samplePreviews = out.samplePreviews; s.previewsSame = out.same; s.previewFailed = out.failed
+        if swapped { announce(GuideText.alreadyClean) }
     }
 
     private var everywherePage: some View {

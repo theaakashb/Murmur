@@ -59,6 +59,40 @@ enum WelcomeGuide {
         for i in read.indices { for j in (i + 1)..<read.count where read[i] == read[j] { return true } }
         return false
     }
+    /// What one preview pass on page 3 produced: the user's sentence in each offered style, and the sample sentence's when theirs reads
+    /// the same in more than one style.
+    struct PreviewOutcome<Style: Hashable>: Equatable {
+        var previews: [Style: String] = [:]
+        var samplePreviews: [Style: String] = [:]
+        var same = false
+        var failed = false
+    }
+    /// One preview pass: the user's sentence in each offered style, then — when their previews read alike — the sample sentence in
+    /// each style, with `stored` standing in where `preview` returns nil or where the sample's own previews read alike too (a route
+    /// that cannot style, e.g. `processing == nil`, returns the raw text for every style). Returns nil when `isCurrent` turns false
+    /// between awaits or the task is cancelled, so a stale pass cannot land after a new dictation or picks change.
+    static func previewPass<Style: Hashable>(
+        raw: String, styles: [Style], sample: String, stored: [Style: String],
+        preview: (String, Style) async -> String?, isCurrent: () -> Bool
+    ) async -> PreviewOutcome<Style>? {
+        var out = PreviewOutcome<Style>()
+        for style in styles {
+            guard isCurrent(), !Task.isCancelled else { return nil }
+            if let text = await preview(raw, style) { out.previews[style] = text } else { out.failed = true }
+            guard isCurrent(), !Task.isCancelled else { return nil }
+        }
+        guard !out.failed, previewsMatch(styles.compactMap { out.previews[$0] }) else { return out }
+        out.same = true
+        for style in styles {
+            guard isCurrent(), !Task.isCancelled else { return nil }
+            out.samplePreviews[style] = await preview(sample, style) ?? stored[style] ?? sample
+            guard isCurrent(), !Task.isCancelled else { return nil }
+        }
+        if previewsMatch(styles.compactMap { out.samplePreviews[$0] }) {
+            for style in styles { out.samplePreviews[style] = stored[style] ?? sample }
+        }
+        return out
+    }
     /// Whether the footer's main button is enabled on a page.
     static func canContinue(page: Page, usesChosen: Bool, heard: Bool, tooShort: Bool, styleChosen: Bool, realDone: Bool) -> Bool {
         switch page {
