@@ -14,18 +14,15 @@ struct MurmurWidgetsBundle: WidgetBundle {
 }
 
 private struct Countdown: View {
-    let state: ListeningActivityAttributes.ContentState
+    let detail: ListeningActivityPresentation.Detail
     var body: some View {
-        if let failure = state.failure {
-            Text(failure)
-        } else if state.dictating {
-            Text("Recording")
-        } else if state.processing == true {
-            Text("Writing it down…")
-        } else if let e = state.expiresAt, e > .now {
+        switch detail {
+        case .failure(let message): Text(message)
+        case .recording: Text("Recording")
+        case .processing: Text("Writing it down…")
+        case .countdown(let e) where e > .now:
             Text(timerInterval: Date.now...e, countsDown: true).monospacedDigit()
-        } else {
-            Text("Listening")
+        case .countdown, .listening: Text("Listening")
         }
     }
 }
@@ -46,51 +43,47 @@ private struct FinishButton: View {
     }
 }
 
-private func title(_ state: ListeningActivityAttributes.ContentState) -> String {
-    if state.failure != nil { return "Murmur couldn't record" }
-    if state.dictating { return "Murmur is recording" }
-    if state.processing == true { return "Murmur is writing it down" }
-    return "Murmur is listening"
+private struct ActivityAction: View {
+    let action: ListeningActivityPresentation.Action
+    var body: some View {
+        switch action {
+        case .stop: StopButton()
+        case .finish: FinishButton()
+        case .none: EmptyView()
+        }
+    }
 }
 
-private func symbol(_ state: ListeningActivityAttributes.ContentState) -> String {
-    if state.failure != nil { return "exclamationmark.triangle" }
-    if state.dictating { return "mic.fill" }
-    return "waveform"
+private func presentation(_ state: ListeningActivityAttributes.ContentState) -> ListeningActivityPresentation {
+    ListeningActivityPresentation(state: state, coldStart: ColdStartFeature.isEnabled())
 }
 
 struct ListeningLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: ListeningActivityAttributes.self) { ctx in
             HStack(spacing: 12) {
-                Image(systemName: symbol(ctx.state)).foregroundStyle(blue).font(.title2)
+                Image(systemName: presentation(ctx.state).symbol).foregroundStyle(blue).font(.title2)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title(ctx.state)).font(.headline)
-                    Countdown(state: ctx.state).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    Text(presentation(ctx.state).title).font(.headline)
+                    Countdown(detail: presentation(ctx.state).detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
                 Spacer()
-                if ctx.state.failure == nil {
-                    if ctx.state.dictating { FinishButton() } else { StopButton() }
-                }
+                ActivityAction(action: presentation(ctx.state).action)
             }
             .padding()
             .activityBackgroundTint(nil)
         } dynamicIsland: { ctx in
             DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) { Image(systemName: symbol(ctx.state)).foregroundStyle(blue).padding(.leading, 6) }
-                DynamicIslandExpandedRegion(.trailing) {
-                    if ctx.state.failure == nil {
-                        if ctx.state.dictating { FinishButton() } else { StopButton() }
-                    }
-                }
-                DynamicIslandExpandedRegion(.center) { Text(title(ctx.state)).font(.headline) }
-                DynamicIslandExpandedRegion(.bottom) { Countdown(state: ctx.state).foregroundStyle(.secondary).lineLimit(2) }
+                DynamicIslandExpandedRegion(.leading) { Image(systemName: presentation(ctx.state).symbol).foregroundStyle(blue).padding(.leading, 6) }
+                DynamicIslandExpandedRegion(.trailing) { ActivityAction(action: presentation(ctx.state).action) }
+                DynamicIslandExpandedRegion(.center) { Text(presentation(ctx.state).title).font(.headline) }
+                DynamicIslandExpandedRegion(.bottom) { Countdown(detail: presentation(ctx.state).detail).foregroundStyle(.secondary).lineLimit(2) }
             } compactLeading: {
                 Image(systemName: "waveform").foregroundStyle(blue)
             } compactTrailing: {
-                Image(systemName: ctx.state.failure != nil ? "exclamationmark.triangle" : ctx.state.dictating ? "mic.fill" : ctx.state.processing == true ? "ellipsis" : "ear").foregroundStyle(blue)
+                Image(systemName: presentation(ctx.state).compactSymbol).foregroundStyle(blue)
             } minimal: {
-                Image(systemName: symbol(ctx.state)).foregroundStyle(blue)
+                Image(systemName: presentation(ctx.state).symbol).foregroundStyle(blue)
             }
         }
     }

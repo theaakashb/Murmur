@@ -55,7 +55,7 @@ final class ColdStartController {
         speechModelReady: { ModelStore.shared.parakeetReady },
         liveActivitiesEnabled: { ActivityAuthorizationInfo().areActivitiesEnabled },
         begin: { try await ListeningSession.shared.beginColdStart() },
-        showFailure: { LiveActivityController().fail($0) },
+        showFailure: { ListeningSession.shared.showFailureNotice($0) },
         noteError: { ListeningSession.shared.noteError($0) }
     ))
 

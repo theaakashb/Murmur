@@ -194,7 +194,14 @@ final class ListeningSession: ObservableObject {
             if wasOff { stop() }
             throw ColdStartError.startFailed(message)
         }
+        // A previous dictation ends the activity when it settles, even while listening stays on. AudioRecordingIntent
+        // stops audio without a Live Activity, so every cold-start recording needs one on screen.
+        live.ensureActive(liveState)
     }
+
+    /// Shows the short failure notice for a Control start that could not begin. Sent through this session's
+    /// controller so it runs after any `end()` this session already queued and is not dismissed right away.
+    func showFailureNotice(_ message: String) { live.fail(message) }
 
     /// Records a failure that happened before the session could start, so Home shows it when the app opens.
     func noteError(_ message: String) { lastError = message }

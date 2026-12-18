@@ -17,11 +17,14 @@ struct ColdStartRecordingIntent: AudioRecordingIntent, LiveActivityIntent {
 }
 
 /// Finish button of the Live Activity while recording. Runs in the app process.
+/// Part of the Control Center prototype: hidden from Shortcuts and inert while the setting is off.
 struct FinishDictationIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Finish recording"
+    static let isDiscoverable = false
 
     func perform() async throws -> some IntentResult {
         #if !WIDGET_EXTENSION
+        guard ColdStartFeature.isEnabled() else { return .result() }
         await MainActor.run { ListeningSession.shared.finishDictation() }
         #endif
         return .result()

@@ -72,8 +72,12 @@ final class KeyboardModel: ObservableObject {
     /// How old the app's session heartbeat may be before a request in session.json is treated as abandoned.
     static let sessionFreshness: TimeInterval = 5
     private var sawDictating = false
+    /// Whether the Control Center cold-start prototype is on (App Group setting). Only then does the keyboard
+    /// adopt a fieldless recording while it is processing or after it finished.
+    private let coldStartEnabled: () -> Bool
 
-    init() {
+    init(coldStartEnabled: @escaping () -> Bool = { ColdStartFeature.isEnabled() }) {
+        self.coldStartEnabled = coldStartEnabled
         Darwin.observe(Murmur.Note.stateChanged) { [weak self] in Task { @MainActor in self?.sessionChanged() } }
         Darwin.observe(Murmur.Note.resultReady) { [weak self] in Task { @MainActor in self?.resultReady() } }
     }
@@ -268,7 +272,9 @@ final class KeyboardModel: ObservableObject {
         let s = store.session
         guard var r = store.request, r.field == nil, s.request == r.id else { return }
         if !s.dictating {
-            // Recording already finished and is processing: wait for its result like a request the keyboard started.
+            // A Control-started recording that already finished and is processing: wait for its result like a
+            // request the keyboard started. With the prototype off, only a recording in flight is adopted.
+            guard coldStartEnabled() else { return }
             guard let seen = s.updatedAt, Date().timeIntervalSince(seen) < Self.sessionFreshness else { return }
         }
         r.field = field
@@ -294,6 +300,9 @@ final class KeyboardModel: ObservableObject {
             return
         }
         if req.field == nil {
+            // Adopting a fieldless result after the fact belongs to the Control Center prototype; with the flag
+            // off a fieldless request is left alone, as before.
+            guard coldStartEnabled() else { return }
             if r.failure != nil {
                 // A recording started from a system Control that produced no text: show why, then forget its request.
                 request = req; awaiting = true; confirmed = false; phase = .processing
