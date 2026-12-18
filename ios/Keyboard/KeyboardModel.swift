@@ -266,8 +266,10 @@ final class KeyboardModel: ObservableObject {
     }
 
     /// Waveform samples arrive on their own note and file, apart from control state changes.
-    func levelChanged() {
-        guard phase == .talking, let store, let w = store.waveform else { return }
+    /// A missing file, or a level older than a few seconds (its write was lost), leaves the waveform as it was.
+    /// The file's time is ISO 8601 to the whole second, so the window allows for that truncation.
+    func levelChanged(now: Date = Date()) {
+        guard phase == .talking, let store, let w = store.waveform, now.timeIntervalSince(w.at) < 3 else { return }
         levels.removeFirst(); levels.append(w.level)
     }
 

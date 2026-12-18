@@ -153,6 +153,32 @@ final class WaveformIPCTests: XCTestCase {
         XCTAssertEqual(model.levels.last, 0.7)
         r.session.cancelDictation()
     }
+
+    /// A missing or stale waveform.json never moves the keyboard's waveform.
+    func testKeyboardIgnoresMissingAndStaleWaveform() async throws {
+        let r = rig()
+        try await r.session.start()
+        let model = KeyboardModel()
+        model.attach(host: FakeKeyboardHost(documentIdentifier: UUID()), store: r.store)
+        model.micTapped()
+        await r.session.beginDictation(source: .keyboard)
+        model.sessionChanged()
+        XCTAssertEqual(model.phase, .talking)
+        let before = model.levels
+
+        r.store.waveform = nil
+        model.levelChanged()
+        XCTAssertEqual(model.levels, before, "a missing waveform file changed the waveform")
+
+        r.store.waveform = WaveformLevel(level: 0.8, at: Date().addingTimeInterval(-10))
+        model.levelChanged()
+        XCTAssertEqual(model.levels, before, "a stale level from a lost write was drawn")
+
+        r.store.waveform = WaveformLevel(level: 0.6)
+        model.levelChanged()
+        XCTAssertEqual(model.levels.last, 0.6)
+        r.session.cancelDictation()
+    }
 }
 
 @MainActor
