@@ -612,7 +612,7 @@ struct WelcomeGuideView: View {
             HStack(spacing: 8) { ForEach(apps, id: \.self) { a in chip(a, on: s.app == a) { s.app = a; s.progress.app = a } } }.padding(.top, 24)
                 .accessibilityElement(children: .contain).accessibilityLabel("First app")
             VStack(spacing: 0) {
-                permRow(.accessibility, GuideText.axTitle, GuideText.axName, GuideText.axWhy)
+                permRow(.accessibility, GuideText.axTitle, GuideText.axName, GuideText.axWhy())
                 permRow(.inputMonitoring, GuideText.imTitle, GuideText.imName, GuideText.imWhy)
             }.overlay(alignment: .top) { Rectangle().fill(SetupPalette.ink.opacity(0.16)).frame(height: 1) }.padding(.top, 20)
         })

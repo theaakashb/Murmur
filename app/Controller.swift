@@ -231,6 +231,13 @@ enum ScreenRequest: Equatable {
     private var notificationObservers: [NSObjectProtocol] = []
     let environment: AppEnvironment
     let readyNotifier = ModelReadyNotifier()
+    /// Whether the welcome guide's screen is active in the main window; the notifier also checks the window is on screen.
+    var guideShowing = false
+    /// Called as the guide screen opens and closes. A notice held back while the guide was on screen posts once it leaves.
+    func setGuideShowing(_ showing: Bool) {
+        guideShowing = showing
+        if !showing { readyNotifier.guideClosed() }
+    }
     /// The checks replace the microphone with this; nil in the app.
     var captureFake: (start: (URL) throws -> Void, stop: () -> Bool)?
     /// Checks only: a dictation starts without microphone permission or a downloaded model, and processing waits for the check to finish it.

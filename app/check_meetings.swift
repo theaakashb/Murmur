@@ -295,6 +295,53 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             check(MeetingLimits.action(elapsed: 900, silentFor: 10 * 60) == .stopSilent, "10 min of silence stops")
         }
 
+        // System audio: silence while an app plays may be a quiet or muted call, so the notice states
+        // the condition; hearing any sample latches for the rest of the meeting, across tap rebuilds.
+        do {
+            var watch = SystemAudioWatch()
+            watch.update(heardSignal: false, playing: true, now: 10)
+            check(!watch.noAudio, "playing with no signal is not yet a notice")
+            watch.update(heardSignal: false, playing: true, now: 14.9)
+            check(!watch.noAudio, "under 5 s of silence is not yet a notice")
+            watch.update(heardSignal: false, playing: true, now: 15)
+            check(watch.noAudio, "5 s of playing audio with no non-zero sample shows the conditional notice")
+            watch.update(heardSignal: true, playing: true, now: 16)
+            check(!watch.noAudio && watch.heard, "hearing the call clears the notice and latches heard")
+            // A headset switch rebuilds the tap, whose own heardSignal starts false again.
+            for t in stride(from: 17.0, through: 40.0, by: 0.15) { watch.update(heardSignal: false, playing: true, now: t) }
+            check(!watch.noAudio, "after hearing the call, quiet silence never re-arms the notice across a tap rebuild")
+            var idle = SystemAudioWatch()
+            idle.update(heardSignal: false, playing: false, now: 0)
+            idle.update(heardSignal: false, playing: false, now: 60)
+            check(!idle.noAudio, "nothing playing is not a notice")
+            var paused = SystemAudioWatch()
+            paused.update(heardSignal: false, playing: true, now: 0)
+            paused.update(heardSignal: false, playing: false, now: 3)
+            paused.update(heardSignal: false, playing: true, now: 4)
+            paused.update(heardSignal: false, playing: true, now: 8)
+            check(!paused.noAudio && !paused.heard, "a pause resets the silence")
+            let message = SystemAudioWatch.noAudioMessage
+            check(message.contains("If someone in the call is talking") && message.contains("System Audio Recording") && message.contains("record only your microphone"), "the notice states the condition, says where to allow access and offers the microphone")
+            check(!message.contains("isn't getting") && !message.contains("denied") && !message.contains("missing"), "the notice is not worded as a permission failure")
+            // The stall-and-rebuild watch must keep running while the no-call-audio notice shows, or a quiet tap that
+            // then stalls is never rebuilt and the notice never clears. Only a tap that never started skips it.
+            check(SystemAudioWatch.runsStallWatch(problem: nil) && SystemAudioWatch.runsStallWatch(problem: message), "the stall watch runs while the no-call-audio notice shows")
+            check(!SystemAudioWatch.runsStallWatch(problem: "The call's audio could not be recorded (boom). Allow Murmur under System Audio Recording in System Settings → Privacy & Security, then start again."), "a tap that never started skips the stall watch")
+            // The recorder never switches to microphone only on its own, and a microphone-only meeting never rebuilds the call tap.
+            let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            let recorder = (try? String(contentsOf: dir.appendingPathComponent("MeetingRecorder.swift"), encoding: .utf8)) ?? ""
+            check(!recorder.isEmpty && recorder.components(separatedBy: "micOnly = true").count == 2, "only the user's switch sets micOnly")
+            check(recorder.components(separatedBy: "continueWithMicrophoneOnly").count == 2, "the recorder only defines the microphone-only switch; the user's button calls it")
+            check(recorder.contains("if SystemAudioWatch.runsStallWatch(problem: systemAudioProblem) { watch(.them,"), "tick gates the call stall watch on runsStallWatch, so the notice does not switch it off")
+            if let start = recorder.range(of: "private func rebuild("), let end = recorder.range(of: "/// Applies one stream's watch result") {
+                let body = String(recorder[start.lowerBound..<end.lowerBound])
+                check(body.contains("meeting.source.micOnly") && !body.contains("audioWatch"), "rebuild respects micOnly and keeps the meeting's heard latch")
+            } else { check(false, "rebuild is readable") }
+            if let start = recorder.range(of: "private func streamFailed("), let end = recorder.range(of: "private func gap(") {
+                check(String(recorder[start.lowerBound..<end.lowerBound]).contains("micOnly"), "a failed write on a microphone-only meeting does not restart the call stream")
+            } else { check(false, "streamFailed is readable") }
+        }
+
         // Consent is versioned.
         do {
             let defaultsSuite = "murmur-meetings-check-" + UUID().uuidString

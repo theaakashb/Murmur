@@ -381,6 +381,24 @@ func checkWelcomeGuide() {
     check(!WelcomeGuide.previewsMatch(["Only Natural, before the model is ready."]) && !WelcomeGuide.previewsMatch([]), "a single offered preview, or none, is never a match")
     check(!WelcomeGuide.previewsMatch(["Hi Sam.", "Hi, Sam."]), "punctuation inside the sentence still tells the styles apart")
     check(GuideText.alreadyClean.contains("already clean") && GuideText.alreadyClean.contains("sample"), "the swapped line says the sentence was already clean and a sample stands in")
+    // Permission wording: the guide says when the microphone is used and names the Accessibility caption only where macOS shows it.
+    check(GuideText.sayMore.contains("once") && GuideText.sayMore.contains("while you dictate or take meeting notes"), "the microphone line says it is asked once and covers dictation and meeting notes")
+    let ax273 = GuideText.axWhy(version: OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0))
+    let ax272 = GuideText.axWhy(version: OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 0))
+    let ax140 = GuideText.axWhy(version: OperatingSystemVersion(majorVersion: 14, minorVersion: 0, patchVersion: 0))
+    check(ax273.contains("never presses Return") && ax273.contains("System Settings shows this access as “Control your entire Mac and all apps”"), "from macOS 27.3 the Accessibility tip quotes what System Settings shows")
+    check(!ax273.contains("macOS calls this permission"), "the tip does not claim macOS calls it that")
+    check(ax272.contains("never presses Return") && !ax272.contains("Control your entire Mac and all apps") && ax140.contains("never presses Return") && !ax140.contains("Control your entire Mac and all apps"), "earlier macOS versions do not quote a caption they do not show")
+    check(GuideText.imWhy.contains("shortcut") && GuideText.imWhy.contains("Escape"), "the Input Monitoring tip says what is listened for")
+    // Purpose strings are specific, active sentences about when recording happens.
+    let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    if let data = try? Data(contentsOf: dir.appendingPathComponent("Info.plist")),
+       let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] {
+        let mic = plist["NSMicrophoneUsageDescription"] as? String ?? ""
+        let audio = plist["NSAudioCaptureUsageDescription"] as? String ?? ""
+        check(mic == "Murmur records your voice while you dictate and during meeting notes you start." && mic.hasSuffix("."), "the microphone purpose string says when Murmur records")
+        check(audio == "Murmur records audio from other apps only during meeting notes you start." && audio.hasSuffix("."), "the system audio purpose string says what is recorded and when")
+    } else { check(false, "Info.plist purpose strings are readable") }
 }
 
 func checkSettingsSearch() {
@@ -406,12 +424,24 @@ func checkSettingsSearch() {
     check(views.contains("toggleRow(") && missing.isEmpty, "every search target is an anchor or a label in the settings views: \(missing)")
 }
 
+/// Open at Login is opt-in: launch never registers Murmur, and the Settings toggle decides.
+func checkLoginItemOptIn() {
+    let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    let main = (try? String(contentsOf: dir.appendingPathComponent("main.swift"), encoding: .utf8)) ?? ""
+    let prefs = (try? String(contentsOf: dir.appendingPathComponent("Settings.swift"), encoding: .utf8)) ?? ""
+    let views = (try? String(contentsOf: dir.appendingPathComponent("SettingsPaneViews.swift"), encoding: .utf8)) ?? ""
+    check(!main.isEmpty && !main.contains("setOpenAtLogin") && !main.contains("openAtLoginDefaulted"), "launch does not turn on Open at Login")
+    check(!prefs.isEmpty && !prefs.contains("openAtLoginDefaulted"), "no first-launch login-item default remains")
+    check(views.contains("\"Open at login\"") && views.contains("controller.setOpenAtLogin"), "the Settings toggle still controls Open at Login")
+}
+
 @main struct AppServicesChecks {
     static func main() async throws {
         checkModelRow()
         checkLiveWordsSplit()
         checkWelcomeGuide()
         checkSettingsSearch()
+        checkLoginItemOptIn()
         try checkHistoryRouter()
         checkExpiryAndText()
         try checkWipe(); try checkBackup()

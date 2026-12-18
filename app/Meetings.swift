@@ -312,6 +312,39 @@ enum MeetingLimits {
     }
 }
 
+/// Watches the call's audio tap for silence. A missing System Audio Recording grant makes the tap
+/// yield zeros, but so does a call where nobody has spoken yet or that is muted, so silence alone
+/// cannot tell a denial from a quiet call: the notice states the condition and never switches the
+/// recording on its own. Once any non-zero sample has arrived, the grant clearly works, so the
+/// watch latches `heard` for the rest of the meeting and does not arm again after a tap rebuild
+/// (an output-device change such as a headset entering call mode).
+struct SystemAudioWatch {
+    /// Seconds of playing audio with no non-zero sample before the user is told.
+    static let silenceAfter: TimeInterval = 5
+    static let noAudioMessage = "No call audio yet. If someone in the call is talking, allow Murmur under System Audio Recording in System Settings → Privacy & Security, or record only your microphone."
+    static let noAudioWarning = "No call audio yet. If someone in the call is talking, allow Murmur under System Audio Recording in System Settings → Privacy & Security."
+    /// True when any non-zero sample has arrived in this meeting; latched for the whole meeting.
+    private(set) var heard = false
+    /// True while the tapped apps have played with no non-zero sample for `silenceAfter` seconds.
+    private(set) var noAudio = false
+    private var unheardSince: TimeInterval?
+
+    /// Whether the call stream's stall-and-rebuild watch runs while `problem` is shown. It runs whenever a
+    /// tap exists, including while the "No call audio yet" notice shows: a quiet tap can still stall and
+    /// must be rebuilt, or the notice would never clear.
+    static func runsStallWatch(problem: String?) -> Bool { problem == nil || problem == noAudioMessage }
+
+    /// One update per recorder tick. Hearing a sample latches `heard` and clears the notice for good;
+    /// a pause resets the silence timer.
+    mutating func update(heardSignal: Bool, playing: Bool, now: TimeInterval) {
+        if heardSignal { heard = true }
+        guard !heard, playing else { unheardSince = nil; noAudio = false; return }
+        let start = unheardSince ?? now
+        unheardSince = start
+        noAudio = now - start >= Self.silenceAfter
+    }
+}
+
 enum MeetingConsent {
     /// Raise when the sheet's text changes, so it is shown again.
     static let version = 1
