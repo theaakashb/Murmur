@@ -59,19 +59,33 @@ enum CleanupSettings {
     }
 
     /// Choosing a style. Polish and Professional over every switch off restore the standard edits, as on the Mac.
+    /// The Polish and Professional flags are stored like the Mac's, so a later all-off and one switch back on returns to the chosen style.
     @discardableResult static func select(_ style: Style, _ defaults: UserDefaults = .standard) -> CleanupOptions {
         var o = options(defaults)
         if style.needsModel, !o.anyEnabled { o = .standard }
         store(o, defaults)
         defaults.set(style.rawValue, forKey: styleKey)
+        defaults.set(style.needsModel, forKey: CleanupOptions.Flag.polish.defaultsKey)
+        defaults.set(style == .professional, forKey: CleanupOptions.Flag.professional.defaultsKey)
         return o
     }
 
-    /// After a switch changes: with every switch off the style is Natural, as on the Mac.
+    /// After a switch changes: with every switch off the style is Natural; a switch back on returns the stored Polish or
+    /// Professional choice, as the Mac's `cleanupStyle` getter works it out from its stored flags. With no stored flags the
+    /// stored style stands (a fresh phone's Polish default).
     static func switchesChanged(_ options: CleanupOptions, _ defaults: UserDefaults = .standard) -> Style {
         store(options, defaults)
         if !options.anyEnabled { defaults.set(Style.strict.rawValue, forKey: styleKey); return .strict }
-        return style(defaults)
+        let style = storedModelStyle(defaults) ?? self.style(defaults)
+        defaults.set(style.rawValue, forKey: styleKey)
+        return style
+    }
+
+    /// The stored Polish and Professional flags as a style, or nil when neither flag was ever stored.
+    private static func storedModelStyle(_ defaults: UserDefaults) -> Style? {
+        let polish = CleanupOptions.Flag.polish.defaultsKey, professional = CleanupOptions.Flag.professional.defaultsKey
+        guard defaults.object(forKey: polish) != nil || defaults.object(forKey: professional) != nil else { return nil }
+        return defaults.bool(forKey: professional) ? .professional : defaults.bool(forKey: polish) ? .polish : .strict
     }
 
     private static func value(_ flag: CleanupOptions.Flag, _ defaults: UserDefaults) -> Bool {

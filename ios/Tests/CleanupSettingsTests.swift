@@ -64,6 +64,34 @@ final class CleanupSettingsTests: XCTestCase {
         XCTAssertEqual(CleanupSettings.options(d), .allOff)
     }
 
+    /// All switches off and one back on returns the earlier Polish or Professional choice, as on the Mac.
+    func testSwitchBackOnReturnsTheEarlierStyle() {
+        for chosen in [Style.polish, .professional] {
+            let (d, suite) = defaults(); defer { d.removePersistentDomain(forName: suite) }
+            CleanupSettings.select(chosen, d)
+            var o = CleanupSettings.options(d)
+            for flag in CleanupOptions.Flag.toggles { o[keyPath: flag.path] = false }
+            XCTAssertEqual(CleanupSettings.switchesChanged(o, d), .strict)
+            o.fillers = true
+            XCTAssertEqual(CleanupSettings.switchesChanged(o, d), chosen)
+            XCTAssertEqual(CleanupSettings.style(d), chosen)
+            XCTAssertTrue(CleanupSettings.options(d).fillers)
+        }
+    }
+
+    /// Choosing Natural stores no model level, so a later switch back on stays Natural, as on the Mac.
+    func testSwitchBackOnAfterNaturalStaysNatural() {
+        let (d, suite) = defaults(); defer { d.removePersistentDomain(forName: suite) }
+        CleanupSettings.select(.professional, d)
+        CleanupSettings.select(.strict, d)
+        var o = CleanupSettings.options(d)
+        for flag in CleanupOptions.Flag.toggles { o[keyPath: flag.path] = false }
+        XCTAssertEqual(CleanupSettings.switchesChanged(o, d), .strict)
+        o.punctuation = true
+        XCTAssertEqual(CleanupSettings.switchesChanged(o, d), .strict)
+        XCTAssertEqual(CleanupSettings.style(d), .strict)
+    }
+
     func testRemovedStyleDecodesAsNatural() throws {
         let json = Data(#"{"listening":false,"dictating":false,"level":0,"style":"faithful"}"#.utf8)
         let state = try JSONDecoder().decode(SessionState.self, from: json)
