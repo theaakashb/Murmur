@@ -20,20 +20,23 @@ enum Fixtures {
     static let history: [DictationResult] = GuideText.uses.map { DictationResult(raw: $0.samples[0], cleaned: $0.samples[2], style: .polish) }
 }
 
-@MainActor func loadHistory() -> [DictationResult] { AppEnv.uitest ? Fixtures.history : HistoryManager.shared.load() }
+/// History and its Insights as last published by HistoryManager, which reads and writes off the main thread.
+@MainActor func shownHistory(_ manager: HistoryManager) -> [DictationResult] { AppEnv.uitest ? Fixtures.history : manager.entries }
+@MainActor func shownInsights(_ manager: HistoryManager, historyOn: Bool) -> Insights? {
+    AppEnv.uitest ? HistoryFile.insights(Fixtures.history, historyOn: historyOn) : (historyOn ? manager.insights : .historyOff)
+}
 
 private func copy(_ text: String) { UIPasteboard.general.string = text }
 
 struct HomeView: View {
-    @State private var history: [DictationResult] = []
     @State private var dictating = false
     @AppStorage("historyEnabled") private var historyEnabled = true
     @ObservedObject private var session = ListeningSession.shared
     @ObservedObject private var historyManager = HistoryManager.shared
     var body: some View {
-        let items = history.map { InsightsItem(recordedAt: $0.at, rawText: $0.raw, finalText: $0.cleaned, seconds: nil, app: nil) }
-        let insight = Insights.compute(items, historyOn: historyEnabled, now: Date(), calendar: .current)
-        let stats: Insights.Stats? = { if case .stats(let value) = insight { return value }; return nil }()
+        let history = shownHistory(historyManager)
+        let insight = shownInsights(historyManager, historyOn: historyEnabled)   // cached: computed once per change, not per redraw
+        let stats: Insights.Stats? = { if case .stats(let value)? = insight { return value }; return nil }()
         let words = stats?.words ?? 0
         let days = stats?.currentStreak ?? 0
         ScrollView {
@@ -57,7 +60,9 @@ struct HomeView: View {
                         Text("Tap to talk").font(Fonts.body(14)).foregroundStyle(Palette.muted)
                     }
                 }.buttonStyle(.plain).accessibilityLabel("Tap to talk").accessibilityIdentifier("talk")
-                if let stats {
+                if insight == nil {
+                    EmptyView()   // the first read is still running off the main thread
+                } else if let stats {
                     HStack(spacing: 8) {
                         stat(stats.dictations.formatted(), "dictations"); stat(words.formatted(), "words dictated"); stat("\(days) \(days == 1 ? "day" : "days")", "current streak")
                     }
@@ -68,14 +73,15 @@ struct HomeView: View {
                     }.foregroundStyle(Palette.ink).padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Palette.pane, in: RoundedRectangle(cornerRadius: 12)).accessibilityElement(children: .combine)
                 }
                 VStack(spacing: 8) {
-                    if history.isEmpty && historyManager.error == nil { Text("Nothing yet. Your dictations appear here and in History.").font(Fonts.body(14)).foregroundStyle(Palette.muted).frame(maxWidth: .infinity, alignment: .leading) }
+                    if history.isEmpty && historyManager.error == nil && (historyManager.loaded || AppEnv.uitest) { Text("Nothing yet. Your dictations appear here and in History.").font(Fonts.body(14)).foregroundStyle(Palette.muted).frame(maxWidth: .infinity, alignment: .leading) }
                     ForEach(history.prefix(3)) { r in entry(r) }
                 }
             }.padding(20)
         }
         .background(Palette.ground.ignoresSafeArea())
-        .onAppear { history = loadHistory() }
-        .fullScreenCover(isPresented: $dictating, onDismiss: { history = loadHistory() }) { DictationView() }
+        .onAppear { if !AppEnv.uitest { historyManager.refresh() } }
+        .onChange(of: historyEnabled) { if !AppEnv.uitest { historyManager.refresh() } }
+        .fullScreenCover(isPresented: $dictating) { DictationView() }
     }
     private func stat(_ big: String, _ small: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -138,17 +144,18 @@ private struct ListeningCard: View {
 }
 
 struct HistoryView: View {
-    @State private var history: [DictationResult] = []
     @State private var copied: UUID?
     @State private var editing: DictationResult?
     @State private var editText = ""
+    @State private var saving = false
     @ObservedObject private var dictionary = PhoneDictionary.shared
     @ObservedObject private var historyManager = HistoryManager.shared
     var body: some View {
+        let history = shownHistory(historyManager)
         NavigationStack {
             Screen("History", line: "Tap a transcript to copy it.") {
                 if let error = historyManager.error { Text(error).font(Fonts.body(14)).foregroundStyle(Palette.muted).padding(.bottom, 8) }
-                if history.isEmpty && historyManager.error == nil {
+                if history.isEmpty && historyManager.error == nil && (historyManager.loaded || AppEnv.uitest) {
                     Text("Completed transcripts are saved here before they are inserted.").font(Fonts.body(15)).foregroundStyle(Palette.muted).ruledRow()
                 }
                 ForEach(history) { r in
@@ -160,13 +167,13 @@ struct HistoryView: View {
                             Text(copied == r.id ? "Copied" : r.at.formatted(date: .abbreviated, time: .shortened)).font(Fonts.body(13)).foregroundStyle(copied == r.id ? Palette.blue : Palette.muted)
                             Spacer()
                             Button("Edit") { editing = r; editText = r.cleaned }.font(Fonts.body(14, .medium)).foregroundStyle(Palette.blue).frame(minHeight: 44)
-                            Button { HistoryManager.shared.delete(ids: [r.id]); history = loadHistory() } label: { Image(systemName: "trash").frame(minWidth: 44, minHeight: 44) }
+                            Button { historyManager.delete(ids: [r.id]) } label: { Image(systemName: "trash").frame(minWidth: 44, minHeight: 44) }
                                 .foregroundStyle(Palette.muted).accessibilityLabel("Delete")
                         }
                     }.ruledRow()
                 }
             }
-        }.onAppear { history = loadHistory() }
+        }.onAppear { if !AppEnv.uitest { historyManager.refresh() } }
         .sheet(item: $editing) { item in
             NavigationStack {
                 VStack {
@@ -177,10 +184,15 @@ struct HistoryView: View {
                         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editing = nil } }
                         ToolbarItem(placement: .confirmationAction) { Button("Save") {
                             var updated = item; updated.cleaned = editText
-                            guard HistoryManager.shared.replace(updated) else { return }
-                            dictionary.learnEdit(original: item.cleaned, edited: editText)
-                            history = loadHistory(); editing = nil
-                        } }
+                            let edited = editText
+                            saving = true
+                            Task {
+                                defer { saving = false }
+                                guard await historyManager.replace(updated) else { return }
+                                dictionary.learnEdit(original: item.cleaned, edited: edited)
+                                editing = nil
+                            }
+                        }.disabled(saving) }
                     }
             }
         }
