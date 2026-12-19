@@ -84,7 +84,7 @@ struct OnboardingView: View {
             ScrollView {
                 if let heard = guide.heardText { RevealText(text: heard).foregroundStyle(Palette.ink) }
                 else {
-                    Text(guide.capture == .recording ? "Listening…" : guide.capture == .transcribing ? "Transcribing…" : "Your words appear here.")
+                    Text(guide.capture == .recording ? "Recording…" : guide.capture == .transcribing ? "Transcribing…" : "Your words appear here.")
                         .foregroundStyle(Palette.muted).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }.font(Fonts.body(17)).frame(maxHeight: 110).row().accessibilityIdentifier("heard")
@@ -246,7 +246,7 @@ struct OnboardingView: View {
     // 5. Now say it in Messages
     private var sayIn: some View {
         VStack(alignment: .leading, spacing: 18) {
-            guideHeader(GuideText.sayInTitle("Messages"), line: "Tap the mic on the Murmur keyboard.", more: GuideText.sayInMore + " Listening is already on, so the first try has no hop.")
+            guideHeader(GuideText.sayInTitle("Messages"), line: "Tap the mic on the Murmur keyboard.", more: GuideText.sayInMore + " Murmur is already ready in the background, so the first try has no hop.")
             Spacer()
             Button("Open Messages") { if let u = URL(string: "sms:") { UIApplication.shared.open(u) } }.buttonStyle(PillButton(kind: .blue))
             Text("This page stays open while you do it.").font(Fonts.body(12)).foregroundStyle(Palette.muted).frame(maxWidth: .infinity)
