@@ -89,15 +89,23 @@ import AVFoundation
     guide.cancelRecording()
 }
 
-/// The four styles of one sentence. Tidy and Natural are the local rules at once (the same words without the
-/// cleanup model); Polish and Professional run the model through the same guard as a dictation, and are nil
-/// when it cannot (model missing or the run failed).
+/// The four styles of one sentence. Tidy is the local rules at once, as a Tidy dictation writes it; Natural, Polish and
+/// Professional run the cleanup model through the same guard as a dictation, and are nil when it cannot (model missing
+/// or the run failed).
 enum GuidePreviews {
     static let rules = CleanupOptions.standard
 
-    static func instant(_ raw: String) -> [Style: String] {
-        let text = DictationCleanup.localRules(raw, terms: [], options: rules).text
-        return [.tidy: text, .strict: text]
+    /// `raw` as Tidy writes it: every local rule, no cleanup model.
+    static func tidy(_ raw: String) -> String { DictationCleanup.localRules(raw, terms: [], options: rules).text }
+
+    static func instant(_ raw: String) -> [Style: String] { [.tidy: tidy(raw)] }
+
+    /// The sample sentence's styles: Tidy from the rules, and the written-out model styles only while the cleanup model
+    /// is there to back them, so the sample never shows a style this phone cannot run.
+    static func sample(_ use: GuideText.Use, cleanupReady: Bool) -> [Style: String] {
+        var styles = instant(use.samples[0])
+        if cleanupReady { styles[.strict] = use.samples[1]; styles[.polish] = use.samples[2]; styles[.professional] = use.samples[3] }
+        return styles
     }
     static func model(_ raw: String, style: Style) async -> String? {
         guard !Task.isCancelled, await DictationCleanup.shared.prepareModel() else { return nil }

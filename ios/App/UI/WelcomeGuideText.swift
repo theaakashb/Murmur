@@ -61,9 +61,8 @@ enum GuideText {
 
     static let steps = ["Your writing", "First words", "Your voice", "Everywhere"]
     static let phases = ["Welcome", "First words", "Your voice", "Everywhere"]
-    /// In the order of `Style.allCases` (Tidy, Natural, Polish, Professional). Tidy shares the local-rules
-    /// sample with Natural: without the cleanup model the two produce the same words.
-    static let tone = ["You, minus the ums", "You, minus the ums", "You, tidied up", "Rewritten for work"]
+    /// In the order of `Style.allCases` (Tidy, Natural, Polish, Professional), as on the Mac.
+    static let tone = ["Rules only, on this iPhone", "You, minus the ums", "You, tidied up", "Rewritten for work"]
     static let anyApp = "Another app"
     static let settings = "Turn on Murmur in System Settings, then come back. Not listed? Press + and add it."
 
@@ -160,9 +159,40 @@ enum GuideText {
     // The cleanup model on page 3.
     static func cleanupWaiting(_ percent: Int?) -> String { "The cleanup model is still downloading" + (percent.map { " (\($0)%)." } ?? ".") }
     static let nothingHeard = "Murmur did not catch that. Try again."
-    static let previewFailed = "Murmur could not preview your sentence with your cleanup provider."
+    static let previewFailed = "Some styles couldn’t run on this iPhone, so they aren’t shown."
     static let speechNotStarted = "The speech model has not been downloaded yet."
     static let cleanupNotStarted = "The cleanup model has not been downloaded yet."
     static let englishLine = "English", changeLink = "Change"
     static let cleanupFailed = "The cleanup model stopped downloading. Check your connection."
+
+    // iPhone page 2: a sentence to read aloud, the speech model's readiness, and the first result in Tidy.
+    static let readShort = "Read this sentence the way you’d say it."
+    static let readLabel = "Read this out loud"
+    static let tidyLabel = "Murmur wrote, in Tidy"
+    static let micWaiting = "Allow the microphone when iOS asks. Audio stays on this iPhone."
+    static let micDeniedPhone = "Murmur can’t hear you yet. Turn on Microphone for Murmur in Settings, or skip to the sample sentence."
+    static let speechReady = "Ready. Tap Start dictating and read the sentence."
+    static let speechPreparing = "Preparing the speech model. The first time takes up to half a minute."
+    static func speechDownloading(_ percent: Int?) -> String { "Downloading the speech model: \(percent ?? 0)% of 0.5 GB. It downloads once." }
+    static let speechStopped = "The speech model stopped downloading. Check your connection and retry, or skip to the sample sentence."
+    static let speechNotYet = "The speech model hasn’t downloaded yet. Retry, or skip to the sample sentence."
+    static let waitingButton = "Getting ready…"
+    static let skipToSample = "Skip. Use the sample sentence."
+
+    // iPhone page 3 when only Tidy can run.
+    static let tidyOnly = "Tidy works without the cleanup model. Natural, Polish and Professional appear here once it’s downloaded."
+    static let tidyOnlyFailed = "The cleanup model couldn’t run on this iPhone, so Tidy is the style that works."
+
+    // iPhone page 5: the first message, step by step.
+    static let sendTitle = "Send your first message."
+    static let sendShort = "Six steps, once. After that it’s tap and talk."
+    static let sendSteps = [
+        "Open any app and tap where you type.",
+        "Switch to the Murmur keyboard: touch and hold the globe key, then pick Murmur.",
+        "Tap the mic on the Murmur keyboard. Murmur opens.",
+        "In Murmur, start recording and say your message.",
+        "Go back with the back control at the top left of the screen.",
+        "Tap the checkmark on the keyboard to finish. Your text appears.",
+    ]
+    static let sendMore = "When listening is already on, the mic records right in the keyboard, so Murmur doesn’t open and steps 4 and 5 don’t happen. Your words never leave this iPhone."
 }
