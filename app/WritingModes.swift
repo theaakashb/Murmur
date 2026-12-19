@@ -58,19 +58,30 @@ struct DictationStyle: Equatable, Sendable {
                   context: (mode?.screenContext ?? settings.screenContext) ? context : nil)
         transform = mode?.transform
         usesEngine = mode != nil
-        // With every option off nothing runs, and Tidy sends nothing. Natural keeps it: the Local model cleans Natural with it (the app reads it only then).
-        if !options.usesRoute { self.context = nil }
+        // With every option off nothing runs, and plain Tidy sends nothing. Natural keeps it: the Local model cleans Natural with it
+        // (the app reads it only then). A mode's rewrite keeps it under Tidy, as on the removed Local rules route.
+        if !sendsContext { self.context = nil }
     }
+
+    /// Whether this dictation may carry screen context: a cleanup style that uses the route, or a mode's rewrite (under Tidy too).
+    var sendsContext: Bool { options.usesRoute || (options.tidy && transform != nil) }
 
     /// Trigger modes are chosen after transcription, so capture for any enabled candidate that needs it.
     /// `cleanup`: the cleanup route's provider shape, which says whether Natural is a model pass there.
     static func needsScreenContext(mode: WritingMode?, modes: [WritingMode], settings: ProcessingSettings, cleanup: CleanupShape? = nil) -> Bool {
         func needs(_ mode: WritingMode?) -> Bool {
             let style = DictationStyle(mode: mode, settings: settings)
-            // Tidy drops context (`init(mode:settings:context:)`), so it captures none, even for a preset rewrite.
-            return (mode?.screenContext ?? settings.screenContext) && style.options.usesRoute && (style.usesModel || style.runsNaturalAsModelPass(on: cleanup))
+            // Plain Tidy drops context (`init(mode:settings:context:)`), so it captures none; a mode's rewrite under Tidy still does.
+            return (mode?.screenContext ?? settings.screenContext) && style.sendsContext && (style.usesModel || style.runsNaturalAsModelPass(on: cleanup))
         }
         return needs(mode) || modes.contains { $0.enabled && !$0.triggers.isEmpty && needs($0) }
+    }
+
+    /// Whether dictation start preloads the cleanup route's Local model: when a cleanup style that uses the route is on (globally or in
+    /// an enabled mode), as before, or when the mode matched at start has a rewrite. Plain Tidy dictation preloads nothing, even though
+    /// the provider is built for an enabled rewrite mode; a rewrite a trigger word picks later loads the model when it runs.
+    static func preloadsModel(startMode: WritingMode?, modes: [WritingMode], settings: ProcessingSettings) -> Bool {
+        settings.options.usesRoute || modes.contains { $0.enabled && $0.options?.usesRoute == true } || startMode?.transform != nil
     }
 
     /// Natural, with a provider that runs it as one model pass (`CleanupShape.naturalIsModelPass`); a writing mode never does.

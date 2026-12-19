@@ -675,7 +675,6 @@ enum ScreenRequest: Equatable {
             }
             var next = DictationSession(languages: languages, transcriber: plan.transcriber)
             next.providers = CleanupProviders(route: appliedRoutes.cleanup.processingRoute, custom: plan.cleaner, engine: engineProvider())
-            (plan.cleaner as? LocalModelCleanupProvider)?.prewarm()
             next.destination = try? captureFocus()
             if next.destination?.secure == true { refuse("Password fields cannot receive dictation.", done: done); return }
             if next.destination?.pid == getpid() { next.destination = nil }
@@ -687,6 +686,9 @@ enum ScreenRequest: Equatable {
             next.screen = screenForDestination(next.destination)
             dictation = next
             if languages == .english { captureModeAndContext(aiCleanup: plan.cleaner != nil && voiceEdit == nil) }
+            // Preloaded only when this dictation can use it: plain Tidy dictation does not (`DictationStyle.preloadsModel`).
+            if let local = plan.cleaner as? LocalModelCleanupProvider, let settings = processing?.settings,
+               DictationStyle.preloadsModel(startMode: dictation.mode, modes: writingModes, settings: settings) { local.prewarm() }
         }
         let wasListening = session.state == .listening
         if wasListening, action == .finish {

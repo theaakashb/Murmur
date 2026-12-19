@@ -432,6 +432,9 @@ func checkSettingsSearch() {
     // "Cleanup runs on" no longer offers Local rules: Tidy covers it, and the view offers no route picker of its own.
     let routes = (try? String(contentsOf: dir.appendingPathComponent("Routes.swift"), encoding: .utf8)) ?? ""
     check(routes.contains("enum CleanupChoice") && !routes.contains("case localRules") && !surfaces.contains("CleanupChoice.allCases") && !surfaces.contains(".localRules"), "Cleanup runs on offers no Local rules choice")
+    // Dictation start preloads the Local model only through `DictationStyle.preloadsModel`, so plain Tidy dictation preloads nothing.
+    let controllerSource = (try? String(contentsOf: dir.appendingPathComponent("Controller.swift"), encoding: .utf8)) ?? ""
+    check(controllerSource.contains("DictationStyle.preloadsModel(startMode: dictation.mode") && !controllerSource.contains("(plan.cleaner as? LocalModelCleanupProvider)?.prewarm()"), "dictation start preloads the Local model only when the dictation can use it")
     check(switches.allSatisfy { title in !SettingsSearch.all.contains { $0.title == title } } && SettingsSearch.matches("filler").contains { $0.title == "Cleanup style" } && SettingsSearch.matches("tidy").contains { $0.title == "Cleanup style" }, "search finds the cleanup style, not the old switches")
 }
 

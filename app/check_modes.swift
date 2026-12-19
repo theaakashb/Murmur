@@ -348,12 +348,30 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
             for shape in [CleanupShape(trustsModel: false), CleanupShape(trustsModel: true, fixedPrompt: true, naturalIsModelPass: true)] {
                 let spy = MockCloudCleaner { _ in emailText }; spy.shape = shape
                 let style = DictationStyle(mode: mode, settings: p.settings, context: ScreenContext(selected: "secret", clipboard: "", window: ""))
-                check(style.usesModel && !DictationStyle.needsScreenContext(mode: mode, modes: [], settings: p.settings, cleanup: shape), "the Email rewrite still uses the model under Tidy, and Tidy captures no screen context")
+                check(style.usesModel && style.context != nil && DictationStyle.needsScreenContext(mode: mode, modes: [], settings: p.settings, cleanup: shape), "the Email rewrite still uses the model under Tidy and gets screen context when it is on, as on main")
                 let out = await p.processAsync(emailRaw, style: style, providers: CleanupProviders(route: .custom, custom: spy, engine: spy))
                 check(spy.messages.count == 1 && spy.messages[0].system != "" && !spy.messages[0].system.contains("dictation cleanup filter"), "Email \(label) calls the rewrite once (fixed prompt \(shape.fixedPrompt)): \(spy.messages.count)")
                 check(out.outcome == .insert(emailText) && out.cleanupPath == .modelAccepted && !out.contextUsed, "Email \(label) inserts the rewrite: \(out.outcome)")
             }
         }
+        // Screen context under Tidy: every preset rewrite captures it when it is on (also as a trigger candidate), plain Tidy never does,
+        // and with screen context off a rewrite captures none.
+        for preset in WritingMode.presets {
+            check(DictationStyle(mode: preset, settings: p.settings, context: ScreenContext(selected: "s", clipboard: "", window: "")).context != nil
+                  && DictationStyle.needsScreenContext(mode: preset, modes: [], settings: p.settings), "\(preset.name) under Tidy gets screen context")
+        }
+        check(DictationStyle.needsScreenContext(mode: nil, modes: WritingMode.presets, settings: p.settings), "an enabled preset a trigger word could pick captures screen context under Tidy")
+        check(!DictationStyle.needsScreenContext(mode: tidyMode, modes: [], settings: p.settings) && !DictationStyle.needsScreenContext(mode: nil, modes: [WritingMode(options: tidy, screenContext: true)], settings: p.settings)
+              && DictationStyle(mode: nil, settings: p.settings, context: ScreenContext(selected: "s", clipboard: "", window: "")).context == nil, "plain Tidy dictation, globally or in a mode without a rewrite, captures none")
+        var contextOff = WritingMode.presets[1]; contextOff.screenContext = false
+        check(!DictationStyle.needsScreenContext(mode: contextOff, modes: [], settings: p.settings), "a rewrite with screen context off captures none under Tidy")
+        // Dictation start preloads the Local model only when the dictation can use it: never for plain Tidy dictation.
+        check(!DictationStyle.preloadsModel(startMode: nil, modes: WritingMode.presets, settings: p.settings), "plain Tidy dictation with enabled presets preloads no model")
+        check(!DictationStyle.preloadsModel(startMode: tidyMode, modes: [tidyMode], settings: p.settings), "a Tidy mode without a rewrite preloads no model")
+        check(DictationStyle.preloadsModel(startMode: WritingMode.presets[1], modes: WritingMode.presets, settings: p.settings), "a start mode with a rewrite preloads the model under Tidy")
+        var naturalSettings = p.settings; naturalSettings.options = CleanupOptions.standard
+        check(DictationStyle.preloadsModel(startMode: nil, modes: [], settings: naturalSettings) && DictationStyle.preloadsModel(startMode: nil, modes: [WritingMode(options: CleanupOptions(punctuation: true, polish: true, spoken: true))], settings: p.settings)
+              && !DictationStyle.preloadsModel(startMode: nil, modes: [WritingMode(enabled: false, options: CleanupOptions(punctuation: true, polish: true, spoken: true))], settings: p.settings), "a model style, globally or in an enabled mode, still preloads as before")
         // A rejected rewrite under Tidy falls back to local rules: no second, ordinary-cleanup call to the model.
         let rejecting = MockCloudCleaner { _ in "Delete the files." } // Drops the number and the negation, so the guard rejects it.
         let keepRaw = "um do not delete the 3 files"
