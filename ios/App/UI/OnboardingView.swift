@@ -1,7 +1,9 @@
 import SwiftUI
 import AVFoundation
 
-/// Six pages: the Mac's four (same wording from GuideText) with the iPhone keyboard and Action Button pages.
+/// Six pages: the Mac's four (wording from GuideText) with the iPhone keyboard page and the first-message walkthrough.
+/// Page 2 gives a sentence to read aloud and waits, with progress, for the speech model; the first dictation is shown in Tidy,
+/// and page 3 offers the same sentence in each style the phone can run (Tidy alone without the cleanup model).
 struct OnboardingView: View {
     var finish: () -> Void
     @AppStorage("iosGuidePage") private var page = 0
@@ -66,50 +68,60 @@ struct OnboardingView: View {
         }
     }
 
-    // 2. First words: microphone prompt, model download, a real recording
+    // 2. First words: a sentence to read aloud, the speech model's readiness, then a real recording written in Tidy.
+    private var readiness: GuideReadiness {
+        if AppEnv.uitest { return GuideReadiness.of(UITestFixture.speechState, mic: true, downloading: true, downloadError: nil) }
+        return GuideReadiness.of(speech.state, mic: mic == .unknown ? nil : mic == .granted, downloading: downloadTask != nil, downloadError: setupError)
+    }
+
     private var say: some View {
         let pace = guide.pace
-        return VStack(alignment: .leading, spacing: 18) {
+        let ready = readiness
+        return VStack(alignment: .leading, spacing: 14) {
             guideHeader(pace.map { $0.isWin ? GuideText.winTitle($0.times, own: false) : GuideText.coachTitle } ?? GuideText.sayTitle,
-                        line: guide.captureNotice ?? (pace == nil ? GuideText.sayShort : nil),
-                        more: "iOS asks for the microphone once. Audio stays on this iPhone and is not saved. " + GuideText.sayMoreDownloading)
-            Spacer()
-            ZStack {
-                Circle().fill(Palette.pane).frame(width: 140, height: 140)
-                Circle().fill(Palette.blue).frame(width: 96, height: 96)
-                LogoBars().fill(.white).frame(width: 44, height: 44)
-            }.frame(maxWidth: .infinity).accessibilityElement().accessibilityLabel("Microphone")
-            Spacer()
-            // The one place the user's words land, so page 2 never leaves them guessing.
+                        line: guide.captureNotice ?? (pace == nil ? GuideText.readShort : nil),
+                        more: "iOS asks for the microphone once. Audio stays on this iPhone and is not saved. " + GuideText.sayMoreDownloading + " Your first dictation is written in Tidy: the local rules, no cleanup model.")
             ScrollView {
-                if let heard = guide.heardText { RevealText(text: heard).foregroundStyle(Palette.ink) }
-                else {
-                    Text(guide.capture == .recording ? "Listening…" : guide.capture == .transcribing ? "Transcribing…" : "Your words appear here.")
-                        .foregroundStyle(Palette.muted).frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(GuideText.readLabel).font(Fonts.body(13, .medium)).foregroundStyle(Palette.muted)
+                        Text("“\(sample.samples[0])”").font(Fonts.body(18, .medium)).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true)
+                    }.frame(maxWidth: .infinity, alignment: .leading).row(on: guide.capture == .recording)
+                        .accessibilityElement(children: .combine).accessibilityIdentifier("sampleSentence")
+                    // The one place the user's words land, so page 2 never leaves them guessing.
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let tidy = guide.tidyText {
+                            Text(GuideText.tidyLabel).font(Fonts.body(13, .medium)).foregroundStyle(Palette.muted)
+                            RevealText(text: tidy).font(Fonts.body(17)).foregroundStyle(Palette.ink)
+                        } else {
+                            Text(guide.capture == .recording ? "Listening…" : guide.capture == .transcribing ? "Transcribing…" : "Your words appear here, written in Tidy.")
+                                .font(Fonts.body(17)).foregroundStyle(Palette.muted).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).row().accessibilityElement(children: .combine).accessibilityIdentifier("heard")
+                    if let pace {
+                        ProgressView(value: pace.saidShare).tint(Palette.blue).accessibilityLabel("Speaking time compared with the phone typing study average")
+                        Text(pace.isWin ? "Said: \(pace.saidSeconds) seconds · phone typing average: \(pace.typedSeconds) seconds" : "You said \(pace.wordCount) words.").font(Fonts.body(13)).foregroundStyle(Palette.muted)
+                        Button("Sources") { sheet = .sources }.font(Fonts.body(13)).foregroundStyle(Palette.blue)
+                    }
                 }
-            }.font(Fonts.body(17)).frame(maxHeight: 110).row().accessibilityIdentifier("heard")
-            if let pace {
-                ProgressView(value: pace.saidShare).tint(Palette.blue).accessibilityLabel("Speaking time compared with the phone typing study average")
-                Text(pace.isWin ? "Said: \(pace.saidSeconds) seconds · phone typing average: \(pace.typedSeconds) seconds" : "You said \(pace.wordCount) words.").font(Fonts.body(13)).foregroundStyle(Palette.muted)
-                Button("Sources") { sheet = .sources }.font(Fonts.body(13)).foregroundStyle(Palette.blue)
             }
-            if !AppEnv.uitest {
-                Button(guide.capture == .recording ? "Finish dictation" : guide.capture == .transcribing ? "Transcribing…" : "Start dictating") { toggleRecording() }
-                    .buttonStyle(PillButton(kind: .blue)).disabled(!GuideRecorder.buttonEnabled(capture: guide.capture, micGranted: mic == .granted, state: speech.state))
-            }
+            if !ready.canStart || guide.heardText == nil { ReadinessLine(readiness: ready) }
             if let recordError { Text(recordError).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
-            if mic == .denied { Text(GuideText.micDenied.replacingOccurrences(of: "System Settings", with: "Settings")).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
-            ModelLine().frame(maxWidth: .infinity)
-            if downloadTask != nil { Button("Cancel download") { downloadTask?.cancel() }.font(Fonts.body(13)).accessibilityHint("Stops model downloads") }
-            if let setupError {
-                Text(setupError).font(Fonts.body(14)).foregroundStyle(Palette.muted)
-                if downloadTask == nil { Button("Retry download") { startDownloads() }.font(Fonts.body(14)).foregroundStyle(Palette.blue) }
+            Button(guide.capture == .recording ? "Finish dictation" : guide.capture == .transcribing ? "Transcribing…" : ready.kind == .waiting && guide.capture == .idle ? GuideText.waitingButton : guide.heardText == nil ? "Start dictating" : "Try again") { toggleRecording() }
+                .buttonStyle(PillButton(kind: .blue)).disabled(!GuideRecorder.buttonEnabled(capture: guide.capture, micGranted: mic == .granted, state: speech.state) || AppEnv.uitest)
+                .accessibilityIdentifier("dictate")
+            HStack(spacing: 16) {
+                if downloadTask != nil, !ready.canStart { Button("Cancel download") { downloadTask?.cancel() }.accessibilityHint("Stops model downloads") }
+                if mic == .denied { Button("Open Settings") { openSettings() } }
+                if ready.canRetry { Button("Retry download") { if downloadTask == nil { startDownloads() } else { SpeechModel.shared.startPreparing() } } }
+            }.font(Fonts.body(14)).foregroundStyle(Palette.blue).frame(maxWidth: .infinity)
+            if guide.heardText == nil {
+                Button(GuideText.skipToSample) { leaveSay(); guide.useSample(); next() }.font(Fonts.body(14)).foregroundStyle(Palette.blue).frame(maxWidth: .infinity, minHeight: 44)
             }
-            Button("Use a Sample Sentence") { leaveSay(); guide.useSample(); next() }.font(Fonts.body(14)).foregroundStyle(Palette.blue).frame(maxWidth: .infinity, minHeight: 44)
-            Button("Continue") { if guide.heardText == nil { guide.useSample() }; next() }.buttonStyle(PillButton()).disabled(mic == .unknown || guide.isBusy)
+            Button("Continue") { if guide.heardText == nil { guide.useSample() }; next() }.buttonStyle(PillButton()).disabled((mic == .unknown && !AppEnv.uitest) || guide.isBusy)
         }
         .task {
-            if AppEnv.uitest { return }
+            if AppEnv.uitest { if UITestFixture.heard { guide.finish(text: sample.samples[0], seconds: sample.secs) }; return }
             let ok = await AVAudioApplication.requestRecordPermission()
             mic = ok ? .granted : .denied
             startDownloads()
@@ -155,43 +167,47 @@ struct OnboardingView: View {
         }
     }
 
-    // 3. Your voice: the sentence in the four styles. Tidy and Natural need no cleanup model, so the page always
-    // offers a working choice; Polish and Professional wait for the download and show "Not available" without it.
+    // 3. Your voice: the same sentence in each style the phone can run. Tidy always; Natural, Polish and Professional
+    // need the cleanup model, so without it the page offers Tidy alone and says why.
+    private var cleanupReady: Bool { AppEnv.uitest ? UITestFixture.cleanupReady : store.localURL(.murmurCleanupQ8) != nil }
+    private var cleanupDownloading: Bool { !AppEnv.uitest && !cleanupReady && downloadTask != nil }
+
     private var voicePage: some View {
-        let styles = Array(zip(Style.allCases, GuideText.tone))
-        let cleanupReady = store.localURL(.murmurCleanupQ8) != nil
+        let tones = Dictionary(uniqueKeysWithValues: zip(Style.allCases, GuideText.tone))
+        let offered = guide.offeredStyles(cleanupAvailable: cleanupReady || cleanupDownloading)
+        // The row shown as picked is the style Continue saves: Tidy when the stored style is not offered here.
+        let picked = guide.savedStyle(voice.style, offered: offered)
         return VStack(alignment: .leading, spacing: 18) {
-            guideHeader(GuideText.voiceTitle, line: guide.header, more: GuideText.voiceMore + " " + GuideText.sampleShort)
-            VStack(spacing: 8) {
-                ForEach(styles, id: \.0) { style, tone in
-                    Button { selectStyle(style) } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(style.label).font(Fonts.body(16, .medium))
-                            Text(tone).font(Fonts.body(12)).foregroundStyle(Palette.muted)
-                            RevealText(text: previewText(style)).font(Fonts.body(14)).foregroundStyle(Palette.muted)
-                                .lineLimit(voice.style == style ? nil : 2)
-                        }.foregroundStyle(Palette.ink).row(on: voice.style == style)
-                    }.buttonStyle(.plain).accessibilityAddTraits(voice.style == style ? .isSelected : [])
+            guideHeader(GuideText.voiceTitle, line: guide.header, more: GuideText.voiceMore + (guide.heardText == nil ? " " + GuideText.sampleShort : ""))
+            ScrollView {
+                VStack(spacing: 8) {
+                    ForEach(offered, id: \.self) { style in
+                        let ready = { if case .ready = guide.preview(style) { true } else { false } }()
+                        Button { voice.select(style) } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(style.label).font(Fonts.body(16, .medium))
+                                Text(tones[style] ?? "").font(Fonts.body(12)).foregroundStyle(Palette.muted)
+                                RevealText(text: previewText(style)).font(Fonts.body(14)).foregroundStyle(Palette.muted)
+                                    .lineLimit(picked == style ? nil : 2)
+                            }.foregroundStyle(Palette.ink).row(on: picked == style)
+                        }.buttonStyle(.plain).disabled(!ready).accessibilityIdentifier("style-" + style.label)
+                            .accessibilityAddTraits(picked == style ? .isSelected : [])
+                    }
                 }
             }
-            if let note = guide.notice(cleanupReady: cleanupReady, cleanupPercent: store.progress[.murmurCleanupQ8].map { Int(($0 * 100).rounded()) }) {
+            if let note = guide.notice(cleanupReady: cleanupReady, cleanupDownloading: cleanupDownloading, cleanupPercent: store.progress[.murmurCleanupQ8].map { Int(($0 * 100).rounded()) }) {
                 Text(note).font(Fonts.body(14)).foregroundStyle(Palette.muted).accessibilityIdentifier("previewNotice")
-                if guide.preview(.polish) == .failed || guide.preview(.professional) == .failed {
-                    Button("Retry") {
+                if !AppEnv.uitest, !cleanupDownloading, offered.count < Style.allCases.count {
+                    Button(cleanupReady ? "Retry" : "Download the cleanup model") {
                         if !cleanupReady { startDownloads() }
-                        guide.begin(rules: GuidePreviews.instant(guide.heardText ?? ""))
+                        guide.begin(rules: guide.heardText.map(GuidePreviews.instant) ?? GuidePreviews.sample(sample, cleanupReady: false))
                         Task { await loadPreviews() }
                     }.font(Fonts.body(14)).foregroundStyle(Palette.blue)
                 }
             }
-            Spacer(minLength: 0)
-            Button("Continue") { next() }.buttonStyle(PillButton())
+            Button("Continue") { voice.select(picked); next() }.buttonStyle(PillButton())
         }
-        .task { await loadPreviews() }
-    }
-
-    private func selectStyle(_ style: Style) {
-        voice.select(style)
+        .task(id: cleanupReady) { await loadPreviews() }
     }
 
     private func previewText(_ style: Style) -> String {
@@ -200,20 +216,29 @@ struct OnboardingView: View {
 
     private func loadPreviews() async {
         if guide.capture == .idle || guide.capture == .nothingHeard { guide.useSample() }
-        // Tidy shares the local-rules sample with Natural: without the cleanup model the two read the same.
-        let rules: [Style: String] = [
-            .tidy: sample.samples[1], .strict: sample.samples[1], .polish: sample.samples[2], .professional: sample.samples[3]
-        ]
         guard let raw = guide.heardText else {
-            if guide.previews.isEmpty { guide.begin(rules: rules) }
+            // The sample's written-out styles stand in only once the cleanup model loads on this phone; a model that
+            // cannot load fails them, so the page offers Tidy alone and Continue saves Tidy.
+            if AppEnv.uitest { guide.begin(rules: GuidePreviews.sample(sample, cleanupReady: cleanupReady)); return }
+            guide.begin(rules: GuidePreviews.sample(sample, cleanupReady: false))
+            guard cleanupReady else { return }
+            let loads = await DictationCleanup.shared.prepareModel()
+            guard !Task.isCancelled else { return }
+            let written = GuidePreviews.sample(sample, cleanupReady: true)
+            for style in GuidePreviewState.modelStyles { guide.set(style, loads ? written[style] : nil) }
             return
         }
-        if guide.previews.isEmpty { guide.begin(rules: GuidePreviews.instant(raw)) }
-        // Polish and Professional wait for the cleanup model while it downloads; leaving the page cancels the wait at once.
+        if guide.previews.isEmpty || guide.previews.values.contains(.failed) { guide.begin(rules: GuidePreviews.instant(raw)) }
+        if AppEnv.uitest {
+            if cleanupReady { for (i, style) in GuidePreviewState.modelStyles.enumerated() { guide.set(style, sample.samples[i + 1]) } }
+            return
+        }
+        // The model styles wait for the cleanup model while it downloads; leaving the page cancels the wait at once.
         do {
             try await GuidePreviews.waitForCleanupModel(ready: { store.localURL(.murmurCleanupQ8) != nil }, downloading: { downloadTask != nil })
         } catch { return }
-        for style in [Style.polish, .professional] where guide.preview(style) == .loading {
+        guard store.localURL(.murmurCleanupQ8) != nil else { return }
+        for style in GuidePreviewState.modelStyles where guide.preview(style) == .loading {
             guard !Task.isCancelled else { return }
             let text = await GuidePreviews.model(raw, style: style)
             guard !Task.isCancelled else { return }
@@ -243,11 +268,23 @@ struct OnboardingView: View {
         kb = (try? JSONDecoder().decode(KeyboardFlags.self, from: Data(contentsOf: SharedStore().dir.appendingPathComponent("keyboard.json")))) ?? KeyboardFlags()
     }
 
-    // 5. Now say it in Messages
+    // 5. The first message, step by step: keyboard, mic, Murmur, back, finish.
     private var sayIn: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            guideHeader(GuideText.sayInTitle("Messages"), line: "Tap the mic on the Murmur keyboard.", more: GuideText.sayInMore + " Listening is already on, so the first try has no hop.")
-            Spacer()
+        VStack(alignment: .leading, spacing: 14) {
+            guideHeader(GuideText.sendTitle, line: GuideText.sendShort, more: GuideText.sendMore)
+            ScrollView {
+                VStack(spacing: 8) {
+                    ForEach(Array(GuideText.sendSteps.enumerated()), id: \.offset) { i, step in
+                        HStack(alignment: .firstTextBaseline, spacing: 11) {
+                            Text("\(i + 1)").font(Fonts.body(13, .semibold)).foregroundStyle(Palette.ground)
+                                .frame(width: 26, height: 26).background(Palette.ink, in: Circle()).accessibilityHidden(true)
+                            Text(step).font(Fonts.body(15)).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }.row().accessibilityElement(children: .combine).accessibilityLabel("Step \(i + 1). \(step)")
+                    }
+                }
+            }
+            if let setupError { Text(setupError).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
             Button("Open Messages") { if let u = URL(string: "sms:") { UIApplication.shared.open(u) } }.buttonStyle(PillButton(kind: .blue))
             Text("This page stays open while you do it.").font(Fonts.body(12)).foregroundStyle(Palette.muted).frame(maxWidth: .infinity)
             Button("Next") { next() }.buttonStyle(PillButton()).accessibilityIdentifier("next")
@@ -302,13 +339,28 @@ struct OnboardingView: View {
     private func openSettings() { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } }
 }
 
-/// "Speech model, 62%" under the mic; the figure comes from the shared SpeechModel's readiness.
-private struct ModelLine: View {
-    @ObservedObject private var speech = SpeechModel.shared
+/// Page 2's readiness: a bar while the speech model downloads, a spinner while it prepares, and the line that says what happens next.
+private struct ReadinessLine: View {
+    let readiness: GuideReadiness
     var body: some View {
-        let line = AppEnv.uitest ? GuideText.modelLine(percent: 62, ready: false, failed: false) + " · 0.5 GB" : GuideText.speechLine(speech.state)
-        Text(line).font(Fonts.body(14)).foregroundStyle(Palette.muted).accessibilityIdentifier("modelLine")
+        VStack(alignment: .leading, spacing: 6) {
+            if readiness.kind == .waiting {
+                if let progress = readiness.progress { ProgressView(value: progress).tint(Palette.blue) }
+                else { ProgressView().tint(Palette.blue).frame(maxWidth: .infinity, alignment: .leading) }
+            }
+            Text(readiness.line).font(Fonts.body(14)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine).accessibilityIdentifier("readiness")
     }
+}
+
+/// UI-test launch arguments for the guide's states: `-guideHeard` (a finished first dictation), `-cleanupReady`
+/// (the cleanup model present), `-speechReady` (the speech model ready instead of 62% downloaded).
+enum UITestFixture {
+    private static func has(_ flag: String) -> Bool { ProcessInfo.processInfo.arguments.contains(flag) }
+    static var heard: Bool { has("-guideHeard") }
+    static var cleanupReady: Bool { has("-cleanupReady") }
+    static var speechState: SpeechModelState { has("-speechReady") || heard ? .ready : .downloading(progress: 0.62) }
 }
 
 struct KeyboardFlags: Codable { var seen = false, fullAccess = false }
