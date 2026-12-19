@@ -45,6 +45,8 @@ Work is paused. This file is what a new agent needs to pick it up. The App Revie
 
 ## Not verified on a phone
 
+- The guide's "Say it out loud." page with a real download: the progress bar, the "Preparing" spinner, Start unlocking when the speech model is ready, and the first dictation of the sample sentence shown in Tidy. The style page's real cleanup-model previews (Natural, Polish, Professional) and its Tidy-only state when the model is missing or cannot load. The first-message walkthrough against the real keyboard and go-back screen.
+
 - "Start recording now" on the go-back screen, and the keyboard adopting that recording.
 - The keyboard opening Murmur one second after a tap when the app was killed.
 - The Live Activity ending after a dictation.
