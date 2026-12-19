@@ -143,4 +143,37 @@ final class ColdStartMatrixTests: XCTestCase {
         XCTAssertEqual(host.inserted, ["Matrix."])
         XCTAssertTrue(r.store.keyboardLog.contains("inserted \(KeyboardModel.short(req))"))
     }
+
+    /// The previous Control recording ended in a failure panel ("Nothing heard"). The next Control tap must be taken
+    /// by the same keyboard, whether it stayed on screen or reappeared, not leave the old failure up while it records.
+    func testAKeyboardStillShowingAFailureAdoptsTheNextControlRecording() async throws {
+        for reappears in [false, true] {
+            let r = rig(keep: .fifteen)
+            let model = KeyboardModel(coldStartEnabled: { true })
+            let host = FakeKeyboardHost(documentIdentifier: UUID())
+            model.attach(host: host, store: r.store)
+            try await r.controller.start()
+            model.sessionChanged()
+            XCTAssertEqual(model.phase, .talking)
+            r.session.finishDictation()   // no audio: "Nothing heard. Try again."
+            model.sessionChanged()
+            let deadline = Date().addingTimeInterval(5)
+            while r.store.pending == nil && Date() < deadline { try? await Task.sleep(nanoseconds: 10_000_000) }
+            model.resultReady()
+            guard case .failed = model.phase else { return XCTFail("expected the failure panel, got \(model.phase)") }
+
+            try await r.controller.start()
+            let req = try XCTUnwrap(r.store.request?.id)
+            if reappears { model.detach(host: host); model.attach(host: host, store: r.store) } else { model.sessionChanged() }
+            XCTAssertEqual(model.phase, .talking, "reappears \(reappears)\n\(r.store.keyboardLog)")
+            r.audio.samples = speech
+            r.session.finishDictation()
+            model.sessionChanged()
+            await waitForOffer(r, model)
+            XCTAssertEqual(model.phase, .confirm, "reappears \(reappears)\n\(r.store.keyboardLog)")
+            model.confirmInsert()
+            XCTAssertEqual(host.inserted, ["Matrix."])
+            XCTAssertTrue(r.store.keyboardLog.contains("inserted \(KeyboardModel.short(req))"))
+        }
+    }
 }

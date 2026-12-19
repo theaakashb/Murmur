@@ -320,7 +320,7 @@ final class KeyboardModel: ObservableObject {
             if sawDictating, !s.dictating { phase = .processing; armTimeout(); return }
         case .keys: style = cleanupSupported() ? s.style : .tidy; adopt(); recoverPending()
         case .off: adopt(); recoverPending()
-        case .failed: recoverPending()   // an answer that arrived after the keyboard gave up replaces the failure
+        case .failed: recoverPending(); adopt()   // a late answer, or the next Control recording, replaces the failure
         default: break
         }
     }
@@ -336,7 +336,9 @@ final class KeyboardModel: ObservableObject {
     /// A recording the user started in the app, or from a system Control, with no field known yet:
     /// show it here and put its text in this field.
     private func adopt() {
-        guard !awaiting, let store, let host, let field = host.documentIdentifier, phase == .keys || phase == .off else { return }
+        guard !awaiting, let store, let host, let field = host.documentIdentifier else { return }
+        // Over a failure panel too: an earlier dictation's failure must not keep this keyboard from the next recording.
+        switch phase { case .keys, .off, .failed: break; default: return }
         let s = store.session
         guard var r = store.request, r.field == nil, s.request == r.id else { return }
         if !s.dictating {
@@ -349,7 +351,7 @@ final class KeyboardModel: ObservableObject {
         r.field = field
         r.adopted = true   // the target field was not known when recording started: ask before inserting
         request = r; store.request = r
-        awaiting = true; confirmed = false; sawDictating = true; startedAt = r.at
+        awaiting = true; confirmed = false; sawDictating = true; startedAt = r.at; gaveUp = nil
         levels = [Float](repeating: 0, count: 7)
         undo = nil
         if s.dictating { phase = .talking } else { phase = .processing; armTimeout() }
