@@ -69,13 +69,14 @@ public sealed record DictationStyle
         var style = new DictationStyle((mode?.Options ?? globalOptions) with { TrustModel = globalOptions.TrustModel }, mode?.Tone ?? Tone.Formal,
             SwiftText.Prefix(mode?.Instructions ?? "", WritingModeLimits.Instructions), (mode?.ScreenContext ?? globalScreenContext) ? context : null)
         { Transform = mode?.Transform, UsesEngine = mode is not null };
-        // With every option off nothing runs, and plain Tidy sends nothing. Natural keeps its context: the Local model cleans Natural with it
-        // (the app reads it only then). A mode's rewrite keeps it under Tidy, as on the removed Local rules route.
+        // With every option off nothing runs, and Tidy sends nothing: a mode's rewrite under Tidy runs its own fixed prompt,
+        // which carries no screen context. Natural keeps its context: the Local model cleans Natural with it (the app reads it only then).
         return style.SendsContext ? style : style with { Context = null };
     }
 
-    /// <summary>Whether this dictation may carry screen context: a cleanup style that uses the route, or a mode's rewrite (under Tidy too).</summary>
-    public bool SendsContext => Options.UsesRoute || (Options.Tidy && Transform is not null);
+    /// <summary>Whether this dictation may carry screen context: only a cleanup style that uses the route. Tidy never sends it
+    /// (a mode's rewrite under Tidy takes none), so a Tidy dictation captures none.</summary>
+    public bool SendsContext => Options.UsesRoute;
 
     /// <summary>Trigger modes are chosen after transcription, so capture for any enabled candidate that needs it.
     /// <paramref name="localModel"/>: the cleanup route is a Local model that takes screen text and also runs Natural as a model pass.</summary>
@@ -84,7 +85,7 @@ public sealed record DictationStyle
         bool Needs(WritingMode? m)
         {
             var style = ForMode(m, globalOptions, globalScreenContext);
-            // Plain Tidy drops context (ForMode), so it captures none; a mode's rewrite under Tidy still does.
+            // Tidy drops context (ForMode), so it captures none, a mode's rewrite under Tidy included.
             return (m?.ScreenContext ?? globalScreenContext) && style.SendsContext && (style.UsesModel || (localModel && !style.UsesEngine && style.Options.UsesRoute));
         }
         return Needs(mode) || modes.Any(m => m.Enabled && m.Triggers.Count > 0 && Needs(m));

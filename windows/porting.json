@@ -380,7 +380,7 @@
       "csharp": [
         "windows/src/Murmur.Core/WritingModes.cs"
       ],
-      "sha256": "7cc4cad8b3072d433a4d892a7adf94147649450bc1c476caebe41438d6ca2d9a"
+      "sha256": "dc43be638c49bc1417396aef543d2e029e61b6f0992214496e5eccea5557d24d"
     },
     "app/check_app_services.swift": {
       "csharp": [
@@ -483,7 +483,7 @@
         "windows/tests/Murmur.Core.Tests/SettingsTests.cs",
         "windows/tests/Murmur.Core.Tests/TidyTests.cs"
       ],
-      "sha256": "fc3f9c93e52ef0a8114b047397078d336d4498032c3e4f7234b43f2f4b6b5cde"
+      "sha256": "11e27807d5536e4855038ed696eaf63c289544203071f6e7698597eeee1b857a"
     },
     "app/check_processing.swift": {
       "csharp": [
