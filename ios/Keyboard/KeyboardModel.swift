@@ -62,6 +62,7 @@ final class KeyboardModel: ObservableObject {
     private var awaiting = false
     private var confirmed = false              // the user confirmed inserting into a field the keyboard adopted
     private var request: KeyboardRequest?   // survives detach: the text goes in only if the user comes back to the same field
+    private var gaveUp: UUID?               // the request the failure panel is about; its late answer is still offered
     private var timeout: DispatchWorkItem?
     private var processingDeadline = Date.distantFuture
     /// Last resort only: while processing, the keyboard re-reads the app's state every second and gives up as soon as
@@ -124,7 +125,7 @@ final class KeyboardModel: ObservableObject {
     }
 
     private func forget() {
-        awaiting = false; confirmed = false; request = nil; timeout?.cancel(); timeout = nil; finishQueued = false
+        awaiting = false; confirmed = false; request = nil; timeout?.cancel(); timeout = nil; finishQueued = false; gaveUp = nil
         phase = .keys
     }
 
@@ -158,9 +159,16 @@ final class KeyboardModel: ObservableObject {
         // The app writes the answer before it clears the request: read once more so a delivery that landed
         // between the two reads is not reported as lost.
         if Self.answer(store, for: req.id) != nil { resultReady(); return }
-        awaiting = false; request = nil; timeout?.cancel(); timeout = nil
+        // Which check failed, for the phone trace: a stale heartbeat (the app was suspended, blocked or killed) reads
+        // differently from a session that ended or moved on to another request.
+        let age = s.updatedAt.map { String(format: "%.1fs", now.timeIntervalSince($0)) } ?? "none"
+        store.appendKeyboardLog("gave up on \(Self.short(req.id)): listening=\(s.listening) request=\(s.request.map(Self.short) ?? "none") heartbeat=\(age) adopted=\(req.adopted == true) waited=\(String(format: "%.1fs", now.timeIntervalSince(startedAt)))")
+        // The request stays in the shared store: an answer that lands after this is still offered (`recoverPending`).
+        awaiting = false; request = nil; timeout?.cancel(); timeout = nil; gaveUp = req.id
         phase = .failed(working ? "Murmur did not answer. Check History." : "Murmur stopped before answering. Check History.")
     }
+
+    static func short(_ id: UUID) -> String { String(id.uuidString.prefix(8)) }
 
     /// The app is recording for this request: only now does the panel say Listening. A Finish tapped meanwhile goes out now.
     private func confirmCapture() {
@@ -261,6 +269,7 @@ final class KeyboardModel: ObservableObject {
             if sawDictating, !s.dictating { phase = .processing; armTimeout(); return }
         case .keys: style = s.style; adopt(); recoverPending()
         case .off: adopt(); recoverPending()
+        case .failed: recoverPending()   // an answer that arrived after the keyboard gave up replaces the failure
         default: break
         }
     }
@@ -295,9 +304,23 @@ final class KeyboardModel: ObservableObject {
     }
 
     /// A result that arrived while this extension was not alive (or for a field the user has come back to):
-    /// insert it only into the document that asked, while it is still fresh.
+    /// insert it only into the document that asked, while it is still fresh. Also runs over a failure panel: when the
+    /// keyboard gave up on a request (the app went quiet) and its answer lands afterwards, the answer is offered
+    /// instead of leaving "Check History" on screen.
     private func recoverPending() {
-        guard !awaiting, let store, let host, phase == .keys || phase == .off else { return }
+        guard !awaiting, let store, let host else { return }
+        if case .failed = phase {
+            // Only the request this keyboard gave up on, only in the field that asked, and only once its answer is there.
+            guard let id = gaveUp, let req = store.request, req.id == id, Self.answer(store, for: id) != nil,
+                  let field = req.field, field == host.documentIdentifier else { return }
+            store.appendKeyboardLog("answer for \(Self.short(id)) arrived after giving up: offered")
+            gaveUp = nil
+            request = req; awaiting = true; confirmed = false
+            phase = .processing
+            resultReady()
+            return
+        }
+        guard phase == .keys || phase == .off else { return }
         guard let r = store.pending, var req = store.request, r.request == req.id else { return }
         guard Date().timeIntervalSince(r.at) <= DeliveryContract.pendingLifetime else {
             // Expired: release the app's recovery copy the same way a delivery acknowledgement does.

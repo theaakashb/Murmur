@@ -81,6 +81,7 @@ final class ColdStartController {
     /// Starts a recording for the keyboard. Throws a `ColdStartError` carrying the message the system can show;
     /// when the flag is on, the failure is also shown in a short Live Activity notice and noted in the app.
     func start() async throws {
+        AudioLog.add("cold start: control tapped (app \(AppLifecycleLog.state))")
         do {
             guard dependencies.enabled() else { throw ColdStartError.disabled }
             switch dependencies.micPermission() {
@@ -95,6 +96,7 @@ final class ColdStartController {
             guard dependencies.liveActivitiesEnabled() else { throw ColdStartError.liveActivitiesOff }
             try await dependencies.begin()
         } catch let error as ColdStartError {
+            AudioLog.add("cold start: refused: \(error.message)")
             if error.showsFailureNotice {
                 dependencies.noteError(error.message)
                 dependencies.showFailure(error.message)
@@ -102,6 +104,7 @@ final class ColdStartController {
             throw error
         } catch {
             let message = error.localizedDescription
+            AudioLog.add("cold start: failed: \(message)")
             dependencies.noteError(message)
             dependencies.showFailure(message)
             throw ColdStartError.startFailed(message)
