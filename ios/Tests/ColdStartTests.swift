@@ -784,6 +784,26 @@ final class ColdStartTests: XCTestCase {
         h.session.stop()
     }
 
+    /// The hold also ends when the session stops mid-processing and when processing fails.
+    func testBackgroundTimeEndsOnStopAndOnFailure() async throws {
+        let ledger = BackgroundLedger()
+        let h = makeSession(root: tempDir(), pipeline: { ColdSlowPipeline(delay: 200_000_000) }, background: ledger.activity)
+        let (controller, _) = makeController(h)
+        try await controller.start()
+        h.audio.samples = speech
+        h.session.finishDictation()
+        h.session.stop()
+        await waitUntil { ledger.ended.count == 1 }
+        XCTAssertEqual(ledger.ended, [UIBackgroundTaskIdentifier(rawValue: 1)], "stopped mid-processing")
+
+        try await controller.start()
+        h.audio.samples = [Float](repeating: 0.1, count: 100)   // too short: "Nothing heard"
+        h.session.finishDictation()
+        await waitUntil { ledger.ended.count == 2 }
+        XCTAssertEqual(ledger.ended.last, UIBackgroundTaskIdentifier(rawValue: 2), "failed")
+        h.session.stop()
+    }
+
     // MARK: Live Activity presentation
 
     func testLiveActivityPresentationWithFlagOffMatchesOriginalDesign() {

@@ -310,11 +310,15 @@ final class KeyboardModel: ObservableObject {
     private func recoverPending() {
         guard !awaiting, let store, let host else { return }
         if case .failed = phase {
-            // Only the request this keyboard gave up on, only in the field that asked, and only once its answer is there.
-            guard let id = gaveUp, let req = store.request, req.id == id, Self.answer(store, for: id) != nil,
+            // Only the request this keyboard gave up on, only in the field that asked, only once its answer is there,
+            // and only while that answer is still fresh.
+            guard let id = gaveUp, var req = store.request, req.id == id, let answer = Self.answer(store, for: id),
+                  Date().timeIntervalSince(answer.at) <= DeliveryContract.pendingLifetime,
                   let field = req.field, field == host.documentIdentifier else { return }
             store.appendKeyboardLog("answer for \(Self.short(id)) arrived after giving up: offered")
             gaveUp = nil
+            // The user was told it failed and may have typed it meanwhile: always ask before inserting a late answer.
+            req.adopted = true
             request = req; awaiting = true; confirmed = false
             phase = .processing
             resultReady()
