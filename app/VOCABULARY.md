@@ -14,7 +14,7 @@ Sending terms to OpenAI is a data flow the user opts into by choosing that provi
 
 ## Post-transcription correction
 
-Raw provider text is saved before processing. Explicit dictionary variants apply first in every mode, including Natural with every switch off. With the English lexicon (the shipped SCOWL word list, the same file and rules Windows uses, so both give the same answer; names and brands are never in it), unfamiliar single words can use a unique enabled spelling with matching phonetic and semantic guards. A narrow exception permits one adjacent doubled-letter expansion for a recognized title-case name when its lowercase form is unrecognized. Already-correct preferred spellings take priority.
+Raw provider text is saved before processing. Explicit dictionary variants apply first in every mode, including Tidy. With the English lexicon (the shipped SCOWL word list, the same file and rules Windows uses, so both give the same answer; names and brands are never in it), unfamiliar single words can use a unique enabled spelling with matching phonetic and semantic guards. A narrow exception permits one adjacent doubled-letter expansion for a recognized title-case name when its lowercase form is unrecognized. Already-correct preferred spellings take priority.
 
 Recognized ordinary words, ambiguous matches, disabled entries and unlisted phrases remain protected. Optional model cleanup can use relevant preferred spellings; its guard rejects unrelated edits, and a provider failure falls back to local processing.
 

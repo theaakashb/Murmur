@@ -90,7 +90,7 @@ struct WelcomeGuideView: View {
         self.controller = controller; self.close = close; self.changeLanguage = changeLanguage; fixed = fixture != nil
         var start = fixture ?? GuideState(page: WelcomeGuide.startPage(), progress: WelcomeGuide.progress())
         if fixture == nil {
-            start.style = CleanupStyle.allCases.first { $0.label == start.progress.style }
+            start.style = CleanupStyle(label: start.progress.style)
             // A saved style that is not on offer now (the cleanup model is not ready) is cleared, not shown selected.
             start.style = GuideText.restoredStyle(start.style?.label, offered: controller.guideStyles.map(\.label)).flatMap { l in CleanupStyle.allCases.first { $0.label == l } }
             // What was dictated is never kept, so a guide reopened past page 2 continues on the sample sentence.

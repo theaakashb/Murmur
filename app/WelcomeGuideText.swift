@@ -4,27 +4,32 @@ import Foundation
 enum GuideText {
     struct Use {
         let key: String, name: String, pain: String, sub: String, to: String, secs: Double, apps: [String]
-        /// The raw sentence the guide plays as dictated when nothing was, then the same sentence as each `CleanupStyle` writes it.
+        /// The raw sentence the guide plays as dictated when nothing was, then the same sentence as each `CleanupStyle` writes it
+        /// (Tidy's is the rules' real output, checked in check_controller).
         let samples: [String]
     }
     static let uses = [
         Use(key: "messages", name: "Messages", pain: "Messages I answer all day", sub: "Slack, iMessage, WhatsApp", to: "Message to Sam", secs: 8, apps: ["Slack", "Messages", "WhatsApp"],
             samples: ["Um, hey Sam, so I’m running like ten minutes late, no wait, fifteen, uh, can you start without me?",
+                      "Hey Sam, so I’m running like ten minutes late, no wait, fifteen can you start without me?",
                       "Hey Sam, so I’m running like fifteen minutes late, can you start without me?",
                       "Hey Sam, I’m running fifteen minutes late. Can you start without me?",
                       "Hi Sam, I’m running about fifteen minutes late. Please start without me."]),
         Use(key: "email", name: "Email", pain: "Replies I keep putting off", sub: "Mail, Gmail, Outlook", to: "Reply to Priya", secs: 9, apps: ["Mail", "Gmail", "Outlook"],
             samples: ["Uh, thanks Priya, so I read the proposal and, um, I think it’s good, I mean mostly good, can we talk Thursday?",
+                      "Thanks Priya, so I read the proposal and I think it’s good, I mean mostly good, can we talk Thursday?",
                       "Thanks Priya, so I read the proposal and I think it’s mostly good, can we talk Thursday?",
                       "Thanks, Priya. I read the proposal and I think it’s mostly good. Can we talk Thursday?",
                       "Thank you, Priya. I have read the proposal and it looks mostly good. Could we discuss it on Thursday?"]),
         Use(key: "notes", name: "Notes", pain: "Ideas I lose before I write them down", sub: "Notes, Notion, Google Docs", to: "New note", secs: 8, apps: ["Notes", "Notion", "Google Docs"],
             samples: ["Okay so idea, um, what if the onboarding just, like, asks one question first, yeah, one question.",
+                      "Okay so idea what if the onboarding just asks one question first, yeah, one question.",
                       "Okay, so idea: what if the onboarding just asks one question first?",
                       "Idea: what if the onboarding asks just one question first?",
                       "Idea: the onboarding could begin with a single question."]),
         Use(key: "prompts", name: "AI prompts", pain: "Long prompts for AI", sub: "Claude, ChatGPT, Cursor", to: "Prompt", secs: 9, apps: ["Claude", "ChatGPT", "Cursor"],
             samples: ["Um, can you look at the login bug, the one where, uh, the session expires early, and, like, find the cause.",
+                      "Can you look at the login bug, the one where the session expires early, and find the cause.",
                       "Can you look at the login bug, the one where the session expires early, and find the cause.",
                       "Can you look at the login bug where the session expires early and find the cause?",
                       "Please investigate the login bug in which the session expires early, and identify the cause."]),
@@ -61,7 +66,7 @@ enum GuideText {
     static let steps = ["Your writing", "First words", "Your voice", "Everywhere"]
     static let phases = ["Welcome", "First words", "Your voice", "Everywhere"]
     /// In the order of `CleanupStyle.allCases`, like each use's samples after the raw one.
-    static let tone = ["You, minus the ums", "You, tidied up", "Rewritten for work"]
+    static let tone = ["Rules only, on this Mac", "You, minus the ums", "You, tidied up", "Rewritten for work"]
     static let anyApp = "Another app"
     static let settings = "Turn on Murmur in System Settings, then come back. Not listed? Press + and add it."
 

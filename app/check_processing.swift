@@ -126,14 +126,17 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         check(strict.text == "Send 3 reports." && strict.reason != nil, "local rules retain strict guard")
         check(fresh == ProcessingSettings(), "missing keys load approved defaults")
         check(fresh.options == CleanupOptions(punctuation: true, spoken: true) && fresh.learningEnabled && defaults[Prefs.historyMode] == .on && defaults[Prefs.updateChecks], "defaults: all comforts on, local, learning on")
-        check(CleanupOptions.Flag.allCases.count == 7 && Set(CleanupOptions.Flag.allCases.map(\.setting.key)).count == 7 && CleanupOptions.Flag.spoken.setting.key == "cleanupSpokenCommands" && CleanupOptions { $0.setting.fallback } == .standard, "the flag list covers each option once with its stored key and default")
+        check(CleanupOptions.Flag.allCases.count == 8 && Set(CleanupOptions.Flag.allCases.map(\.setting.key)).count == 8 && CleanupOptions.Flag.spoken.setting.key == "cleanupSpokenCommands" && CleanupOptions { $0.setting.fallback } == .standard, "the flag list covers each option once with its stored key and default")
         check(defaults[Prefs.showInDock], "Dock icon on by default")
         var next = ProcessingSettings()
-        next.options = CleanupOptions(fillers: false, corrections: true, lists: false, professional: true)
+        next.options = CleanupOptions(punctuation: true, professional: true, spoken: true)
         next.learningEnabled = false
         next.save(to: defaults)
         defaults[Prefs.readableLearning] = true; defaults[Prefs.historyMode] = .off; defaults[Prefs.updateChecks] = false
         check(ProcessingSettings.load(from: defaults) == next, "settings round-trip")
+        // Users choose a style, not switches: stored switches load as their style with every edit on.
+        next.options = CleanupOptions(fillers: false, corrections: true, lists: false, professional: true); next.save(to: defaults)
+        check(ProcessingSettings.load(from: defaults).options == CleanupOptions(punctuation: true, professional: true, spoken: true), "stored switches are ignored; the style stays")
         check(defaults[Prefs.readableLearning] && defaults[Prefs.historyMode] == .off && !defaults[Prefs.updateChecks], "controller settings round-trip")
         defaults.removeObject(forKey: Prefs.readableLearning.key)
         check(!defaults[Prefs.readableLearning], "strict learning is opt-in")
@@ -616,7 +619,7 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         check(!old.spoken && CleanupOptions.standard.spoken && !CleanupOptions.allOff.spoken, "spoken commands: defaults and old saved options")
         let suite = UserDefaults(suiteName: "murmur-spoken-\(UUID().uuidString)")!
         var saved = ProcessingSettings.load(from: suite); saved.options.spoken = false; saved.save(to: suite)
-        check(!ProcessingSettings.load(from: suite).options.spoken, "spoken commands off round-trips")
+        check(ProcessingSettings.load(from: suite).options == .standard, "a stored spoken-commands-off switch is ignored: Natural runs every edit")
     }
 
     static func learningChecks(_ dir: URL, _ defaults: UserDefaults) throws {

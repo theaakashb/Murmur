@@ -3,7 +3,7 @@ import Foundation
 // Text processing between transcription and insertion: dictionary, then optional cleanup, then
 // the bound check. Foundation only, so app/check_processing.swift runs on Linux.
 //
-// Order: DictionaryStore.apply runs first and in every mode (Natural with every switch off included), so its
+// Order: DictionaryStore.apply runs first and in every mode (Tidy included), so its
 // preferred spellings are already in the text the cleanup guard compares against. Relevant
 // entries are also passed as allowed terms, and as prompt terms on the Custom Provider route.
 //
@@ -68,10 +68,10 @@ struct ProcessingSettings: Equatable, Sendable {
     var learningEnabled = Prefs.learningEnabled.fallback
     var screenContext = Prefs.screenContext.fallback
 
-    /// Missing or unknown values fall back to the approved defaults (all comforts on, local route).
+    /// Missing or unknown values fall back to the approved defaults (all comforts on, local route); saved switches become a style (`CleanupOptions.migrated`).
     static func load(from defaults: UserDefaults) -> ProcessingSettings {
         var settings = ProcessingSettings()
-        settings.options = CleanupOptions { defaults[$0.setting] }
+        settings.options = CleanupOptions { defaults[$0.setting] }.migrated
         settings.learningEnabled = defaults[Prefs.learningEnabled]
         settings.screenContext = defaults[Prefs.screenContext]
         return settings
@@ -240,6 +240,8 @@ final class ProcessingCoordinator {
             }
             evidence.fallback = .cleanerFailed // Rewrite failed or was rejected: ordinary cleanup below.
         }
+        // Tidy sends no ordinary cleanup to a model: a mode's rewrite that failed or had no provider falls back to local rules.
+        if options.tidy { evidence.fallback = .cleanerFailed; evidence.cleanupPath = .localRules; evidence.outcome = .insert(toned(localClean(prepared.text, terms: terms, options: options, evidence: &evidence), input: prepared.text, style: style)); return evidence }
         if !options.anyEnabled { evidence.cleanupPath = .off }
         if !options.anyEnabled || prepared.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { evidence.outcome = .insert(toned(prepared.text, input: prepared.text, style: style)); return evidence }
         guard let provider = cleaner else { evidence.fallback = .cleanerFailed; evidence.cleanupPath = .localRules; evidence.outcome = .insert(toned(localClean(prepared.text, terms: terms, options: options, evidence: &evidence), input: prepared.text, style: style)); return evidence }

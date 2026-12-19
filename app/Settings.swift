@@ -41,7 +41,7 @@ extension CleanupOptions.Flag {
     var setting: Setting<Bool> {
         switch self {
         case .fillers: Prefs.cleanupFillers; case .corrections: Prefs.cleanupCorrections; case .lists: Prefs.cleanupLists; case .punctuation: Prefs.cleanupPunctuation
-        case .polish: Prefs.cleanupPolish; case .professional: Prefs.cleanupProfessional; case .spoken: Prefs.cleanupSpoken
+        case .polish: Prefs.cleanupPolish; case .professional: Prefs.cleanupProfessional; case .spoken: Prefs.cleanupSpoken; case .tidy: Prefs.cleanupTidy
         }
     }
 }
@@ -72,6 +72,8 @@ enum Prefs {
     static let cleanupPolish = Setting("cleanupPolish", false)
     static let cleanupProfessional = Setting("cleanupProfessional", false)
     static let cleanupSpoken = Setting("cleanupSpokenCommands", true)
+    /// The Tidy style (`CleanupOptions.tidy`); the five edit switches are read only to migrate (`CleanupOptions.migrated`).
+    static let cleanupTidy = Setting("cleanupTidy", false)
     static let learningEnabled = Setting("learningEnabled", true)
     static let readableLearning = Setting("learningRequiresReadableField", false)
     /// Screen context for AI cleanup routes: opt-in, off by default. A writing mode can override it.

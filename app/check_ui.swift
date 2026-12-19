@@ -128,17 +128,17 @@ let fixtureNow = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, 
         // Exercise the style binding without capture, providers, or saved user data.
         let styleView = SettingsView(controller: controller)
         let savedChoice = controller.cleanupChoice
-        controller.cleanupChoice = .localRules
-        // Settings saved with every switch off (a style the app no longer lists) open as Natural, and choosing Natural leaves the switches alone.
-        controller.turnCleanupSwitchesOff()
-        precondition(styleView.cleanupStyle.wrappedValue == .strict)
+        controller.cleanupChoice = .localModel
+        // Every style turns every edit on; Tidy keeps the stored route and uses none.
+        styleView.cleanupStyle.wrappedValue = .tidy
+        precondition(styleView.cleanupStyle.wrappedValue == .tidy && controller.cleanupTidy && controller.cleanupFillers && controller.cleanupCorrections && controller.cleanupLists && controller.cleanupPunctuation && controller.cleanupSpoken && controller.cleanupChoice == .localModel)
         styleView.cleanupStyle.wrappedValue = .strict
-        precondition(styleView.cleanupStyle.wrappedValue == .strict && !controller.cleanupFillers && !controller.cleanupCorrections && !controller.cleanupLists && !controller.cleanupPunctuation && !controller.cleanupSpoken)
+        precondition(styleView.cleanupStyle.wrappedValue == .strict && !controller.cleanupTidy && controller.cleanupFillers && controller.cleanupSpoken)
         controller.cleanupChoice = .customAPI
         styleView.cleanupStyle.wrappedValue = .professional
         precondition(styleView.cleanupStyle.wrappedValue == .professional && controller.cleanupPolish && controller.cleanupProfessional && controller.cleanupFillers && controller.cleanupPunctuation)
-        controller.turnCleanupSwitchesOff()
-        precondition(styleView.cleanupStyle.wrappedValue == .strict)
+        styleView.cleanupStyle.wrappedValue = .tidy
+        precondition(styleView.cleanupStyle.wrappedValue == .tidy && !controller.cleanupPolish && !controller.cleanupProfessional && controller.cleanupChoice == .customAPI)
         styleView.cleanupStyle.wrappedValue = .polish
         precondition(styleView.cleanupStyle.wrappedValue == .polish && controller.cleanupPolish && !controller.cleanupProfessional && controller.cleanupSpoken)
         styleView.cleanupStyle.wrappedValue = .strict
@@ -237,10 +237,10 @@ let fixtureNow = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, 
             if args.contains("--cleanup-pane") { controller.screenRequest = .settingsPane(.cleanup, anchor: scrollTarget) }
             if args.contains("--modes-pane") { controller.screenRequest = .settingsPane(.modes, anchor: scrollTarget) }
             if args.contains("--transcription-pane") { controller.screenRequest = .settingsPane(.transcription, anchor: scrollTarget) }
-            // --cleanup-style -1|0|1|2: Natural with every switch off, Natural, Polish or Professional, with an AI model stored.
+            // --cleanup-style -1|0|1|2: Tidy, Natural, Polish or Professional, with an AI model stored.
             if let flag = args.firstIndex(of: "--cleanup-style"), args.indices.contains(flag + 1), let style = Int(args[flag + 1]) {
                 controller.cleanupChoice = args.contains("--custom-cleanup") ? .customAPI : .localModel; controller.cleanupPolish = style >= 1; controller.cleanupProfessional = style == 2
-                if style == -1 { controller.turnCleanupSwitchesOff() }
+                if style == -1 { controller.cleanupStyle = .tidy }
             }
             // --local-model ready|downloading|failed|notice|update: the managed local cleanup row in its states (no download runs).
             if let flag = args.firstIndex(of: "--local-model"), args.indices.contains(flag + 1) {
@@ -494,7 +494,7 @@ let fixtureFlags: [(flag: String, meaning: String)] = [
     ("--dictionary", "seed three dictionary entries and open the Dictionary pane"),
     ("--cues", "seed two voice cues and open the Cues pane"),
     ("--mode-editor", "seed the writing-mode presets and open the Prompt Mode editor"),
-    ("--cleanup-style N", "cleanup choice -1 Natural with every switch off, 0 Natural, 1 Polish, 2 Professional, with a model stored"),
+    ("--cleanup-style N", "cleanup choice -1 Tidy, 0 Natural, 1 Polish, 2 Professional, with a model stored"),
     ("--custom-cleanup", "with --cleanup-style: custom provider instead of the local model"),
     ("--local-model STATE", "local cleanup model row: ready, downloading, failed, notice, update"),
     ("--local-transcription", "transcription route Local"),
@@ -587,12 +587,12 @@ extension GuideState {
         case "2k": s.model = .failed(64)
         case "3a": said()
         case "3b": said(); s.style = .polish
-        case "3c": said(); s.styles = [.strict]; s.cleanup = .downloading(60)
-        case "3d": said(); s.styles = [.strict]; s.cleanup = .failed(60)
+        case "3c": said(); s.styles = [.tidy]; s.cleanup = .downloading(60)
+        case "3d": said(); s.styles = [.tidy]; s.cleanup = .failed(60)
         case "3e": said(); s.previews = [:]; s.previewFailed = true; s.cleanup = nil
-        case "3f": said(); s.styles = [.strict]; s.cleanup = .idle
+        case "3f": said(); s.styles = [.tidy]; s.cleanup = .idle
         case "3g": said(); s.text = "Hi, Sam, how are you?"; s.seconds = 3
-            s.previews = [.strict: "Hi Sam, how are you?", .polish: "Hi Sam, how are you!", .professional: "hi sam, how are you"]
+            s.previews = [.tidy: "Hi Sam, how are you?", .strict: "Hi Sam, how are you?", .polish: "Hi Sam, how are you!", .professional: "hi sam, how are you"]
             s.previewsSame = true; s.samplePreviews = at
         case "4i": said(); s.style = .polish; s.detected = ["Mail"]
         case "4a": said(); s.style = .polish
