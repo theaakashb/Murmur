@@ -290,8 +290,9 @@ final class KeyboardModel: ObservableObject {
         guard var r = store.request, r.field == nil, s.request == r.id else { return }
         if !s.dictating {
             // A Control-started recording that already finished and is processing: wait for its result like a
-            // request the keyboard started. With the prototype off, only a recording in flight is adopted.
-            guard coldStartEnabled() else { return }
+            // request the keyboard started. With the prototype off, only a recording in flight is adopted,
+            // unless the go-back screen started it for the keyboard the user is returning to.
+            guard coldStartEnabled() || r.goBack == true else { return }
             guard let seen = s.updatedAt, Date().timeIntervalSince(seen) < Self.sessionFreshness else { return }
         }
         r.field = field
@@ -336,16 +337,16 @@ final class KeyboardModel: ObservableObject {
         }
         if req.field == nil {
             // Adopting a fieldless result after the fact belongs to the Control Center prototype; with the flag
-            // off a fieldless request is left alone, as before.
-            guard coldStartEnabled() else { return }
+            // off a fieldless request is left alone, as before, unless the go-back screen started it.
+            guard coldStartEnabled() || req.goBack == true else { return }
             if r.failure != nil {
-                // A recording started from a system Control that produced no text: show why, then forget its request.
+                // A recording started from a system Control or the go-back screen that produced no text: show why, then forget its request.
                 request = req; awaiting = true; confirmed = false; phase = .processing
                 resultReady()
                 if store.request?.id == req.id { store.request = nil }
                 return
             }
-            // A recording started from a system Control while no field was known: adopt this field and ask before inserting.
+            // A recording started from a system Control or the go-back screen while no field was known: adopt this field and ask before inserting.
             guard let field = host.documentIdentifier else { return }
             req.field = field; req.adopted = true
             store.request = req

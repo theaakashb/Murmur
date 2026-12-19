@@ -634,7 +634,7 @@ final class ListeningSession: ObservableObject {
 
     /// The keyboard opened the app and the user chose to talk here: record for the keyboard, which adopts the request when the user is back in their field.
     func beginForKeyboard() async {
-        store.request = KeyboardRequest(id: UUID(), field: nil)
+        store.request = KeyboardRequest(id: UUID(), field: nil, goBack: true)
         await beginDictation(source: .keyboard)
     }
 

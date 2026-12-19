@@ -377,7 +377,8 @@ struct SettingsView: View {
     }
 }
 
-/// After the keyboard opens Murmur. iOS gives apps no way to send the user back, so this shows the gesture.
+/// After the keyboard opens Murmur. iOS gives apps no way to send the user back, so this shows the way:
+/// the top-left back control (the "◀ <app>" breadcrumb), or a swipe from the bottom edge.
 private struct GoBackView: View {
     @ObservedObject private var session = ListeningSession.shared
     @Environment(\.scenePhase) private var scenePhase
@@ -387,16 +388,21 @@ private struct GoBackView: View {
         VStack(alignment: .leading, spacing: 10) {
             let recording = session.state == .dictating
             Text(recording ? "Recording." : "Listening is on.").font(Fonts.title(34)).foregroundStyle(Palette.ink).accessibilityAddTraits(.isHeader)
-            Text(recording ? "Keep talking. Swipe right along the bottom edge to go back and finish." : "Swipe right along the bottom edge to go back, then tap the mic.").font(Fonts.body(17)).foregroundStyle(Palette.muted)
+            Text(recording ? "Keep talking. Tap Stop, then go back to where you were typing: the keyboard asks before it adds your text. Or tap the back control at the top left to finish in the keyboard." : "Tap the back control at the top left to go back, then tap the mic.").font(Fonts.body(17)).foregroundStyle(Palette.muted)
+            Text("You can also swipe right along the bottom edge.").font(Fonts.body(15)).foregroundStyle(Palette.muted)
             if let error = session.lastError { Text(error).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
             Spacer()
-            if recording { Button("Cancel recording") { session.cancelDictation() }.font(Fonts.body(15)).foregroundStyle(Palette.blue).frame(maxWidth: .infinity, minHeight: 44) }
-            else {
+            if recording {
+                // Same path as the keyboard's Finish: the session delivers the result once to the go-back request, which the
+                // keyboard adopts (asking first) when the user returns to their field.
+                Button("Stop") { session.finishDictation() }.buttonStyle(PillButton(kind: .blue)).accessibilityLabel("Stop recording")
+                Button("Cancel recording") { session.cancelDictation() }.font(Fonts.body(15)).foregroundStyle(Palette.blue).frame(maxWidth: .infinity, minHeight: 44)
+            } else {
                 Button("Start recording now") { Task { await session.beginForKeyboard() } }.buttonStyle(PillButton(kind: .blue))
                 Button("Stay in Murmur") { session.cameFromKeyboard = false }.font(Fonts.body(15)).foregroundStyle(Palette.blue).frame(maxWidth: .infinity, minHeight: 44)
             }
-            Image(systemName: "arrow.right").font(.system(size: 34, weight: .semibold)).foregroundStyle(Palette.blue)
-                .offset(x: reduceMotion ? 0 : (slide ? 90 : -90)).frame(maxWidth: .infinity).accessibilityHidden(true)
+            Image(systemName: "arrow.up.left").font(.system(size: 34, weight: .semibold)).foregroundStyle(Palette.blue)
+                .offset(x: reduceMotion ? 0 : (slide ? -70 : 70), y: reduceMotion ? 0 : (slide ? -70 : 70)).frame(maxWidth: .infinity).accessibilityHidden(true)
         }
         .padding(20).background(Palette.ground.ignoresSafeArea())
         .onAppear { withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: false)) { slide = true } }
