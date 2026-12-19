@@ -30,7 +30,7 @@ struct DictationView: View {
                 Button(copied ? "Copied" : "Copy") { UIPasteboard.general.string = r.cleaned; copied = true }.buttonStyle(PillButton(kind: .blue))
             } else {
                 Bars(level: CGFloat(session.level)).frame(height: 80)
-                Text(session.state == .processing ? "Writing it down" : "Listening").font(Fonts.body(15)).foregroundStyle(Palette.muted)
+                Text(session.state == .processing ? "Writing it down" : "Recording").font(Fonts.body(15)).foregroundStyle(Palette.muted)
             }
             Spacer()
         }

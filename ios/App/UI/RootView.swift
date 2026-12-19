@@ -101,7 +101,8 @@ struct HomeView: View {
     }
 }
 
-/// Listening state on Home: what the keyboard can rely on, time left, and the controls to start or stop it here.
+/// Background-ready state on Home: what the keyboard can rely on and the controls to start or stop it here.
+/// No countdown: a ticking timer read as if Murmur were recording. Nothing is recorded until a tap.
 private struct ListeningCard: View {
     @ObservedObject var session: ListeningSession
     @ObservedObject private var speech = SpeechModel.shared
@@ -116,12 +117,12 @@ private struct ListeningCard: View {
             Spacer(minLength: 8)
             switch session.state {
             case .off:
-                Button("Start listening") { Task { await session.startListening() } }
-                    .font(Fonts.body(15, .semibold)).foregroundStyle(Palette.blue).frame(minHeight: 44).accessibilityIdentifier("startListening")
+                Button("Turn on") { Task { await session.startListening() } }
+                    .font(Fonts.body(15, .semibold)).foregroundStyle(Palette.blue).frame(minHeight: 44).accessibilityLabel("Turn on, stay ready in the background").accessibilityIdentifier("startListening")
             case .listening:
                 Button("Stop") { session.stop() }
                     .font(Fonts.body(15, .semibold)).foregroundStyle(Palette.blue).frame(minWidth: 44, minHeight: 44)
-                    .accessibilityLabel("Stop listening").accessibilityIdentifier("stopListening")
+                    .accessibilityLabel("Stop staying ready").accessibilityIdentifier("stopListening")
             case .dictating, .processing: EmptyView()
             }
         }.row()
@@ -131,8 +132,8 @@ private struct ListeningCard: View {
             "Paused"
         } else {
             switch session.state {
-            case .off: "Listening is off"
-            case .listening: "Listening"
+            case .off: "Not ready in the background"
+            case .listening: "Ready in the background"
             case .dictating: "Recording"
             case .processing: "Writing it down"
             }
@@ -140,11 +141,11 @@ private struct ListeningCard: View {
     }
     private var detail: String {
         if session.interrupted {
-            "Another app is using the microphone. Listening resumes when it is free."
+            "Another app is using the microphone. Murmur is ready again when it is free."
         } else {
             switch session.state {
-            case .off: "Start listening to dictate from the Murmur keyboard."
-            case .listening: speech.state == .preparing ? "Preparing the speech model…" : speech.state == .unloaded ? "The speech model reloads when you dictate." : session.remaining.map { "\(ListeningPace.label($0)) left" } ?? "Until you turn it off"
+            case .off: "Turn on to dictate from the Murmur keyboard without opening Murmur."
+            case .listening: speech.state == .preparing ? "Preparing the speech model…" : speech.state == .unloaded ? "The speech model reloads when you dictate." : "Nothing is recorded until you tap the mic."
             case .dictating: "Finish in the keyboard or here."
             case .processing: "Your text is on its way."
             }
@@ -266,6 +267,11 @@ struct DictionaryView: View {
     }
 }
 
+enum SettingsCopy {
+    /// Must stay true: the microphone is open (iOS shows the orange dot) and only a 0.5 s pre-roll is kept, in memory.
+    static let stayReadyNote = "While Murmur is ready, the microphone stays open and iOS shows the orange dot. Only the last half second is kept, in memory, and nothing is recorded until you tap the mic. Staying ready uses some extra battery, so a shorter time or Off saves it."
+}
+
 struct SettingsView: View {
     @ObservedObject private var voice = VoicePreference.shared
     @AppStorage("keepListeningMinutes") private var keep = 15
@@ -302,9 +308,10 @@ struct SettingsView: View {
                 } label: { SettingRow(label: "Cleanup style", value: style.label, chevron: "chevron.up.chevron.down") }.ruledRow()
                 Text(style.help).font(Fonts.body(13)).foregroundStyle(Palette.muted).ruledRow()
                 Menu {
-                    Picker("Keep listening for", selection: $keep) { Text("Off").tag(0); Text("5 minutes").tag(5); Text("15 minutes").tag(15); Text("Until I turn it off").tag(-1) }
-                } label: { SettingRow(label: "Keep listening for", value: keepLabel, chevron: "chevron.up.chevron.down") }.ruledRow()
+                    Picker("Stay ready for", selection: $keep) { Text("Off").tag(0); Text("5 minutes").tag(5); Text("15 minutes").tag(15); Text("Until I turn it off").tag(-1) }
+                } label: { SettingRow(label: "Stay ready for", value: keepLabel, chevron: "chevron.up.chevron.down") }.ruledRow()
                     .onChange(of: keep) { _, _ in ListeningSession.shared.applyKeepListening() }   // a running session takes the new limit now
+                Text(SettingsCopy.stayReadyNote).font(Fonts.body(13)).foregroundStyle(Palette.muted).ruledRow()
                 Button { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } } label: {
                     SettingRow(label: "Keyboard", value: keyboardValue)
                 }.buttonStyle(.plain).ruledRow().accessibilityHint(keyboardValue == "On" ? "" : "Opens Settings to add the keyboard and allow Full Access")
@@ -380,7 +387,7 @@ private struct GoBackView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             let recording = session.state == .dictating
-            Text(recording ? "Recording." : "Listening is on.").font(Fonts.title(34)).foregroundStyle(Palette.ink).accessibilityAddTraits(.isHeader)
+            Text(recording ? "Recording." : "Ready in the background.").font(Fonts.title(34)).foregroundStyle(Palette.ink).accessibilityAddTraits(.isHeader)
             Text(recording ? "Keep talking. Tap Stop, then go back to where you were typing: the keyboard asks before it adds your text. Or tap the back control at the top left to finish in the keyboard." : "Tap the back control at the top left to go back, then tap the mic.").font(Fonts.body(17)).foregroundStyle(Palette.muted)
             Text("You can also swipe right along the bottom edge.").font(Fonts.body(15)).foregroundStyle(Palette.muted)
             if let error = session.lastError { Text(error).font(Fonts.body(14)).foregroundStyle(Palette.muted) }

@@ -107,7 +107,7 @@ final class PausedStateTests: XCTestCase {
 
         interrupt(.ended)
         await waitUntil { r.session.state == .off }
-        XCTAssertEqual(r.session.lastError, "Listening stopped: another app took the microphone.")
+        XCTAssertEqual(r.session.lastError, "Murmur stopped: another app took the microphone.")
         XCTAssertNil(r.live.active)
     }
 }

@@ -21,11 +21,12 @@ Work is paused. This file is what a new agent needs to pick it up. The App Revie
 
 ## Decisions the owner made
 
-- Keyboard ships in v1, laid out with the mic in a top bar. The keyboard may open Murmur when listening is off (the top App Review risk, see `APP_REVIEW.md`).
-- "Keep listening for": Off, 5, 15 (default), "Until I turn it off".
+- Keyboard ships in v1, laid out with the mic in a top bar. The keyboard may open Murmur when Murmur isn't ready in the background (the top App Review risk, see `APP_REVIEW.md`).
+- "Stay ready for" (was "Keep listening for"): Off, 5, 15 (default), "Until I turn it off".
+- Wording: the idle state is "Ready in the background", never "Listening". The microphone is open (iOS shows the orange dot), audio is discarded except a 0.5 s pre-roll kept in memory, and nothing is recorded until a tap, so no copy may claim the microphone is off. "Recording" is said only during a dictation. Settings carries a short note on this and the battery cost.
 - Music keeps playing during a dictation.
 - The Live Activity ends when a dictation finishes; listening continues without it.
-- Home shows the listening state, time left and Stop, and has Start listening. The keyboard's top bar shows time left; tapping it offers Stop listening, which stops at once when idle and after the delivery when a dictation is in flight. A changed "Keep listening for" applies to a running session at once: the window restarts from the change.
+- Home shows "Ready in the background" and Stop, and Turn on when off; no countdown (a ticking timer read as recording). The keyboard's top bar shows a Ready chip and the Live Activity says "Murmur is ready" with Stop, neither with a countdown; tapping it offers Stop, which stops at once when idle and after the delivery when a dictation is in flight. A changed "Stay ready for" applies to a running session at once: the window restarts from the change.
 - The keyboard says "Starting…" until the app confirms it is recording for that tap. After one second without confirmation it re-reads the session file, then cancels and opens Murmur; a Finish tapped meanwhile waits for the confirmation. While processing it re-reads the app's state every second and gives up when the app stops working on the request; 90 s is only the last resort.
 - After the keyboard opens Murmur, a full screen says how to swipe back and offers "Start recording now". The keyboard adopts that recording and inserts its text.
 - App Store name "Murmur: Private Dictation". No "keyboard" in the name.
@@ -50,11 +51,12 @@ Work is paused. This file is what a new agent needs to pick it up. The App Revie
 - "Start recording now" on the go-back screen, and the keyboard adopting that recording.
 - The keyboard opening Murmur one second after a tap when the app was killed.
 - The Live Activity ending after a dictation.
-- The keyboard's time-left chip and Stop listening, Home's Start listening and Stop, and the "Starting…" confirmation with a real app and keyboard process pair.
+- The keyboard's Ready chip and Stop, Home's Turn on and Stop, and the "Starting…" confirmation with a real app and keyboard process pair.
 - "Until I turn it off" over hours: calls, other recording apps and memory pressure can still end the session.
 - Transcription quality with music playing from the phone's speaker, and any Bluetooth headphone route.
 - Any phone other than the iPhone 16 Pro, in particular ones with less memory.
 - The Release build: every number above is from Debug builds.
+- Battery cost of staying ready. Simulator numbers (Debug, iPhone 17e, models not downloaded): off 0.0% CPU and 39 MB footprint; ready in the background 1.5% CPU and 46 MB footprint, foreground or background, plus the loaded models on a phone. Phone steps for the owner: start from 100%, leave the phone idle with the screen off and not charging for an hour with Stay ready for set to Off, then read Settings > Battery > Murmur (usage and background time); repeat the hour with Until I turn it off, and compare the two.
 
 ## Open work, roughly in order
 

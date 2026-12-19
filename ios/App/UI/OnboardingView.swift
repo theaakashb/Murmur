@@ -94,7 +94,7 @@ struct OnboardingView: View {
                             Text(GuideText.tidyLabel).font(Fonts.body(13, .medium)).foregroundStyle(Palette.muted)
                             RevealText(text: tidy).font(Fonts.body(17)).foregroundStyle(Palette.ink)
                         } else {
-                            Text(guide.capture == .recording ? "Listening…" : guide.capture == .transcribing ? "Transcribing…" : "Your words appear here, written in Tidy.")
+                            Text(guide.capture == .recording ? "Recording…" : guide.capture == .transcribing ? "Transcribing…" : "Your words appear here, written in Tidy.")
                                 .font(Fonts.body(17)).foregroundStyle(Palette.muted).frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading).row().accessibilityElement(children: .combine).accessibilityIdentifier("heard")
