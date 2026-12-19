@@ -275,6 +275,7 @@ final class ListeningSession: ObservableObject {
         // A previous dictation ends the activity when it settles, even while listening stays on. AudioRecordingIntent
         // stops audio without a Live Activity, so every cold-start recording needs one on screen.
         live.ensureActive(liveState)
+        AudioLog.add("cold start: recording for request \(Self.short(req.id))\(wasOff ? "" : " (was ready)")")
     }
 
     /// Shows the short failure notice for a Control start that could not begin. Sent through this session's
