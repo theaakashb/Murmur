@@ -342,7 +342,7 @@ final class DeliveryReliabilityTests: XCTestCase {
     }
 
     /// The user taps Stop and returns while the dictation is still being written down: with the switch pinned off, the
-    /// keyboard waits for the go-back result, asks, and inserts it once into the field it adopted, never into another field.
+    /// keyboard waits for the go-back result, asks, and inserts it once, into the field the keyboard last opened in.
     func testGoBackStopKeyboardReconnectsWhileProcessingWithSwitchOff() async throws {
         let (session, store, req) = try await goBackSession(pipeline: { SlowPipeline(delay: 300_000_000) })
         session.finishDictation()
@@ -356,20 +356,24 @@ final class DeliveryReliabilityTests: XCTestCase {
         XCTAssertEqual(store.request?.field, field)
         XCTAssertEqual(store.request?.adopted, true)
 
-        // Another field's keyboard does not take it.
+        // A keyboard that opens later in another field (the same extension after a lock, or a new one) takes it over;
+        // it still asks first, and the text goes in once.
         let other = FakeKeyboardHost(documentIdentifier: UUID())
         let otherModel = KeyboardModel(coldStartEnabled: { false })
         otherModel.attach(host: other, store: store)
-        XCTAssertEqual(otherModel.phase, .keys)
+        XCTAssertEqual(otherModel.phase, .processing)
+        XCTAssertEqual(store.request?.field, other.documentIdentifier)
 
         await waitUntil { session.state != .processing }
         XCTAssertEqual(store.pending?.request, req)
-        model.resultReady()
         otherModel.resultReady()
-        XCTAssertEqual(model.phase, .confirm)
-        model.confirmInsert()
-        XCTAssertEqual(host.inserted, ["Test."])
-        XCTAssertTrue(other.inserted.isEmpty, "never inserted into another field")
+        XCTAssertEqual(otherModel.phase, .confirm)
+        XCTAssertTrue(other.inserted.isEmpty, "never inserted without asking")
+        otherModel.confirmInsert()
+        model.resultReady()
+        if model.phase == .confirm { model.confirmInsert() }
+        XCTAssertEqual(other.inserted, ["Test."])
+        XCTAssertTrue(host.inserted.isEmpty, "inserted once")
         XCTAssertNil(store.pending)
         XCTAssertEqual(store.history.filter { $0.request == req }.count, 1)
         session.stop()
@@ -725,10 +729,13 @@ final class DeliveryReliabilityTests: XCTestCase {
         }
         XCTAssertEqual(session.state, .processing)
         XCTAssertLessThan(worst, KeyboardModel.sessionFreshness, "heartbeat went stale while processing")
+        let live = try XCTUnwrap(store.request)
         let model = KeyboardModel()
         model.attach(host: FakeKeyboardHost(documentIdentifier: UUID()), store: store)
         model.micTapped()
-        XCTAssertEqual(model.phase, .failed("Murmur is already recording."), "second tap replaced a live request during processing")
+        // A keyboard opening now takes over the live request (a lock may have torn the first one down) and waits for it.
+        XCTAssertEqual(model.phase, .processing, "second tap replaced a live request during processing")
+        XCTAssertEqual(store.request?.id, live.id, "second tap replaced a live request during processing")
         session.stop()
     }
 

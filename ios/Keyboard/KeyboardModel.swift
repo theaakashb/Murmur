@@ -110,25 +110,64 @@ final class KeyboardModel: ObservableObject {
         if !cleanupSupported() { style = .tidy }
         if let s = store?.session { readListening(s); if phase == .keys { style = cleanupSupported() ? s.style : .tidy } }
         if phase == .setup, hasFullAccess { phase = .keys }
+        var cancelled = false, finishing = false
         if awaiting, let r = request {
             if r.field == host.documentIdentifier { resultReady() }   // same field: insert if the answer is already there
-            else {
-                // Other field: finish the app's recording for this request, then forget it here.
-                if phase == .talking || phase == .starting, let store {
-                    // Unconfirmed capture has nothing worth keeping: cancel it rather than finish it.
-                    let finish = phase == .talking
-                    store.command = KeyboardCommand(request: r.id, finish: finish)
-                    Darwin.post(finish ? Murmur.Note.finishDictation : Murmur.Note.cancelDictation)
+            else if phase == .starting {
+                // Unconfirmed capture has nothing worth keeping: cancel it rather than finish it.
+                if let store { store.command = KeyboardCommand(request: r.id, finish: false) }
+                Darwin.post(Murmur.Note.cancelDictation)
+                forget(); cancelled = true
+            } else {
+                // Other field, or the same one under a new identifier after the phone was locked: finish a recording in
+                // flight, then offer its text here, asking first (`reclaimInterrupted`).
+                if phase == .talking, let store {
+                    store.command = KeyboardCommand(request: r.id, finish: true)
+                    Darwin.post(Murmur.Note.finishDictation)
+                    finishing = true
                 }
-                forget()                                               // it stays in History only
+                forget()
             }
         }
         adopt()
+        if !cancelled { reclaimInterrupted(finishing: finishing) }
         recoverPending()
     }
 
-    func detach(_ c: UIInputViewController) {
-        guard let h = host, (h as AnyObject) === c else { return }
+    /// The keyboard opened again without its own request in hand: the phone was locked or slept mid-dictation (the
+    /// extension was torn down, or the field came back under a new identifier), or the user moved to another field.
+    /// A keyboard request the app is still recording or processing, or whose text the app saved but nobody inserted
+    /// and is still fresh, gets the go-back screen's mark: no field, `goBack`. The usual adopt and recovery paths then
+    /// take it into this field, ask before inserting, insert it once, and let it expire with the other unclaimed text.
+    /// Reads only the shared request, session and pending answer, never History.
+    private func reclaimInterrupted(finishing: Bool = false, now: Date = Date()) {
+        guard !awaiting, let store, let host, let field = host.documentIdentifier else { return }
+        switch phase { case .keys, .off, .failed: break; default: return }
+        guard let r = store.request, let asked = r.field else { return }   // fieldless requests have their own paths
+        // A fieldless recording this keyboard adopted (Control Center, app cold start) keeps its own rule: with the switch
+        // off it is never taken while processing or after it finished, unless the go-back screen started it.
+        guard r.adopted != true || r.goBack == true || coldStartEnabled() else { return }
+        let s = store.session
+        let fresh = s.updatedAt.map { now.timeIntervalSince($0) < Self.sessionFreshness } ?? false
+        let inFlight = s.listening && s.request == r.id && fresh
+        let saved = store.pending.map { $0.request == r.id && $0.failure == nil && now.timeIntervalSince($0.at) <= DeliveryContract.pendingLifetime } ?? false
+        // Saved text for the field that asked goes in through `recoverPending` as before.
+        guard inFlight || (saved && asked != field) else { return }
+        var marked = r
+        marked.field = nil; marked.adopted = nil; marked.goBack = true
+        store.request = marked
+        store.appendKeyboardLog("reopened with \(Self.short(r.id)) \(inFlight ? (s.dictating && !finishing ? "recording" : "processing") : "saved, not inserted"): offered")
+        gaveUp = nil; phase = .keys
+        adopt()
+        if finishing, phase == .talking { phase = .processing; armTimeout() }   // Finish already went out
+        recoverPending()
+    }
+
+    func detach(_ c: UIInputViewController) { detach(host: c) }
+
+    /// Internal seam: the view went away (another app, or the phone was locked). Tests detach their fake host.
+    func detach(host c: any KeyboardHost) {
+        guard let h = host, h === c else { return }
         host = nil   // a dictation in flight keeps going; attach() decides what to do with its text
     }
 
@@ -207,6 +246,9 @@ final class KeyboardModel: ObservableObject {
         if s.request != nil {
             let lastSeen = s.updatedAt ?? store.request?.at
             if let lastSeen, Date().timeIntervalSince(lastSeen) < Self.sessionFreshness {
+                // This keyboard's own dictation that it lost track of (the phone was locked mid-dictation): show it here.
+                reclaimInterrupted()
+                if awaiting { return }
                 Haptics.warn(); phase = .failed("Murmur is already recording."); return
             }
         }
