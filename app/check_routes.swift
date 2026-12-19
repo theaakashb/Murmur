@@ -266,13 +266,11 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         settings.save(to: defaults)
         check(RouteSettings.load(from: defaults) == settings, "route settings round-trip")
         check(defaults[Prefs.cleanupTidy] == false, "a stored Custom Provider route keeps its style")
-        defaults.set("gemini", forKey: Prefs.cleanupChoice.key)
-        check(RouteSettings.load(from: defaults).cleanup == .localModel, "a stored choice that no longer exists loads as the Local model")
-        defaults.set("removed-route", forKey: Prefs.transcriptionRoute.key); defaults.set("removed-route", forKey: Prefs.cleanupChoice.key)
-        check({ let s = RouteSettings.load(from: defaults); return s.transcription == .local && s.cleanup == .localModel }(), "a stored route that no longer exists loads as the local defaults")
-        check(defaults[Prefs.cleanupTidy] == false, "an unknown route is not a Local rules route")
-        // The removed Local rules route (and no stored route: it was the default) opens as Tidy on the Local model, once.
-        for stored in ["local-rules", nil] as [String?] {
+        defaults.set("removed-route", forKey: Prefs.transcriptionRoute.key)
+        check(RouteSettings.load(from: defaults).transcription == .local, "a stored transcription route that no longer exists loads as local")
+        // The removed Local rules route, no stored route (it was the default), and any value that is not a current route (on main
+        // it loaded as Local rules, e.g. the retired `murmur-cloud` and `apple-intelligence`) open as Tidy on the Local model, once.
+        for stored in ["local-rules", nil, "murmur-cloud", "apple-intelligence", "removed-route-\(UUID())"] as [String?] {
             let suite = "murmur-check-local-rules-\(UUID())", old = UserDefaults(suiteName: suite)!
             defer { old.removePersistentDomain(forName: suite) }
             old.set(stored, forKey: Prefs.cleanupChoice.key); old.set(true, forKey: Prefs.cleanupPolish.key)

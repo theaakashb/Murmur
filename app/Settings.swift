@@ -74,14 +74,6 @@ enum Prefs {
     static let cleanupSpoken = Setting("cleanupSpokenCommands", true)
     /// The Tidy style (`CleanupOptions.tidy`); the five edit switches are read only to migrate (`CleanupOptions.migrated`).
     static let cleanupTidy = Setting("cleanupTidy", false)
-    /// The Local rules cleanup route was removed, since Tidy covers it. A stored Local rules route, or none (Local rules was the
-    /// default), becomes Tidy on the Local model, so Natural, Polish or Professional chosen later uses the model. Writes the result
-    /// back, so it runs once. The key is `Prefs.cleanupChoice`'s (Routes.swift).
-    static func migrateLocalRulesRoute(in defaults: UserDefaults) {
-        let key = "cleanupChoice", stored = defaults.string(forKey: key)
-        guard stored == nil || stored == "local-rules" else { return }
-        defaults[cleanupTidy] = true; defaults.set("local-model", forKey: key)
-    }
     static let learningEnabled = Setting("learningEnabled", true)
     static let readableLearning = Setting("learningRequiresReadableField", false)
     /// Screen context for AI cleanup routes: opt-in, off by default. A writing mode can override it.

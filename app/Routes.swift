@@ -86,6 +86,15 @@ extension Prefs {
     static let customAPIModel = Setting("customAPIModel", "")
     static let customTranscriptionModel = Setting("customTranscriptionModel", "")
     static let customAPIReasoningEffort = Setting("customAPIReasoningEffort", "low")
+    /// The Local rules cleanup route was removed, since Tidy covers it. A stored Local rules route, none (Local rules was the
+    /// default), or any value that is not a current route (a retired one such as `murmur-cloud` or `apple-intelligence` loaded
+    /// as Local rules) becomes Tidy on the Local model, so Natural, Polish or Professional chosen later uses the model. Writes
+    /// the result back, so it runs once.
+    static func migrateLocalRulesRoute(in defaults: UserDefaults) {
+        let key = cleanupChoice.key, stored = defaults.string(forKey: key)
+        guard stored.flatMap(CleanupChoice.init(rawValue:)) == nil else { return }
+        defaults[cleanupTidy] = true; defaults.set(CleanupChoice.localModel.rawValue, forKey: key)
+    }
 }
 
 /// Route settings persisted in UserDefaults. Keys are never stored here (they live in the Keychain).
