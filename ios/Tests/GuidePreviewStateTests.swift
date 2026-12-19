@@ -82,6 +82,8 @@ final class GuidePreviewStateTests: XCTestCase {
         // Tidy's output for the sample reads as clean English (no stray punctuation around a removed filler).
         XCTAssertEqual(GuidePreviews.tidy(use.samples[0]), "Hey Sam, so I’m running like ten minutes late, no wait, fifteen, can you start without me?")
         XCTAssertEqual(GuidePreviews.tidy(GuideText.use("email").samples[0]), "Thanks, so I read the proposal and I think it’s good, I mean mostly good, can we talk Thursday?")
+        XCTAssertEqual(GuidePreviews.tidy(GuideText.use("notes").samples[0]), "Okay so idea what if the onboarding just asks one question first, yeah, one question.")
+        XCTAssertEqual(GuidePreviews.tidy(GuideText.use("prompts").samples[0]), "Can you look at the login bug, the one where the session expires early, and find the cause.")
         var s = GuidePreviewState()
         s.useSample()
         s.begin(rules: styles)
