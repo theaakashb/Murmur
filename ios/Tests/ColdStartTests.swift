@@ -1,4 +1,5 @@
 import AVFAudio
+import UIKit
 import XCTest
 @testable import Murmur
 
@@ -67,6 +68,20 @@ private final class FailingAudio: SessionAudio {
 
 private final class FlagSwitch { var on = true }
 
+/// Fake background-time assertions: what was begun, what was ended, and the expiry handler iOS would call.
+@MainActor
+private final class BackgroundLedger {
+    private(set) var begun: [String] = []
+    private(set) var ended: [UIBackgroundTaskIdentifier] = []
+    private(set) var expire: (@MainActor () -> Void)?
+    var activity: BackgroundActivity {
+        BackgroundActivity(begin: { [self] name, expired in
+            begun.append(name); expire = expired
+            return UIBackgroundTaskIdentifier(rawValue: begun.count)
+        }, end: { [self] id in ended.append(id) })
+    }
+}
+
 private final class Messages {
     var failures: [String] = []
     var notes: [String] = []
@@ -96,7 +111,8 @@ final class ColdStartTests: XCTestCase {
                              fakeAudio: FakeSessionAudio? = nil,
                              pipeline: @escaping () -> DictationPipeline? = { ColdPipeline() },
                              archive: RecordingArchive? = nil,
-                             coldStart: @escaping () -> Bool = { true }) -> Harness {
+                             coldStart: @escaping () -> Bool = { true },
+                             background: BackgroundActivity = .app) -> Harness {
         let defaults = UserDefaults(suiteName: UUID().uuidString)!
         KeepListening.fifteen.store(defaults)
         let store = SharedStore(dir: root.appendingPathComponent("shared"))
@@ -104,7 +120,8 @@ final class ColdStartTests: XCTestCase {
         let live = RecordingLiveActivity()
         let fake = fakeAudio ?? FakeSessionAudio()
         let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: pipeline,
-                                       audio: audio ?? fake, defaults: defaults, live: live, coldStartEnabled: coldStart)
+                                       audio: audio ?? fake, defaults: defaults, live: live, coldStartEnabled: coldStart,
+                                       background: background)
         return Harness(session: session, store: store, archive: archive, audio: fake, live: live, defaults: defaults)
     }
 
@@ -644,6 +661,150 @@ final class ColdStartTests: XCTestCase {
             h.session.stop()
         }
     }
+
+    // MARK: Delivery after Finish in the Live Activity
+
+    /// Regression (phone, Control Center cold start): the keyboard showed "Tidying up", gave up with
+    /// "Murmur stopped before answering. Check History." when the app's heartbeat went quiet, and the answer that
+    /// landed afterwards was never offered while that panel was up. It must replace the failure.
+    func testKeyboardOffersAColdStartAnswerThatLandsAfterItGaveUp() async throws {
+        let h = makeSession(root: tempDir(), pipeline: { ColdSlowPipeline(delay: 300_000_000) })
+        let (controller, _) = makeController(h)
+        try await controller.start()
+        let req = try XCTUnwrap(h.store.request)
+        let model = KeyboardModel(coldStartEnabled: { true })
+        let field = UUID()
+        let host = FakeKeyboardHost(documentIdentifier: field)
+        model.attach(host: host, store: h.store)
+        XCTAssertEqual(model.phase, .talking)
+
+        h.audio.samples = speech
+        h.session.finishDictation()   // Finish in the Live Activity
+        model.sessionChanged()
+        XCTAssertEqual(model.phase, .processing)
+        // The app went quiet for longer than the keyboard waits (suspended, blocked or slow): it gives up.
+        model.checkProcessing(now: Date().addingTimeInterval(KeyboardModel.sessionFreshness + 1))
+        XCTAssertEqual(model.phase, .failed("Murmur stopped before answering. Check History."))
+        XCTAssertTrue(h.store.keyboardLog.contains("gave up on \(KeyboardModel.short(req.id))"), "the give-up is in the keyboard trace")
+        XCTAssertTrue(h.store.keyboardLog.contains("heartbeat="), "the trace says which check failed")
+
+        await waitUntil { h.store.pending?.request == req.id }
+        model.resultReady()   // the app's result note
+        XCTAssertEqual(model.phase, .confirm, "the late answer must replace the failure panel")
+        XCTAssertEqual(model.confirmationText, "Cold start.")
+        model.confirmInsert()
+        XCTAssertEqual(host.inserted, ["Cold start."])
+        XCTAssertNil(h.store.request)
+        XCTAssertTrue(h.store.keyboardLog.contains("arrived after giving up"))
+        h.session.stop()
+    }
+
+    /// The state note that follows a late delivery also brings the answer in, and only in the field that asked.
+    func testLateAnswerAfterGivingUpComesInOnTheStateNoteOnlyForTheSameField() async throws {
+        let h = makeSession(root: tempDir(), pipeline: { ColdSlowPipeline(delay: 300_000_000) })
+        let (controller, _) = makeController(h)
+        try await controller.start()
+        let req = try XCTUnwrap(h.store.request)
+        let model = KeyboardModel(coldStartEnabled: { true })
+        let host = FakeKeyboardHost(documentIdentifier: UUID())
+        model.attach(host: host, store: h.store)
+        h.audio.samples = speech
+        h.session.finishDictation()
+        model.sessionChanged()
+        model.checkProcessing(now: Date().addingTimeInterval(KeyboardModel.sessionFreshness + 1))
+        guard case .failed = model.phase else { return XCTFail("expected the give-up panel, got \(model.phase)") }
+        host.documentIdentifier = UUID()   // the user moved to another field before the answer landed
+
+        await waitUntil { h.session.state != .processing }
+        XCTAssertEqual(h.store.pending?.request, req.id)
+        model.sessionChanged()
+        model.resultReady()
+        guard case .failed = model.phase else { return XCTFail("never offered in another field, got \(model.phase)") }
+        XCTAssertTrue(host.inserted.isEmpty)
+        h.session.stop()
+    }
+
+    /// Off-phone reproduction of the reported flow with real clocks: Control start, keyboard adopts, Finish in the
+    /// Live Activity, then processing that outlasts the keyboard's freshness window (a cold first model load). The
+    /// session heartbeat must keep the keyboard waiting until the answer is offered.
+    func testColdStartProcessingLongerThanTheFreshnessWindowStillReachesTheKeyboard() async throws {
+        let delay = KeyboardModel.sessionFreshness + 1.5
+        let h = makeSession(root: tempDir(), pipeline: { ColdSlowPipeline(delay: UInt64(delay * 1_000_000_000)) })
+        let (controller, _) = makeController(h)
+        try await controller.start()
+        let model = KeyboardModel(coldStartEnabled: { true })
+        let host = FakeKeyboardHost(documentIdentifier: UUID())
+        model.attach(host: host, store: h.store)
+        XCTAssertEqual(model.phase, .talking)
+        h.audio.samples = speech
+        h.session.finishDictation()
+        model.sessionChanged()
+        XCTAssertEqual(model.phase, .processing)
+        await waitUntil({
+            if case .failed = model.phase { return true }
+            if h.store.pending != nil { model.resultReady() }
+            return model.phase == .confirm
+        }, timeout: delay + 5)
+        XCTAssertEqual(model.phase, .confirm, "the keyboard gave up while the app was still working: \(h.store.keyboardLog)")
+        h.session.stop()
+    }
+
+    /// Processing holds background time from Finish until the answer is delivered, so a suspension in the
+    /// background (where a cold start lives) cannot strand the request between the two.
+    func testProcessingHoldsBackgroundTimeUntilTheAnswerIsDelivered() async throws {
+        let ledger = BackgroundLedger()
+        let h = makeSession(root: tempDir(), pipeline: { ColdSlowPipeline(delay: 200_000_000) }, background: ledger.activity)
+        let (controller, _) = makeController(h)
+        try await controller.start()
+        let req = try XCTUnwrap(h.store.request)
+        XCTAssertTrue(ledger.begun.isEmpty, "recording keeps the app alive through the microphone; no assertion yet")
+        h.audio.samples = speech
+        h.session.finishDictation()
+        XCTAssertEqual(ledger.begun.count, 1)
+        XCTAssertTrue(ledger.ended.isEmpty, "held while processing")
+        await waitUntil { !ledger.ended.isEmpty }
+        XCTAssertEqual(h.store.pending?.request, req.id, "released only after the answer was handed over")
+        XCTAssertEqual(ledger.ended, [UIBackgroundTaskIdentifier(rawValue: 1)])
+        h.session.stop()
+    }
+
+    /// When iOS runs out of background time the assertion is ended once, and not again when processing finishes.
+    func testExpiredBackgroundTimeIsEndedOnce() async throws {
+        let ledger = BackgroundLedger()
+        let h = makeSession(root: tempDir(), pipeline: { ColdSlowPipeline(delay: 200_000_000) }, background: ledger.activity)
+        let (controller, _) = makeController(h)
+        try await controller.start()
+        h.audio.samples = speech
+        h.session.finishDictation()
+        ledger.expire?()
+        XCTAssertEqual(ledger.ended.count, 1)
+        await waitUntil { h.session.state != .processing }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(ledger.ended.count, 1, "ended twice")
+        h.session.stop()
+    }
+
+    /// The hold also ends when the session stops mid-processing and when processing fails.
+    func testBackgroundTimeEndsOnStopAndOnFailure() async throws {
+        let ledger = BackgroundLedger()
+        let h = makeSession(root: tempDir(), pipeline: { ColdSlowPipeline(delay: 200_000_000) }, background: ledger.activity)
+        let (controller, _) = makeController(h)
+        try await controller.start()
+        h.audio.samples = speech
+        h.session.finishDictation()
+        h.session.stop()
+        await waitUntil { ledger.ended.count == 1 }
+        XCTAssertEqual(ledger.ended, [UIBackgroundTaskIdentifier(rawValue: 1)], "stopped mid-processing")
+
+        try await controller.start()
+        h.audio.samples = [Float](repeating: 0.1, count: 100)   // too short: "Nothing heard"
+        h.session.finishDictation()
+        await waitUntil { ledger.ended.count == 2 }
+        XCTAssertEqual(ledger.ended.last, UIBackgroundTaskIdentifier(rawValue: 2), "failed")
+        h.session.stop()
+    }
+
+    // MARK: Live Activity presentation
 
     func testLiveActivityPresentationWithFlagOffMatchesOriginalDesign() {
         let future = Date().addingTimeInterval(60)

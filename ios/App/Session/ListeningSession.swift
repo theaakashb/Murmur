@@ -4,6 +4,37 @@ import UIKit
 
 enum DictationSource { case app, keyboard }
 
+/// Background execution time for a dictation being processed. A Control Center cold start runs entirely in the
+/// background: if iOS stops the microphone that otherwise keeps the app running, the pipeline must still be able to
+/// finish and deliver instead of being suspended between Finish and the answer. A seam so tests can see it held.
+struct BackgroundActivity {
+    var begin: @MainActor (_ name: String, _ expired: @escaping @MainActor () -> Void) -> UIBackgroundTaskIdentifier
+    var end: @MainActor (UIBackgroundTaskIdentifier) -> Void
+
+    static let app = BackgroundActivity(
+        begin: { name, expired in
+            UIApplication.shared.beginBackgroundTask(withName: name) { MainActor.assumeIsolated { expired() } }
+        },
+        end: { UIApplication.shared.endBackgroundTask($0) })
+}
+
+/// One background-time assertion, ended exactly once: by the work finishing or by iOS running out of time.
+@MainActor
+final class BackgroundHold {
+    private let background: BackgroundActivity
+    private var task = UIBackgroundTaskIdentifier.invalid
+    init(_ background: BackgroundActivity) { self.background = background }
+
+    func begin(_ name: String, expired: @escaping @MainActor () -> Void) {
+        task = background.begin(name) { [weak self] in expired(); self?.end() }
+    }
+
+    func end() {
+        guard task != .invalid else { return }
+        background.end(task); task = .invalid
+    }
+}
+
 /// Owns the microphone while "listening" is on. The keyboard extension cannot record, so it signals this object over Darwin notes.
 @MainActor
 final class ListeningSession: ObservableObject {
@@ -61,6 +92,8 @@ final class ListeningSession: ObservableObject {
     /// Recovery scans run here, off the main thread, in the order they were asked for.
     private let recoveryQueue = DispatchQueue(label: "cc.clouddev.murmur.recovery", qos: .userInitiated)
     private var recoveryGeneration = 0
+    private let background: BackgroundActivity
+    private var lastTick: Date?                  // spots a heartbeat gap (suspended or blocked) for the phone trace
 
     init(store: SharedStore,
          archive: RecordingArchive = RecordingArchive(),
@@ -72,8 +105,10 @@ final class ListeningSession: ObservableObject {
          deliveryLifetime: TimeInterval = DeliveryContract.pendingLifetime,
          live: (any LiveActivityDriving)? = nil,
          coldStartEnabled: @escaping () -> Bool = { ColdStartFeature.isEnabled() },
-         postNote: @escaping (String) -> Void = Darwin.post) {
+         postNote: @escaping (String) -> Void = Darwin.post,
+         background: BackgroundActivity = .app) {
         self.store = store
+        self.background = background
         self.coldStartEnabled = coldStartEnabled
         self.archive = archive
         self.live = live ?? LiveActivityController()
@@ -174,8 +209,8 @@ final class ListeningSession: ObservableObject {
             refreshRecovery()   // the aborted recording is no longer being captured: offer it on Home
         }
         audio.stop()
-        AudioLog.add("stop: session off")
-        interrupted = false; restartScheduled = false; lastLevelWrite = .distantPast
+        AudioLog.add("stop: session off (was \(state)\(aborted.map { ", request \(Self.short($0)) unanswered" } ?? ""))")
+        interrupted = false; restartScheduled = false; lastLevelWrite = .distantPast; lastTick = nil
         state = .off; expiresAt = nil; remaining = nil; armedKeep = nil; level = 0
         persist()
         live.end()
@@ -271,8 +306,17 @@ final class ListeningSession: ObservableObject {
         let id = recordingID
         recordingID = nil
         processingRecording = id
-        work = Task { await process(samples: samples, source: src, recording: id, request: req) }
+        AudioLog.add("finish: \(String(format: "%.1f", Double(samples.count) / MicCapture.sampleRate))s audio, request \(req.map(Self.short) ?? "none")\(req != nil && req == coldStartRequest ? " (cold start)" : "")")
+        // Held until the answer is delivered (or the failure reported), so a suspension cannot strand the request.
+        let hold = BackgroundHold(background)
+        hold.begin("Murmur dictation") { AudioLog.add("processing: background time ran out before the answer") }
+        work = Task {
+            await process(samples: samples, source: src, recording: id, request: req)
+            hold.end()
+        }
     }
+
+    static func short(_ id: UUID) -> String { String(id.uuidString.prefix(8)) }
 
     func cancelDictation() {
         guard state == .dictating else { return }
@@ -290,7 +334,11 @@ final class ListeningSession: ObservableObject {
     func process(samples: [Float], source: DictationSource, recording: UUID? = nil, request: UUID? = nil) async {
         let mine = epoch
         processingRecording = recording
+        let began = Date()
         let failure = await run(samples: samples, source: source, recording: recording, request: request, epoch: mine)
+        let took = String(format: "%.1fs", Date().timeIntervalSince(began))
+        let tag = request.map(Self.short) ?? "app"
+        AudioLog.add(mine != epoch ? "processing \(tag): stopped after \(took)" : failure.map { "processing \(tag): failed after \(took): \($0)" } ?? "processing \(tag): delivered after \(took)")
         // Settles in the same main-thread turn as the delivery, so a Stop can never land between the two
         // and replace a delivered result with "Listening stopped.".
         if mine == epoch { settle() }
@@ -327,7 +375,9 @@ final class ListeningSession: ObservableObject {
         guard samples.count >= 4_800 else { return fail("Nothing heard. Try again.") }
         guard let p = pipeline() else { return fail("The dictation engine is not ready.") }
         do {
+            let began = Date()
             var r = try await p.run(samples: samples, style: style)
+            AudioLog.add(String(format: "processing: text ready after %.1fs", Date().timeIntervalSince(began)))
             guard mine == epoch else { return nil }   // stopped meanwhile: the audio stays in the archive
             if let recording { r.id = recording }
             r.request = request
@@ -559,6 +609,12 @@ final class ListeningSession: ObservableObject {
     }
 
     private func tick() {
+        // The keyboard gives up when this heartbeat is more than a few seconds old: record any gap while it is watched.
+        let now = Date()
+        if let last = lastTick, now.timeIntervalSince(last) > 3, state == .dictating || state == .processing {
+            AudioLog.add(String(format: "heartbeat gap %.1fs while %@", now.timeIntervalSince(last), state == .dictating ? "recording" : "processing"))
+        }
+        lastTick = now
         expirePending()
         touch()
         // Any writer of the preference (Settings, a restore) counts, not only the Settings screen's own call.
@@ -725,11 +781,44 @@ final class ListeningSession: ObservableObject {
     }
 }
 
-/// Audio-session trace for tuning on a real phone, read from the Mac. Session events only: no speech, no text.
+/// Audio-session trace for tuning on a real phone, read from the Mac or shared from Diagnostics.
+/// Session events only: no speech, no text.
 enum AudioLog {
+    static var url: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("audio-log.txt") }
     static func add(_ s: String) {
-        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("audio-log.txt")
         let line = Data("\(Date().formatted(.iso8601)) \(s)\n".utf8)
         if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(line); try? h.close() } else { try? line.write(to: url) }
+    }
+    /// The newest part of the app's trace and the keyboard's, for Diagnostics to share from a TestFlight build.
+    static func report(store: SharedStore, limit: Int = 32_768) -> String {
+        let app = (try? Data(contentsOf: url)).map { String(decoding: $0.suffix(limit), as: UTF8.self) } ?? ""
+        return "App (audio-log.txt)\n\(app)\nKeyboard (\(SharedStore.keyboardLogName))\n\(store.keyboardLog)"
+    }
+}
+
+/// Process lifecycle lines in the trace: a relaunch or a suspension between Finish and the answer shows up here.
+@MainActor
+enum AppLifecycleLog {
+    static var state: String {
+        switch UIApplication.shared.applicationState {
+        case .active: return "active"
+        case .inactive: return "inactive"
+        case .background: return "background"
+        @unknown default: return "unknown"
+        }
+    }
+    private static var observers: [NSObjectProtocol] = []
+    static func install() {
+        guard observers.isEmpty else { return }
+        AudioLog.add("launch: process \(ProcessInfo.processInfo.processIdentifier)")
+        let events: [(Notification.Name, String)] = [
+            (UIApplication.didEnterBackgroundNotification, "app entered background"),
+            (UIApplication.willEnterForegroundNotification, "app entering foreground"),
+            (UIApplication.didReceiveMemoryWarningNotification, "memory warning"),
+            (UIApplication.willTerminateNotification, "app terminating"),
+        ]
+        observers = events.map { name, line in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in AudioLog.add(line) }
+        }
     }
 }

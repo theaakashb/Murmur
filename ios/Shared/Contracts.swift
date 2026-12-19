@@ -160,6 +160,20 @@ public struct SharedStore {
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
         try encoder.encode(entries).write(to: dir.appendingPathComponent("history.json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
+    /// The keyboard's event trace (no speech, no text): why it gave up on or recovered a request. The app's own trace is
+    /// `audio-log.txt` in its Documents; Diagnostics shares both. Kept to the newest `keyboardLogLimit` bytes.
+    public static let keyboardLogName = "keyboard-log.txt"
+    public static let keyboardLogLimit = 32_768
+    public func appendKeyboardLog(_ line: String, now: Date = Date()) {
+        let url = dir.appendingPathComponent(Self.keyboardLogName)
+        var data = (try? Data(contentsOf: url)) ?? Data()
+        data.append(Data("\(now.formatted(.iso8601)) \(line)\n".utf8))
+        if data.count > Self.keyboardLogLimit, let cut = data.dropFirst(data.count - Self.keyboardLogLimit).firstIndex(of: 0x0A) {
+            data = Data(data[(cut + 1)...])
+        }
+        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+    public var keyboardLog: String { (try? String(contentsOf: dir.appendingPathComponent(Self.keyboardLogName), encoding: .utf8)) ?? "" }
     public var history: [DictationResult] { get { read([DictationResult].self, "history.json") ?? [] } nonmutating set { write(newValue, "history.json") } }
     public mutating func append(_ r: DictationResult) { var h = history; h.insert(r, at: 0); history = h }
 }
