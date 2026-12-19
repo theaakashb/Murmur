@@ -14,26 +14,35 @@ final class MurmurUITests: XCTestCase {
 
     func testOnboardingWalk() {
         let app = launch(onboarded: false)
-        XCTAssertTrue(app.staticTexts["What would you rather say than type?"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["What will you dictate?"].waitForExistence(timeout: 10))
         app.buttons["Messages I answer all day"].tap()
         shot("1-uses")
         app.buttons["Continue"].tap()
-        XCTAssertTrue(app.staticTexts["Say it out loud."].waitForExistence(timeout: 20))
-        // A sentence to read, and the model's progress while Start waits for it.
+        XCTAssertTrue(app.staticTexts["Try a dictation."].waitForExistence(timeout: 20))
+        // A sentence to read, what Tidy writes for it, and the model's progress while recording waits for it.
         XCTAssertTrue(app.otherElements["sampleSentence"].exists || app.staticTexts["Read this out loud"].exists)
-        XCTAssertTrue(app.staticTexts["Downloading the speech model: 62% of 0.5 GB. It downloads once."].exists)
-        XCTAssertFalse(app.buttons["dictate"].isEnabled, "Start waits for the speech model")
-        XCTAssertTrue(app.buttons["Skip. Use the sample sentence."].exists, "a way on while the model downloads")
+        XCTAssertTrue(app.descendants(matching: .any)["heard"].label.contains("Tidy"), "Tidy's sample output shows before any download")
+        XCTAssertTrue(app.staticTexts["Downloading the speech model: 62% of 0.5 GB."].exists)
+        XCTAssertTrue(app.buttons["continue"].exists, "Continue moves on without waiting for the download")
+        XCTAssertFalse(app.buttons["dictate"].exists, "recording waits for the speech model")
         shot("2-say-downloading")
+        app.buttons["continue"].tap()
+        XCTAssertTrue(app.staticTexts["Pick a style."].waitForExistence(timeout: 20))
+        // All four styles show their prewritten sample output immediately, with no cleanup model downloaded.
+        for label in ["Tidy", "Natural", "Polish", "Professional"] { XCTAssertTrue(app.buttons["style-" + label].exists, "\(label) is offered without the cleanup model") }
+        XCTAssertTrue(app.buttons["style-Natural"].label.contains("Hey Sam, so I’m running like fifteen minutes late"), "Natural shows the prewritten sample")
+        XCTAssertTrue(app.buttons["style-Professional"].label.contains("Please start without me."), "Professional shows the prewritten sample")
+        shot("3-voice")
         app.buttons["Continue"].tap()
-        XCTAssertTrue(app.staticTexts["What do you want to sound like?"].waitForExistence(timeout: 20)); shot("3-voice")
-        app.buttons["Continue"].tap()
-        XCTAssertTrue(app.staticTexts["Now put it in Messages."].waitForExistence(timeout: 20)); shot("4-keyboard")
+        XCTAssertTrue(app.staticTexts["Set up the Murmur keyboard."].waitForExistence(timeout: 20)); shot("4-keyboard")
         app.buttons["next"].tap()
         XCTAssertTrue(app.staticTexts["Send your first message."].waitForExistence(timeout: 20))
-        for step in 1...6 { XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Step \(step). ")).firstMatch.exists, "walkthrough step \(step)") }
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'back control at the top left'")).firstMatch.exists)
+        for step in 1...5 { XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Step \(step). ")).firstMatch.exists, "walkthrough step \(step)") }
         shot("5-first-message")
+        app.buttons["Show details"].tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'back control at the top left'")).firstMatch.exists)
+        shot("5-first-message-details")
+        app.buttons["Hide details"].tap()
         app.buttons["next"].tap()
         XCTAssertTrue(app.buttons["done"].waitForExistence(timeout: 20)); shot("6-win")
         app.buttons["Show details"].tap(); shot("6-win-details")
@@ -41,40 +50,62 @@ final class MurmurUITests: XCTestCase {
         XCTAssertTrue(app.buttons["talk"].waitForExistence(timeout: 20)); shot("7-home")
     }
 
-    /// Without the cleanup model the sample is offered in Tidy alone, and the page says why.
-    func testSampleSentencePathTidyOnly() {
+    /// Without the cleanup model downloaded, the style step shows all four styles from the prewritten samples.
+    func testSampleSentenceShowsStylesWithoutTheCleanupModel() {
         let app = launch(onboarded: false)
         app.buttons["Messages I answer all day"].tap()
         app.buttons["Continue"].tap()
-        XCTAssertTrue(app.buttons["Skip. Use the sample sentence."].waitForExistence(timeout: 20))
-        app.buttons["Skip. Use the sample sentence."].tap()
-        XCTAssertTrue(app.staticTexts["What do you want to sound like?"].waitForExistence(timeout: 20))
-        XCTAssertTrue(app.staticTexts["Here’s a sample sentence one way."].exists)
-        XCTAssertTrue(app.buttons["style-Tidy"].isSelected, "the only offered style shows as the one Continue saves")
-        for label in ["Natural", "Polish", "Professional"] { XCTAssertFalse(app.buttons["style-" + label].exists, "\(label) needs the cleanup model") }
-        XCTAssertTrue(app.staticTexts["previewNotice"].exists)
-        XCTAssertFalse(app.staticTexts["Word for word"].exists, "the separate Word for word offer is gone; its all-off state is now Tidy")
-        shot("3-voice-tidy-only")
+        XCTAssertTrue(app.buttons["continue"].waitForExistence(timeout: 20))
+        app.buttons["continue"].tap()
+        XCTAssertTrue(app.staticTexts["Pick a style."].waitForExistence(timeout: 20))
+        for label in ["Tidy", "Natural", "Polish", "Professional"] { XCTAssertTrue(app.buttons["style-" + label].exists, "\(label) is offered without the cleanup model") }
+        XCTAssertTrue(app.buttons["style-Natural"].label.contains("Hey Sam, so I’m running like fifteen minutes late"), "Natural shows the prewritten sample")
+        XCTAssertTrue(app.buttons["style-Professional"].label.contains("Please start without me."), "Professional shows the prewritten sample")
+        XCTAssertFalse(app.staticTexts["previewNotice"].exists, "no cleanup-model notice on a phone that can run it")
+        XCTAssertFalse(app.buttons["Download the cleanup model"].exists)
+        XCTAssertTrue(app.buttons["style-Tidy"].isSelected, "without a tap, Continue saves Tidy while the cleanup model is not ready")
+        app.buttons["style-Natural"].tap()
+        XCTAssertTrue(app.buttons["style-Natural"].isSelected)
+        shot("3-voice-no-model")
+        app.buttons["Continue"].tap()
+        XCTAssertTrue(app.staticTexts["Set up the Murmur keyboard."].waitForExistence(timeout: 20))
     }
 
-    /// The first dictation shown in Tidy, then the same sentence in all four styles with the cleanup model; the pick is saved.
+    /// The first dictation shown in Tidy, then the sample sentence in all four styles; live output replaces the prewritten samples when the model is ready.
     func testFirstDictationInTidyThenPickAStyle() {
         let app = launch(onboarded: false, extra: ["-guideHeard", "-cleanupReady"])
         app.buttons["Messages I answer all day"].tap()
         app.buttons["Continue"].tap()
         XCTAssertTrue(app.staticTexts["Murmur wrote, in Tidy"].waitForExistence(timeout: 20) || app.otherElements["heard"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["heard"].label.contains("Tidy"))
-        XCTAssertFalse(app.buttons["Skip. Use the sample sentence."].exists)
         shot("2-say-tidy-result")
-        app.buttons["Continue"].tap()
-        XCTAssertTrue(app.staticTexts["What do you want to sound like?"].waitForExistence(timeout: 20))
-        XCTAssertTrue(app.staticTexts["Here’s your sentence four ways."].waitForExistence(timeout: 10))
+        app.buttons["continue"].tap()
+        XCTAssertTrue(app.staticTexts["Pick a style."].waitForExistence(timeout: 20))
         for label in ["Tidy", "Natural", "Polish", "Professional"] { XCTAssertTrue(app.buttons["style-" + label].exists, "\(label) is offered") }
+        let live = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'Live preview:'"), object: app.buttons["style-Professional"])
+        XCTAssertEqual(XCTWaiter().wait(for: [live], timeout: 5), .completed, "live model output replaces the prewritten sample when the model is ready")
         app.buttons["style-Professional"].tap()
         XCTAssertTrue(app.buttons["style-Professional"].isSelected)
         shot("3-voice-four-styles")
         app.buttons["Continue"].tap()
-        XCTAssertTrue(app.staticTexts["Now put it in Messages."].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["Set up the Murmur keyboard."].waitForExistence(timeout: 20))
+    }
+
+    /// Every guide page at a large text size.
+    func testOnboardingLargeText() {
+        let app = launch(onboarded: false, extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"])
+        XCTAssertTrue(app.staticTexts["What will you dictate?"].waitForExistence(timeout: 10))
+        app.buttons["Messages I answer all day"].tap(); shot("large-1-uses")
+        app.buttons["Continue"].tap()
+        XCTAssertTrue(app.staticTexts["Try a dictation."].waitForExistence(timeout: 20)); shot("large-2-say")
+        app.buttons["continue"].tap()
+        XCTAssertTrue(app.staticTexts["Pick a style."].waitForExistence(timeout: 20)); shot("large-3-voice")
+        app.buttons["Continue"].tap()
+        XCTAssertTrue(app.staticTexts["Set up the Murmur keyboard."].waitForExistence(timeout: 20)); shot("large-4-keyboard")
+        app.buttons["next"].tap()
+        XCTAssertTrue(app.staticTexts["Send your first message."].waitForExistence(timeout: 20)); shot("large-5-first-message")
+        app.buttons["next"].tap()
+        XCTAssertTrue(app.buttons["done"].waitForExistence(timeout: 20)); shot("large-6-win")
     }
 
     /// A phone that cannot run the cleanup model: Settings and the guide offer Tidy alone and say why, with no download.
@@ -94,9 +125,9 @@ final class MurmurUITests: XCTestCase {
         let guide = launch(onboarded: false, extra: ["-tidyOnlyDevice"])
         guide.buttons["Messages I answer all day"].tap()
         guide.buttons["Continue"].tap()
-        XCTAssertTrue(guide.buttons["Skip. Use the sample sentence."].waitForExistence(timeout: 20))
-        guide.buttons["Skip. Use the sample sentence."].tap()
-        XCTAssertTrue(guide.staticTexts["What do you want to sound like?"].waitForExistence(timeout: 20))
+        XCTAssertTrue(guide.buttons["continue"].waitForExistence(timeout: 20))
+        guide.buttons["continue"].tap()
+        XCTAssertTrue(guide.staticTexts["Pick a style."].waitForExistence(timeout: 20))
         XCTAssertTrue(guide.buttons["style-Tidy"].isSelected)
         for label in ["Natural", "Polish", "Professional"] { XCTAssertFalse(guide.buttons["style-" + label].exists, "\(label) needs the cleanup model") }
         XCTAssertTrue(guide.staticTexts["previewNotice"].waitForExistence(timeout: 5))
