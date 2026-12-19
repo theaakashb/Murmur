@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import Murmur
 
@@ -1071,14 +1072,12 @@ final class ListeningStateTests: XCTestCase {
     func testChangedLimitAppliesToTheRunningSessionAtOnce() async throws {
         let r = rig(.always)
         try await r.session.start()
-        XCTAssertNil(r.session.remaining)
         XCTAssertNil(r.store.session.expiresAt)
 
         KeepListening.five.store(r.defaults)
         r.session.applyKeepListening()
         let five = try XCTUnwrap(r.store.session.expiresAt)
         XCTAssertEqual(five.timeIntervalSinceNow, 300, accuracy: 2)
-        XCTAssertEqual(try XCTUnwrap(r.session.remaining), 300, accuracy: 2)
 
         // Off while idle no longer leaves the session without a deadline: it waits its one minute.
         KeepListening.off.store(r.defaults)
@@ -1088,7 +1087,6 @@ final class ListeningStateTests: XCTestCase {
         KeepListening.always.store(r.defaults)
         r.session.applyKeepListening()
         XCTAssertNil(r.store.session.expiresAt)
-        XCTAssertNil(r.session.remaining)
     }
 
     func testChangedLimitIsPickedUpByTheSessionTickToo() async throws {
@@ -1134,7 +1132,47 @@ final class ListeningStateTests: XCTestCase {
         await r.session.startListening()
         XCTAssertEqual(r.session.state, .listening)
         XCTAssertTrue(r.audio.started)
-        XCTAssertEqual(try XCTUnwrap(r.session.remaining), 900, accuracy: 2)
+        XCTAssertEqual(try XCTUnwrap(r.store.session.expiresAt).timeIntervalSinceNow, 900, accuracy: 2)
+    }
+
+    /// Idle listening used to publish a hidden time-left value every second, left over from the Live Activity
+    /// countdown. The 1-second timer now only ends the session on time: a tick publishes nothing, the Live
+    /// Activity is untouched, and the session still stops at its deadline.
+    func testIdleTicksPublishNothingAndStillEndOnTime() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        KeepListening.five.store(defaults)
+        let store = SharedStore(dir: root.appendingPathComponent("shared"))
+        let live = RecordingLiveActivity()
+        let session = ListeningSession(store: store, archive: RecordingArchive(directory: root.appendingPathComponent("audio")),
+                                       copy: { _ in }, pipeline: { FixedPipeline() }, audio: FakeSessionAudio(),
+                                       defaults: defaults, live: live)
+        addTeardownBlock { @MainActor in session.stop() }
+        try await session.start()
+        let expiry = try XCTUnwrap(store.session.expiresAt)
+        XCTAssertEqual(live.begins.count, 1)
+        XCTAssertTrue(live.updates.isEmpty)
+
+        // Real 1-second timer ticks while idle leave the Live Activity alone.
+        try await Task.sleep(nanoseconds: 2_300_000_000)
+        XCTAssertTrue(live.updates.isEmpty, "idle ticks must not update the Live Activity")
+        XCTAssertEqual(session.state, .listening)
+
+        // A tick before the deadline publishes nothing (no time-left value) and keeps the session on.
+        var changes = 0
+        let token = session.objectWillChange.sink { changes += 1 }
+        defer { token.cancel() }
+        session.tick(now: Date().addingTimeInterval(1))
+        XCTAssertEqual(changes, 0, "an idle tick must not publish a time-left value")
+        XCTAssertTrue(live.updates.isEmpty)
+        XCTAssertEqual(session.state, .listening)
+
+        // The timer still ends the session at its deadline.
+        session.tick(now: expiry.addingTimeInterval(1))
+        XCTAssertEqual(session.state, .off, "the timer still ends the session at its deadline")
+        XCTAssertEqual(live.ends, 1)
+        XCTAssertFalse(store.session.listening)
     }
 
     func testKeyboardStopEndsIdleListening() async throws {

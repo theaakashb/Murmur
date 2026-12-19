@@ -64,8 +64,12 @@ final class SessionPaceTests: XCTestCase {
             XCTAssertEqual(p.title, "Murmur is ready")
             XCTAssertEqual(p.detail, .listening, "a deadline must not bring the countdown back")
             XCTAssertEqual(p.action, .stop)
+            XCTAssertEqual(p.compactSymbol, "waveform")
+            XCTAssertNotEqual(p.compactSymbol, "ear", "no ear icon: idle is ready, not listening")
         }
         s.dictating = true
-        XCTAssertEqual(ListeningActivityPresentation(state: s, coldStart: false).detail, .recording)
+        let recording = ListeningActivityPresentation(state: s, coldStart: false)
+        XCTAssertEqual(recording.detail, .recording)
+        XCTAssertNotEqual(recording.compactSymbol, "waveform", "recording stays distinct from ready")
     }
 }
