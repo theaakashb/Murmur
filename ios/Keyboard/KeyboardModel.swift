@@ -223,7 +223,7 @@ final class KeyboardModel: ObservableObject {
 
     /// Hop: open only our own containing app, only on this explicit tap, via the public UIApplication.open reached through the responder chain.
     /// App Review 4.4.1 risk: keyboards must not launch other apps; reviewers may read this as a violation.
-    /// The no-hop alternative is the "Listening is off. Open Murmur to start." panel alone (set phase = .off here instead of opening).
+    /// The no-hop alternative is the "Murmur isn't ready in the background. Open Murmur to start." panel alone (set phase = .off here instead of opening).
     private func openApp() {
         guard let url = URL(string: "\(Murmur.urlScheme)://listen"), let host else { phase = .off; Haptics.warn(); return }
         host.openContainingApp(url) { [weak self] ok in

@@ -19,7 +19,7 @@ struct KeyboardView: View {
             case .status: StatusPanel(model: model)
             case .processing: ProcessingPanel(model: model)
             case .confirm: ConfirmPanel(model: model)
-            case .off: MessagePanel(text: "Listening is off. Open Murmur to start.", button: "Cancel", model: model)
+            case .off: MessagePanel(text: "Murmur isn't ready in the background. Open Murmur to start.", button: "Cancel", model: model)
             case .failed(let why): MessagePanel(text: why, button: "OK", model: model)
             case .setup: MessagePanel(text: "Allow Full Access in Settings › Keyboards › Murmur.", button: "Back", model: model)
             }
@@ -85,9 +85,9 @@ private struct TopBar: View {
             }
             Spacer(minLength: 0)
             if model.hasFullAccess, model.listening {
-                Button { model.statusTapped() } label: { ListeningChip(until: model.listeningUntil) }
-                    .accessibilityLabel(ListeningChip.spoken(until: model.listeningUntil))
-                    .accessibilityHint("Shows Stop listening")
+                Button { model.statusTapped() } label: { ListeningChip() }
+                    .accessibilityLabel(ListeningChip.spoken)
+                    .accessibilityHint("Shows Stop")
             }
             if model.undo != nil {
                 Button { model.undoTapped() } label: { Chip(title: "Undo") }
@@ -107,28 +107,18 @@ private struct TopBar: View {
     }
 }
 
-/// Time left on the app's listening session; "On" when it listens until turned off.
+/// The app is ready in the background. No countdown: a ticking timer read as if Murmur were recording.
 private struct ListeningChip: View {
-    let until: Date?
+    static let spoken = "Ready in the background"
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { ctx in
-            HStack(spacing: 5) {
-                Circle().fill(blue).frame(width: 7, height: 7)
-                Text(until.map { ListeningChip.label($0, now: ctx.date) } ?? "On").monospacedDigit()
-            }
-            .font(.system(size: 14, weight: .medium)).foregroundStyle(.primary)
-            .padding(.horizontal, 12).frame(minHeight: 36)
-            .background(chipFill, in: Capsule())
-            .frame(minHeight: 44)
+        HStack(spacing: 5) {
+            Circle().fill(blue).frame(width: 7, height: 7)
+            Text("Ready")
         }
-    }
-    static func label(_ until: Date, now: Date) -> String {
-        let s = max(0, Int(until.timeIntervalSince(now).rounded(.up))); return String(format: "%d:%02d", s / 60, s % 60)
-    }
-    static func spoken(until: Date?) -> String {
-        guard let until else { return "Listening until you turn it off" }
-        let m = max(1, Int((until.timeIntervalSinceNow / 60).rounded(.up)))
-        return "Listening, \(m) \(m == 1 ? "minute" : "minutes") left"
+        .font(.system(size: 14, weight: .medium)).foregroundStyle(.primary)
+        .padding(.horizontal, 12).frame(minHeight: 36)
+        .background(chipFill, in: Capsule())
+        .frame(minHeight: 44)
     }
 }
 
@@ -231,7 +221,7 @@ private struct TalkingPanel: View {
             }
             .frame(height: 44).animation(.easeOut(duration: 0.1), value: model.levels)
             .accessibilityHidden(true)
-            Text(model.phase == .talking ? "Listening" : model.finishQueued ? "Finishing…" : "Starting…").font(.footnote).foregroundStyle(muted)
+            Text(model.phase == .talking ? "Recording" : model.finishQueued ? "Finishing…" : "Starting…").font(.footnote).foregroundStyle(muted)
             Spacer(minLength: 0)
         }
     }
@@ -242,13 +232,11 @@ private struct StatusPanel: View {
     var body: some View {
         VStack(spacing: 14) {
             Spacer(minLength: 0)
-            TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                Text(model.listeningUntil.map { "Murmur is listening. \(ListeningChip.label($0, now: ctx.date)) left." } ?? "Murmur is listening until you turn it off.")
-                    .font(.callout).foregroundStyle(muted).multilineTextAlignment(.center).monospacedDigit()
-            }
+            Text("Murmur is ready in the background. Nothing is recorded until you tap the mic.")
+                .font(.callout).foregroundStyle(muted).multilineTextAlignment(.center).padding(.horizontal, 12)
             HStack(spacing: 10) {
-                Button { model.dismissPanel() } label: { Chip(title: "Keep listening") }
-                Button { model.stopListeningTapped() } label: { Chip(title: "Stop listening", fill: Color(red: 0.125, green: 0.133, blue: 0.122), ink: .white) }
+                Button { model.dismissPanel() } label: { Chip(title: "Stay ready") }
+                Button { model.stopListeningTapped() } label: { Chip(title: "Stop", fill: Color(red: 0.125, green: 0.133, blue: 0.122), ink: .white) }
             }
             Spacer(minLength: 0)
         }

@@ -266,7 +266,7 @@ final class AudioRecoveryTests: XCTestCase {
         interrupt(.ended)
         await waitUntil { r.session.state == .off }
         XCTAssertEqual(r.session.state, .off)
-        XCTAssertEqual(r.session.lastError, "Listening stopped: another app took the microphone.")
+        XCTAssertEqual(r.session.lastError, "Murmur stopped: another app took the microphone.")
         XCTAssertFalse(r.store.session.listening)
         XCTAssertGreaterThanOrEqual(r.audio.stopCount, 1)
 
@@ -285,7 +285,7 @@ final class AudioRecoveryTests: XCTestCase {
         interrupt(.ended, options: [.shouldResume])
         await waitUntil { r.session.state == .off }
         XCTAssertEqual(r.session.state, .off)
-        XCTAssertEqual(r.session.lastError, "Listening stopped: another app took the microphone.")
+        XCTAssertEqual(r.session.lastError, "Murmur stopped: another app took the microphone.")
         XCTAssertFalse(r.store.session.listening)
     }
 
@@ -338,7 +338,7 @@ final class AudioRecoveryTests: XCTestCase {
         XCTAssertEqual(r.session.state, .off, "session stuck listening with a dead engine")
         XCTAssertFalse(r.store.session.listening)
         XCTAssertEqual(r.store.pending?.request, req)
-        XCTAssertEqual(r.store.pending?.failure, "Listening stopped: another app took the microphone.")
+        XCTAssertEqual(r.store.pending?.failure, "Murmur stopped: another app took the microphone.")
     }
 
     // MARK: Route changes
