@@ -285,7 +285,7 @@ final class ListeningSession: ObservableObject {
     /// Records a failure that happened before the session could start, so Home shows it when the app opens.
     func noteError(_ message: String) { lastError = message }
 
-    /// Handles murmur://listen from the keyboard hop: start the session; the UI shows "Listening is on. Swipe back."
+    /// Handles murmur://listen from the keyboard hop: start the session; the UI shows the go-back screen.
     func handle(url: URL) async {
         guard url.scheme == Murmur.urlScheme, url.host == "listen" else { return }
         do { try await start(); cameFromKeyboard = true } catch { lastError = error.localizedDescription }
