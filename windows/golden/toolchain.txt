@@ -1,1 +1,1 @@
-macOS 27.2.1, Apple Swift version 6.4.4
+macOS 27.3, Apple Swift version 6.4.4

@@ -140,15 +140,23 @@ import Carbon.HIToolbox
         let before = Set(try manager.contentsOfDirectory(atPath: temp.path))
         let controller = AppController(preview: true)
         defer { controller.shutdown() }
-        controller.useFaithfulTranscription()
-        controller.cleanupChoice = .localRules
+        controller.cleanupStyle = .tidy
+        controller.cleanupChoice = .localModel
         controller.cleanupStyle = .polish
         precondition(controller.cleanupChoice == .localModel && controller.cleanupPolish && !controller.cleanupProfessional,
-                     "Polish on a local route moves to the Local model")
+                     "Polish runs on the Local model")
         controller.cleanupChoice = .customAPI
         controller.cleanupStyle = .strict
         precondition(controller.cleanupChoice == .customAPI && !controller.cleanupPolish && !controller.cleanupProfessional,
                      "Strict remembers the AI provider without using it")
+        // Tidy: every edit on, no model level, and the stored route left for the other styles.
+        controller.cleanupStyle = .tidy
+        precondition(controller.cleanupStyle == .tidy && controller.cleanupChoice == .customAPI && controller.cleanupOptions == CleanupOptions(punctuation: true, spoken: true, tidy: true)
+                     && !controller.cleanupOptions.usesRoute, "Tidy turns every edit on, keeps the route and never uses it")
+        controller.cleanupStyle = .professional
+        precondition(controller.cleanupStyle == .professional && !controller.cleanupTidy && controller.cleanupOptions.anyEnabled, "a model style over Tidy leaves Tidy")
+        controller.cleanupStyle = .strict
+        precondition(CleanupStyle(label: "Faithful") == .tidy && CleanupStyle(label: "Natural") == .strict && CleanupStyle(label: "Tidy") == .tidy && CleanupStyle(label: nil) == nil, "a saved Faithful label restores as Tidy")
         controller.dictationLanguages = ["en"]; controller.meetingLanguages = []
         precondition(controller.effectiveMeetingLanguages == ["en"] && controller.meetingSpeechModel == .parakeetEnglish, "unsaved meeting languages follow dictation")
         controller.meetingLanguages = ["en", "hi"]

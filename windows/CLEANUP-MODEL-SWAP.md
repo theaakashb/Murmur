@@ -10,7 +10,7 @@ The Mac ships Murmur Cleanup 1.2B (MLX safetensors); Windows ships a GGUF of the
 | --- | --- |
 | `Name`, `ModelId`, `Repository`, `FolderName` | Row title, History model id, pin lookup in `windows/shared/windows-models.json`, folder `<data root>\Models\<FolderName>-<rev7>` |
 | `RetiredFolderNames` | Folders of the models this one replaced. Deleted after the new model verifies (in `ModelFlow`) and at launch when the new one is already ready; reported in the row message while the old one lingers (`ModelSlot.ReconcileRetired`) |
-| `RunsModelLevels` | Polish, Professional and Natural run on the Local model route (`CleanupChoice.RunsModelLevels`). Without it they need a Custom Provider; with it, choosing Polish or Professional from Local rules moves to the Local model |
+| `RunsModelLevels` | Polish, Professional and Natural run on the Local model route (`CleanupChoice.RunsModelLevels`). Without it they need a Custom Provider (choosing Polish or Professional moves there) and the guide offers only Tidy; with it they run on the Local model |
 | `RunsProfessional` | Sends `[tone: formal]` (`ProviderID.RunsProfessional`) |
 | `TakesContextAndPresets` | Sends rewrite presets as `[mode: email\|notes\|prompt]` and screen context as `[screen: ...]` (`LocalModelCleanupProvider`, `CleanupShape`). Windows reads screen text through UI Automation when the setting is on (`FocusProbe.ReadScreenText`, `AppServices.CaptureScreenContextAsync`) |
 | `TrustedLikeCloud` | Polish and Professional are held only to malfunctions by the guard. Otherwise the full guard (numbers, names, negations) applies |

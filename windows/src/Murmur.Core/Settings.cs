@@ -107,6 +107,8 @@ public static class Prefs
     public static readonly Setting<bool> CleanupPolish = Bool("cleanupPolish");
     public static readonly Setting<bool> CleanupProfessional = Bool("cleanupProfessional");
     public static readonly Setting<bool> CleanupSpoken = Bool("cleanupSpokenCommands");
+    /// <summary>The Tidy style (<see cref="CleanupOptions.Tidy"/>); the five edit switches are read only to migrate (<see cref="CleanupOptions.Migrated()"/>).</summary>
+    public static readonly Setting<bool> CleanupTidy = Bool("cleanupTidy");
     /// <summary>"local" or "cloud" (Swift <c>CleanupRoute</c>, which the Processing port owns).</summary>
     public static readonly Setting<string> CleanupRoute = Text("cleanupRoute");
     public static readonly Setting<bool> LearningEnabled = Bool("learningEnabled");

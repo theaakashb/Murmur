@@ -14,14 +14,14 @@ public class ProviderFieldGatingTests
     public void CleanupFieldsShowOnlyForCustomApiAndNeverWhileEverySwitchIsOff()
     {
         foreach (var route in Enum.GetValues<CleanupChoice>())
-            foreach (var anySwitchOn in new[] { false, true })
-                Assert.Equal(route == CleanupChoice.CustomAPI && anySwitchOn, ProviderFieldGating.ShowCleanupFields(route, anySwitchOn));
+            foreach (var usesRoute in new[] { false, true })
+                Assert.Equal(route == CleanupChoice.CustomAPI && usesRoute, ProviderFieldGating.ShowCleanupFields(route, usesRoute));
     }
 
     [Fact]
-    public void EverySwitchOffHidesTheCleanupRoute()
+    public void TidyHidesTheCleanupRoute()
     {
-        Assert.False(ProviderFieldGating.ShowCleanupRoute(anySwitchOn: false));
-        Assert.True(ProviderFieldGating.ShowCleanupRoute(anySwitchOn: true));
+        Assert.False(ProviderFieldGating.ShowCleanupRoute(usesRoute: CleanupStyle.Tidy.Options().UsesRoute));
+        Assert.True(ProviderFieldGating.ShowCleanupRoute(usesRoute: CleanupStyle.Natural.Options().UsesRoute));
     }
 }

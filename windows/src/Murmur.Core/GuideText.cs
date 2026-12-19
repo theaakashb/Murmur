@@ -9,12 +9,14 @@ public static class GuideText
     public static readonly string[] Phases = ["Welcome", "First words", "Your voice", "Everywhere"];
     public const string AnyApp = "Another app";
 
-    // One sample per use, in the order raw (as dictated), Natural, Polish, Professional. Synthetic text.
+    // One sample per use, in the order raw (as dictated), Tidy, Natural, Polish, Professional (CleanupStyle's order). Tidy's is the rules'
+    // real output, checked in WelcomeGuideTests. Synthetic text.
     public static GuideUseText For(GuideUse use) => use switch
     {
         GuideUse.Messages => new("Messages", "Messages I answer all day", "Slack, Teams, WhatsApp", "Message to Sam", ["Slack", "Teams", "WhatsApp"],
         [
             "Um, hey Sam, so I’m running like ten minutes late, no wait, fifteen, uh, can you start without me?",
+            "Hey Sam, so I’m running like ten minutes late, no wait, fifteen can you start without me?",
             "Hey Sam, so I’m running like fifteen minutes late, can you start without me?",
             "Hey Sam, I’m running fifteen minutes late. Can you start without me?",
             "Hi Sam, I’m running about fifteen minutes late. Please start without me.",
@@ -22,6 +24,7 @@ public static class GuideText
         GuideUse.Email => new("Email", "Replies I keep putting off", "Outlook, Gmail, Mail", "Reply to Priya", ["Outlook", "Gmail", "Mail"],
         [
             "Uh, thanks Priya, so I read the proposal and, um, I think it’s good, I mean mostly good, can we talk Thursday?",
+            "Thanks Priya, so I read the proposal and I think it’s good, I mean mostly good, can we talk Thursday?",
             "Thanks Priya, so I read the proposal and I think it’s mostly good, can we talk Thursday?",
             "Thanks, Priya. I read the proposal and I think it’s mostly good. Can we talk Thursday?",
             "Thank you, Priya. I have read the proposal and it looks mostly good. Could we discuss it on Thursday?",
@@ -29,6 +32,7 @@ public static class GuideText
         GuideUse.Notes => new("Notes", "Ideas I lose before I write them down", "Notepad, Notion, Google Docs", "New note", ["Notepad", "Notion", "Google Docs"],
         [
             "Okay so idea, um, what if the onboarding just, like, asks one question first, yeah, one question.",
+            "Okay so idea what if the onboarding just asks one question first, yeah, one question.",
             "Okay, so idea: what if the onboarding just asks one question first?",
             "Idea: what if the onboarding asks just one question first?",
             "Idea: the onboarding could begin with a single question.",
@@ -36,6 +40,7 @@ public static class GuideText
         _ => new("AI prompts", "Long prompts for AI", "Claude, ChatGPT, Cursor", "Prompt", ["Claude", "ChatGPT", "Cursor"],
         [
             "Um, can you look at the login bug, the one where, uh, the session expires early, and, like, find the cause.",
+            "Can you look at the login bug, the one where the session expires early, and find the cause.",
             "Can you look at the login bug, the one where the session expires early, and find the cause.",
             "Can you look at the login bug where the session expires early and find the cause?",
             "Please investigate the login bug in which the session expires early, and identify the cause.",
@@ -45,6 +50,7 @@ public static class GuideText
     public static string StyleName(CleanupStyle style) => style.ToString();
     public static string Tone(CleanupStyle style) => style switch
     {
+        CleanupStyle.Tidy => "Rules only, on this PC",
         CleanupStyle.Natural => "You, minus the ums",
         CleanupStyle.Polish => "You, tidied up",
         _ => "Rewritten for work",

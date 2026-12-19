@@ -51,7 +51,7 @@ public class ModelTextTests
         Assert.NotNull(cleanup.Downloader);
         Assert.Equal("Murmur Cleanup 1.2B · 1.25 GB download · English · LFM Open License v1.0 · Runs on this PC", cleanup.Summary);
         Assert.Equal("Cleanup then runs on this PC without the network.", ModelFacts.LocalCleanup.Placement("x"));
-        Assert.Equal("Cleanup falls back to Local rules until you download it again.", ModelFacts.LocalCleanup.RemoveBody("x", 1));
+        Assert.Equal("Cleanup falls back to the built-in rules until you download it again.", ModelFacts.LocalCleanup.RemoveBody("x", 1));
         Assert.Equal(ModelStatus.NotDownloaded, cleanup.Status);
     }
 

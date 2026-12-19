@@ -51,6 +51,11 @@
       "type" : "bool"
     },
     {
+      "key" : "cleanupTidy",
+      "mac" : false,
+      "type" : "bool"
+    },
+    {
       "key" : "dictationIndicator",
       "mac" : "notch",
       "type" : "string",

@@ -26,10 +26,11 @@ public sealed record CleanupOptions
 {
     [JsonConstructor]
     public CleanupOptions(bool fillers = true, bool corrections = true, bool lists = true, bool punctuation = false, bool polish = false,
-                          bool professional = false, bool spoken = false, bool trustModel = false)
+                          bool professional = false, bool spoken = false, bool trustModel = false, bool tidy = false)
     {
         Fillers = fillers; Corrections = corrections; Lists = lists; Punctuation = punctuation;
-        Polish = polish || professional; Professional = professional; Spoken = spoken; TrustModel = trustModel;
+        // Professional includes Polish; Tidy has neither.
+        Polish = !tidy && (polish || professional); Professional = !tidy && professional; Spoken = spoken; TrustModel = trustModel; Tidy = tidy;
     }
 
     [JsonPropertyName("fillers")] public bool Fillers { get; init; }
@@ -45,6 +46,8 @@ public sealed record CleanupOptions
     [JsonPropertyName("spoken")] public bool Spoken { get; init; }
     /// <summary>Opt-in for Polish and Professional: accept edits without the guard; the pipeline still rejects an empty output, an answer, or a runaway length.</summary>
     [JsonPropertyName("trustModel")] public bool TrustModel { get; init; }
+    /// <summary>Tidy: local rules only, never the cleanup model or a provider, on every route (<see cref="DictationStyle.UsesModel"/>). Clears Polish and Professional.</summary>
+    [JsonPropertyName("tidy")] public bool Tidy { get; init; }
 
     /// <summary>Approved default: every comfort on. A new instance each call (the type is immutable, but keep Swift's value semantics obvious).</summary>
     public static CleanupOptions Standard => new(punctuation: true, spoken: true);
@@ -52,6 +55,13 @@ public sealed record CleanupOptions
     public static CleanupOptions AllOff => new(fillers: false, corrections: false, lists: false);
 
     [JsonIgnore] public bool AnyEnabled => Fillers || Corrections || Lists || Punctuation || Spoken;
+    /// <summary>Cleanup that may go through the chosen cleanup route: Tidy and every-edit-off never do.</summary>
+    [JsonIgnore] public bool UsesRoute => AnyEnabled && !Tidy;
+
+    /// <summary>Saved settings (global or a writing mode's) as a style: the switches left the UI, so every style runs all five edits and stored
+    /// switch values are read only here. Every switch off (the old Faithful) becomes Tidy; otherwise the style stays Natural, Polish,
+    /// Professional or Tidy. Applied on each load, so it is idempotent. History keeps the options a dictation ran with, unmigrated. A method, not a property, so the record's ToString does not recurse.</summary>
+    public CleanupOptions Migrated() => new(punctuation: true, polish: Polish, professional: Professional, spoken: true, trustModel: TrustModel, tidy: Tidy || !AnyEnabled);
 }
 
 /// <summary>A writing mode's opt-in tone, applied by rules after cleanup. Raw values: formal, casual, very-casual, excited.</summary>

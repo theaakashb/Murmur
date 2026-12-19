@@ -554,3 +554,16 @@ public sealed class HistoryStore
         }
     }
 }
+
+/// <summary>What History records as a dictation's cleanup provider and model (app/Controller.swift, the delivered entry): the writing-mode
+/// engine when one ran, "local-rules" with no model when only rules on this computer ran (Tidy, or Natural off the Local model), even when a
+/// provider was built for a mode's rewrite, and otherwise the cleanup route's provider. An English dictation only.</summary>
+public static class HistoryCleanupLabel
+{
+    public static (string Provider, string? Model) For(ProviderID? engine, string? engineModel, ProviderID? cleaner, string? cleanerModel, CleanupPath path)
+    {
+        if (engine is { } ran) return (ran.RawValue(), engineModel);
+        var rulesOnly = cleaner is null || path == CleanupPath.LocalRoute;
+        return rulesOnly ? ("local-rules", null) : (cleaner!.Value.RawValue(), cleanerModel);
+    }
+}

@@ -134,11 +134,14 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         check(!defaults[Prefs.showInDock], "stored Dock opt-out takes precedence")
         defaults.removeObject(forKey: Prefs.showInDock.key)
         var next = ProcessingSettings()
-        next.options = CleanupOptions(fillers: false, corrections: true, lists: false, professional: true, trustModel: true)
+        next.options = CleanupOptions(punctuation: true, professional: true, spoken: true, trustModel: true)
         next.route = .cloud; next.learningEnabled = false
         next.save(to: defaults)
         defaults[Prefs.readableLearning] = true; defaults[Prefs.historyMode] = .off; defaults[Prefs.updateChecks] = false
         check(ProcessingSettings.load(from: defaults) == next, "settings round-trip")
+        // Users choose a style, not switches: stored switches load as their style with every edit on.
+        next.options = CleanupOptions(fillers: false, corrections: true, lists: false, professional: true, trustModel: true); next.save(to: defaults)
+        check(ProcessingSettings.load(from: defaults).options == CleanupOptions(punctuation: true, professional: true, spoken: true, trustModel: true), "stored switches are ignored; the style stays")
         check(defaults[Prefs.readableLearning] && defaults[Prefs.historyMode] == .off && !defaults[Prefs.updateChecks], "controller settings round-trip")
         defaults.removeObject(forKey: Prefs.readableLearning.key)
         check(!defaults[Prefs.readableLearning], "strict learning is opt-in")
@@ -560,7 +563,7 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         let suite = UserDefaults(suiteName: "murmur-spoken-\(UUID().uuidString)")!
         check(ProcessingSettings.load(from: suite).options.spoken, "spoken commands are on when never saved")
         var saved = ProcessingSettings.load(from: suite); saved.options.spoken = false; saved.save(to: suite)
-        check(!ProcessingSettings.load(from: suite).options.spoken, "spoken commands off round-trips")
+        check(ProcessingSettings.load(from: suite).options == ProcessingSettings().options, "a stored spoken-commands-off switch is ignored: Natural runs every edit")
     }
 
     static func learningChecks(_ dir: URL, _ defaults: UserDefaults) throws {

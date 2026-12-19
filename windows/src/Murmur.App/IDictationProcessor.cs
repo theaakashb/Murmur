@@ -8,7 +8,8 @@ public sealed record DictationRequest(string RawTranscript, CleanupOptions Optio
 /// <summary>An empty <see cref="FinalText"/> means only filler words were heard: nothing is inserted. <see cref="Fallback"/> is why the full cleanup was not used.</summary>
 /// <see cref="ContextUsed"/>: screen context went to the cleanup model (History records that, never the text).
 /// <see cref="Held"/>: processing is unavailable (an unreadable dictionary), so the raw transcript is kept in History and nothing is inserted, as on the Mac.
-public sealed record DictationResult(string FinalText, CleanupPath Path, CleanupFailureReason? Fallback, string? RejectedOutput, bool Held = false, bool ContextUsed = false);
+/// <see cref="Engine"/>: the writing-mode engine the dictation ran on, if any.
+public sealed record DictationResult(string FinalText, CleanupPath Path, CleanupFailureReason? Fallback, string? RejectedOutput, bool Held = false, bool ContextUsed = false, ProviderID? Engine = null);
 
 /// <summary>Dictionary, voice cues, mode, cleanup and guard for one dictation (spec/pipeline.md sections 6-9). It always returns text: a dictation is never held.</summary>
 public interface IDictationProcessor

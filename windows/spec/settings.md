@@ -6,7 +6,9 @@ Derived from the Swift app at commit `c70cdb1`. References are `app/<file>:<line
 
 - One JSON settings file, `%LOCALAPPDATA%\Murmur\settings.json`, written atomically as a private file. Same key names and defaults as below, so the two apps' settings and backups read the same way.
 - A missing or wrongly typed value reads as the default (`Settings.swift:14-21`).
-- **No migrations are ported.** Windows starts fresh, so every row in the Mac's migration list (`Routes.swift:141-195`, `WritingModes.swift:86-120`, `WelcomeGuide.swift:46-53`, legacy Keychain accounts) is left out.
+- **No migrations are ported.** Windows starts fresh, so every row in the Mac's migration list (`Routes.swift:141-195`, `WritingModes.swift:86-120`, `WelcomeGuide.swift:46-53`, legacy Keychain accounts) is left out. Two exceptions, from the Mac's four cleanup styles (Tidy, Natural, Polish, Professional):
+  - **Cleanup switches become a style** (`CleanupOptions.migrated`, on every load of the global settings and of each writing mode's own options): every switch off (the old Faithful) becomes Tidy; otherwise the style is kept (Natural, Polish, Professional, Tidy) with every edit on. The five switch keys are read only for this; Settings and the mode editor offer only a style. History keeps the options a dictation ran with.
+  - **The Local rules cleanup route was removed** (`Prefs.migrateLocalRulesRoute`, `RouteSettings.Load`): a stored `cleanupChoice` that is not `local-model` or `custom-api` (`local-rules`, none, or any retired value) becomes `local-model` with `cleanupTidy` on, written back once, so Natural, Polish or Professional chosen later use the model.
 - Values that are Mac-specific in form get a Windows form under the same key: `inputDeviceUID` holds a WASAPI endpoint ID, `shortcut`/`voiceEditShortcut` hold Windows virtual-key codes, `callDetectionNever` holds lowercased process names, `meetingPanelTopRight` holds screen pixels.
 
 ## Settings
@@ -20,6 +22,7 @@ Derived from the Swift app at commit `c70cdb1`. References are `app/<file>:<line
 | cleanupPolish | bool | false | Polish (model routes); forced on by professional | Settings.swift:45, Controller+Settings.swift:52 | same |
 | cleanupProfessional | bool | false | Professional rewrite | Settings.swift:46 | same |
 | cleanupSpokenCommands | bool | true | Spoken commands and numbers | Settings.swift:47 | same |
+| cleanupTidy | bool | false | The Tidy style: local rules only, every rule on, never the cleanup model or a provider for plain dictation (writing-mode rewrites still run). With it the five switches above are all on and Polish/Professional off | Settings.swift (`Prefs.cleanupTidy`) | same; no switch UI: Settings > Cleanup, the mode editor and the guide write a style (`CleanupStyles.Select`) |
 | cleanupRoute | `local`/`cloud` | `local` | Derived from cleanupChoice at launch | Settings.swift:48, Controller.swift:352-353 | derive, don't store, if nothing else reads it |
 | learningEnabled | bool | true | Learn corrections | Settings.swift:49 | same |
 | learningRequiresReadableField | bool | false | Learn only from readable fields | Settings.swift:50 | same (UI Automation read-back) |
@@ -51,7 +54,7 @@ Derived from the Swift app at commit `c70cdb1`. References are `app/<file>:<line
 | voiceEditShortcut | string | `same` | Voice edit key. `same` uses the dictation key with a selection. `off` turns voice edit off: no key starts it and the dictation key always dictates. For a separate chord, use `custom:<decimal VK>:<mask>` (Ctrl 1, Shift 2, Alt 4, Win 8). Omit the mask for an unmodified key. Unknown values fall back to `same`. | Controller+Settings.swift:9, EditTrigger.swift:14-15, EditShortcut.swift:8-22 (VoiceEditTrigger) | same semantics |
 | modelDirectory | path | computed under the user cache folder | Batch model folder | Controller+Settings.swift:10, ModelText.swift:97-100 | `%LOCALAPPDATA%\Murmur\Models\<model>-<rev>` |
 | transcriptionRoute | `local`/`cloud` | `local` | Transcription route | Routes.swift:20-26, 117-118 | same |
-| cleanupChoice | `local-rules`/`local-model`/`custom-api` | `local-rules` | Cleanup route | Routes.swift:37-44, 120 | same; `local-model` runs Murmur Cleanup 1.2B (GGUF) through `Murmur.Cleanup` |
+| cleanupChoice | `local-model`/`custom-api` | `local-model` | Where Natural, Polish and Professional run; Tidy runs rules on either. `local-rules` was removed (see Windows rules) | Routes.swift (`CleanupChoice`, `Prefs.migrateLocalRulesRoute`) | same; `local-model` runs Murmur Cleanup 1.2B (GGUF) through `Murmur.Cleanup`. Settings shows "Cleanup runs on" as a line (Local model, or the Custom Provider under Advanced), hidden under Tidy |
 | customAPIBaseURL | string | "" | Custom cleanup server | Routes.swift:121 | same |
 | customTranscriptionAPIBaseURL | string | customAPIBaseURL when unset | Custom transcription server | Routes.swift:122, 187 | same |
 | customAPIModel | string | "" | Custom cleanup model | Routes.swift:123 | same |
@@ -81,7 +84,7 @@ Derived from the Swift app at commit `c70cdb1`. References are `app/<file>:<line
 | tips.firstUse | date | none | First use | Tips.swift:11, 59 | same |
 | tips.openedPanes | [int] | [] | Settings panes opened | Tips.swift:11, 125-130 | same |
 | welcomeGuidePage | int | absent = page one | The guide page to reopen on (0 to 3; anything else is page one) | WelcomeGuide.swift (new guide) | same; four pages, Murmur.Core WelcomeGuide.cs |
-| welcomeGuideUses, welcomeGuideFirst, welcomeGuideStyle, welcomeGuideWpm, welcomeGuideDetails | string, string, int, double, bool | absent | The user's picks (comma separated use names), the use shown first, the chosen cleanup style, their own typing speed (10 to 200), and the Show details choice | WelcomeGuide.swift (new guide) | same |
+| welcomeGuideUses, welcomeGuideFirst, welcomeGuideStyle, welcomeGuideWpm, welcomeGuideDetails | string, string, int, double, bool | absent | The user's picks (comma separated use names), the use shown first, the chosen cleanup style (0 Tidy, which a saved Faithful becomes, 1 Natural, 2 Polish, 3 Professional), their own typing speed (10 to 200), and the Show details choice | WelcomeGuide.swift (new guide) | same |
 | welcomeGuideCompletedVersion | int | 0 | Guide version finished (current 1; not raised for the four-page guide) | WelcomeGuide.swift:20, 46-57 | same, no migration |
 | professionalHints | bool | true | Suggest Professional in History | ProfessionalHintView.swift:11, 25 | same |
 | professionalHintState | JSON | empty | Suggestion counters | ProfessionalHintView.swift:11, 22 | same |

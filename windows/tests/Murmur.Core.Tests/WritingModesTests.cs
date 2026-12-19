@@ -1,6 +1,6 @@
 // Ports the WritingModes, DictationStyle and settings-persistence parts of app/check_modes.swift: website patterns, trigger words, priority and order,
 // persistence and preset seeding, override inheritance, preset triggers. (Tone transforms, the cleanup prompt and the processing pipeline with mock providers
-// belong to the CleanupTypes/CleanupPrompt/Processing ports; the Mac's migrations of older saved modes are not ported.)
+// belong to the CleanupTypes/CleanupPrompt/Processing ports; the Tidy part is in TidyTests; the Mac's other migrations of older saved modes are not ported.)
 using Murmur.Core;
 
 namespace Murmur.Core.Tests;
@@ -79,7 +79,7 @@ public class WritingModesTests
     {
         var c = new Checker();
         var store = new InMemorySettingsStore();
-        var saved = new WritingMode { Name = "A", Apps = ["a"], Websites = ["b.com/c"], Triggers = ["d"], Options = CleanupOptions.AllOff, Tone = Tone.VeryCasual, ScreenContext = false, Instructions = "Short." };
+        var saved = new WritingMode { Name = "A", Apps = ["a"], Websites = ["b.com/c"], Triggers = ["d"], Options = new CleanupOptions(punctuation: true, spoken: true, tidy: true), Tone = Tone.VeryCasual, ScreenContext = false, Instructions = "Short." };
         WritingModes.Save([saved], store);
         store.Set(WritingModes.PresetsSeededKey, false);
         c.Check(WritingModes.Load(store).SequenceEqual([saved, .. WritingMode.Presets]), "modes round-trip through the store, presets seeded after them");

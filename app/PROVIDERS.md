@@ -4,7 +4,7 @@ Configure transcription and cleanup independently in Settings. The only cloud ro
 
 ## Configure a route
 
-1. Choose a transcription route in Settings → Transcription and a cleanup style in Settings → Cleanup. Polish and Professional use the AI model you pick there; Faithful and Strict run on this Mac. Local Parakeet transcription and built-in cleanup need no provider account. Apple Intelligence is not a cleanup choice; it runs writing modes and voice edit on local routes (see AI engine) and is offered for meeting notes (Settings → Meetings), depending on system availability.
+1. Choose a transcription route in Settings → Transcription and a cleanup style in Settings → Cleanup. Polish and Professional use the AI model you pick there; Natural runs on this Mac (or as the Local model's one cleanup); Tidy always runs rules on this Mac and never uses a model or provider. Local Parakeet transcription and built-in cleanup need no provider account. Apple Intelligence is not a cleanup choice; it runs writing modes and voice edit on local routes (see AI engine) and is offered for meeting notes (Settings → Meetings), depending on system availability.
 2. For Custom Provider, enter the service's base URL, model ID and, when required, API key. Transcription and cleanup have separate fields and destination-bound keys. URLs and model IDs apply on Return or focus loss; keys require Save.
 
 | Custom stage | Request | Base URL example |
@@ -18,7 +18,7 @@ Only loopback destinations count as on this Mac and can work without a key; a lo
 
 ## AI engine
 
-Writing modes (presets and per-app or per-website styles) and voice edit run on an engine that follows the cleanup choice; it has no setting of its own (`AIEngine.swift`). With Custom Provider cleanup it is your Custom Provider; with Local rules or the Local model it is Apple Intelligence (this Mac, macOS 26) where available. On the Local model, the Prompt, Email and Notes presets run on the Local model itself. A dictation that uses a mode is sent only to that engine; with Apple Intelligence nothing leaves the Mac. With no engine available, modes apply only their non-AI settings. History records the engine that ran.
+Writing modes (presets and per-app or per-website styles) and voice edit run on an engine that follows the cleanup choice; it has no setting of its own (`AIEngine.swift`). With Custom Provider cleanup it is your Custom Provider; with the Local model it is Apple Intelligence (this Mac, macOS 26) where available. On the Local model, the Prompt, Email and Notes presets run on the Local model itself once it is downloaded (before that, on Apple Intelligence where available). They rewrite under every style, Tidy included: Tidy applies to plain dictation only. There is no Local rules choice any more; Tidy covers it. A dictation that uses a mode is sent only to that engine; with Apple Intelligence nothing leaves the Mac. With no engine available, modes apply only their non-AI settings. History records the engine that ran.
 
 Custom cleanup makes one provider request per dictation. A provider error or rejected rewrite can use guarded local cleanup; a transcription error does not switch to another transcriber.
 

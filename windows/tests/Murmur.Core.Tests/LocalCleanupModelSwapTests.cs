@@ -56,7 +56,7 @@ public class LocalCleanupModelSwapTests
         Assert.False(ProviderID.LocalModel.RunsProfessional());
         var shape = Provider(new()).Shape;
         Assert.False(shape.TakesContext || shape.TakesPresets);
-        Assert.Equal(CleanupChoice.CustomAPI, CleanupStyles.Select(CleanupStyle.Polish, CleanupChoice.LocalRules, CleanupOptions.Standard).Route);
+        Assert.Equal(CleanupChoice.CustomAPI, CleanupStyles.Select(CleanupStyle.Polish, CleanupChoice.LocalModel).Route);
     }
 
     [Fact]
@@ -64,9 +64,8 @@ public class LocalCleanupModelSwapTests
     {
         using var _ = LocalCleanupModels.Use(MacLikeModel.Profile);
         Assert.True(CleanupChoice.LocalModel.RunsModelLevels());
-        Assert.False(CleanupChoice.LocalRules.RunsModelLevels());
         Assert.True(ProviderID.LocalModel.RunsProfessional());
-        Assert.Equal(CleanupChoice.LocalModel, CleanupStyles.Select(CleanupStyle.Professional, CleanupChoice.LocalRules, CleanupOptions.Standard).Route);
+        Assert.Equal(CleanupChoice.LocalModel, CleanupStyles.Select(CleanupStyle.Professional, CleanupChoice.LocalModel).Route);
         var rec = new Recorder();
         var provider = Provider(rec);
         Assert.True(provider.Shape.TakesContext && provider.Shape.TakesPresets);

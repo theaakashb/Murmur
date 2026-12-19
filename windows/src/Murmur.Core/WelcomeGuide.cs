@@ -42,8 +42,9 @@ public sealed class WelcomeGuide(ISettingsStore settings)
 
     public CleanupStyle? Style
     {
-        get => settings.Get(StyleKey) is { } raw && new Setting<int>(StyleKey, -1).Read(raw) is var n && Enum.IsDefined((CleanupStyle)(n - 1)) ? (CleanupStyle)(n - 1) : null; // stored as in the four-style numbering, where 0 was a style since dropped and Natural is 1
-        set { if (value is { } v) settings.Set(StyleKey, (long)v + 1); else settings.Remove(StyleKey); }
+        // Stored in the four-style numbering, where 0 was Faithful, now Tidy, and Natural is 1 (the Mac's saved Faithful label restores as Tidy).
+        get => settings.Get(StyleKey) is { } raw && new Setting<int>(StyleKey, -1).Read(raw) is var n && Enum.IsDefined((CleanupStyle)n) ? (CleanupStyle)n : null;
+        set { if (value is { } v) settings.Set(StyleKey, (long)v); else settings.Remove(StyleKey); }
     }
 
     /// <summary>The user's own typing speed, or null for the average.</summary>
@@ -152,8 +153,8 @@ public sealed class WelcomeGuide(ISettingsStore settings)
         _ => realDone,
     };
 
-    /// <summary>The guide fetches the local cleanup model only when the user's cleanup route runs on it (built-in rules, which Polish and Professional upgrade, or the managed local model); never on a Custom Provider.</summary>
-    public static bool DownloadsCleanupModel(CleanupChoice route, bool english) => english && route is CleanupChoice.LocalRules or CleanupChoice.LocalModel;
+    /// <summary>The guide fetches the local cleanup model only when the user's cleanup route runs on it (the managed local model); never on a Custom Provider.</summary>
+    public static bool DownloadsCleanupModel(CleanupChoice route, bool english) => english && route == CleanupChoice.LocalModel;
 
     /// <summary>Page three previews through the user's own provider only on a Custom Provider route (already set up and chosen); the local routes preview on this computer.</summary>
     public static bool PreviewsThroughOwnProvider(CleanupChoice route) => route == CleanupChoice.CustomAPI;
@@ -161,9 +162,10 @@ public sealed class WelcomeGuide(ISettingsStore settings)
     /// <summary>A saved style is only kept while the page can still show it.</summary>
     public static CleanupStyle? Visible(CleanupStyle? saved, IReadOnlyList<CleanupStyle> styles) => saved is { } s && styles.Contains(s) ? s : null;
 
-    /// <summary>Only styles the current route can run now: Polish and Professional need a model (the Local cleanup model once it is ready, or a Custom Provider).</summary>
-    public static IReadOnlyList<CleanupStyle> UsableStyles(CleanupChoice route, bool localModelReady) =>
-        Enum.GetValues<CleanupStyle>().Where(s => !s.NeedsModel() || route == CleanupChoice.CustomAPI || (localModelReady && LocalCleanupModels.Current.RunsModelLevels)).ToList();
+    /// <summary>The styles page 3 can show now, on the user's own cleanup route. Without model-based cleanup (no local model ready, no Custom
+    /// Provider, or dictation other than English) it offers Tidy alone; the local model once ready, or a Custom Provider, offers all four.</summary>
+    public static IReadOnlyList<CleanupStyle> UsableStyles(CleanupChoice route, bool localModelReady, bool english = true) =>
+        english && (route == CleanupChoice.CustomAPI || (localModelReady && LocalCleanupModels.Current.RunsModelLevels)) ? Enum.GetValues<CleanupStyle>() : [CleanupStyle.Tidy];
 
     public int CompletedVersion(bool alreadySetUp) => settings.Get(CompletedKey) is { } raw
         ? new Setting<int>(CompletedKey, 0).Read(raw) : alreadySetUp && settings.Get(OldStepKey) is null && settings.Get(PageKey) is null ? 1 : 0;

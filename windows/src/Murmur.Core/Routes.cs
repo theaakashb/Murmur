@@ -1,4 +1,4 @@
-// Port of app/Routes.swift, without its migrations (spec/settings.md: Windows starts fresh).
+// Port of app/Routes.swift, without its legacy provider migrations (spec/settings.md: Windows starts fresh); the Local rules route's removal is migrated.
 using System.Globalization;
 using System.Text.Json;
 
@@ -24,11 +24,11 @@ public enum TranscriptionRoute
     Cloud,
 }
 
+/// <summary>Where Natural, Polish and Professional run. Tidy runs the built-in rules on any of them. "local-rules" (Local rules) was removed:
+/// a stored one loads as Tidy on the Local model (<see cref="RouteSettings.MigrateLocalRulesRoute"/>).</summary>
 public enum CleanupChoice
 {
-    /// <summary>The built-in RuleCleaner. The default.</summary>
-    LocalRules,
-    /// <summary>The managed local model: downloaded on request, runs on this computer.</summary>
+    /// <summary>The managed local model: downloaded on request, runs on this computer. The default.</summary>
     LocalModel,
     CustomAPI,
 }
@@ -36,7 +36,7 @@ public enum CleanupChoice
 public static class RouteRawValues
 {
     static readonly string[] Transcription = ["local", "cloud"];
-    static readonly string[] Cleanup = ["local-rules", "local-model", "custom-api"];
+    static readonly string[] Cleanup = ["local-model", "custom-api"];
 
     public static string RawValue(this TranscriptionRoute route) => Transcription[(int)route];
     public static string RawValue(this CleanupChoice choice) => Cleanup[(int)choice];
@@ -49,27 +49,28 @@ public static class CleanupChoiceExtensions
 {
     public static string Id(this CleanupChoice choice) => choice.RawValue();
 
-    /// <summary>Polish and Professional need a model: a Custom Provider, or the Local model when the installed one runs them (<see cref="LocalCleanupModel.RunsModelLevels"/>); never Local rules.</summary>
+    /// <summary>Polish and Professional need a model: a Custom Provider, or the Local model when the installed one runs them (<see cref="LocalCleanupModel.RunsModelLevels"/>).
+    /// Windows only: the Mac's choices always run them.</summary>
     public static bool RunsModelLevels(this CleanupChoice choice) => choice switch
     {
-        CleanupChoice.LocalRules => false,
         CleanupChoice.LocalModel => LocalCleanupModels.Current.RunsModelLevels,
         _ => true,
     };
 
+    /// <summary>How Home and diagnostics name cleanup that runs no model (Tidy, or Natural off the Local model).</summary>
+    public const string RulesDisplayName = "Local rules (this Mac)";
+
     public static string DisplayName(this CleanupChoice choice) => choice switch
     {
-        CleanupChoice.LocalRules => "Local rules (this Mac)",
         CleanupChoice.LocalModel => "Local model (this Mac)",
         _ => "Custom Provider",
     };
 
-    /// <summary>The processing route: anything but the rule cleaner goes through a provider.</summary>
-    public static CleanupRoute ProcessingRoute(this CleanupChoice choice) => choice == CleanupChoice.LocalRules ? CleanupRoute.Local : CleanupRoute.Cloud;
+    /// <summary>The processing route: every choice goes through a provider (Tidy still runs only rules).</summary>
+    public static CleanupRoute ProcessingRoute(this CleanupChoice choice) => CleanupRoute.Cloud;
 
     public static ProviderID? ProviderID(this CleanupChoice choice) => choice switch
     {
-        CleanupChoice.LocalRules => null,
         CleanupChoice.LocalModel => Core.ProviderID.LocalModel,
         _ => Core.ProviderID.CustomAPI,
     };
@@ -90,12 +91,11 @@ public static class Routes
         catch (ProviderException) { return null; }
     }
 
-    /// <summary>The one place a cleanup provider is constructed. Null for local rules or invalid custom settings.</summary>
+    /// <summary>The one place a cleanup provider is constructed. Null for invalid custom settings.</summary>
     public static ICleanupProvider? MakeCleanupProvider(CleanupChoice choice, APIKey? key, string apiBaseURL, string model, string reasoningEffort = "")
     {
         switch (choice)
         {
-            case CleanupChoice.LocalRules: return null;
             case CleanupChoice.LocalModel: return new LocalModelCleanupProvider();
             default:
                 var name = SwiftText.TrimWhitespaceAndNewlines(model);
@@ -126,7 +126,7 @@ public sealed record RouteSettings
     public static readonly string PlaceholderModel = RoutesData.Value.PlaceholderModel;
 
     public TranscriptionRoute Transcription { get; set; } = TranscriptionRoute.Local;
-    public CleanupChoice Cleanup { get; set; } = CleanupChoice.LocalRules;
+    public CleanupChoice Cleanup { get; set; } = CleanupChoice.LocalModel;
     public string CustomAPIBaseURL { get; set; } = "";
     public string CustomTranscriptionAPIBaseURL { get; set; } = "";
     public string CustomAPIModel { get; set; } = "";
@@ -154,15 +154,27 @@ public sealed record RouteSettings
             LegacyServerURL = K.LegacyServerURL, LegacyServerModel = K.LegacyServerModel;
     }
 
-    /// <summary>Missing, wrongly typed or unknown values fall back to the approved local defaults. No legacy values are migrated.</summary>
+    /// <summary>The Local rules cleanup route was removed, since Tidy covers it. A stored Local rules route, none (Local rules was the
+    /// default), or any value that is not a current route (on older builds those loaded as Local rules) becomes Tidy on the Local model,
+    /// so Natural, Polish or Professional chosen later uses the model. Writes the result back, so it runs once.</summary>
+    public static void MigrateLocalRulesRoute(ISettingsStore defaults)
+    {
+        if (RouteRawValues.CleanupChoiceFrom(defaults.Get(Key.Cleanup) as string) is not null) return;
+        defaults.Set(Prefs.CleanupTidy, true);
+        defaults.Set(Key.Cleanup, CleanupChoice.LocalModel.RawValue());
+    }
+
+    /// <summary>Missing, wrongly typed or unknown values fall back to the approved local defaults. No legacy provider values are migrated; a removed
+    /// Local rules route is (<see cref="MigrateLocalRulesRoute"/>), first, so the style loaded after it is Tidy.</summary>
     public static RouteSettings Load(ISettingsStore defaults)
     {
+        MigrateLocalRulesRoute(defaults);
         string? S(string key) => defaults.Get(key) as string;
         var settings = new RouteSettings
         {
             Transcription = RouteRawValues.TranscriptionRouteFrom(S(Key.Transcription)) ?? TranscriptionRoute.Local,
             CustomTranscriptionModel = S(Key.CustomTranscriptionModel) ?? "",
-            Cleanup = RouteRawValues.CleanupChoiceFrom(S(Key.Cleanup)) ?? CleanupChoice.LocalRules,
+            Cleanup = RouteRawValues.CleanupChoiceFrom(S(Key.Cleanup)) ?? CleanupChoice.LocalModel,
             CustomAPIBaseURL = S(Key.CustomAPIBaseURL) ?? "",
             CustomAPIModel = S(Key.CustomAPIModel) ?? "",
             CustomAPIReasoningEffort = S(Key.CustomAPIReasoningEffort) ?? RoutesData.Value.DefaultReasoningEffort,
@@ -252,7 +264,7 @@ public sealed record RoutePlan(ITranscriptionProvider? Transcriber, ICleanupProv
                 break;
         }
         ICleanupProvider? cleaner = null;
-        if (settings.Cleanup != CleanupChoice.LocalRules && cleanupSendsText && settings.Cleanup.ProviderID() is ProviderID provider)
+        if (cleanupSendsText && settings.Cleanup.ProviderID() is ProviderID provider)
         {
             var storedKey = settings.Cleanup == CleanupChoice.LocalModel ? null : key(settings.Cleanup.CredentialID() ?? provider);
             cleaner = Routes.MakeCleanupProvider(settings.Cleanup, storedKey, settings.CustomAPIBaseURL, settings.CustomAPIModel, settings.CustomAPIReasoningEffort);
@@ -260,6 +272,20 @@ public sealed record RoutePlan(ITranscriptionProvider? Transcriber, ICleanupProv
             if (cleaner?.Disclosure is { StaysOnThisMac: false } disclosure) stages.Add(disclosure);
         }
         return new RoutePlan(transcriber, cleaner, refusal, stages);
+    }
+
+    /// <summary>The plan at dictation start (Swift <c>AppController.dictationPlan</c>). <paramref name="sendsCleanup"/> is false for a voice edit
+    /// or dictation other than English. A mode's rewrite runs on the cleanup route's provider (the Local model rewrites presets itself), so
+    /// the provider is built for any enabled rewrite mode, under Tidy too, once the Local model is downloaded (before that the presets fall
+    /// back to local rules). Dictation that would send nothing else is never refused because that provider is not set up.</summary>
+    public static RoutePlan ForDictation(RouteSettings routes, bool sendsCleanup, CleanupOptions options, IEnumerable<WritingMode> modes, bool localModelReady,
+                                         Func<ProviderID, APIKey?> key)
+    {
+        var list = modes.ToList();
+        var sendsText = sendsCleanup && (options.UsesRoute || list.Any(m => m.Enabled && m.Options?.UsesRoute == true));
+        var rewrites = sendsCleanup && (routes.Cleanup != CleanupChoice.LocalModel || localModelReady) && list.Any(m => m.Enabled && m.Transform is not null);
+        var plan = Make(routes, sendsText || rewrites, key);
+        return plan.Refusal is not null && !sendsText ? Make(routes, false, key) : plan;
     }
 }
 

@@ -23,16 +23,20 @@ struct CleanupOptions: Codable, Equatable, Hashable, Sendable {
     /// Opt-in for Polish and Professional: accept edits without `CleanupGuard.check`; `CleanupPipeline.judge` still
     /// rejects an empty output, an answer, or a runaway length.
     var trustModel: Bool
+    /// Tidy: local rules only, never the cleanup model or a provider, on every route (`DictationStyle.usesModel`). Clears Polish and Professional.
+    var tidy: Bool
 
-    init(fillers: Bool = true, corrections: Bool = true, lists: Bool = true, punctuation: Bool = false, polish: Bool = false, professional: Bool = false, spoken: Bool = false, trustModel: Bool = false) {
+    init(fillers: Bool = true, corrections: Bool = true, lists: Bool = true, punctuation: Bool = false, polish: Bool = false, professional: Bool = false, spoken: Bool = false, trustModel: Bool = false, tidy: Bool = false) {
         self.fillers = fillers
         self.corrections = corrections
         self.lists = lists
         self.punctuation = punctuation
-        self.polish = polish || professional
-        self.professional = professional
+        // Professional includes Polish; Tidy has neither.
+        self.polish = !tidy && (polish || professional)
+        self.professional = !tidy && professional
         self.spoken = spoken
         self.trustModel = trustModel
+        self.tidy = tidy
     }
 
     /// Saved options from before punctuation or spoken commands existed decode with them off.
@@ -43,7 +47,8 @@ struct CleanupOptions: Codable, Equatable, Hashable, Sendable {
                   polish: try c.decodeIfPresent(Bool.self, forKey: .polish) ?? false,
                   professional: try c.decodeIfPresent(Bool.self, forKey: .professional) ?? false,
                   spoken: try c.decodeIfPresent(Bool.self, forKey: .spoken) ?? false,
-                  trustModel: try c.decodeIfPresent(Bool.self, forKey: .trustModel) ?? false)
+                  trustModel: try c.decodeIfPresent(Bool.self, forKey: .trustModel) ?? false,
+                  tidy: try c.decodeIfPresent(Bool.self, forKey: .tidy) ?? false)
     }
 
     /// Approved default: every comfort on.
@@ -52,6 +57,15 @@ struct CleanupOptions: Codable, Equatable, Hashable, Sendable {
     static let faithful = CleanupOptions(fillers: false, corrections: false, lists: false)
 
     var anyEnabled: Bool { fillers || corrections || lists || punctuation || spoken }
+    /// Cleanup that may go through the chosen cleanup route: Tidy and every-edit-off never do.
+    var usesRoute: Bool { anyEnabled && !tidy }
+
+    /// Saved settings (global or a writing mode's) as a style: the switches left the UI, so every style runs all five edits and stored
+    /// switch values are read only here. Every switch off (the old Faithful) becomes Tidy; otherwise the style stays Natural, Polish,
+    /// Professional or Tidy. Applied on each load, so it is idempotent. History keeps the options a dictation ran with, unmigrated.
+    var migrated: CleanupOptions {
+        CleanupOptions(punctuation: true, polish: polish, professional: professional, spoken: true, trustModel: trustModel, tidy: tidy || !anyEnabled)
+    }
 }
 
 

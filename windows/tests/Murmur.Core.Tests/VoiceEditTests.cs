@@ -68,7 +68,7 @@ public class VoiceEditTests
             VoiceEdit.CreateSession(secure, cleanup, Routes, key ?? KeyFor, new FakeTarget(t ?? Field()), ownProcessId: 99);
 
         Assert.StartsWith("Voice edit is unavailable", Assert.IsType<VoiceEdit.SessionResult.Refused>(Create(secure: true)).Message);
-        Assert.StartsWith("Voice edit needs", Assert.IsType<VoiceEdit.SessionResult.Refused>(Create(cleanup: CleanupChoice.LocalRules)).Message);
+        Assert.StartsWith("Voice edit needs", Assert.IsType<VoiceEdit.SessionResult.Refused>(Create(cleanup: CleanupChoice.LocalModel)).Message);
         Assert.IsType<VoiceEdit.SessionResult.Refused>(VoiceEdit.CreateSession(false, CleanupChoice.CustomAPI, new RouteSettings { Cleanup = CleanupChoice.CustomAPI }, KeyFor,
             new FakeTarget(Field()), 99));
         Assert.Equal("Select some text first.", Assert.IsType<VoiceEdit.SessionResult.Refused>(

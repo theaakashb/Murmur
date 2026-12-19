@@ -265,14 +265,15 @@ extension SettingsView {
             segmented(CleanupStyle.allCases.map { ($0, $0.label) }, cleanupStyle, size: 14).padding(.top, 8)
             help(cleanupStyle.wrappedValue.help)
                 .padding(.top, 8)
-            if cleanupStyle.wrappedValue != .faithful {
+            // Tidy never uses a route, so there is nothing to choose; the stored route waits for the other styles.
+            if cleanupStyle.wrappedValue != .tidy {
                 eyebrow("Cleanup runs on").padding(.top, 20)
-                // Custom Provider is chosen under Advanced, so while it is on none of these is selected.
-                segmented(CleanupChoice.allCases.filter { $0 != .customAPI }.map { ($0, short($0.displayName)) }, $controller.cleanupChoice, size: 14)
-                    .padding(.top, 8).help(controller.cleanupChoice.displayName)
+                // The Local model, or the Custom Provider chosen under Advanced. Tidy covers the removed Local rules route.
+                help(controller.cleanupChoice == .customAPI ? "Your Custom Provider, set up under Advanced." : "\(CleanupChoice.localModel.displayName), unless you choose a Custom Provider under Advanced.")
+                    .padding(.top, 8)
                 if controller.cleanupChoice == .localModel { localModelSection }
                 if cleanupStyle.wrappedValue == .strict {
-                    help(controller.cleanupChoice == .localModel ? "Natural runs the Local model's one cleanup under Murmur's guard." : controller.cleanupChoice == .localRules ? "Natural uses built-in rules on this Mac." : "On this route Natural uses built-in rules on this Mac; choose Polish or Professional to use the AI model.")
+                    help(controller.cleanupChoice == .localModel ? "Natural runs the Local model's one cleanup under Murmur's guard." : "On this route Natural uses built-in rules on this Mac; choose Polish or Professional to use the AI model.")
                         .padding(.top, 8)
                 }
             }
@@ -285,7 +286,7 @@ extension SettingsView {
         // Narrow (compact setup) windows stack the buttons under the name and status instead of squeezing them.
         let hint = !row.isReady && row.progress == nil && row.actions.contains(.download)
         return modelRow(slot, narrow: true, download: controller.downloadLocalModel, cancel: controller.cancelLocalModelDownload, remove: controller.removeLocalModel,
-                        extras: hint ? [AnyView(help("Until it is downloaded, dictations are cleaned with Local rules."))] : [])
+                        extras: hint ? [AnyView(help("Until it is downloaded, dictations are cleaned with the built-in rules, as in Tidy."))] : [])
             .padding(.top, 16)
     }
 
@@ -293,16 +294,13 @@ extension SettingsView {
         VStack(alignment: .leading, spacing: 0) {
             cleanupChoices
             rule.padding(.top, 20)
-            ForEach(CleanupToggle.allCases, id: \.self) { toggle in
-                toggleRow(toggle.title, toggle.help(inMode: false), isOn: $controller[dynamicMember: toggle.global])
-            }
             help("If an AI rewrite is rejected, clear spoken corrections can still apply. The raw transcript stays in History.").padding(.top, 16)
 
             toggleRow("Suggest Professional", "Now and then, in History, Murmur notes when Professional would have tidied a dictation. It decides on this Mac and sends nothing.", isOn: Binding(get: { controller.professionalHint.enabled }, set: { UserDefaults.standard.set($0, forKey: ProfessionalHint.enabledKey); controller.objectWillChange.send() }))
                 .padding(.top, 12)
-            toggleRow("Use screen context", "AI cleanup also gets the selected text, the clipboard and the focused window's text, as reference for spelling names and terms. Never read under Secure Input, in password fields, or from clipboard items marked as passwords. Not used by Local rules. Modes can turn it on or off.", isOn: $controller.screenContext)
+            toggleRow("Use screen context", "AI cleanup also gets the selected text, the clipboard and the focused window's text, as reference for spelling names and terms. Never read under Secure Input, in password fields, or from clipboard items marked as passwords. Not used by Tidy. Modes can turn it on or off.", isOn: $controller.screenContext)
                 .padding(.top, 12).disabled(!cleanupStyle.wrappedValue.needsModel && !(cleanupStyle.wrappedValue == .strict && controller.cleanupChoice == .localModel)).id("screen-context")
-            if cleanupStyle.wrappedValue != .faithful {
+            if cleanupStyle.wrappedValue != .tidy {
                 let customOn = controller.cleanupChoice == .customAPI
                 advancedButton($showCleanupAdvanced, locked: customOn).padding(.top, 28).id("cleanup-advanced")
                 if showCleanupAdvanced || customOn {
@@ -379,19 +377,8 @@ extension SettingsView {
             guard let o = mode.wrappedValue.options else { return nil }
             return CleanupStyle(o)
         }, set: { value in
-            guard let value else { mode.wrappedValue.options = nil; return }
-            guard value != .faithful else { mode.wrappedValue.options = .faithful; return }
-            let current = mode.wrappedValue.options.flatMap { $0.anyEnabled ? $0 : nil }
-            var o = current ?? CleanupOptions(fillers: controller.cleanupFillers, corrections: controller.cleanupCorrections, lists: controller.cleanupLists,
-                                              punctuation: controller.cleanupPunctuation, spoken: controller.cleanupSpoken)
-            if !o.anyEnabled { o = .standard } // Over Faithful settings, start from the defaults.
-            o.polish = value.needsModel; o.professional = value == .professional
-            mode.wrappedValue.options = o
+            mode.wrappedValue.options = value?.options
         })
-    }
-
-    private func modeFlag(_ mode: Binding<WritingMode>, _ key: WritableKeyPath<CleanupOptions, Bool>) -> Binding<Bool> {
-        Binding(get: { mode.wrappedValue.options?[keyPath: key] ?? false }, set: { mode.wrappedValue.options?[keyPath: key] = $0 })
     }
 
     @ViewBuilder private func modeRow(_ mode: Binding<WritingMode>) -> some View {
@@ -462,11 +449,7 @@ extension SettingsView {
 
             eyebrow("Cleanup").padding(.top, 20)
             segmented([(CleanupStyle?.none, "Same as Cleanup")] + CleanupStyle.allCases.map { ($0, $0.label) }, modeStyle(mode), size: 13).padding(.top, 8)
-            if let o = m.options, o.anyEnabled {
-                ForEach(CleanupToggle.allCases, id: \.self) { toggle in
-                    toggleRow(toggle.title, toggle.help(inMode: true), isOn: modeFlag(mode, toggle.option))
-                }
-            }
+            if let o = m.options { help(CleanupStyle(o).help, color: EditorialPalette.ink70).font(Font.system(size: 12)).padding(.top, 6) }
 
             eyebrow("Tone").padding(.top, 20)
             segmented(Tone.allCases.map { ($0, $0.displayName) }, mode.tone, size: 13).padding(.top, 8)

@@ -45,6 +45,8 @@ enum Prefs {
     static let cleanupPolish = Setting("cleanupPolish", false)
     static let cleanupProfessional = Setting("cleanupProfessional", false)
     static let cleanupSpoken = Setting("cleanupSpokenCommands", true)
+    /// The Tidy style (`CleanupOptions.tidy`); the five edit switches are read only to migrate (`CleanupOptions.migrated`).
+    static let cleanupTidy = Setting("cleanupTidy", false)
     static let cleanupRoute = Setting("cleanupRoute", CleanupRoute.local)
     static let learningEnabled = Setting("learningEnabled", true)
     static let readableLearning = Setting("learningRequiresReadableField", false)

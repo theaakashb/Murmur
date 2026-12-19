@@ -17,7 +17,7 @@ internal sealed class CoordinatorProcessor(Func<ProcessingCoordinator?> coordina
         // Held only happens when processing is unavailable; a dictation is never held, so the raw transcript goes out (spec/pipeline.md section 9).
         return result.Outcome switch
         {
-            ProcessingOutcome.Insert i => new DictationResult(i.Text, result.CleanupPath ?? CleanupPath.Off, result.Fallback, result.RejectedOutput, ContextUsed: result.ContextUsed),
+            ProcessingOutcome.Insert i => new DictationResult(i.Text, result.CleanupPath ?? CleanupPath.Off, result.Fallback, result.RejectedOutput, ContextUsed: result.ContextUsed, Engine: result.Engine),
             ProcessingOutcome.HeldForRecovery h => new DictationResult(h.Raw, CleanupPath.LocalRules, h.Reason, result.RejectedOutput),
             _ => new DictationResult(request.RawTranscript, CleanupPath.LocalRules, CleanupFailureReason.CleanerFailed, null),
         };

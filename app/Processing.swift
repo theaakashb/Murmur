@@ -3,7 +3,7 @@ import Foundation
 // Text processing between transcription and insertion: dictionary, then optional cleanup, then
 // the bound check. Foundation only, so app/check_processing.swift runs on Linux.
 //
-// Order: DictionaryStore.apply runs first and in every mode (faithful included), so its
+// Order: DictionaryStore.apply runs first and in every mode (Tidy included), so its
 // preferred spellings are already in the text the cleanup guard compares against. Relevant
 // entries are also passed as allowed terms, and as prompt terms on the cloud route.
 //
@@ -62,17 +62,17 @@ struct ProcessingSettings: Equatable, Sendable {
     var screenContext = Prefs.screenContext.fallback
 
     private static func options(_ flag: (Setting<Bool>) -> Bool) -> CleanupOptions {
-        options(fillers: flag(Prefs.cleanupFillers), corrections: flag(Prefs.cleanupCorrections), lists: flag(Prefs.cleanupLists), punctuation: flag(Prefs.cleanupPunctuation), polish: flag(Prefs.cleanupPolish), professional: flag(Prefs.cleanupProfessional), spoken: flag(Prefs.cleanupSpoken))
+        options(fillers: flag(Prefs.cleanupFillers), corrections: flag(Prefs.cleanupCorrections), lists: flag(Prefs.cleanupLists), punctuation: flag(Prefs.cleanupPunctuation), polish: flag(Prefs.cleanupPolish), professional: flag(Prefs.cleanupProfessional), spoken: flag(Prefs.cleanupSpoken), tidy: flag(Prefs.cleanupTidy))
     }
     /// The options for these cleanup flags; every settings source builds them here, with `trustModel` on.
-    static func options(fillers: Bool, corrections: Bool, lists: Bool, punctuation: Bool, polish: Bool, professional: Bool, spoken: Bool) -> CleanupOptions {
-        CleanupOptions(fillers: fillers, corrections: corrections, lists: lists, punctuation: punctuation, polish: polish, professional: professional, spoken: spoken, trustModel: true)
+    static func options(fillers: Bool, corrections: Bool, lists: Bool, punctuation: Bool, polish: Bool, professional: Bool, spoken: Bool, tidy: Bool = false) -> CleanupOptions {
+        CleanupOptions(fillers: fillers, corrections: corrections, lists: lists, punctuation: punctuation, polish: polish, professional: professional, spoken: spoken, trustModel: true, tidy: tidy)
     }
 
-    /// Missing or unknown values fall back to the approved defaults (all comforts on, local route).
+    /// Missing or unknown values fall back to the approved defaults (all comforts on, local route); saved switches become a style (`CleanupOptions.migrated`).
     static func load(from defaults: UserDefaults) -> ProcessingSettings {
         var settings = ProcessingSettings()
-        settings.options = options { defaults[$0] }
+        settings.options = options { defaults[$0] }.migrated
         settings.route = defaults[Prefs.cleanupRoute]
         settings.learningEnabled = defaults[Prefs.learningEnabled]
         settings.screenContext = defaults[Prefs.screenContext]
@@ -87,6 +87,7 @@ struct ProcessingSettings: Equatable, Sendable {
         defaults[Prefs.cleanupPolish] = options.polish
         defaults[Prefs.cleanupProfessional] = options.professional
         defaults[Prefs.cleanupSpoken] = options.spoken
+        defaults[Prefs.cleanupTidy] = options.tidy
         defaults[Prefs.cleanupRoute] = route
         defaults[Prefs.learningEnabled] = learningEnabled
         defaults[Prefs.screenContext] = screenContext
@@ -229,7 +230,7 @@ final class ProcessingCoordinator {
         let onEngine = style.usesEngine && !(style.transform != nil && cloudCleaner?.id == .localModel)
         let cleaner = onEngine ? engineCleaner : cloudCleaner
         // Natural on the Local model is one Polish model pass; other routes use the model for the rewrite styles and presets only.
-        let naturalOnLocalModel = !style.usesEngine && cloudCleaner?.id == .localModel && style.options.anyEnabled
+        let naturalOnLocalModel = !style.usesEngine && cloudCleaner?.id == .localModel && style.options.usesRoute
         guard settings.route == .cloud || style.usesEngine, style.usesModel || naturalOnLocalModel else { return processSegment(raw, style: style) }
         let prepared = prepare(raw)
         var options = style.options; let terms = prepared.terms
@@ -254,6 +255,8 @@ final class ProcessingCoordinator {
             }
             evidence.fallback = .cleanerFailed // Rewrite failed or was rejected: ordinary cleanup below.
         }
+        // Tidy sends no ordinary cleanup to a model: a mode's rewrite that failed or had no provider falls back to local rules.
+        if options.tidy { evidence.fallback = .cleanerFailed; evidence.cleanupPath = .localRules; evidence.outcome = .insert(toned(localClean(prepared.text, terms: terms, options: options, evidence: &evidence), input: prepared.text, style: style)); return evidence }
         if !options.anyEnabled { evidence.cleanupPath = .off }
         if !options.anyEnabled || prepared.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { evidence.outcome = .insert(toned(prepared.text, input: prepared.text, style: style)); return evidence }
         guard let provider = cleaner else { evidence.fallback = .cleanerFailed; evidence.cleanupPath = .localRules; evidence.outcome = .insert(toned(localClean(prepared.text, terms: terms, options: options, evidence: &evidence), input: prepared.text, style: style)); return evidence }
