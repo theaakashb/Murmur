@@ -192,7 +192,7 @@ final class ListeningSession: ObservableObject {
         recoveryWasOff = false
         let aborted = source == .keyboard && state != .listening ? requestID : nil
         requestID = nil
-        if let r = aborted { tellKeyboard(request: r, "Listening stopped.") }
+        if let r = aborted { tellKeyboard(request: r, "Murmur stopped.") }
         work?.cancel(); work = nil
         timer?.invalidate(); timer = nil
         if state == .dictating {
@@ -226,7 +226,7 @@ final class ListeningSession: ObservableObject {
         if interrupted {   // the microphone was taken by another app: try to get it back rather than record into a stopped engine
             do { try audio.restart(); interrupted = false }
             catch {
-                let message = "Listening stopped: another app took the microphone."
+                let message = "Murmur stopped: another app took the microphone."
                 lastError = message
                 if source == .keyboard, let r = store.request?.id { tellKeyboard(request: r, message) }
                 stop()
@@ -285,7 +285,7 @@ final class ListeningSession: ObservableObject {
     /// Records a failure that happened before the session could start, so Home shows it when the app opens.
     func noteError(_ message: String) { lastError = message }
 
-    /// Handles murmur://listen from the keyboard hop: start the session; the UI shows "Listening is on. Swipe back."
+    /// Handles murmur://listen from the keyboard hop: start the session; the UI shows the go-back screen.
     func handle(url: URL) async {
         guard url.scheme == Murmur.urlScheme, url.host == "listen" else { return }
         do { try await start(); cameFromKeyboard = true } catch { lastError = error.localizedDescription }
@@ -340,7 +340,7 @@ final class ListeningSession: ObservableObject {
         let tag = request.map(Self.short) ?? "app"
         AudioLog.add(mine != epoch ? "processing \(tag): stopped after \(took)" : failure.map { "processing \(tag): failed after \(took): \($0)" } ?? "processing \(tag): delivered after \(took)")
         // Settles in the same main-thread turn as the delivery, so a Stop can never land between the two
-        // and replace a delivered result with "Listening stopped.".
+        // and replace a delivered result with "Murmur stopped.".
         if mine == epoch { settle() }
         if processingRecording == recording { processingRecording = nil }
         // A keyboard recording that delivered no text is a recovery candidate like an app dictation:
@@ -754,7 +754,7 @@ final class ListeningSession: ObservableObject {
         guard state != .off, interrupted else { return }
         interrupted = false
         guard shouldResume else {
-            lastError = "Listening stopped: another app took the microphone."
+            lastError = "Murmur stopped: another app took the microphone."
             stop()
             return
         }
@@ -763,7 +763,7 @@ final class ListeningSession: ObservableObject {
             AudioLog.add("resumed after interruption")
             live.update(liveState)
         } catch {
-            lastError = "Listening stopped: another app took the microphone."
+            lastError = "Murmur stopped: another app took the microphone."
             stop()
         }
     }

@@ -14,7 +14,7 @@ targets:
     info:
       path: Plists/Murmur.plist
       properties:
-        NSMicrophoneUsageDescription: Murmur uses the microphone while listening is on, so your keyboard can dictate. Audio is kept only while you dictate, and stays on this phone.
+        NSMicrophoneUsageDescription: Murmur keeps the microphone open while it is ready in the background, so your keyboard can dictate. Nothing is recorded until you tap the mic, and audio stays on this phone.
         UIBackgroundModes: [audio]
         NSSupportsLiveActivities: true
         ITSAppUsesNonExemptEncryption: false

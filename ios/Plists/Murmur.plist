@@ -32,7 +32,7 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Murmur uses the microphone while listening is on, so your keyboard can dictate. Audio is kept only while you dictate, and stays on this phone.</string>
+	<string>Murmur keeps the microphone open while it is ready in the background, so your keyboard can dictate. Nothing is recorded until you tap the mic, and audio stays on this phone.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIBackgroundModes</key>

@@ -185,14 +185,14 @@ enum GuideText {
 
     // iPhone page 5: the first message, step by step.
     static let sendTitle = "Send your first message."
-    static let sendShort = "Listening is on, so Murmur won’t open this time."
+    static let sendShort = "Murmur is ready in the background, so it won’t open this time."
     static let sendSteps = [
         "Open any app and tap where you type.",
         "Switch to the Murmur keyboard: touch and hold the globe key, then pick Murmur.",
-        "Tap the mic on the Murmur keyboard. When listening is off, Murmur opens.",
+        "Tap the mic on the Murmur keyboard. When Murmur isn’t ready in the background, it opens instead.",
         "In Murmur, start recording and say your message.",
         "Go back with the back control at the top left of the screen.",
         "Tap the checkmark on the keyboard to finish. Your text appears.",
     ]
-    static let sendMore = "While listening is on, the mic records from the keyboard, so Murmur doesn’t open: tap the mic, talk, then tap the checkmark, skipping steps 4 and 5. Listening stays on for the time set in Keep listening for. Your words never leave this iPhone."
+    static let sendMore = "While Murmur is ready in the background, the mic records from the keyboard, so Murmur doesn’t open: tap the mic, talk, then tap the checkmark, skipping steps 4 and 5. Murmur stays ready for the time set in Stay ready for. Nothing is recorded until you tap the mic. Your words never leave this iPhone."
 }
