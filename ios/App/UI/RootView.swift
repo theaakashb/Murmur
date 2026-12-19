@@ -338,7 +338,9 @@ struct SettingsView: View {
                 }.ruledRow()
                 if let modelError { Text(modelError).font(Fonts.body(13)).foregroundStyle(Palette.muted).ruledRow() }
                 NavigationLink { BenchmarkView() } label: { SettingRow(label: "Diagnostics", value: "") }.buttonStyle(.plain).accessibilityLabel("Diagnostics").ruledRow()
-                Button(role: .destructive) { confirmClear = true } label: { Text("Clear History").font(Fonts.body(16)).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading) }.ruledRow()
+                // Its own section, set apart from the rows above, so a mis-tap near "Keep history for" cannot reach it.
+                Button(role: .destructive) { confirmClear = true } label: { Text("Clear History").font(Fonts.body(16)).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading) }
+                    .padding(.top, 26).padding(.vertical, 10).frame(minHeight: 48)
                 Rule()
             }
             .confirmationDialog("Clear all History?", isPresented: $confirmClear) {
