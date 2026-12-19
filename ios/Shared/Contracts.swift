@@ -64,7 +64,8 @@ public struct DictationResult: Codable, Equatable, Identifiable {
 /// `adopted` marks a field the keyboard claimed for an app-started recording, where the target field was not known at the start.
 /// `goBack` marks the request the go-back screen's "Start recording now" writes: the user came from a keyboard and will return
 /// to it, so the keyboard adopts this fieldless request while it is processing or after it finished, whatever the Control Center
-/// switch says. It still asks before inserting, and inserts once into the field that adopts it.
+/// switch says. It still asks before inserting, and inserts once into the field that adopts it. The keyboard gives the same mark
+/// to its own request when it opens again without it in hand (the phone was locked mid-dictation), so that field takes it over.
 public struct KeyboardRequest: Codable, Equatable {
     public var id: UUID
     public var field: UUID?
