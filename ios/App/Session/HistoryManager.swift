@@ -2,12 +2,15 @@ import Foundation
 import Combine
 
 enum PhoneHistoryRetention: String, CaseIterable {
-    case thirtyDays = "30-days", sixMonths = "six-months", forever
+    case oneDay = "1-day", thirtyDays = "30-days", sixMonths = "six-months", forever
     var label: String {
-        switch self { case .thirtyDays: "30 days"; case .sixMonths: "Six months"; case .forever: "Forever" }
+        switch self {
+        case .oneDay: "1 day"; case .thirtyDays: "30 days"; case .sixMonths: "Six months"; case .forever: "Forever"
+        }
     }
     func cutoff(now: Date, calendar: Calendar = .current) -> Date? {
         switch self {
+        case .oneDay: now.addingTimeInterval(-86_400)
         case .thirtyDays: now.addingTimeInterval(-30 * 86_400)
         case .sixMonths: calendar.date(byAdding: .month, value: -6, to: now)
         case .forever: nil
