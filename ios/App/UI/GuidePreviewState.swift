@@ -11,6 +11,8 @@ struct GuidePreviewState: Equatable {
     private(set) var capture = Capture.idle
     private(set) var seconds = 0.0
     private(set) var previews: [Style: Preview] = [:]
+    /// The style the user tapped on page 3, if any.
+    private(set) var tapped: Style?
 
     var isSample: Bool { capture != .idle && heardText == nil }
     var heardText: String? { if case .heard(let t) = capture { t } else { nil } }
@@ -31,40 +33,25 @@ struct GuidePreviewState: Equatable {
     /// Discards a recording or transcription in progress (leaving the guide's recording page by any route).
     mutating func cancelRecording() { if isBusy { capture = .idle } }
 
-    /// The rule styles are ready at once; the model styles wait for the cleanup model.
+    /// Seeds every style with its output for the sample sentence, ready at once.
     mutating func begin(rules: [Style: String]) {
         for style in Style.allCases { previews[style] = rules[style].map(Preview.ready) ?? .loading }
     }
     mutating func set(_ style: Style, _ text: String?) { previews[style] = text.map(Preview.ready) ?? .failed }
 
     func preview(_ style: Style) -> Preview { previews[style] ?? .loading }
-    var styleCount: Int { previews.values.filter { if case .ready = $0 { true } else { false } }.count }
-    var header: String { GuideText.voiceShort(sample: heardText == nil, styles: max(styleCount, 1)) }
 
-    /// The styles page 3 offers. Tidy always works; Natural, Polish and Professional only while the cleanup model is
-    /// ready or on its way, and a style whose preview failed on this phone is left out. Tidy alone when the model is unavailable.
-    func offeredStyles(cleanupAvailable: Bool) -> [Style] {
-        guard cleanupAvailable else { return [.tidy] }
-        return [.tidy] + Self.modelStyles.filter { preview($0) != .failed }
-    }
+    /// The styles page 3 offers: all four on a phone that can run the cleanup model, Tidy alone on one that cannot.
+    func offeredStyles(cleanupSupported: Bool) -> [Style] { Style.offered(cleanupSupported: cleanupSupported) }
 
-    /// The style page 3 leaves saved: the current one while page 3 offers it and the cleanup model is ready; Tidy while
-    /// the model is still downloading or when a style could not run, so the guide never ends on a style this phone
-    /// cannot run yet. The user can switch once the model is ready.
+    mutating func tap(_ style: Style) { tapped = style }
+
+    /// The style page 3 leaves saved: a style the user tapped, even while the cleanup model downloads; without a tap,
+    /// the stored style only while the cleanup model is ready, otherwise Tidy (owner decision: no silent Polish). Tidy
+    /// whenever the style is not offered (a phone that cannot run the model).
     func savedStyle(_ current: Style, offered: [Style], cleanupReady: Bool) -> Style {
-        offered.contains(current) && (cleanupReady || !current.needsModel) ? current : .tidy
-    }
-
-    /// The one status line page 3 may show: why only Tidy is offered (this phone cannot run the model, or the model is
-    /// not there yet), the waiting line while the cleanup model downloads, or which styles could not run.
-    func notice(cleanupReady: Bool, cleanupDownloading: Bool, cleanupPercent: Int?, cleanupSupported: Bool = true) -> String? {
-        guard cleanupSupported else { return GuideText.tidyOnlyDevice }
-        let failed = Self.modelStyles.filter { preview($0) == .failed }
-        if !cleanupReady && !cleanupDownloading { return GuideText.tidyOnly }
-        if failed.count == Self.modelStyles.count { return GuideText.tidyOnlyFailed }
-        if !failed.isEmpty { return GuideText.previewFailed }
-        if !cleanupReady, Self.modelStyles.contains(where: { preview($0) == .loading }) { return GuideText.cleanupWaiting(cleanupPercent) }
-        return nil
+        let pick = tapped ?? (cleanupReady ? current : .tidy)
+        return offered.contains(pick) ? pick : .tidy
     }
     /// The page 2 line under the sentence after a try.
     var captureNotice: String? { capture == .nothingHeard ? GuideText.nothingHeard : nil }
