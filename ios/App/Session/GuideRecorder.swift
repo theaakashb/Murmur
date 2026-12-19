@@ -22,6 +22,17 @@ import AVFoundation
     /// Loads the speech model ahead of the first sentence; the first load after an install is slow.
     func warm() { speech.startPreparing() }
 
+    /// Whether "Start dictating" can be tapped. A model freed under memory pressure counts: `start()` warms it,
+    /// so it reloads while the user talks instead of leaving the button disabled with nothing to reload it.
+    static func canStart(_ state: SpeechModelState) -> Bool { state == .ready || state == .unloaded }
+
+    /// Whether the guide's one button ("Start dictating" / "Finish dictation") accepts a tap. Readiness gates only
+    /// Start: while recording, Finish stays enabled even if the model is reloading or the reload failed, so the mic
+    /// can always be stopped.
+    static func buttonEnabled(capture: GuidePreviewState.Capture, micGranted: Bool, state: SpeechModelState) -> Bool {
+        capture != .transcribing && micGranted && (capture == .recording || canStart(state))
+    }
+
     func stop() async throws -> (text: String, seconds: Double) {
         let seconds = Date().timeIntervalSince(startedAt)
         let samples = mic.endCapture().samples
@@ -31,13 +42,15 @@ import AVFoundation
     }
 }
 
-/// The three styles of one sentence. Natural is the local rules at once; Polish and Professional run the cleanup model through the
-/// same guard as a dictation, and are nil when it cannot (model missing or the run failed). The guide always previews the standard switches.
+/// The four styles of one sentence. Tidy and Natural are the local rules at once (the same words without the
+/// cleanup model); Polish and Professional run the model through the same guard as a dictation, and are nil
+/// when it cannot (model missing or the run failed).
 enum GuidePreviews {
     static let rules = CleanupOptions.standard
 
     static func instant(_ raw: String) -> [Style: String] {
-        [.strict: DictationCleanup.localRules(raw, terms: [], options: rules).text]
+        let text = DictationCleanup.localRules(raw, terms: [], options: rules).text
+        return [.tidy: text, .strict: text]
     }
     static func model(_ raw: String, style: Style) async -> String? {
         guard !Task.isCancelled, await DictationCleanup.shared.prepareModel() else { return nil }
@@ -45,9 +58,6 @@ enum GuidePreviews {
         guard !Task.isCancelled else { return nil }
         return text.flatMap { $0.isEmpty ? nil : $0 }
     }
-
-    /// When the cleanup model is neither ready nor downloading, the guide offers Word for word instead of model previews.
-    static func offersWordForWord(cleanupReady: Bool, downloading: Bool) -> Bool { !cleanupReady && !downloading }
 
     /// Waits while the cleanup model downloads, so the guide's previews can run once it is ready. Cancellation ends the
     /// wait at once instead of spinning: the sleep throws CancellationError and it is not swallowed.

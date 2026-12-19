@@ -61,8 +61,9 @@ enum GuideText {
 
     static let steps = ["Your writing", "First words", "Your voice", "Everywhere"]
     static let phases = ["Welcome", "First words", "Your voice", "Everywhere"]
-    /// In the order of `CleanupStyle.allCases`, like each use's samples after the raw one.
-    static let tone = ["You, minus the ums", "You, tidied up", "Rewritten for work"]
+    /// In the order of `Style.allCases` (Tidy, Natural, Polish, Professional). Tidy shares the local-rules
+    /// sample with Natural: without the cleanup model the two produce the same words.
+    static let tone = ["You, minus the ums", "You, minus the ums", "You, tidied up", "Rewritten for work"]
     static let anyApp = "Another app"
     static let settings = "Turn on Murmur in System Settings, then come back. Not listed? Press + and add it."
 
@@ -99,13 +100,11 @@ enum GuideText {
         switch state {
         case .notDownloaded: return modelLine(percent: 0, ready: false, failed: false) + size
         case .downloading(let progress): return modelLine(percent: progress.map { Int(($0 * 100).rounded()) } ?? 0, ready: false, failed: false) + size
-        case .preparing: return modelLine(percent: nil, ready: false, failed: false, preparing: true) + size
+        case .preparing, .unloaded: return modelLine(percent: nil, ready: false, failed: false, preparing: true) + size
         case .ready: return modelLine(percent: nil, ready: true, failed: false) + size
         case .failed: return "Speech model stopped" + size
         }
     }
-    static let wordForWord = "Word for word"
-    static let wordForWordTone = "Exactly what you said, with no cleanup."
     static func cleanupLine(percent: Int?, ready: Bool, failed: Bool = false, cancelled: Bool = false) -> String {
         cancelled ? "Cleanup model cancelled" : failed ? "Cleanup model stopped at \(percent ?? 0)%" : ready ? "Cleanup model ready" : "Cleanup model, \(percent ?? 0)%"
     }

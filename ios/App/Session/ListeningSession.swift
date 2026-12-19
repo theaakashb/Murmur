@@ -36,6 +36,8 @@ final class ListeningSession: ObservableObject {
     private var recoveryWasOff = false
     private var epoch = 0                    // bumped by stop() so a cancelled task cannot touch the next dictation
     private var requestID: UUID?
+    private var coldStartRequest: UUID?      // the request a Control cold start recorded for; only its failure goes to the Live Activity
+    private let coldStartEnabled: () -> Bool
     private var settledRequest: UUID?        // the last keyboard request answered; a late start note for it is not a new tap
     private var processingRecording: UUID?   // the recording the pipeline is working on; never offered for recovery meanwhile
     @Published private(set) var recoverable: [UUID] = []
@@ -50,7 +52,9 @@ final class ListeningSession: ObservableObject {
     private var work: Task<Void, Never>?
     private var starting = false
     private var lastLevelWrite = Date.distantPast
-    private var interrupted = false              // another app took the microphone; listening resumes on interruption end
+    /// Another app took the microphone (call, another recorder); listening resumes on interruption end. Published so
+    /// Home and the Live Activity show a paused state instead of overstating "listening" or "recording".
+    @Published private(set) var interrupted = false
     private var restartScheduled = false         // coalesces the route-change and engine-configuration notifications
     private let postNote: (String) -> Void
     private var observers: [NSObjectProtocol] = []
@@ -67,8 +71,10 @@ final class ListeningSession: ObservableObject {
          defaults: UserDefaults = .standard,
          deliveryLifetime: TimeInterval = DeliveryContract.pendingLifetime,
          live: (any LiveActivityDriving)? = nil,
+         coldStartEnabled: @escaping () -> Bool = { ColdStartFeature.isEnabled() },
          postNote: @escaping (String) -> Void = Darwin.post) {
         self.store = store
+        self.coldStartEnabled = coldStartEnabled
         self.archive = archive
         self.live = live ?? LiveActivityController()
         self.defaults = defaults
@@ -89,7 +95,7 @@ final class ListeningSession: ObservableObject {
         self.audio.onWriteFailure = { [weak self] in Task { @MainActor in self?.recordingWriteFailed() } }
         self.audio.onLevel = { [weak self] v in Task { @MainActor in self?.micLevel(v) } }
         self.audio.onLimit = { [weak self] in Task { @MainActor in self?.finishDictation() } }
-        self.audio.onConfigChange = { [weak self] in Task { @MainActor in self?.routeChanged() } }
+        self.audio.onConfigChange = { [weak self] in Task { @MainActor in self?.captureRouteChanged() } }
         observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] n in
             let rawType = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
             let rawOptions = n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
@@ -103,8 +109,10 @@ final class ListeningSession: ObservableObject {
                 }
             }
         })
-        observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.routeChanged() }
+        observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] n in
+            let rawReason = n.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            let reason = rawReason.flatMap { AVAudioSession.RouteChangeReason(rawValue: $0) }
+            Task { @MainActor in self?.routeChanged(reason: reason) }
         })
     }
 
@@ -221,8 +229,10 @@ final class ListeningSession: ObservableObject {
         style = store.session.style
         let req = KeyboardRequest(id: UUID(), field: nil)
         store.request = req
+        coldStartRequest = req.id
         await beginDictation(source: .keyboard)
         guard state == .dictating, requestID == req.id else {
+            coldStartRequest = nil
             let message = lastError ?? "Murmur could not start recording."
             if store.request?.id == req.id { store.request = nil }
             if wasOff { stop() }
@@ -280,7 +290,7 @@ final class ListeningSession: ObservableObject {
     func process(samples: [Float], source: DictationSource, recording: UUID? = nil, request: UUID? = nil) async {
         let mine = epoch
         processingRecording = recording
-        await run(samples: samples, source: source, recording: recording, request: request, epoch: mine)
+        let failure = await run(samples: samples, source: source, recording: recording, request: request, epoch: mine)
         // Settles in the same main-thread turn as the delivery, so a Stop can never land between the two
         // and replace a delivered result with "Listening stopped.".
         if mine == epoch { settle() }
@@ -291,26 +301,42 @@ final class ListeningSession: ObservableObject {
         refreshRecovery()
         await recoveryScanned()
         armExpiry()
+        // A Control cold-start dictation that failed while no keyboard field had adopted it: the user is not in the
+        // keyboard, so the Live Activity carries the failure instead of vanishing. Only with the cold-start switch on:
+        // "Start recording now" and every other start keep the original behaviour (the activity just ends).
+        // Sent after settle()'s end() so the notice is queued behind it and stays up.
+        let wasColdStart = request != nil && request == coldStartRequest
+        if wasColdStart { coldStartRequest = nil }
+        if let failure, mine == epoch, wasColdStart, coldStartEnabled(), unadoptedFieldless(request: request) { live.fail(failure) }
     }
 
-    private func run(samples: [Float], source: DictationSource, recording: UUID?, request: UUID?, epoch mine: Int) async {
-        func fail(_ message: String) {
+    /// Whether the request this dictation answered is still in the shared store with no field: no keyboard ever
+    /// adopted it, so its own panel cannot show the failure.
+    private func unadoptedFieldless(request: UUID?) -> Bool {
+        guard let request, let r = store.request, r.id == request else { return false }
+        return r.field == nil
+    }
+
+    /// Returns the failure message when the dictation produced no text, so `process` can surface it after settling.
+    private func run(samples: [Float], source: DictationSource, recording: UUID?, request: UUID?, epoch mine: Int) async -> String? {
+        func fail(_ message: String) -> String? {
             lastError = message
             if source == .keyboard, let request { tellKeyboard(request: request, message) }
+            return message
         }
-        guard samples.count >= 4_800 else { fail("Nothing heard. Try again."); return }
-        guard let p = pipeline() else { fail("The dictation engine is not ready."); return }
+        guard samples.count >= 4_800 else { return fail("Nothing heard. Try again.") }
+        guard let p = pipeline() else { return fail("The dictation engine is not ready.") }
         do {
             var r = try await p.run(samples: samples, style: style)
-            guard mine == epoch else { return }   // stopped meanwhile: the audio stays in the archive
+            guard mine == epoch else { return nil }   // stopped meanwhile: the audio stays in the archive
             if let recording { r.id = recording }
             r.request = request
-            guard !r.cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { fail("Nothing heard. Try again."); return }
+            guard !r.cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return fail("Nothing heard. Try again.") }
             // History is written off the main thread and is on disk before anyone is told or any audio is released.
             // An entry keeps the recording's ID, so a second run of the same audio never adds a second entry.
             let saved = await history.append(r)
             // Stopped during the write: nothing is delivered and the audio stays recoverable, as if stopped a moment earlier.
-            guard mine == epoch else { return }
+            guard mine == epoch else { return nil }
             if source == .keyboard, let request, let recording, saved {
                 // Tie the retained recording to the request: only that request's acknowledgement releases the recovery copy.
                 // Without a saved History entry there is no record, so the audio stays on Home for Recover instead.
@@ -326,10 +352,11 @@ final class ListeningSession: ObservableObject {
                     try archive.discard(recording)
                 }
             }
+            return nil
         } catch {
             // A Stop moves the epoch on and keeps the audio; anything else, a cancelled load included, is reported.
-            guard mine == epoch else { return }
-            fail(error is CancellationError ? Self.interruptedMessage : error.localizedDescription)
+            guard mine == epoch else { return nil }
+            return fail(error is CancellationError ? Self.interruptedMessage : error.localizedDescription)
         }
     }
 
@@ -478,7 +505,7 @@ final class ListeningSession: ObservableObject {
     // MARK: Internals
 
     private var liveState: ListeningActivityAttributes.ContentState {
-        .init(expiresAt: expiresAt, dictating: state == .dictating, processing: state == .processing)
+        .init(expiresAt: expiresAt, dictating: state == .dictating, processing: state == .processing, paused: interrupted)
     }
 
     private func rearm() {
@@ -614,10 +641,29 @@ final class ListeningSession: ObservableObject {
         lastError = "Recording could not be saved. Recover it before closing Murmur; the saved file may be incomplete."
     }
 
+    /// A route change restarts capture only when the input could have moved: a device appearing or disappearing, or
+    /// the route configuration changing. Our own `setCategory` arrives as `.categoryChange` and output-only changes
+    /// leave the microphone alone, and every restart clears the pre-roll ring — so on a cold start those restarts
+    /// dropped the first half second of the recording. The engine's own configuration-change callback is not
+    /// filtered: it always signals an input the engine must rebuild for.
+    private func routeChanged(reason: AVAudioSession.RouteChangeReason?) {
+        guard Self.restartsCapture(for: reason) else { return }
+        scheduleCaptureRestart()
+    }
+
+    private func captureRouteChanged() { scheduleCaptureRestart() }
+
+    static func restartsCapture(for reason: AVAudioSession.RouteChangeReason?) -> Bool {
+        switch reason {
+        case nil, .newDeviceAvailable, .oldDeviceUnavailable, .routeConfigurationChange, .unknown: return true   // nil: no reason given, as before the filter
+        default: return false   // .categoryChange (our own setCategory), .override and wake-from-sleep do not move the input
+        }
+    }
+
     /// A route change (headphones, Bluetooth, speaker) arrives as an audio-session route change and/or an engine
     /// configuration change. Coalesce them into one capture restart; a failed restart ends listening instead of
     /// leaving a dead session marked as listening.
-    private func routeChanged() {
+    private func scheduleCaptureRestart() {
         guard state != .off, !interrupted, !restartScheduled else { return }
         restartScheduled = true
         Task { @MainActor [weak self] in
@@ -636,13 +682,14 @@ final class ListeningSession: ObservableObject {
     }
 
     /// Another app took the microphone (call, another recorder). Keep the listening session and any recording in
-    /// progress; the interruption end event decides whether to resume.
+    /// progress; the interruption end event decides whether to resume. Home and the Live Activity say paused.
     private func interruptionBegan() {
         guard state != .off, !interrupted else { return }
         interrupted = true
         AudioLog.add("interrupted by another app")
         level = 0
         audio.suspend()
+        live.update(liveState)
     }
 
     /// The system says the interruption is over. With `.shouldResume`, reactivate the audio session and restart
@@ -658,6 +705,7 @@ final class ListeningSession: ObservableObject {
         do {
             try audio.restart()
             AudioLog.add("resumed after interruption")
+            live.update(liveState)
         } catch {
             lastError = "Listening stopped: another app took the microphone."
             stop()

@@ -39,10 +39,11 @@ final class MurmurUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Use a Sample Sentence"].waitForExistence(timeout: 20)); shot("2-say-sample")
         app.buttons["Use a Sample Sentence"].tap()
         XCTAssertTrue(app.staticTexts["What do you want to sound like?"].waitForExistence(timeout: 20))
-        XCTAssertTrue(app.staticTexts["Here’s a sample sentence three ways."].exists)
-        for label in ["Natural", "Polish", "Professional"] {
+        XCTAssertTrue(app.staticTexts["Here’s a sample sentence four ways."].exists)
+        for label in ["Tidy", "Natural", "Polish", "Professional"] {
             XCTAssertTrue(app.buttons[label].exists || app.staticTexts[label].exists, "\(label) style is offered")
         }
+        XCTAssertFalse(app.staticTexts["Word for word"].exists, "the separate Word for word offer is gone; its all-off state is now Tidy")
         shot("3-voice-sample")
     }
 
@@ -61,8 +62,17 @@ final class MurmurUITests: XCTestCase {
         app.buttons["Delete Murmur"].tap()
         app.tabBars.buttons["Settings"].tap()
         XCTAssertTrue(app.buttons["Diagnostics"].waitForExistence(timeout: 20)); shot("settings")
-        XCTAssertTrue(app.switches["Remove filler words"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.switches["Fix punctuation and capitalization"].exists)
+        // The cleanup switches are gone: the style menu carries the four styles instead.
+        XCTAssertTrue(styleRow(app).waitForExistence(timeout: 5))
+        XCTAssertFalse(app.switches["Remove filler words"].exists)
+        XCTAssertFalse(app.switches["Fix punctuation and capitalization"].exists)
+        styleRow(app).tap()
+        for label in ["Tidy", "Natural", "Polish", "Professional"] {
+            XCTAssertTrue(app.buttons[label].waitForExistence(timeout: 5), "\(label) is offered in the style menu")
+        }
+        XCTAssertFalse(app.buttons["Word for word"].exists, "the Word for word menu entry is gone")
+        app.buttons["Tidy"].tap()
+        expectStyle(app, "Tidy")
     }
 
     func testLargerText() {
@@ -80,39 +90,23 @@ final class MurmurUITests: XCTestCase {
         let exp = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", style), object: row)
         XCTAssertEqual(XCTWaiter().wait(for: [exp], timeout: 5), .completed, "style row reads \(row.label)", file: file, line: line)
     }
-    private func setSwitch(_ app: XCUIApplication, _ title: String, on: Bool, file: StaticString = #filePath, line: UInt = #line) {
-        let sw = app.switches[title]
-        XCTAssertTrue(sw.waitForExistence(timeout: 5), "\(title) exists", file: file, line: line)
-        let target = on ? "1" : "0"
-        if (sw.value as? String) != target { sw.tap() }
-    }
-
-    /// Through the real Settings screen: the switches going all off and one back on return the style the user picked,
-    /// while an explicit Natural stays Natural.
-    func testStyleSurvivesSwitchesOffAndOn() {
+    /// Through the real Settings screen: the style picked in the menu is the one shown, and it survives leaving
+    /// Settings and coming back (the screen re-reads the shared session the keyboard also writes), for every style.
+    func testStylePickSurvivesLeavingSettings() {
         let app = launch(onboarded: true)
         XCTAssertTrue(app.buttons["talk"].waitForExistence(timeout: 10))
         app.tabBars.buttons["Settings"].tap()
         XCTAssertTrue(styleRow(app).waitForExistence(timeout: 20))
-        let switches = ["Remove filler words", "Apply spoken corrections", "Format spoken lists", "Fix punctuation and capitalization", "Spoken commands and numbers"]
-        // Start with every switch off so picking Professional restores the standard edits.
-        for s in switches { setSwitch(app, s, on: false) }
-        expectStyle(app, "Natural")
-        styleRow(app).tap()
-        XCTAssertTrue(app.buttons["Professional"].waitForExistence(timeout: 5))
-        app.buttons["Professional"].tap()
-        expectStyle(app, "Professional")
-        for s in switches { setSwitch(app, s, on: false) }
-        expectStyle(app, "Natural")
-        setSwitch(app, "Remove filler words", on: true)
-        expectStyle(app, "Professional")
-        // An explicit Natural pick stays Natural across a switch change.
-        styleRow(app).tap()
-        XCTAssertTrue(app.buttons["Natural"].waitForExistence(timeout: 5))
-        app.buttons["Natural"].tap()
-        expectStyle(app, "Natural")
-        setSwitch(app, "Fix punctuation and capitalization", on: true)
-        expectStyle(app, "Natural")
+        for style in ["Professional", "Tidy", "Natural", "Polish"] {
+            styleRow(app).tap()
+            XCTAssertTrue(app.buttons[style].waitForExistence(timeout: 5), "\(style) is offered")
+            app.buttons[style].tap()
+            expectStyle(app, style)
+            app.tabBars.buttons["Home"].tap()
+            XCTAssertTrue(app.buttons["talk"].waitForExistence(timeout: 10))
+            app.tabBars.buttons["Settings"].tap()
+            expectStyle(app, style)
+        }
     }
 
     func testKeyboardStates() {

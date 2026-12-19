@@ -47,6 +47,8 @@ final class ColdStartController {
         var begin: @MainActor () async throws -> Void
         var showFailure: @MainActor (String) -> Void
         var noteError: @MainActor (String) -> Void
+        /// Whether the speech model's files are on disk; a failed download that left none is gated like not downloaded.
+        var speechFilesPresent: @MainActor () -> Bool = { true }
     }
 
     static let shared = ColdStartController(dependencies: .init(
@@ -56,19 +58,23 @@ final class ColdStartController {
         liveActivitiesEnabled: { ActivityAuthorizationInfo().areActivitiesEnabled },
         begin: { try await ListeningSession.shared.beginColdStart() },
         showFailure: { ListeningSession.shared.showFailureNotice($0) },
-        noteError: { ListeningSession.shared.noteError($0) }
+        noteError: { ListeningSession.shared.noteError($0) },
+        speechFilesPresent: { SpeechModel.shared.hasFiles }
     ))
 
     private let dependencies: Dependencies
     init(dependencies: Dependencies) { self.dependencies = dependencies }
 
     /// Whether the shared speech model is far enough along to start a recording. Files on disk are not ready:
-    /// a download in progress can already have an `.mlmodelc` folder. Preparing can wait on the shared load;
-    /// a failed load is retried by `begin`.
-    static func speechModelAvailable(_ state: SpeechModelState) -> Bool {
+    /// a download in progress can already have an `.mlmodelc` folder. Preparing can wait on the shared load,
+    /// and an unloaded model reloads when the recording warms up. A failed load over files on disk is retried by
+    /// `begin`; a failed download that left no files is gated like not downloaded, so the user is told to finish
+    /// the download before anything records rather than getting a generic error afterwards.
+    static func speechModelAvailable(_ state: SpeechModelState, filesPresent: Bool = true) -> Bool {
         switch state {
         case .notDownloaded, .downloading: return false
-        case .preparing, .ready, .failed: return true
+        case .preparing, .ready, .unloaded: return true
+        case .failed: return filesPresent
         }
     }
 
@@ -83,7 +89,9 @@ final class ColdStartController {
             case .denied: throw ColdStartError.microphoneDenied
             @unknown default: throw ColdStartError.microphoneUndetermined
             }
-            guard Self.speechModelAvailable(dependencies.speechModelState()) else { throw ColdStartError.speechModelMissing }
+            guard Self.speechModelAvailable(dependencies.speechModelState(), filesPresent: dependencies.speechFilesPresent()) else {
+                throw ColdStartError.speechModelMissing
+            }
             guard dependencies.liveActivitiesEnabled() else { throw ColdStartError.liveActivitiesOff }
             try await dependencies.begin()
         } catch let error as ColdStartError {

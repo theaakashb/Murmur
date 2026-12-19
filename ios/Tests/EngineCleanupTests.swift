@@ -47,6 +47,7 @@ final class EngineCleanupTests: XCTestCase {
     }
 
     func testTrustFollowsTheMacPolicy() {
+        XCTAssertFalse(DictationCleanup.settings(.tidy, options: nil).trusted)
         XCTAssertFalse(DictationCleanup.settings(.strict, options: .standard).trusted)
         XCTAssertTrue(DictationCleanup.settings(.polish, options: .standard).trusted)
         XCTAssertTrue(DictationCleanup.settings(.professional, options: .standard).trusted)
@@ -55,18 +56,20 @@ final class EngineCleanupTests: XCTestCase {
         XCTAssertTrue(DictationCleanup.settings(.professional, options: .standard).options.polish)
     }
 
-    func testNaturalWithEverySwitchOffKeepsTheWords() async throws {
-        let cleanup = DictationCleanup(cleaner: StubCleaner { _ in "Changed." }, modelURL: { someModel }, options: { .allOff })
-        let out = try await cleanup.cleanup(raw: "um hello", style: .strict)
-        XCTAssertEqual(out, "um hello")
-        XCTAssertFalse(DictationCleanup.settings(.strict, options: .allOff).options.anyEnabled)
-        XCTAssertFalse(DictationCleanup.settings(.strict, options: .allOff).trusted)
-    }
-
-    func testPolishOverEverySwitchOffRestoresTheStandardEdits() {
-        let s = DictationCleanup.settings(.polish, options: .allOff)
-        XCTAssertEqual(s.options, CleanupOptions(fillers: true, corrections: true, lists: true, punctuation: true, polish: true, spoken: true))
-        XCTAssertTrue(s.trusted)
+    /// Regression (follow-up 6): Tidy is every rule through the local rules alone — the cleanup model is never
+    /// loaded, or even looked up, and the words are still cleaned.
+    func testTidyAppliesEveryRuleWithoutEverLoadingTheModel() async throws {
+        let cleaner = StubCleaner { _ in "Changed." }
+        var modelLookups = 0
+        let cleanup = DictationCleanup(cleaner: cleaner, modelURL: { modelLookups += 1; return someModel })
+        let out = try await cleanup.cleanup(raw: "Um, please send the report.", style: .tidy)
+        XCTAssertEqual(out, "Please send the report.", "Tidy did not apply the local rules")
+        XCTAssertEqual(cleaner.loads, 0, "Tidy loaded the cleanup model")
+        XCTAssertEqual(cleaner.cleans, 0, "Tidy ran the cleanup model")
+        XCTAssertEqual(modelLookups, 0, "Tidy even looked for the cleanup model")
+        await cleanup.warm(style: .tidy)
+        XCTAssertEqual(cleaner.loads, 0, "warming a Tidy dictation loaded the cleanup model")
+        XCTAssertEqual(DictationCleanup.settings(.tidy, options: nil).options, .standard, "Tidy does not run every rule")
     }
 
     func testProfessionalDriftCheckHoldsAnExpandedWord() async throws {
@@ -136,20 +139,7 @@ final class EngineCleanupTests: XCTestCase {
         XCTAssertEqual(cleaner.cleans, 1)
     }
 
-    /// Word for word (every switch off) returns the words untouched and never touches the model or its URL.
-    func testWordForWordNeverRunsCleanup() async throws {
-        let cleaner = StubCleaner { _ in "Changed." }
-        var modelLookups = 0
-        let cleanup = DictationCleanup(cleaner: cleaner, modelURL: { modelLookups += 1; return someModel }, options: { .allOff })
-        let out = try await cleanup.cleanup(raw: "um hello, so uh yeah", style: .strict)
-        XCTAssertEqual(out, "um hello, so uh yeah")
-        await cleanup.warm(style: .strict)
-        XCTAssertEqual(cleaner.loads, 0)
-        XCTAssertEqual(cleaner.cleans, 0)
-        XCTAssertEqual(modelLookups, 0)
-    }
-
-    /// The guide asks whether cleanup can run before previewing, so it can offer Word for word when it cannot.
+    /// The guide asks whether cleanup can run before previewing, so it can offer Tidy when it cannot.
     func testPrepareModelReportsUnavailableAndLoadsOnCPUWhenPresent() async {
         let missing = DictationCleanup(cleaner: StubCleaner { $0 }, modelURL: { nil })
         let available = await missing.prepareModel()

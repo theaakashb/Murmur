@@ -15,179 +15,94 @@ final class CleanupSettingsTests: XCTestCase {
         return (defaults, store, VoicePreference(store: store, defaults: defaults))
     }
 
-    func testFreshDefaultsAreStandardWithPolishStyle() {
-        let (d, _, voice) = make()
-        XCTAssertEqual(CleanupSettings.options(d), .standard)
-        XCTAssertEqual(voice.style, .polish)
-        XCTAssertEqual(voice.options, .standard)
-        XCTAssertFalse(voice.isWordForWord)
+    /// Every cleanup switch off in the defaults, as an earlier build could leave them.
+    private func storeAllOff(_ defaults: UserDefaults) {
+        for flag in CleanupOptions.Flag.toggles { defaults.set(false, forKey: flag.defaultsKey) }
     }
 
-    func testFaithfulBecomesNaturalWithEverySwitchOff() {
+    func testFreshPhoneDefaultsToPolish() {
+        let (d, store, voice) = make()
+        XCTAssertEqual(voice.style, .polish)
+        XCTAssertEqual(store.session.style, .polish)
+        XCTAssertEqual(Style.allCases.map(\.label), ["Tidy", "Natural", "Polish", "Professional"])
+    }
+
+    /// Migration: the old faithful style becomes Tidy, its closest replacement, from either storage place.
+    func testFaithfulLegacyKeyBecomesTidy() {
         let (d, store, voice) = make()
         d.set("faithful", forKey: "style")
         CleanupSettings.migrate(d, session: store)
         voice.refresh()
-        XCTAssertEqual(voice.style, .strict)
-        XCTAssertEqual(CleanupSettings.options(d), .allOff)
-        XCTAssertTrue(voice.isWordForWord)
+        XCTAssertEqual(voice.style, .tidy)
+        XCTAssertEqual(store.session.style, .tidy)
         XCTAssertNil(d.string(forKey: "style"), "the legacy key is removed; the session is the only copy")
-        XCTAssertEqual(store.session.style, .strict)
-        XCTAssertFalse(DictationCleanup.settings(voice.style, options: CleanupSettings.options(d)).options.anyEnabled)
-        // A second launch leaves later switch changes alone.
-        d.set(true, forKey: "cleanupFillers")
-        CleanupSettings.migrate(d, session: store)
-        XCTAssertTrue(CleanupSettings.options(d).fillers)
+        // A second launch is stable: the retired switch keys no longer influence anything.
+        XCTAssertEqual(VoicePreference(store: store, defaults: d).style, .tidy)
     }
 
-    func testFaithfulSelectedOnTheKeyboardMigratesToo() throws {
+    func testFaithfulSessionValueBecomesTidy() throws {
         let (d, store, voice) = make()
         try Data(#"{"listening":false,"dictating":false,"level":0,"style":"faithful"}"#.utf8)
             .write(to: store.dir.appendingPathComponent("session.json"))
-        CleanupSettings.migrate(d, session: store)
         voice.refresh()
-        XCTAssertEqual(voice.style, .strict)
-        XCTAssertEqual(CleanupSettings.options(d), .allOff)
-        XCTAssertTrue(voice.isWordForWord)
+        XCTAssertEqual(voice.style, .tidy)
+        XCTAssertEqual(store.session.style, .tidy)
     }
 
-    func testOtherStoredStylesKeepTheirSwitches() {
-        let (d, store, voice) = make()
-        d.set("polish", forKey: "style")
-        CleanupSettings.migrate(d, session: store)
-        voice.refresh()
-        XCTAssertEqual(voice.style, .polish)
-        XCTAssertEqual(CleanupSettings.options(d), .standard)
-        XCTAssertEqual(store.session.style, .polish)
-    }
-
-    func testSelectingPolishOverAllOffRestoresStandardEdits() {
-        let (d, _, voice) = make()
-        CleanupSettings.store(.allOff, d)
-        voice.select(.strict)
-        let o = voice.select(.polish)
-        XCTAssertEqual(o, .standard)
-        XCTAssertEqual(CleanupSettings.options(d), .standard)
-        XCTAssertEqual(voice.style, .polish)
-    }
-
-    func testLastSwitchOffMakesTheStyleNatural() {
-        let (d, _, voice) = make()
-        voice.select(.professional)
-        var o = CleanupSettings.options(d)
-        for flag in CleanupOptions.Flag.toggles { o[keyPath: flag.path] = false }
-        XCTAssertEqual(voice.switchesChanged(o), .strict)
-        XCTAssertEqual(voice.style, .strict)
-        XCTAssertEqual(CleanupSettings.options(d), .allOff)
-        XCTAssertTrue(voice.isWordForWord)
-    }
-
-    /// All switches off and one back on returns the earlier Polish or Professional choice, as on the Mac.
-    func testSwitchBackOnReturnsTheEarlierStyle() {
-        for chosen in [Style.polish, .professional] {
-            let (d, _, voice) = make()
-            voice.select(chosen)
-            var o = CleanupSettings.options(d)
-            for flag in CleanupOptions.Flag.toggles { o[keyPath: flag.path] = false }
-            XCTAssertEqual(voice.switchesChanged(o), .strict)
-            o.fillers = true
-            XCTAssertEqual(voice.switchesChanged(o), chosen)
-            XCTAssertEqual(voice.style, chosen)
-            XCTAssertTrue(CleanupSettings.options(d).fillers)
-        }
-    }
-
-    /// Choosing Natural stores no model level, so a later switch back on stays Natural, as on the Mac.
-    func testSwitchBackOnAfterNaturalStaysNatural() {
-        let (d, _, voice) = make()
-        voice.select(.professional)
-        voice.select(.strict)
-        var o = CleanupSettings.options(d)
-        for flag in CleanupOptions.Flag.toggles { o[keyPath: flag.path] = false }
-        XCTAssertEqual(voice.switchesChanged(o), .strict)
-        o.punctuation = true
-        XCTAssertEqual(voice.switchesChanged(o), .strict)
-        XCTAssertEqual(voice.style, .strict)
-    }
-
-    /// Phones upgraded from builds that never stored the Polish and Professional flags still restore their style.
-    func testUpgradedPhoneWithStoredModelStyleRestoresAfterAllOff() {
-        for (stored, expected) in [("polish", Style.polish), ("professional", Style.professional)] {
-            let (d, store, voice) = make()
-            d.set(stored, forKey: "style")
+    /// Regression (follow-up 6): the old every-switch-off Word-for-word state becomes Tidy, whatever style
+    /// encoded it, and even when no style was ever stored.
+    func testEverySwitchOffBecomesTidy() throws {
+        do {
+            let (d, store, _) = make()
+            storeAllOff(d)
+            var s = store.session; s.style = .strict; store.session = s   // Word for word, as #183 stored it
             CleanupSettings.migrate(d, session: store)
-            voice.refresh()
-            var o = CleanupSettings.options(d)
-            for flag in CleanupOptions.Flag.toggles { o[keyPath: flag.path] = false }
-            XCTAssertEqual(voice.switchesChanged(o), .strict)
-            o.fillers = true
-            XCTAssertEqual(voice.switchesChanged(o), expected)
-            XCTAssertEqual(voice.style, expected)
+            XCTAssertEqual(store.session.style, .tidy, "Word for word did not become Tidy")
+            let voice = VoicePreference(store: store, defaults: d)
+            XCTAssertEqual(voice.style, .tidy)
+        }
+        do {
+            // Only the switches said word for word; no style was ever picked or encoded (no session.json yet).
+            let suite = "cleanup-settings-\(UUID().uuidString)"
+            let d = UserDefaults(suiteName: suite)!
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            addTeardownBlock { d.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: dir) }
+            let store = SharedStore(dir: dir)
+            storeAllOff(d)
+            XCTAssertNil(CleanupSettings.rawStyle(in: store))
+            CleanupSettings.migrate(d, session: store)   // as MurmurApp.init does, before VoicePreference exists
+            for flag in CleanupOptions.Flag.toggles { XCTAssertNil(d.object(forKey: flag.defaultsKey), "the switch keys are retired") }
+            let voice = VoicePreference(store: store, defaults: d)
+            XCTAssertEqual(voice.style, .tidy, "an all-off phone with no stored style defaulted to Polish")
+            XCTAssertEqual(store.session.style, .tidy)
         }
     }
 
-    /// The same on first read without a migration pass: the flags come from the stored style before it is cleared.
-    func testFirstReadWithStoredModelStyleRestoresAfterAllOff() {
-        let (d, store, _) = make()
-        d.set("professional", forKey: "style")
-        let voice = VoicePreference(store: store, defaults: d)
-        XCTAssertEqual(voice.style, .professional)
-        var o = CleanupSettings.options(d)
-        for flag in CleanupOptions.Flag.toggles { o[keyPath: flag.path] = false }
-        XCTAssertEqual(voice.switchesChanged(o), .strict)
-        o.spoken = true
-        XCTAssertEqual(voice.switchesChanged(o), .professional)
+    /// Other stored styles stand exactly as they were, whatever the retired switches said.
+    func testOtherStoredStylesStand() {
+        do {
+            let (d, store, _) = make()
+            storeAllOff(d)
+            var s = store.session; s.style = .professional; store.session = s
+            XCTAssertEqual(VoicePreference(store: store, defaults: d).style, .professional, "a Professional phone was moved off its style")
+        }
+        do {
+            let (d, store, _) = make()
+            storeAllOff(d)
+            var t = store.session; t.style = .polish; store.session = t
+            XCTAssertEqual(VoicePreference(store: store, defaults: d).style, .polish, "a Polish phone was moved off its style")
+        }
+        do {
+            // Natural stands when the switches were not all off.
+            let (d, store, _) = make()
+            d.set(false, forKey: "cleanupFillers")   // a partial switch choice: ignored now
+            var s = store.session; s.style = .strict; store.session = s
+            XCTAssertEqual(VoicePreference(store: store, defaults: d).style, .strict)
+        }
     }
 
-    /// A stored Natural with no flags stays Natural when a switch comes back on.
-    func testUpgradedNaturalStaysNatural() {
-        let (d, store, voice) = make()
-        d.set("strict", forKey: "style")
-        CleanupSettings.migrate(d, session: store)
-        voice.refresh()
-        var o = CleanupSettings.options(d)
-        for flag in CleanupOptions.Flag.toggles { o[keyPath: flag.path] = false }
-        XCTAssertEqual(voice.switchesChanged(o), .strict)
-        o.lists = true
-        XCTAssertEqual(voice.switchesChanged(o), .strict)
-    }
-
-    /// The shared session is the one place the style lives: a change the keyboard writes there is picked up, and no
-    /// app-only copy is left in UserDefaults.
-    func testSessionIsTheSingleSourceOfStyle() {
-        let (d, store, voice) = make()
-        voice.select(.professional)
-        XCTAssertNil(d.string(forKey: "style"))
-        var s = store.session; s.style = .strict; store.session = s   // the keyboard's write
-        voice.refresh()
-        XCTAssertEqual(voice.style, .strict)
-        XCTAssertEqual(VoicePreference(store: store, defaults: d).style, .strict)
-    }
-
-    /// Word for word is Natural with every switch off: the pipeline gets no cleanup at all.
-    func testWordForWordTurnsEverySwitchOff() {
-        let (d, store, voice) = make()
-        voice.select(.professional)
-        voice.selectWordForWord()
-        XCTAssertEqual(voice.style, .strict)
-        XCTAssertEqual(CleanupSettings.options(d), .allOff)
-        XCTAssertTrue(voice.isWordForWord)
-        XCTAssertEqual(store.session.style, .strict)
-        XCTAssertEqual(DictationCleanup.settings(voice.style, options: voice.options).options.anyEnabled, false)
-    }
-
-    /// A leftover model style with every switch off still reads as Word for word, so it cannot run cleanup.
-    func testAllSwitchesOffReadsAsWordForWord() {
-        let (d, store, _) = make()
-        CleanupSettings.store(.allOff, d)
-        d.set("polish", forKey: "style")
-        let voice = VoicePreference(store: store, defaults: d)
-        XCTAssertEqual(voice.style, .strict)
-        XCTAssertTrue(voice.isWordForWord)
-    }
-
-    /// An upgrader whose onboarding wrote only the legacy key keeps that choice even when session.json already holds
-    /// the encoded default polish; the legacy key is retired after that one migration.
+    /// An upgrader whose onboarding wrote only the legacy key keeps that choice over the encoded default
+    /// polish in the session, as in the earlier migration.
     func testUpgraderKeepsOnboardingStyleOverDefaultSession() {
         let (d, store, _) = make()
         d.set("professional", forKey: "style")
@@ -211,52 +126,39 @@ final class CleanupSettingsTests: XCTestCase {
         XCTAssertEqual(store.session.style, .strict)
     }
 
-    /// Every switch off is Word for word everywhere: a model style written by the keyboard chip is normalized and
-    /// persisted on init and refresh so the app, Settings, keyboard and pipeline agree.
-    func testModelStyleOverAllOffIsNormalizedEverywhere() {
+    /// The shared session is the one place the style lives: a change the keyboard writes there is picked up,
+    /// and no app-only copy is left in UserDefaults.
+    func testSessionIsTheSingleSourceOfStyle() {
         let (d, store, voice) = make()
-        voice.selectWordForWord()
-        var s = store.session; s.style = .polish; store.session = s   // keyboard chip
-        let relaunched = VoicePreference(store: store, defaults: d)
-        XCTAssertTrue(relaunched.isWordForWord)
-        XCTAssertEqual(store.session.style, .strict, "init persists the normalized style for the keyboard and pipeline")
-        XCTAssertFalse(DictationCleanup.settings(store.session.style, options: CleanupSettings.options(d)).options.anyEnabled)
-        // The keyboard writes Polish again; refresh normalizes and persists it too.
-        s = store.session; s.style = .polish; store.session = s
+        voice.select(.professional)
+        XCTAssertNil(d.string(forKey: "style"))
+        var s = store.session; s.style = .tidy; store.session = s   // the keyboard's write
         voice.refresh()
-        XCTAssertEqual(voice.style, .strict)
-        XCTAssertEqual(CleanupSettings.options(d), .allOff)
-        XCTAssertEqual(store.session.style, .strict)
-        XCTAssertFalse(DictationCleanup.settings(store.session.style, options: CleanupSettings.options(d)).options.anyEnabled)
+        XCTAssertEqual(voice.style, .tidy)
+        XCTAssertEqual(VoicePreference(store: store, defaults: d).style, .tidy)
     }
 
-    /// A Natural upgrader seeds no model flag on either launch, so all-off and one switch back on stays Natural
-    /// rather than falling back to Polish.
-    func testNaturalUpgraderStaysNaturalAcrossLaunches() {
-        let (d, store, _) = make()
-        d.set("strict", forKey: "style")
-        var s = store.session; s.style = .strict; store.session = s
-        CleanupSettings.migrate(d, session: store)
-        CleanupSettings.migrate(d, session: store)
-        XCTAssertNil(CleanupSettings.storedModelStyle(d))
-        let voice = VoicePreference(store: store, defaults: d)
-        var o = CleanupSettings.options(d)
-        for flag in CleanupOptions.Flag.toggles { o[keyPath: flag.path] = false }
-        XCTAssertEqual(voice.switchesChanged(o), .strict)
-        o.fillers = true
-        XCTAssertEqual(voice.switchesChanged(o), .strict)
-        XCTAssertEqual(voice.style, .strict)
+    /// Regression (follow-up 6): a style picked on the keyboard chip persists — nothing reverts on the next
+    /// app open, and the pipeline reads the same style from the session.
+    func testKeyboardChipChoicePersists() {
+        for picked in Style.allCases {
+            let (d, store, voice) = make()
+            var s = store.session; s.style = picked; store.session = s   // the chip's write
+            voice.refresh()
+            XCTAssertEqual(voice.style, picked, "the chip's \(picked.label) pick was normalized away")
+            XCTAssertEqual(VoicePreference(store: store, defaults: d).style, picked, "a relaunch lost the chip's pick")
+        }
     }
 
-    func testRemovedStyleDecodesAsNatural() throws {
+    func testRemovedStyleDecodesAsTidy() throws {
         let json = Data(#"{"listening":false,"dictating":false,"level":0,"style":"faithful"}"#.utf8)
         let state = try JSONDecoder().decode(SessionState.self, from: json)
-        XCTAssertEqual(state.style, .strict)
+        XCTAssertEqual(state.style, .tidy)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = SharedStore(dir: dir)
         let id = UUID().uuidString
         try Data(#"[{"id":"\#(id)","raw":"a","cleaned":"A","style":"faithful","at":"2026-12-17T00:00:00Z","delivered":false}]"#.utf8).write(to: dir.appendingPathComponent("history.json"))
-        XCTAssertEqual(try store.readHistoryChecked().first?.style, .strict)
+        XCTAssertEqual(try store.readHistoryChecked().first?.style, .tidy)
     }
 }

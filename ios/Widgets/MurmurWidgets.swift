@@ -18,6 +18,7 @@ private struct Countdown: View {
     var body: some View {
         switch detail {
         case .failure(let message): Text(message)
+        case .paused: Text("Paused. Another app is using the microphone.")
         case .recording: Text("Recording")
         case .processing: Text("Writing it down…")
         case .countdown(let e) where e > .now:

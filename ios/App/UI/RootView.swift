@@ -127,19 +127,27 @@ private struct ListeningCard: View {
         }.row()
     }
     private var title: String {
-        switch session.state {
-        case .off: "Listening is off"
-        case .listening: "Listening"
-        case .dictating: "Recording"
-        case .processing: "Writing it down"
+        if session.interrupted {
+            "Paused"
+        } else {
+            switch session.state {
+            case .off: "Listening is off"
+            case .listening: "Listening"
+            case .dictating: "Recording"
+            case .processing: "Writing it down"
+            }
         }
     }
     private var detail: String {
-        switch session.state {
-        case .off: "Start listening to dictate from the Murmur keyboard."
-        case .listening: speech.state == .preparing ? "Preparing the speech model…" : session.remaining.map { "\(ListeningPace.label($0)) left" } ?? "Until you turn it off"
-        case .dictating: "Finish in the keyboard or here."
-        case .processing: "Your text is on its way."
+        if session.interrupted {
+            "Another app is using the microphone. Listening resumes when it is free."
+        } else {
+            switch session.state {
+            case .off: "Start listening to dictate from the Murmur keyboard."
+            case .listening: speech.state == .preparing ? "Preparing the speech model…" : speech.state == .unloaded ? "The speech model reloads when you dictate." : session.remaining.map { "\(ListeningPace.label($0)) left" } ?? "Until you turn it off"
+            case .dictating: "Finish in the keyboard or here."
+            case .processing: "Your text is on its way."
+            }
         }
     }
 }
@@ -260,11 +268,6 @@ struct DictionaryView: View {
 
 struct SettingsView: View {
     @ObservedObject private var voice = VoicePreference.shared
-    @AppStorage("cleanupFillers") private var fillers = true
-    @AppStorage("cleanupCorrections") private var corrections = true
-    @AppStorage("cleanupLists") private var lists = true
-    @AppStorage("cleanupPunctuation") private var punctuation = true
-    @AppStorage("cleanupSpokenCommands") private var spoken = true
     @AppStorage("keepListeningMinutes") private var keep = 15
     @AppStorage(ColdStartFeature.defaultsKey, store: ColdStartFeature.groupDefaults) private var coldStartControl = false
     @State private var confirmClear = false
@@ -283,10 +286,10 @@ struct SettingsView: View {
         case .downloading(let p): return "\(Int(((p ?? 0) * 100).rounded()))%"
         case .preparing: return "Preparing…"
         case .ready: return "Ready, 0.5 GB"
+        case .unloaded: return "Reloads on next use"
         case .failed: return "Stopped"
         }
     }
-    private var options: CleanupOptions { CleanupOptions(fillers: fillers, corrections: corrections, lists: lists, punctuation: punctuation, spoken: spoken) }
     private var keepLabel: String { keep == 0 ? "Off" : keep < 0 ? "Until I turn it off" : "\(keep) minutes" }
     private var retentionLabel: String { PhoneHistoryRetention(rawValue: historyRetention)?.label ?? "" }
     private var keyboardValue: String { !kb.seen ? "Not added" : kb.fullAccess ? "On" : "Full Access off" }
@@ -296,15 +299,8 @@ struct SettingsView: View {
             Screen("Settings") {
                 Menu {
                     Picker("Cleanup style", selection: styleBinding) { ForEach(Style.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) } }
-                    Button(GuideText.wordForWord) { voice.selectWordForWord(); reflect(.allOff) }
                 } label: { SettingRow(label: "Cleanup style", value: style.label, chevron: "chevron.up.chevron.down") }.ruledRow()
-                Text(options.anyEnabled ? style.help : "Every switch is off: your words stay as dictated, apart from dictionary spellings.").font(Fonts.body(13)).foregroundStyle(Palette.muted).ruledRow()
-                ForEach(CleanupOptions.Flag.toggles, id: \.self) { flag in
-                    HStack(spacing: 0) {
-                        Toggle(flag.title, isOn: switchBinding(flag, binding(for: flag))).font(Fonts.body(16)).foregroundStyle(Palette.ink).tint(Palette.blue)
-                        InfoButton(text: flag.help(inMode: false))
-                    }.ruledRow()
-                }
+                Text(style.help).font(Fonts.body(13)).foregroundStyle(Palette.muted).ruledRow()
                 Menu {
                     Picker("Keep listening for", selection: $keep) { Text("Off").tag(0); Text("5 minutes").tag(5); Text("15 minutes").tag(15); Text("Until I turn it off").tag(-1) }
                 } label: { SettingRow(label: "Keep listening for", value: keepLabel, chevron: "chevron.up.chevron.down") }.ruledRow()
@@ -352,38 +348,11 @@ struct SettingsView: View {
         .onAppear { refreshKeyboard(); voice.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in refreshKeyboard(); voice.refresh() }
     }
-    /// Only a pick in the style menu runs `select` (which stores the Polish and Professional flags). The switches
-    /// write the switches directly in `switchBinding`, so going all off must not pass through here and clear them.
+    /// Only a pick in the style menu runs `select`, which persists the style to the shared session.
     private var styleBinding: Binding<String> {
         Binding(get: { style.rawValue }, set: { v in
-            reflect(voice.select(Style.stored(v)))
+            _ = voice.select(Style.stored(v))
         })
-    }
-    private func binding(for flag: CleanupOptions.Flag) -> Binding<Bool> {
-        switch flag {
-        case .fillers: $fillers
-        case .corrections: $corrections
-        case .lists: $lists
-        case .punctuation: $punctuation
-        case .spoken: $spoken
-        case .polish, .professional: .constant(false)
-        }
-    }
-    private func switchBinding(_ flag: CleanupOptions.Flag, _ value: Binding<Bool>) -> Binding<Bool> {
-        Binding(get: { value.wrappedValue }, set: { new in
-            value.wrappedValue = new
-            var o = options
-            o[keyPath: flag.path] = new
-            voice.switchesChanged(o)
-        })
-    }
-    /// Toggles changed from a style change (Polish or Professional restores the standard edits).
-    private func reflect(_ o: CleanupOptions) {
-        if fillers != o.fillers { fillers = o.fillers }
-        if corrections != o.corrections { corrections = o.corrections }
-        if lists != o.lists { lists = o.lists }
-        if punctuation != o.punctuation { punctuation = o.punctuation }
-        if spoken != o.spoken { spoken = o.spoken }
     }
     private func refreshKeyboard() {
         if AppEnv.uitest { kb = KeyboardFlags(seen: true, fullAccess: true); return }
