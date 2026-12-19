@@ -23,6 +23,24 @@ final class GuidePreviewStateTests: XCTestCase {
         XCTAssertTrue(s.isSample); XCTAssertNil(s.pace); XCTAssertNil(s.captureNotice)
     }
 
+    func testCancelRecordingDiscardsOnlyBusyStates() {
+        var s = GuidePreviewState()
+        s.startRecording()
+        s.cancelRecording()
+        XCTAssertEqual(s.capture, .idle)
+        XCTAssertFalse(s.isBusy)
+        s.startRecording(); s.stopRecording()
+        XCTAssertEqual(s.capture, .transcribing)
+        s.cancelRecording()
+        XCTAssertEqual(s.capture, .idle)
+        s.finish(text: "one two three four five", seconds: 2)
+        s.cancelRecording()
+        XCTAssertEqual(s.heardText, "one two three four five", "a finished dictation stays")
+        s.useSample()
+        s.cancelRecording()
+        XCTAssertTrue(s.isSample, "a sample stays")
+    }
+
     func testRuleStylesReadyModelStylesWaitThenFail() {
         var s = GuidePreviewState()
         s.finish(text: "um hello there", seconds: 2)

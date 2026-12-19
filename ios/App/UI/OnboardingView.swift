@@ -105,7 +105,7 @@ struct OnboardingView: View {
                 Text(setupError).font(Fonts.body(14)).foregroundStyle(Palette.muted)
                 if downloadTask == nil { Button("Retry download") { startDownloads() }.font(Fonts.body(14)).foregroundStyle(Palette.blue) }
             }
-            Button("Use a Sample Sentence") { guide.useSample(); next() }.font(Fonts.body(14)).foregroundStyle(Palette.blue).frame(maxWidth: .infinity, minHeight: 44)
+            Button("Use a Sample Sentence") { leaveSay(); guide.useSample(); next() }.font(Fonts.body(14)).foregroundStyle(Palette.blue).frame(maxWidth: .infinity, minHeight: 44)
             Button("Continue") { if guide.heardText == nil { guide.useSample() }; next() }.buttonStyle(PillButton()).disabled(mic == .unknown || guide.isBusy)
         }
         .task {
@@ -114,15 +114,26 @@ struct OnboardingView: View {
             mic = ok ? .granted : .denied
             startDownloads()
         }
+        // Leaving the recording page by any route (a sample sentence, another page, closing the guide) stops the mic.
+        .onDisappear { leaveSay() }
     }
+
+    /// Stops a recording in progress and discards it: nothing is transcribed or kept.
+    private func leaveSay() { leaveGuideRecording(guide: &guide, recorder: recorder) }
 
     private func toggleRecording() {
         recordError = nil
         if guide.capture == .recording {
             guide.stopRecording()
             Task {
-                do { let r = try await recorder.stop(); guide.finish(text: r.text, seconds: r.seconds) }
-                catch { guide.failTranscription() }
+                do {
+                    let r = try await recorder.stop()
+                    guard guide.capture == .transcribing else { return } // Left the page while transcribing: discard the result.
+                    guide.finish(text: r.text, seconds: r.seconds)
+                } catch {
+                    guard guide.capture == .transcribing else { return }
+                    guide.failTranscription()
+                }
             }
         } else {
             do { try recorder.start(); guide.startRecording() } catch { recordError = error.localizedDescription }
