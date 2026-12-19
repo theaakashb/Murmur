@@ -16,14 +16,14 @@ struct BenchmarkView: View {
                 }
                 Text("Measures speed and memory on this phone.").font(Fonts.body()).foregroundStyle(Palette.muted)
                 if info {
-                    Text("Downloads the cleanup models if missing. The background run keeps listening on, asks you to leave the app, then runs the same suite after a few seconds. Results are saved in Documents.")
+                    Text("Downloads the cleanup models if missing. The background run keeps Murmur ready in the background, asks you to leave the app, then runs the same suite after a few seconds. Results are saved in Documents.")
                         .font(Fonts.body(14)).foregroundStyle(Palette.muted)
                 }
                 HStack {
                     Button("Run") { Task { await runner.runAll(phase: "foreground") } }
                     Button("Run in background") { Task { await background() } }
                 }.buttonStyle(.borderedProminent).disabled(runner.running || waiting)
-                if waiting { Text("Listening. Leave the app now.").font(Fonts.body()) }
+                if waiting { Text("Ready. Leave the app now.").font(Fonts.body()) }
                 if runner.running { ProgressView() }
                 if let s = runner.report.sessionAliveSec { Text("Session alive \(BenchMath.fmt(s)) s").font(Fonts.body(14)) }
                 ForEach(runner.report.entries, id: \.name) { e in

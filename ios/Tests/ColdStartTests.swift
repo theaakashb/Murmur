@@ -817,14 +817,14 @@ final class ColdStartTests: XCTestCase {
                                          (processing, .countdown(future), "ear"),
                                          (listening, .countdown(future), "ear")] {
             let p = ListeningActivityPresentation(state: state, coldStart: false)
-            XCTAssertEqual(p.title, "Murmur is listening")
+            XCTAssertEqual(p.title, "Murmur is ready")
             XCTAssertEqual(p.symbol, "waveform")
             XCTAssertEqual(p.compactSymbol, compact)
             XCTAssertEqual(p.action, .stop, "flag off: the activity always shows Stop, never Finish")
             XCTAssertEqual(p.detail, detail)
         }
         let off = ListeningActivityPresentation(state: failed, coldStart: false)
-        XCTAssertEqual(off.title, "Murmur is listening")
+        XCTAssertEqual(off.title, "Murmur is ready")
         XCTAssertEqual(off.action, .stop)
         XCTAssertEqual(off.detail, .listening)
 

@@ -285,7 +285,7 @@ private struct EchoPipeline: DictationPipeline {
         await history.drain()
         await session.recoveryScanned()
         XCTAssertEqual(store.pending?.request, request)
-        XCTAssertEqual(store.pending?.failure, "Listening stopped.", "a result was delivered after Stop")
+        XCTAssertEqual(store.pending?.failure, "Murmur stopped.", "a result was delivered after Stop")
         XCTAssertNil(store.readDeliveryRecord(recording: recording))
         XCTAssertEqual(try archive.recordings(), [recording], "audio lost when stopped during the History write")
         XCTAssertEqual(session.recoverable, [recording])

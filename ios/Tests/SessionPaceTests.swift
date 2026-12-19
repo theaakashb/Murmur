@@ -43,4 +43,24 @@ final class SessionPaceTests: XCTestCase {
         KeepListening.always.store(d)
         XCTAssertEqual(KeepListening.stored(d), .always)
     }
+
+    /// The stay-ready note must stay truthful: the microphone is open (orange dot) and only a 0.5 s pre-roll is kept.
+    func testStayReadyNoteDoesNotClaimTheMicIsOff() {
+        let note = SettingsCopy.stayReadyNote
+        XCTAssertTrue(note.contains("microphone stays open"))
+        XCTAssertTrue(note.contains("orange dot"))
+        XCTAssertTrue(note.contains("half second"))
+        for claim in ["microphone is off", "mic is off", "not listening", "never uses the microphone"] {
+            XCTAssertFalse(note.lowercased().contains(claim), claim)
+        }
+    }
+
+    /// Idle-ready Live Activity says "ready", never "listening"; recording is only claimed while dictating.
+    func testLiveActivityCallsIdleReady() {
+        var s = ListeningActivityAttributes.ContentState(expiresAt: nil, dictating: false)
+        XCTAssertEqual(ListeningActivityPresentation(state: s, coldStart: false).title, "Murmur is ready")
+        XCTAssertEqual(ListeningActivityPresentation(state: s, coldStart: false).detail, .listening)
+        s.dictating = true
+        XCTAssertEqual(ListeningActivityPresentation(state: s, coldStart: false).detail, .recording)
+    }
 }

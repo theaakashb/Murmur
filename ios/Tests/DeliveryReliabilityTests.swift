@@ -63,7 +63,7 @@ final class DeliveryReliabilityTests: XCTestCase {
     }
 
     /// Regression: with Keep listening = Off, a keyboard dictation that reached the live recording state and finished
-    /// must deliver its text; ending the session after success must not tell the keyboard "Listening stopped.".
+    /// must deliver its text; ending the session after success must not tell the keyboard "Murmur stopped.".
     func testOffEndsLiveKeyboardDictationWithoutOverwritingTheDeliveredResult() async throws {
         let root = tempDir()
         let defaults = UserDefaults(suiteName: UUID().uuidString)!
@@ -135,7 +135,7 @@ final class DeliveryReliabilityTests: XCTestCase {
 
         XCTAssertEqual(session.state, .off)
         XCTAssertEqual(store.pending?.request, req)
-        XCTAssertEqual(store.pending?.failure, "Listening stopped.")
+        XCTAssertEqual(store.pending?.failure, "Murmur stopped.")
     }
 
     /// A delivered keyboard result keeps its recording until the matching request/result acknowledgement arrives.

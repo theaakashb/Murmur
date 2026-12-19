@@ -23,7 +23,7 @@ private struct Countdown: View {
         case .processing: Text("Writing it down…")
         case .countdown(let e) where e > .now:
             Text(timerInterval: Date.now...e, countsDown: true).monospacedDigit()
-        case .countdown, .listening: Text("Listening")
+        case .countdown, .listening: Text("Ready in the background")
         }
     }
 }
@@ -32,7 +32,7 @@ private struct StopButton: View {
     var body: some View {
         Button(intent: StopListeningIntent()) { Image(systemName: "stop.fill").frame(minWidth: 44, minHeight: 44) }
             .buttonStyle(.plain)
-            .accessibilityLabel("Stop listening")
+            .accessibilityLabel("Stop staying ready")
     }
 }
 

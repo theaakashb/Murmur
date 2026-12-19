@@ -7,7 +7,7 @@ struct ListeningActivityAttributes: ActivityAttributes {
         var expiresAt: Date?     // nil while dictating
         var dictating: Bool
         var processing: Bool? = nil
-        var paused: Bool? = nil   // another app took the microphone; listening resumes when the interruption ends
+        var paused: Bool? = nil   // another app took the microphone; ready again when the interruption ends
         var failure: String? = nil   // shown briefly when a system Control could not start recording
     }
 }
@@ -34,7 +34,7 @@ struct ListeningActivityPresentation: Equatable {
             detail = .paused
             action = .stop
         } else if !coldStart {
-            title = "Murmur is listening"
+            title = "Murmur is ready"
             symbol = "waveform"
             compactSymbol = state.dictating ? "mic.fill" : "ear"
             detail = state.dictating ? .recording : (state.expiresAt.map { .countdown($0) } ?? .listening)
@@ -58,7 +58,7 @@ struct ListeningActivityPresentation: Equatable {
             detail = .processing
             action = .stop
         } else {
-            title = "Murmur is listening"
+            title = "Murmur is ready"
             symbol = "waveform"
             compactSymbol = "ear"
             detail = state.expiresAt.map { .countdown($0) } ?? .listening
