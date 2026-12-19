@@ -43,7 +43,6 @@ final class ListeningSession: ObservableObject {
     static let shared = ListeningSession(store: SharedStore(), history: HistoryManager.shared)
 
     @Published private(set) var state: State = .off
-    @Published private(set) var remaining: TimeInterval?     // keep-listening countdown; nil unless idle-listening
     @Published private(set) var level: Float = 0
     @Published private(set) var lastResult: DictationResult?
     @Published private(set) var lastError: String?
@@ -211,7 +210,7 @@ final class ListeningSession: ObservableObject {
         audio.stop()
         AudioLog.add("stop: session off (was \(state)\(aborted.map { ", request \(Self.short($0)) unanswered" } ?? ""))")
         interrupted = false; restartScheduled = false; lastLevelWrite = .distantPast; lastTick = nil
-        state = .off; expiresAt = nil; remaining = nil; armedKeep = nil; level = 0
+        state = .off; expiresAt = nil; armedKeep = nil; level = 0
         persist()
         live.end()
     }
@@ -243,7 +242,7 @@ final class ListeningSession: ObservableObject {
             refreshRecovery()
         } catch { lastError = "Could not save recording: \(error.localizedDescription)"; return }
         requestID = source == .keyboard ? store.request?.id : nil
-        state = .dictating; expiresAt = nil; remaining = nil
+        state = .dictating; expiresAt = nil
         persist(); live.update(liveState)
         if let p = pipeline() { let style = style; Task { await p.warm(style: style) } }
     }
@@ -562,7 +561,7 @@ final class ListeningSession: ObservableObject {
         let keep = KeepListening.stored(defaults)
         let e = ListeningPace.expiry(keep: keep, lastActivity: Date())
         armedKeep = keep
-        expiresAt = e; remaining = e.map { ListeningPace.remaining(expiresAt: $0, now: Date()) }
+        expiresAt = e
     }
 
     /// Result text nobody picked up must not sit in the shared container, and a retained keyboard recording
@@ -608,9 +607,8 @@ final class ListeningSession: ObservableObject {
         }
     }
 
-    private func tick() {
+    func tick(now: Date = Date()) {
         // The keyboard gives up when this heartbeat is more than a few seconds old: record any gap while it is watched.
-        let now = Date()
         if let last = lastTick, now.timeIntervalSince(last) > 3, state == .dictating || state == .processing {
             AudioLog.add(String(format: "heartbeat gap %.1fs while %@", now.timeIntervalSince(last), state == .dictating ? "recording" : "processing"))
         }
@@ -619,8 +617,9 @@ final class ListeningSession: ObservableObject {
         touch()
         // Any writer of the preference (Settings, a restore) counts, not only the Settings screen's own call.
         if state == .listening, KeepListening.stored(defaults) != armedKeep { applyKeepListening() }
+        // Only ends the session on time: nothing on screen counts down, so an idle tick publishes nothing.
         guard state == .listening, let e = expiresAt else { return }
-        if ListeningPace.isExpired(expiresAt: e, now: Date()) { stop() } else { remaining = ListeningPace.remaining(expiresAt: e, now: Date()) }
+        if ListeningPace.isExpired(expiresAt: e, now: now) { stop() }
     }
 
     /// Refreshes the session heartbeat without broadcasting a state change. Only a dictation or its

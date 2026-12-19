@@ -36,7 +36,7 @@ struct ListeningActivityPresentation: Equatable {
         } else if !coldStart {
             title = "Murmur is ready"
             symbol = "waveform"
-            compactSymbol = state.dictating ? "mic.fill" : "ear"
+            compactSymbol = state.dictating ? "mic.fill" : "waveform"
             detail = state.dictating ? .recording : .listening   // no countdown: a ticking timer read as recording
             action = .stop
         } else if let failure = state.failure {
@@ -60,7 +60,7 @@ struct ListeningActivityPresentation: Equatable {
         } else {
             title = "Murmur is ready"
             symbol = "waveform"
-            compactSymbol = "ear"
+            compactSymbol = "waveform"
             detail = .listening
             action = .stop
         }
