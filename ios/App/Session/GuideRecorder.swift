@@ -26,6 +26,13 @@ import AVFoundation
     /// so it reloads while the user talks instead of leaving the button disabled with nothing to reload it.
     static func canStart(_ state: SpeechModelState) -> Bool { state == .ready || state == .unloaded }
 
+    /// Whether the guide's one button ("Start dictating" / "Finish dictation") accepts a tap. Readiness gates only
+    /// Start: while recording, Finish stays enabled even if the model is reloading or the reload failed, so the mic
+    /// can always be stopped.
+    static func buttonEnabled(capture: GuidePreviewState.Capture, micGranted: Bool, state: SpeechModelState) -> Bool {
+        capture != .transcribing && micGranted && (capture == .recording || canStart(state))
+    }
+
     func stop() async throws -> (text: String, seconds: Double) {
         let seconds = Date().timeIntervalSince(startedAt)
         let samples = mic.endCapture().samples

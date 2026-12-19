@@ -95,7 +95,7 @@ struct OnboardingView: View {
             }
             if !AppEnv.uitest {
                 Button(guide.capture == .recording ? "Finish dictation" : guide.capture == .transcribing ? "Transcribing…" : "Start dictating") { toggleRecording() }
-                    .buttonStyle(PillButton(kind: .blue)).disabled(guide.capture == .transcribing || mic != .granted || !GuideRecorder.canStart(speech.state))
+                    .buttonStyle(PillButton(kind: .blue)).disabled(!GuideRecorder.buttonEnabled(capture: guide.capture, micGranted: mic == .granted, state: speech.state))
             }
             if let recordError { Text(recordError).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
             if mic == .denied { Text(GuideText.micDenied.replacingOccurrences(of: "System Settings", with: "Settings")).font(Fonts.body(14)).foregroundStyle(Palette.muted) }

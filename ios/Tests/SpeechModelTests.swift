@@ -221,6 +221,48 @@ final class SpeechModelTests: XCTestCase {
         XCTAssertTrue(GuideRecorder.canStart(.ready))
     }
 
+    /// Regression (review B2): after an unload, Start warms the model; while the reload is in flight and after it
+    /// fails, Finish dictation stays enabled so the mic can be stopped, and stopping leaves the guide out of recording.
+    func testGuideFinishStaysEnabledWhileTheModelReloadsAndAfterAReloadFailure() async throws {
+        let gate = Gate()
+        let fake = FakeTranscriber()
+        let speech = makeModel(fake)
+        try await speech.prepare()
+        await speech.unload()
+        XCTAssertEqual(speech.state, .unloaded)
+
+        let recorder = GuideRecorder(speech: speech)
+        var guide = GuidePreviewState()
+        guide.startRecording()
+        fake.gate = gate
+        recorder.warm()   // what start() does once the mic is running
+        let deadline = Date().addingTimeInterval(5)
+        while speech.state != .preparing && Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(speech.state, .preparing, "starting did not reload the unloaded model")
+        XCTAssertTrue(GuideRecorder.buttonEnabled(capture: guide.capture, micGranted: true, state: speech.state),
+                      "Finish dictation was disabled while the model reloaded")
+        XCTAssertFalse(GuideRecorder.buttonEnabled(capture: .idle, micGranted: true, state: speech.state),
+                       "Start dictating must stay disabled while the model prepares")
+
+        fake.loadError = FakeError()
+        gate.open()
+        do { try await speech.prepare(); XCTFail("expected the reload to fail") } catch {}
+        if case .failed = speech.state {} else { XCTFail("a failed reload shows as failed, got \(speech.state)") }
+        XCTAssertTrue(GuideRecorder.buttonEnabled(capture: guide.capture, micGranted: true, state: speech.state),
+                      "Finish dictation was disabled after a failed reload")
+        XCTAssertFalse(GuideRecorder.buttonEnabled(capture: .idle, micGranted: true, state: speech.state),
+                       "Start dictating must stay disabled after a failed reload")
+
+        // Tapping Finish stops recording; the failed reload fails the transcription and the guide leaves recording.
+        guide.stopRecording()
+        XCTAssertEqual(guide.capture, .transcribing)
+        XCTAssertFalse(GuideRecorder.buttonEnabled(capture: guide.capture, micGranted: true, state: speech.state))
+        do { _ = try await recorder.stop(); XCTFail("expected the failed reload to fail the transcription") }
+        catch { guide.failTranscription() }
+        XCTAssertEqual(guide.capture, .nothingHeard)
+        XCTAssertFalse(guide.isBusy, "the guide stayed busy after Finish")
+    }
+
     /// The model reports whether its files are on disk, for the cold-start gate (follow-up 3).
     func testHasFilesFollowsTheFilesOnDisk() {
         var files = false
