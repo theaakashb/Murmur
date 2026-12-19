@@ -217,8 +217,15 @@ struct OnboardingView: View {
     private func loadPreviews() async {
         if guide.capture == .idle || guide.capture == .nothingHeard { guide.useSample() }
         guard let raw = guide.heardText else {
-            // The sample's written-out styles stand in only while the cleanup model could produce them.
-            guide.begin(rules: GuidePreviews.sample(sample, cleanupReady: cleanupReady))
+            // The sample's written-out styles stand in only once the cleanup model loads on this phone; a model that
+            // cannot load fails them, so the page offers Tidy alone and Continue saves Tidy.
+            if AppEnv.uitest { guide.begin(rules: GuidePreviews.sample(sample, cleanupReady: cleanupReady)); return }
+            guide.begin(rules: GuidePreviews.sample(sample, cleanupReady: false))
+            guard cleanupReady else { return }
+            let loads = await DictationCleanup.shared.prepareModel()
+            guard !Task.isCancelled else { return }
+            let written = GuidePreviews.sample(sample, cleanupReady: true)
+            for style in GuidePreviewState.modelStyles { guide.set(style, loads ? written[style] : nil) }
             return
         }
         if guide.previews.isEmpty || guide.previews.values.contains(.failed) { guide.begin(rules: GuidePreviews.instant(raw)) }
