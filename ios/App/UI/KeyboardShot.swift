@@ -21,10 +21,12 @@ struct KeyboardShot: View {
             model.phase = .keys; model.undo = nil
             if state == "listening" { model.phase = .talking; model.levels = [0.2, 0.5, 0.9, 0.6, 0.8, 0.4, 0.15] }
             if state == "typed" { model.undo = .init(typed: "", rawTyped: "") }
+            #if DEBUG
             if state == "confirm" {
                 model.phase = .confirm
                 model.confirmationText = "Hey Sam, I’m running about fifteen minutes late because the train stopped outside the station. Can you start without me? I’ll order the coffee when I get there, and I’ll bring the printed notes for the afternoon review. If the meeting runs long, could you push the follow-up to Thursday morning? I’ll send the updated numbers tonight once I’ve had a chance to check them against the spreadsheet."
             }
+            #endif
             model.listening = state == "idle"; model.listeningUntil = state == "idle" ? Date().addingTimeInterval(12 * 60 + 30) : nil
         }
     }
