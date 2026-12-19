@@ -13,7 +13,7 @@ struct MurmurWidgetsBundle: WidgetBundle {
     }
 }
 
-private struct Countdown: View {
+private struct ActivityDetail: View {
     let detail: ListeningActivityPresentation.Detail
     var body: some View {
         switch detail {
@@ -21,9 +21,7 @@ private struct Countdown: View {
         case .paused: Text("Paused. Another app is using the microphone.")
         case .recording: Text("Recording")
         case .processing: Text("Writing it down…")
-        case .countdown(let e) where e > .now:
-            Text(timerInterval: Date.now...e, countsDown: true).monospacedDigit()
-        case .countdown, .listening: Text("Ready in the background")
+        case .listening: Text("Ready in the background")
         }
     }
 }
@@ -66,7 +64,7 @@ struct ListeningLiveActivity: Widget {
                 Image(systemName: presentation(ctx.state).symbol).foregroundStyle(blue).font(.title2)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(presentation(ctx.state).title).font(.headline)
-                    Countdown(detail: presentation(ctx.state).detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    ActivityDetail(detail: presentation(ctx.state).detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
                 Spacer()
                 ActivityAction(action: presentation(ctx.state).action)
@@ -78,7 +76,7 @@ struct ListeningLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.leading) { Image(systemName: presentation(ctx.state).symbol).foregroundStyle(blue).padding(.leading, 6) }
                 DynamicIslandExpandedRegion(.trailing) { ActivityAction(action: presentation(ctx.state).action) }
                 DynamicIslandExpandedRegion(.center) { Text(presentation(ctx.state).title).font(.headline) }
-                DynamicIslandExpandedRegion(.bottom) { Countdown(detail: presentation(ctx.state).detail).foregroundStyle(.secondary).lineLimit(2) }
+                DynamicIslandExpandedRegion(.bottom) { ActivityDetail(detail: presentation(ctx.state).detail).foregroundStyle(.secondary).lineLimit(2) }
             } compactLeading: {
                 Image(systemName: "waveform").foregroundStyle(blue)
             } compactTrailing: {

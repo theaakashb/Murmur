@@ -16,7 +16,7 @@ struct ListeningActivityAttributes: ActivityAttributes {
 /// copy appear only while `coldStart` (the feature flag) is on; with it off the activity matches the original design.
 struct ListeningActivityPresentation: Equatable {
     enum Action: Equatable { case stop, finish, none }
-    enum Detail: Equatable { case failure(String), paused, recording, processing, countdown(Date), listening }
+    enum Detail: Equatable { case failure(String), paused, recording, processing, listening }
 
     let title: String
     let symbol: String
@@ -37,7 +37,7 @@ struct ListeningActivityPresentation: Equatable {
             title = "Murmur is ready"
             symbol = "waveform"
             compactSymbol = state.dictating ? "mic.fill" : "ear"
-            detail = state.dictating ? .recording : (state.expiresAt.map { .countdown($0) } ?? .listening)
+            detail = state.dictating ? .recording : .listening   // no countdown: a ticking timer read as recording
             action = .stop
         } else if let failure = state.failure {
             title = "Murmur couldn't record"
@@ -61,7 +61,7 @@ struct ListeningActivityPresentation: Equatable {
             title = "Murmur is ready"
             symbol = "waveform"
             compactSymbol = "ear"
-            detail = state.expiresAt.map { .countdown($0) } ?? .listening
+            detail = .listening
             action = .stop
         }
     }

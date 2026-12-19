@@ -814,8 +814,8 @@ final class ColdStartTests: XCTestCase {
         let failed = ListeningActivityAttributes.ContentState(expiresAt: nil, dictating: false, failure: "Microphone access is off.")
 
         for (state, detail, compact) in [(dictating, ListeningActivityPresentation.Detail.recording, "mic.fill"),
-                                         (processing, .countdown(future), "ear"),
-                                         (listening, .countdown(future), "ear")] {
+                                         (processing, .listening, "ear"),
+                                         (listening, .listening, "ear")] {
             let p = ListeningActivityPresentation(state: state, coldStart: false)
             XCTAssertEqual(p.title, "Murmur is ready")
             XCTAssertEqual(p.symbol, "waveform")
