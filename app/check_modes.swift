@@ -375,13 +375,21 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
             let emailSpy = MockCloudCleaner { _ in emailText }
             p.cloudCleaner = emailSpy; p.engineCleaner = emailSpy
             let style = DictationStyle(mode: mode, settings: p.settings, context: ScreenContext(selected: "secret", clipboard: "", window: ""))
-            check(style.usesModel && style.context != nil && DictationStyle.needsScreenContext(mode: mode, modes: [], settings: p.settings), "the Email rewrite still uses the model under Tidy and gets screen context when it is on")
+            check(style.usesModel && style.context == nil && !DictationStyle.needsScreenContext(mode: mode, modes: [], settings: p.settings), "the Email rewrite still uses the model under Tidy and captures no screen context it never sends")
             let out = await p.processAsync(emailRaw, style: style)
             check(emailSpy.messages.count == 1, "Email \(label) calls the rewrite once: \(emailSpy.messages.count)")
             check(out.outcome == .insert(emailText) && out.cleanupPath == .modelAccepted && !out.contextUsed, "Email \(label) inserts the rewrite: \(out.outcome)")
         }
-        check(DictationStyle.needsScreenContext(mode: nil, modes: WritingMode.presets, settings: p.settings), "an enabled preset a trigger word could pick captures screen context under Tidy")
-        check(!DictationStyle.needsScreenContext(mode: tidyMode, modes: [], settings: p.settings) && DictationStyle(mode: nil, settings: p.settings, context: ScreenContext(selected: "s", clipboard: "", window: "")).context == nil, "plain Tidy dictation, globally or in a mode without a rewrite, captures none")
+        // Tidy captures no screen context, plain dictation or preset rewrite (also as a trigger candidate), because it never sends it.
+        let tidyContext = ScreenContext(selected: "s", clipboard: "", window: "")
+        for preset in WritingMode.presets {
+            check(DictationStyle(mode: preset, settings: p.settings, context: tidyContext).context == nil
+                  && !DictationStyle.needsScreenContext(mode: preset, modes: [], settings: p.settings), "\(preset.name) under Tidy captures no screen context")
+        }
+        check(!DictationStyle.needsScreenContext(mode: nil, modes: WritingMode.presets, settings: p.settings), "an enabled preset a trigger word could pick captures no screen context under Tidy")
+        check(!DictationStyle.needsScreenContext(mode: tidyMode, modes: [], settings: p.settings) && DictationStyle(mode: nil, settings: p.settings, context: tidyContext).context == nil, "plain Tidy dictation, globally or in a mode without a rewrite, captures none")
+        var modelMode = WritingMode(); modelMode.options = CleanupOptions(punctuation: true, polish: true, spoken: true); modelMode.screenContext = true
+        check(DictationStyle(mode: modelMode, settings: p.settings, context: tidyContext).context == tidyContext && DictationStyle.needsScreenContext(mode: modelMode, modes: [], settings: p.settings), "a Polish mode under Tidy's global style still captures screen context when it is on")
         var contextOff = WritingMode.presets[1]; contextOff.screenContext = false
         check(!DictationStyle.needsScreenContext(mode: contextOff, modes: [], settings: p.settings), "a rewrite with screen context off captures none under Tidy")
         check(!DictationStyle.preloadsModel(startMode: nil, modes: WritingMode.presets, settings: p.settings), "plain Tidy dictation with enabled presets preloads no model")

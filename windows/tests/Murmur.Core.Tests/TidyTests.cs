@@ -57,8 +57,8 @@ public class TidyTests
         // The Local model rewrites presets itself (cloud cleaner); a Custom Provider rewrites through the engine.
         var p = provider == ProviderID.LocalModel ? Coordinator(spy) : Coordinator(new MockProvider(_ => "UNUSED"), spy);
         var style = Style(p, mode, Secret);
-        Assert.True(style.UsesModel && style.Context is not null, "the rewrite still uses the model under Tidy and keeps screen context when it is on");
-        Assert.True(DictationStyle.NeedsScreenContext(mode, [], p.Settings.Options, true), "and captures it");
+        Assert.True(style.UsesModel && style.Context is null, "the rewrite still uses the model under Tidy and captures no screen context it never sends");
+        Assert.False(DictationStyle.NeedsScreenContext(mode, [], p.Settings.Options, true), "and captures none");
         var output = await p.ProcessAsync("hi anna please send the report by friday thanks", style);
         Assert.Single(spy.Messages);
         Assert.Equal(emailText, output.Text);
@@ -86,17 +86,22 @@ public class TidyTests
     [Fact]
     public void ScreenContextUnderTidy()
     {
+        // Tidy never sends screen context, plain dictation or preset rewrite, so it captures none.
         foreach (var preset in WritingMode.Presets)
         {
-            Assert.NotNull(DictationStyle.ForMode(preset, Tidy, true, Secret).Context);
-            Assert.True(DictationStyle.NeedsScreenContext(preset, [], Tidy, true), $"{preset.Name} under Tidy gets screen context");
+            Assert.Null(DictationStyle.ForMode(preset, Tidy, true, Secret).Context);
+            Assert.False(DictationStyle.NeedsScreenContext(preset, [], Tidy, true), $"{preset.Name} under Tidy captures no screen context");
         }
-        Assert.True(DictationStyle.NeedsScreenContext(null, WritingMode.Presets, Tidy, true), "an enabled preset a trigger word could pick captures it");
+        Assert.False(DictationStyle.NeedsScreenContext(null, WritingMode.Presets, Tidy, true), "an enabled preset a trigger word could pick captures none");
         var tidyMode = new WritingMode { Options = Tidy, ScreenContext = true, Triggers = ["tidy mode"] };
         Assert.False(DictationStyle.NeedsScreenContext(tidyMode, [], Tidy, true));
         Assert.False(DictationStyle.NeedsScreenContext(null, [tidyMode], Tidy, true));
         Assert.Null(DictationStyle.ForMode(null, Tidy, true, Secret).Context); // plain Tidy captures none
         Assert.False(DictationStyle.NeedsScreenContext(WritingMode.Presets[1] with { ScreenContext = false }, [], Tidy, true)); // context off: none
+        // A model style under a global Tidy still takes it when screen context is on.
+        var polishMode = new WritingMode { Options = CleanupStyle.Polish.Options(), ScreenContext = true };
+        Assert.NotNull(DictationStyle.ForMode(polishMode, Tidy, true, Secret).Context);
+        Assert.True(DictationStyle.NeedsScreenContext(polishMode, [], Tidy, true), "a Polish mode still captures it");
         // Natural on the Local model still takes it, as before.
         Assert.True(DictationStyle.NeedsScreenContext(null, [], CleanupOptions.Standard, true, localModel: true));
     }

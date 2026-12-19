@@ -59,20 +59,21 @@ struct DictationStyle: Equatable, Sendable {
         options.trustModel = settings.options.trustModel
         transform = mode?.transform
         usesEngine = mode != nil
-        // With every option off nothing runs, and plain Tidy sends nothing. Natural keeps it: the Local model cleans Natural with it
-        // (the app reads it only then). A mode's rewrite keeps it under Tidy, as on the removed Local rules route.
+        // With every option off nothing runs, and Tidy sends nothing: a mode's rewrite under Tidy runs its own fixed prompt,
+        // which carries no screen context. Natural keeps it: the Local model cleans Natural with it (the app reads it only then).
         if !sendsContext { self.context = nil }
     }
 
-    /// Whether this dictation may carry screen context: a cleanup style that uses the route, or a mode's rewrite (under Tidy too).
-    var sendsContext: Bool { options.usesRoute || (options.tidy && transform != nil) }
+    /// Whether this dictation may carry screen context: only a cleanup style that uses the route. Tidy never sends it
+    /// (a mode's rewrite under Tidy takes none), so a Tidy dictation captures none.
+    var sendsContext: Bool { options.usesRoute }
 
     /// Trigger modes are chosen after transcription, so capture for any enabled candidate that needs it.
     /// `localModel`: the cleanup route is the Local model, which also runs Natural as a model pass.
     static func needsScreenContext(mode: WritingMode?, modes: [WritingMode], settings: ProcessingSettings, localModel: Bool = false) -> Bool {
         func needs(_ mode: WritingMode?) -> Bool {
             let style = DictationStyle(mode: mode, settings: settings)
-            // Plain Tidy drops context (`init(mode:settings:context:)`), so it captures none; a mode's rewrite under Tidy still does.
+            // Tidy drops context (`init(mode:settings:context:)`), so it captures none, a mode's rewrite under Tidy included.
             return (mode?.screenContext ?? settings.screenContext) && style.sendsContext && (style.usesModel || (localModel && !style.usesEngine && style.options.usesRoute))
         }
         return needs(mode) || modes.contains { $0.enabled && !$0.triggers.isEmpty && needs($0) }
