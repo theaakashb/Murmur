@@ -4,7 +4,7 @@ import Foundation
 
 enum ModelID: CaseIterable { case murmurCleanupQ8, lfmStockQ4 }
 
-enum ModelStoreError: Error { case badStatus(Int), checksumMismatch }
+enum ModelStoreError: Error { case badStatus(Int), checksumMismatch, unsupported }
 
 /// Downloads the cleanup GGUFs into Application Support, verified against the pinned SHA-256, and the speech model.
 @MainActor final class ModelStore: ObservableObject {
@@ -26,8 +26,13 @@ enum ModelStoreError: Error { case badStatus(Int), checksumMismatch }
     @Published var progress: [ModelID: Double] = [:]
 
     private nonisolated let directory: URL
+    private let cleanupSupported: () -> Bool
 
-    init(directory: URL = URL.applicationSupportDirectory.appending(path: "Models", directoryHint: .isDirectory)) { self.directory = directory }
+    init(directory: URL = URL.applicationSupportDirectory.appending(path: "Models", directoryHint: .isDirectory),
+         cleanupSupported: @escaping () -> Bool = { CleanupModelSupport.isSupported }) {
+        self.directory = directory
+        self.cleanupSupported = cleanupSupported
+    }
 
     private nonisolated func path(_ id: ModelID) -> URL { directory.appending(path: Self.pins[id]!.file) }
 
@@ -38,6 +43,8 @@ enum ModelStoreError: Error { case badStatus(Int), checksumMismatch }
     }
 
     func download(_ id: ModelID) async throws {
+        // A phone that cannot run the cleanup model never downloads it, whatever screen asks.
+        if id == .murmurCleanupQ8, !cleanupSupported() { throw ModelStoreError.unsupported }
         let pin = Self.pins[id]!
         progress[id] = 0
         defer { progress[id] = nil }

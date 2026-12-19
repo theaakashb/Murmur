@@ -77,6 +77,34 @@ final class MurmurUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Now put it in Messages."].waitForExistence(timeout: 20))
     }
 
+    /// A phone that cannot run the cleanup model: Settings and the guide offer Tidy alone and say why, with no download.
+    func testUnsupportedPhoneOffersTidyOnly() {
+        let app = launch(onboarded: true, extra: ["-tidyOnlyDevice"])
+        XCTAssertTrue(app.buttons["talk"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Settings"].tap()
+        XCTAssertTrue(app.staticTexts["Diagnostics"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["Cleanup style"].exists)
+        XCTAssertTrue(app.staticTexts["Tidy"].exists)
+        XCTAssertTrue(app.staticTexts["cleanupStyleNote"].exists)
+        XCTAssertTrue(app.staticTexts["Not available on this iPhone"].exists)
+        XCTAssertFalse(app.staticTexts["Not downloaded"].exists)
+        shot("settings-tidy-only-device")
+        app.terminate()
+
+        let guide = launch(onboarded: false, extra: ["-tidyOnlyDevice"])
+        guide.buttons["Messages I answer all day"].tap()
+        guide.buttons["Continue"].tap()
+        XCTAssertTrue(guide.buttons["Skip. Use the sample sentence."].waitForExistence(timeout: 20))
+        guide.buttons["Skip. Use the sample sentence."].tap()
+        XCTAssertTrue(guide.staticTexts["What do you want to sound like?"].waitForExistence(timeout: 20))
+        XCTAssertTrue(guide.buttons["style-Tidy"].isSelected)
+        for label in ["Natural", "Polish", "Professional"] { XCTAssertFalse(guide.buttons["style-" + label].exists, "\(label) needs the cleanup model") }
+        XCTAssertTrue(guide.staticTexts["previewNotice"].waitForExistence(timeout: 5))
+        XCTAssertTrue(guide.staticTexts["previewNotice"].label.contains("enough memory"))
+        XCTAssertFalse(guide.buttons["Download the cleanup model"].exists)
+        shot("3-voice-tidy-only-device")
+    }
+
     func testHomeAndSettings() {
         let app = launch(onboarded: true)
         XCTAssertTrue(app.buttons["talk"].waitForExistence(timeout: 10)); shot("home")
@@ -146,5 +174,14 @@ final class MurmurUITests: XCTestCase {
             shot("keyboard-" + state)
             app.terminate()
         }
+    }
+
+    /// On a phone that cannot run the cleanup model the keyboard shows Tidy with no style menu.
+    func testKeyboardTidyOnlyOnUnsupportedPhone() {
+        let app = launch(onboarded: true, extra: ["-kbstate", "idle", "-tidyOnlyDevice"])
+        XCTAssertTrue(app.staticTexts["Sam"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any)["Style, Tidy"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Polish"].exists)
+        shot("keyboard-tidy-only-device")
     }
 }

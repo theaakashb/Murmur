@@ -293,14 +293,21 @@ struct SettingsView: View {
     private var keepLabel: String { keep == 0 ? "Off" : keep < 0 ? "Until I turn it off" : "\(keep) minutes" }
     private var retentionLabel: String { PhoneHistoryRetention(rawValue: historyRetention)?.label ?? "" }
     private var keyboardValue: String { !kb.seen ? "Not added" : kb.fullAccess ? "On" : "Full Access off" }
-    private var cleanupReady: Bool { _ = modelRev; return AppEnv.uitest || models.localURL(.murmurCleanupQ8) != nil }
+    private var cleanupSupported: Bool { CleanupModelSupport.isSupported }
+    private var cleanupReady: Bool { _ = modelRev; return cleanupSupported && (AppEnv.uitest || models.localURL(.murmurCleanupQ8) != nil) }
     var body: some View {
         NavigationStack {
             Screen("Settings") {
-                Menu {
-                    Picker("Cleanup style", selection: styleBinding) { ForEach(Style.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) } }
-                } label: { SettingRow(label: "Cleanup style", value: style.label, chevron: "chevron.up.chevron.down") }.ruledRow()
-                Text(style.help).font(Fonts.body(13)).foregroundStyle(Palette.muted).ruledRow()
+                if cleanupSupported {
+                    Menu {
+                        Picker("Cleanup style", selection: styleBinding) { ForEach(Style.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) } }
+                    } label: { SettingRow(label: "Cleanup style", value: style.label, chevron: "chevron.up.chevron.down") }.ruledRow()
+                    Text(style.help).font(Fonts.body(13)).foregroundStyle(Palette.muted).ruledRow()
+                } else {
+                    // This iPhone cannot run the cleanup model: Tidy is the only style, and the row says why.
+                    SettingRow(label: "Cleanup style", value: Style.tidy.label, chevron: nil).ruledRow()
+                    Text(GuideText.tidyOnlyDevice).font(Fonts.body(13)).foregroundStyle(Palette.muted).ruledRow().accessibilityIdentifier("cleanupStyleNote")
+                }
                 Menu {
                     Picker("Keep listening for", selection: $keep) { Text("Off").tag(0); Text("5 minutes").tag(5); Text("15 minutes").tag(15); Text("Until I turn it off").tag(-1) }
                 } label: { SettingRow(label: "Keep listening for", value: keepLabel, chevron: "chevron.up.chevron.down") }.ruledRow()
@@ -330,13 +337,17 @@ struct SettingsView: View {
                     } label: { SettingRow(label: "Keep history for", value: retentionLabel, chevron: "chevron.up.chevron.down") }.ruledRow()
                 }
                 SettingRow(label: "Speech model", value: speechValue, chevron: nil).ruledRow()
-                Menu {
-                    Button("Download again") { redownload() }
-                    if cleanupReady { Button("Delete", role: .destructive) { models.delete(.murmurCleanupQ8); modelRev += 1 } }
-                } label: {
-                    SettingRow(label: "Cleanup model", value: models.progress[.murmurCleanupQ8].map { "\(Int($0 * 100))%" } ?? (cleanupReady ? "Ready, 1.25 GB" : "Not downloaded"), chevron: "chevron.up.chevron.down")
-                }.ruledRow()
-                if let modelError { Text(modelError).font(Fonts.body(13)).foregroundStyle(Palette.muted).ruledRow() }
+                if cleanupSupported {
+                    Menu {
+                        Button("Download again") { redownload() }
+                        if cleanupReady { Button("Delete", role: .destructive) { models.delete(.murmurCleanupQ8); modelRev += 1 } }
+                    } label: {
+                        SettingRow(label: "Cleanup model", value: models.progress[.murmurCleanupQ8].map { "\(Int($0 * 100))%" } ?? (cleanupReady ? "Ready, 1.25 GB" : "Not downloaded"), chevron: "chevron.up.chevron.down")
+                    }.ruledRow()
+                    if let modelError { Text(modelError).font(Fonts.body(13)).foregroundStyle(Palette.muted).ruledRow() }
+                } else {
+                    SettingRow(label: "Cleanup model", value: "Not available on this iPhone", chevron: nil).ruledRow()
+                }
                 NavigationLink { BenchmarkView() } label: { SettingRow(label: "Diagnostics", value: "") }.buttonStyle(.plain).accessibilityLabel("Diagnostics").ruledRow()
                 // Its own section, set apart from the rows above, so a mis-tap near "Keep history for" cannot reach it.
                 Button(role: .destructive) { confirmClear = true } label: { Text("Clear History").font(Fonts.body(16)).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading) }
@@ -361,7 +372,7 @@ struct SettingsView: View {
         kb = (try? JSONDecoder().decode(KeyboardFlags.self, from: Data(contentsOf: SharedStore().dir.appendingPathComponent("keyboard.json")))) ?? KeyboardFlags()
     }
     private func redownload() {
-        guard !AppEnv.uitest else { return }
+        guard cleanupSupported, !AppEnv.uitest else { return }
         modelError = nil
         Task { @MainActor in
             do { try await models.download(.murmurCleanupQ8) } catch { modelError = error.localizedDescription }

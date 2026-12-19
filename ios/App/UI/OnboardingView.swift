@@ -158,9 +158,10 @@ struct OnboardingView: View {
         downloadTask = Task { @MainActor in
             do {
                 // Speech downloads, then prepares in the background while the cleanup model downloads.
+                // A phone that cannot run the cleanup model never downloads it.
                 try await SpeechModel.shared.downloadIfNeeded()
                 try Task.checkCancellation()
-                if ModelStore.shared.localURL(.murmurCleanupQ8) == nil { try await ModelStore.shared.download(.murmurCleanupQ8) }
+                if CleanupModelSupport.isSupported, ModelStore.shared.localURL(.murmurCleanupQ8) == nil { try await ModelStore.shared.download(.murmurCleanupQ8) }
             } catch is CancellationError { setupError = "Download cancelled." }
             catch { setupError = error.localizedDescription }
             downloadTask = nil
@@ -169,14 +170,16 @@ struct OnboardingView: View {
 
     // 3. Your voice: the same sentence in each style the phone can run. Tidy always; Natural, Polish and Professional
     // need the cleanup model, so without it the page offers Tidy alone and says why.
-    private var cleanupReady: Bool { AppEnv.uitest ? UITestFixture.cleanupReady : store.localURL(.murmurCleanupQ8) != nil }
-    private var cleanupDownloading: Bool { !AppEnv.uitest && !cleanupReady && downloadTask != nil }
+    private var cleanupSupported: Bool { CleanupModelSupport.isSupported }
+    private var cleanupReady: Bool { cleanupSupported && (AppEnv.uitest ? UITestFixture.cleanupReady : store.localURL(.murmurCleanupQ8) != nil) }
+    private var cleanupDownloading: Bool { !AppEnv.uitest && cleanupSupported && !cleanupReady && downloadTask != nil }
 
     private var voicePage: some View {
         let tones = Dictionary(uniqueKeysWithValues: zip(Style.allCases, GuideText.tone))
         let offered = guide.offeredStyles(cleanupAvailable: cleanupReady || cleanupDownloading)
-        // The row shown as picked is the style Continue saves: Tidy when the stored style is not offered here.
-        let picked = guide.savedStyle(voice.style, offered: offered)
+        // The row shown as picked is the style Continue saves: Tidy when the stored style is not offered here or the
+        // cleanup model is not ready yet (still downloading, or failed to load).
+        let picked = guide.savedStyle(voice.style, offered: offered, cleanupReady: cleanupReady)
         return VStack(alignment: .leading, spacing: 18) {
             guideHeader(GuideText.voiceTitle, line: guide.header, more: GuideText.voiceMore + (guide.heardText == nil ? " " + GuideText.sampleShort : ""))
             ScrollView {
@@ -195,9 +198,9 @@ struct OnboardingView: View {
                     }
                 }
             }
-            if let note = guide.notice(cleanupReady: cleanupReady, cleanupDownloading: cleanupDownloading, cleanupPercent: store.progress[.murmurCleanupQ8].map { Int(($0 * 100).rounded()) }) {
+            if let note = guide.notice(cleanupReady: cleanupReady, cleanupDownloading: cleanupDownloading, cleanupPercent: store.progress[.murmurCleanupQ8].map { Int(($0 * 100).rounded()) }, cleanupSupported: cleanupSupported) {
                 Text(note).font(Fonts.body(14)).foregroundStyle(Palette.muted).accessibilityIdentifier("previewNotice")
-                if !AppEnv.uitest, !cleanupDownloading, offered.count < Style.allCases.count {
+                if !AppEnv.uitest, cleanupSupported, !cleanupDownloading, offered.count < Style.allCases.count {
                     Button(cleanupReady ? "Retry" : "Download the cleanup model") {
                         if !cleanupReady { startDownloads() }
                         guide.begin(rules: guide.heardText.map(GuidePreviews.instant) ?? GuidePreviews.sample(sample, cleanupReady: false))

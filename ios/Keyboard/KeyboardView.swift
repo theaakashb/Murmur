@@ -72,10 +72,16 @@ private struct TopBar: View {
     var body: some View {
         HStack(spacing: 6) {
             if model.hasFullAccess {
-                Menu {
-                    ForEach(Style.allCases, id: \.self) { s in Button(s.chipTitle) { model.setStyle(s) } }
-                } label: { Chip(title: model.style.chipTitle + " ▾") }
-                    .accessibilityLabel("Style, \(model.style.chipTitle)")
+                if model.availableStyles.count > 1 {
+                    Menu {
+                        ForEach(model.availableStyles, id: \.self) { s in Button(s.chipTitle) { model.setStyle(s) } }
+                    } label: { Chip(title: model.style.chipTitle + " ▾") }
+                        .accessibilityLabel("Style, \(model.style.chipTitle)")
+                } else {
+                    // A phone that cannot run the cleanup model offers Tidy alone: no menu to pick another style.
+                    Chip(title: model.style.chipTitle)
+                        .accessibilityLabel("Style, \(model.style.chipTitle)")
+                }
             }
             Spacer(minLength: 0)
             if model.hasFullAccess, model.listening {

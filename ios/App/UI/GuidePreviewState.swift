@@ -48,15 +48,17 @@ struct GuidePreviewState: Equatable {
         return [.tidy] + Self.modelStyles.filter { preview($0) != .failed }
     }
 
-    /// The style page 3 leaves saved: the current one while page 3 offers it, otherwise Tidy, so the guide never ends on
-    /// a style this phone cannot run. A style still waiting for the downloading model stands: it runs once the model is in.
-    func savedStyle(_ current: Style, offered: [Style]) -> Style {
-        offered.contains(current) ? current : .tidy
+    /// The style page 3 leaves saved: the current one while page 3 offers it and the cleanup model is ready; Tidy while
+    /// the model is still downloading or when a style could not run, so the guide never ends on a style this phone
+    /// cannot run yet. The user can switch once the model is ready.
+    func savedStyle(_ current: Style, offered: [Style], cleanupReady: Bool) -> Style {
+        offered.contains(current) && (cleanupReady || !current.needsModel) ? current : .tidy
     }
 
-    /// The one status line page 3 may show: why only Tidy is offered, the waiting line while the cleanup model downloads,
-    /// or which styles could not run.
-    func notice(cleanupReady: Bool, cleanupDownloading: Bool, cleanupPercent: Int?) -> String? {
+    /// The one status line page 3 may show: why only Tidy is offered (this phone cannot run the model, or the model is
+    /// not there yet), the waiting line while the cleanup model downloads, or which styles could not run.
+    func notice(cleanupReady: Bool, cleanupDownloading: Bool, cleanupPercent: Int?, cleanupSupported: Bool = true) -> String? {
+        guard cleanupSupported else { return GuideText.tidyOnlyDevice }
         let failed = Self.modelStyles.filter { preview($0) == .failed }
         if !cleanupReady && !cleanupDownloading { return GuideText.tidyOnly }
         if failed.count == Self.modelStyles.count { return GuideText.tidyOnlyFailed }

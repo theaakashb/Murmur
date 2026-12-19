@@ -182,6 +182,8 @@ enum GuideText {
     // iPhone page 3 when only Tidy can run.
     static let tidyOnly = "Tidy works without the cleanup model. Natural, Polish and Professional appear here once it’s downloaded."
     static let tidyOnlyFailed = "The cleanup model couldn’t run on this iPhone, so Tidy is the style that works."
+    /// Page 3 and Settings on a phone that cannot run the cleanup model at all.
+    static let tidyOnlyDevice = "This iPhone doesn’t have enough memory for the cleanup model, so Tidy is the style here. Tidy removes fillers and fixes punctuation without it."
 
     // iPhone page 5: the first message, step by step.
     static let sendTitle = "Send your first message."
