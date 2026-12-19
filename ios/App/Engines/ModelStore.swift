@@ -43,8 +43,8 @@ enum ModelStoreError: Error { case badStatus(Int), checksumMismatch, unsupported
     }
 
     func download(_ id: ModelID) async throws {
-        // A phone that cannot run the cleanup model never downloads it, whatever screen asks.
-        if id == .murmurCleanupQ8, !cleanupSupported() { throw ModelStoreError.unsupported }
+        // A phone that cannot run the cleanup model downloads no cleanup GGUF, whatever screen asks (Diagnostics included).
+        if !cleanupSupported() { throw ModelStoreError.unsupported }
         let pin = Self.pins[id]!
         progress[id] = 0
         defer { progress[id] = nil }
@@ -70,6 +70,13 @@ enum ModelStoreError: Error { case badStatus(Int), checksumMismatch, unsupported
     }
 
     func delete(_ id: ModelID) { try? FileManager.default.removeItem(at: path(id)) }
+
+    /// On a phone that cannot run the cleanup model, removes any cleanup GGUF an earlier build downloaded: it could
+    /// never be used or deleted from Settings there, and nothing may load it.
+    func removeUnsupportedModels() {
+        guard !cleanupSupported() else { return }
+        for id in ModelID.allCases { delete(id) }
+    }
 
     nonisolated static func sha256(of url: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)

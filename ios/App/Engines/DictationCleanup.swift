@@ -46,7 +46,7 @@ actor DictationCleanup {
     /// instead of failing the dictation. A phone that cannot run the cleanup model never looks for or loads it.
     func cleanup(raw: String, style: Style, options: CleanupOptions? = nil) async throws -> String {
         if style == .tidy || !modelSupported() {
-            let o = style == .tidy ? (options ?? .standard) : Self.settings(style, options: options ?? storedOptions()).options
+            let o = options ?? .standard   // a phone that cannot run the model gets exactly Tidy, whatever the stored style
             return raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? raw : Self.localOnly(raw, terms: terms, options: o)
         }
         let (options, trusted) = Self.settings(style, options: options ?? storedOptions())

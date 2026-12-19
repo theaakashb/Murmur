@@ -3,13 +3,16 @@ import XCTest
 
 /// The cleanup model gate: which phones get the model styles and which get Tidy alone, with the memory figure injected.
 final class CleanupSupportTests: XCTestCase {
-    private static let gib: UInt64 = 1024 * 1024 * 1024
+    private static let mib: UInt64 = 1024 * 1024
 
-    func testGateFollowsPhysicalMemory() {
-        XCTAssertFalse(CleanupModelSupport.supports(physicalMemory: 3 * Self.gib))
-        XCTAssertFalse(CleanupModelSupport.supports(physicalMemory: 4 * Self.gib), "a 4 GB iPhone cannot run the cleanup model")
-        XCTAssertTrue(CleanupModelSupport.supports(physicalMemory: 6 * Self.gib), "a 6 GB iPhone can")
-        XCTAssertTrue(CleanupModelSupport.supports(physicalMemory: 8 * Self.gib), "an 8 GB iPhone can")
+    /// The memory iPhones report, not their installed memory: iOS reserves some, so a 6 GB phone reads below 6 GiB.
+    func testGateFollowsReportedPhysicalMemory() {
+        for mib: UInt64 in [2845, 3647, 3702, 3844] {   // XR (3 GB); 13, 12, 11 (4 GB)
+            XCTAssertFalse(CleanupModelSupport.supports(physicalMemory: mib * Self.mib), "\(mib) MiB is a 3–4 GB iPhone")
+        }
+        for mib: UInt64 in [5618, 5626, 5735, 7647, 11721] {   // 14 Pro Max, 13 Pro Max, 12 Pro (6 GB); 15 Pro (8 GB); 17 Pro (12 GB)
+            XCTAssertTrue(CleanupModelSupport.supports(physicalMemory: mib * Self.mib), "\(mib) MiB is a 6 GB or larger iPhone")
+        }
     }
 
     func testOfferedStylesAreTidyAloneOnUnsupportedPhones() {
@@ -73,5 +76,23 @@ final class CleanupSupportTests: XCTestCase {
         }
         XCTAssertTrue(store.progress.isEmpty)
         XCTAssertNil(store.localURL(.murmurCleanupQ8))
+        // Diagnostics' stock model is a cleanup GGUF too.
+        do { try await store.download(.lfmStockQ4); XCTFail("the stock model downloaded on an unsupported phone") } catch {}
+        XCTAssertNil(store.localURL(.lfmStockQ4))
+    }
+
+    /// A cleanup model an earlier build downloaded is removed on a phone that cannot run it, and kept on one that can.
+    @MainActor func testLeftoverModelIsRemovedOnlyOnUnsupportedPhones() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for id in ModelID.allCases { try Data().write(to: dir.appendingPathComponent(ModelStore.pins[id]!.file)) }
+
+        ModelStore(directory: dir, cleanupSupported: { true }).removeUnsupportedModels()
+        XCTAssertNotNil(ModelStore(directory: dir).localURL(.murmurCleanupQ8), "a supported phone lost its cleanup model")
+
+        let unsupported = ModelStore(directory: dir, cleanupSupported: { false })
+        unsupported.removeUnsupportedModels()
+        for id in ModelID.allCases { XCTAssertNil(unsupported.localURL(id), "\(id) stayed on an unsupported phone") }
     }
 }
