@@ -78,6 +78,7 @@
 		9FA0F75802044CF4D0899D22 /* ColdStartTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B952AFD4978B487E6D4A45D8 /* ColdStartTests.swift */; };
 		9FE62EDDA47076E38260B5FA /* DictationIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14E7234C622865B61FF320C0 /* DictationIntents.swift */; };
 		A5CA1F82031FD1EAD8BFA4B0 /* HistoryManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CDA227A12D00C03E022B677 /* HistoryManagerTests.swift */; };
+		A6679BAA8EF4C823B5F204DB /* LockInsertTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F1EBFBD9F672635CCE4144B /* LockInsertTests.swift */; };
 		A85B6AC132F8DE95BACB181E /* SpeechModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B575174BAA79A57019E1BFA7 /* SpeechModel.swift */; };
 		AB5182B08417022273315744 /* Contracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DA98AA6D1BAE9647B5C1815 /* Contracts.swift */; };
 		AD8ADA7A6CF1CB7D5BFCACAD /* BackgroundHostAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE0E42331A1F2BE30BECA0BD /* BackgroundHostAdapter.swift */; };
@@ -214,6 +215,7 @@
 		926BF4031929FC88E4528B28 /* MurmurUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MurmurUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		97E93C89AD7D9293E376A0DA /* BenchReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BenchReport.swift; sourceTree = "<group>"; };
 		9D49D0489427B4539B2117C3 /* MurmurUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MurmurUITests.swift; sourceTree = "<group>"; };
+		9F1EBFBD9F672635CCE4144B /* LockInsertTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockInsertTests.swift; sourceTree = "<group>"; };
 		9F82CB78E922370D0396967B /* clip26s.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = clip26s.wav; sourceTree = "<group>"; };
 		A15DB86067B1FACCD9EEEA1F /* RecoveryScan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryScan.swift; sourceTree = "<group>"; };
 		A1722D1A3DF978C339ECE94D /* ColdStartController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColdStartController.swift; sourceTree = "<group>"; };
@@ -320,6 +322,7 @@
 				2AFF1E3BE8C3E92166A23CE6 /* HistoryBenchTests.swift */,
 				8CDA227A12D00C03E022B677 /* HistoryManagerTests.swift */,
 				874FCA2BBD10A9D7556C4C9F /* HistoryOffMainTests.swift */,
+				9F1EBFBD9F672635CCE4144B /* LockInsertTests.swift */,
 				8B2F982A206B0593D2E3BE4C /* MemoryPressureTests.swift */,
 				69924AD72DDEEC1ADCE7ED19 /* PausedStateTests.swift */,
 				E4663289B426233F33DE91F0 /* PhoneDictionaryTests.swift */,
@@ -918,6 +921,7 @@
 				201B469E1C644CAF72F08C85 /* HistoryBenchTests.swift in Sources */,
 				A5CA1F82031FD1EAD8BFA4B0 /* HistoryManagerTests.swift in Sources */,
 				E3842C59795AC569809A3CB2 /* HistoryOffMainTests.swift in Sources */,
+				A6679BAA8EF4C823B5F204DB /* LockInsertTests.swift in Sources */,
 				32421FA5D6A6A51FEC9A95DD /* MemoryPressureTests.swift in Sources */,
 				362BFD8AE84D1785BCEF1B3A /* PausedStateTests.swift in Sources */,
 				59F52F3B08DDB9793CA80BA5 /* PhoneDictionaryTests.swift in Sources */,
