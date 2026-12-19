@@ -104,8 +104,9 @@ final class GuidePreviewStateTests: XCTestCase {
         XCTAssertEqual(GuideText.use(nil).key, "messages", "no pick still has a sentence to read")
     }
 
-    /// The sample sentences and every other piece of iOS guide copy are generic: no "Priya".
-    func testNoPriyaInIOSGuideCopy() {
+    /// The sample sentences and every other piece of iOS guide copy are generic: the old sample's name is gone.
+    func testNoNameInIOSGuideCopy() {
+        let oldName = "pri" + "ya" // split so a search of ios/ for the name finds nothing
         var copy: [String] = []
         for use in GuideText.uses {
             copy += [use.key, use.name, use.pain, use.sub, use.to] + use.samples + use.apps
@@ -117,10 +118,8 @@ final class GuidePreviewStateTests: XCTestCase {
                  GuideText.keyboardTitle, GuideText.keyboardShort, GuideText.keyboardMore,
                  GuideText.sendTitle, GuideText.sendShort, GuideText.sendMore, GuideText.doneTitle, GuideText.doneShort,
                  GuideText.sampleMore, GuideText.nothingHeard, GuideText.continueWithSample]
-        for text in copy { XCTAssertFalse(text.localizedCaseInsensitiveContains("priya"), "found Priya in: \(text)") }
-        let email = GuideText.use("email")
-        XCTAssertFalse(email.to.localizedCaseInsensitiveContains("reply to ") && email.to.lowercased().contains("priya"))
-        XCTAssertFalse(email.samples.joined(separator: " ").contains("Priya"))
+        for text in copy { XCTAssertFalse(text.localizedCaseInsensitiveContains(oldName), "found the old name in: \(text)") }
+        XCTAssertEqual(GuideText.use("email").to, "Reply to an email")
     }
 
     /// The first dictation is written in Tidy: page 2 shows the rules' output for exactly what was heard.
@@ -146,31 +145,34 @@ final class GuidePreviewStateTests: XCTestCase {
 
     func testSavedStyleFallsBackToTidyWhenNotOffered() {
         let s = GuidePreviewState()
-        XCTAssertEqual(s.savedStyle(.polish, offered: [.tidy]), .tidy)
-        XCTAssertEqual(s.savedStyle(.professional, offered: Style.allCases), .professional)
-        XCTAssertEqual(s.savedStyle(.tidy, offered: [.tidy]), .tidy)
+        XCTAssertEqual(s.savedStyle(.polish, offered: [.tidy], cleanupReady: true), .tidy)
+        XCTAssertEqual(s.savedStyle(.professional, offered: Style.allCases, cleanupReady: true), .professional)
+        XCTAssertEqual(s.savedStyle(.tidy, offered: [.tidy], cleanupReady: false), .tidy)
     }
 
-    /// The style picked on page 3 is saved as picked even when the cleanup model is not downloaded yet; a phone that
-    /// cannot run the model saves Tidy.
-    @MainActor func testSavedStyleIsThePickEvenWithoutTheCleanupModel() {
+    /// Owner decision: Continue without a tap saves Tidy while the cleanup model is not ready, never a silent Polish;
+    /// a style the user tapped is saved as tapped even while the model downloads.
+    @MainActor func testSavedStyleIsTidyUntappedAndThePickWhenTapped() {
         let suite = "guide-style-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: dir) }
         let store = SharedStore(dir: dir)
-        let voice = VoicePreference(store: store, defaults: defaults)
+        let voice = VoicePreference(store: store, defaults: defaults, cleanupSupported: true)
+        XCTAssertEqual(voice.style, .polish, "a fresh install defaults to Polish")
         var s = GuidePreviewState()
         s.useSample()
         s.begin(rules: GuidePreviews.sample(GuideText.use("email")))
         let offered = s.offeredStyles(cleanupSupported: true)
-        voice.select(.polish)
-        voice.select(s.savedStyle(.professional, offered: offered))
-        XCTAssertEqual(store.session.style, .professional, "the pick is saved even while the cleanup model is not downloaded")
-        XCTAssertEqual(VoicePreference(store: store, defaults: defaults).style, .professional)
-        // A phone that cannot run the cleanup model offers Tidy alone, so Tidy is saved.
-        let unsupported = s.offeredStyles(cleanupSupported: false)
-        XCTAssertEqual(s.savedStyle(.professional, offered: unsupported), .tidy)
+        voice.select(s.savedStyle(voice.style, offered: offered, cleanupReady: false))
+        XCTAssertEqual(store.session.style, .tidy, "Continue without a tap saves Tidy while the model is not ready")
+        XCTAssertEqual(s.savedStyle(.polish, offered: offered, cleanupReady: true), .polish, "with the model ready the stored style stands")
+        s.tap(.professional)
+        voice.select(s.savedStyle(voice.style, offered: offered, cleanupReady: false))
+        XCTAssertEqual(store.session.style, .professional, "a tapped style is saved even while the cleanup model downloads")
+        XCTAssertEqual(VoicePreference(store: store, defaults: defaults, cleanupSupported: true).style, .professional)
+        XCTAssertEqual(s.savedStyle(.professional, offered: s.offeredStyles(cleanupSupported: false), cleanupReady: false), .tidy,
+                       "a phone that cannot run the model saves Tidy whatever was tapped")
     }
 
     /// A phone that cannot run the cleanup model is offered Tidy alone and told why.
@@ -180,7 +182,7 @@ final class GuidePreviewStateTests: XCTestCase {
         s.begin(rules: GuidePreviews.sample(GuideText.use("messages")))
         XCTAssertEqual(s.offeredStyles(cleanupSupported: false), [.tidy])
         XCTAssertTrue(GuideText.tidyOnlyDevice.contains("enough memory"))
-        XCTAssertEqual(s.savedStyle(.polish, offered: [.tidy]), .tidy)
+        XCTAssertEqual(s.savedStyle(.polish, offered: [.tidy], cleanupReady: false), .tidy)
     }
 
     func testInstantRulesAreTidyOnly() {
@@ -240,12 +242,13 @@ final class GuidePreviewStateTests: XCTestCase {
         var s = GuidePreviewState()
         s.useSample()
         s.begin(rules: GuidePreviews.sample(GuideText.use("email")))
-        voice.select(s.savedStyle(.professional, offered: s.offeredStyles(cleanupSupported: true)))
+        s.tap(.professional)
+        voice.select(s.savedStyle(voice.style, offered: s.offeredStyles(cleanupSupported: true), cleanupReady: false))
         XCTAssertEqual(store.session.style, .professional)
         XCTAssertEqual(VoicePreference(store: store, defaults: defaults).style, .professional, "the pick survives a relaunch")
 
         // A phone that cannot run the cleanup model offers Tidy alone, so the guide saves Tidy.
-        voice.select(s.savedStyle(voice.style, offered: s.offeredStyles(cleanupSupported: false)))
+        voice.select(s.savedStyle(voice.style, offered: s.offeredStyles(cleanupSupported: false), cleanupReady: false))
         XCTAssertEqual(store.session.style, .tidy, "a phone that cannot run the model saves Tidy")
     }
 

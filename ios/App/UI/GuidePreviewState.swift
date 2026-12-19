@@ -11,6 +11,8 @@ struct GuidePreviewState: Equatable {
     private(set) var capture = Capture.idle
     private(set) var seconds = 0.0
     private(set) var previews: [Style: Preview] = [:]
+    /// The style the user tapped on page 3, if any.
+    private(set) var tapped: Style?
 
     var isSample: Bool { capture != .idle && heardText == nil }
     var heardText: String? { if case .heard(let t) = capture { t } else { nil } }
@@ -42,8 +44,15 @@ struct GuidePreviewState: Equatable {
     /// The styles page 3 offers: all four on a phone that can run the cleanup model, Tidy alone on one that cannot.
     func offeredStyles(cleanupSupported: Bool) -> [Style] { Style.offered(cleanupSupported: cleanupSupported) }
 
-    /// The style page 3 leaves saved: the pick while it is offered, otherwise Tidy (a phone that cannot run the model).
-    func savedStyle(_ current: Style, offered: [Style]) -> Style { offered.contains(current) ? current : .tidy }
+    mutating func tap(_ style: Style) { tapped = style }
+
+    /// The style page 3 leaves saved: a style the user tapped, even while the cleanup model downloads; without a tap,
+    /// the stored style only while the cleanup model is ready, otherwise Tidy (owner decision: no silent Polish). Tidy
+    /// whenever the style is not offered (a phone that cannot run the model).
+    func savedStyle(_ current: Style, offered: [Style], cleanupReady: Bool) -> Style {
+        let pick = tapped ?? (cleanupReady ? current : .tidy)
+        return offered.contains(pick) ? pick : .tidy
+    }
     /// The page 2 line under the sentence after a try.
     var captureNotice: String? { capture == .nothingHeard ? GuideText.nothingHeard : nil }
 }

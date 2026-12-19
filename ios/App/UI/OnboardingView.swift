@@ -185,13 +185,13 @@ struct OnboardingView: View {
     private var voicePage: some View {
         let tones = Dictionary(uniqueKeysWithValues: zip(Style.allCases, GuideText.tone))
         let offered = guide.offeredStyles(cleanupSupported: cleanupSupported)
-        let picked = guide.savedStyle(voice.style, offered: offered)
+        let picked = guide.savedStyle(voice.style, offered: offered, cleanupReady: cleanupReady)
         return VStack(alignment: .leading, spacing: 18) {
             guideHeader(GuideText.voiceTitle, line: GuideText.voiceShort, more: GuideText.voiceMore)
             ScrollView {
                 VStack(spacing: 8) {
                     ForEach(offered, id: \.self) { style in
-                        Button { voice.select(style) } label: {
+                        Button { guide.tap(style); voice.select(style) } label: {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(style.label).font(Fonts.body(16, .medium))
                                 Text(tones[style] ?? "").font(Fonts.body(12)).foregroundStyle(Palette.muted)

@@ -63,6 +63,7 @@ final class MurmurUITests: XCTestCase {
         XCTAssertTrue(app.buttons["style-Professional"].label.contains("Please start without me."), "Professional shows the prewritten sample")
         XCTAssertFalse(app.staticTexts["previewNotice"].exists, "no cleanup-model notice on a phone that can run it")
         XCTAssertFalse(app.buttons["Download the cleanup model"].exists)
+        XCTAssertTrue(app.buttons["style-Tidy"].isSelected, "without a tap, Continue saves Tidy while the cleanup model is not ready")
         app.buttons["style-Natural"].tap()
         XCTAssertTrue(app.buttons["style-Natural"].isSelected)
         shot("3-voice-no-model")
