@@ -353,6 +353,7 @@ final class KeyboardModel: ObservableObject {
         levels = [Float](repeating: 0, count: 7)
         undo = nil
         if s.dictating { phase = .talking } else { phase = .processing; armTimeout() }
+        store.appendKeyboardLog("adopted \(Self.short(r.id)) while \(s.dictating ? "recording" : "processing")\(r.goBack == true ? " (go-back)" : "")")
     }
 
     /// A result that arrived while this extension was not alive (or for a field the user has come back to):
@@ -401,6 +402,7 @@ final class KeyboardModel: ObservableObject {
             guard let field = host.documentIdentifier else { return }
             req.field = field; req.adopted = true
             store.request = req
+            store.appendKeyboardLog("adopted \(Self.short(req.id)) after it finished\(req.goBack == true ? " (go-back)" : "")")
         }
         guard let field = req.field, field == host.documentIdentifier else { return }   // other field: leave it until it expires
         request = req; awaiting = true; confirmed = false
@@ -421,6 +423,7 @@ final class KeyboardModel: ObservableObject {
     private func showFailure(_ r: DictationResult, _ why: String, store: SharedStore) {
         if store.pending?.id == r.id { store.pending = nil }
         if store.failure?.id == r.id { store.failure = nil }
+        store.appendKeyboardLog("failure for \(r.request.map(Self.short) ?? "none") shown: \(why)")
         forget(); phase = .failed(why)
     }
 
@@ -432,6 +435,7 @@ final class KeyboardModel: ObservableObject {
         if let f = r.failure { showFailure(r, f, store: store); return }
         guard let host, let req = request, let field = req.field, field == host.documentIdentifier else {
             // The field changed: never insert into a different document. The text stays in History and the pending result until it expires.
+            store.appendKeyboardLog("answer for \((request?.id).map(Self.short) ?? "none") not shown: \(host == nil ? "keyboard closed" : "field changed")")
             forget()
             return
         }
@@ -472,6 +476,7 @@ final class KeyboardModel: ObservableObject {
         store.writeAck(DeliveryAck(request: req.id, result: r.id))
         store.pending = nil
         if store.request?.id == req.id { store.request = nil }
+        store.appendKeyboardLog("inserted \(Self.short(req.id))")
         forget()
         Darwin.post(Murmur.Note.resultDelivered)
         Haptics.success()

@@ -26,11 +26,26 @@ final class LiveActivityController: LiveActivityDriving {
     }
 
     /// Ends stale activities (e.g. left by a killed app) and requests a new one.
+    /// Each outcome goes into the event trace too: a Control start records only while a Live Activity is up, so a
+    /// refused request is the first thing to rule out when a cold start stops on its own.
     private func requestActivity(_ s: ListeningActivityAttributes.ContentState) async {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { AudioLog.add("live activity: not started, Live Activities are off"); return }
         for a in Activity<ListeningActivityAttributes>.activities { await a.end(nil, dismissalPolicy: .immediate) }
-        do { activity = try Activity.request(attributes: ListeningActivityAttributes(), content: .init(state: s, staleDate: nil)) }
-        catch { log.error("request failed: \(error.localizedDescription)") }
+        do {
+            activity = try Activity.request(attributes: ListeningActivityAttributes(), content: .init(state: s, staleDate: nil))
+            AudioLog.add("live activity: started (\(Self.describe(s)))")
+        } catch {
+            log.error("request failed: \(error.localizedDescription)")
+            AudioLog.add("live activity: request failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// The state an activity shows, for the trace: which of ready, recording, processing, paused or a failure notice.
+    static func describe(_ s: ListeningActivityAttributes.ContentState) -> String {
+        if s.failure != nil { return "failure notice" }
+        if s.paused == true { return "paused" }
+        if s.dictating { return "recording" }
+        return s.processing == true ? "processing" : "ready"
     }
 
     func begin(_ s: ListeningActivityAttributes.ContentState) {
@@ -61,13 +76,18 @@ final class LiveActivityController: LiveActivityDriving {
             do {
                 let a = try Activity.request(attributes: ListeningActivityAttributes(), content: content)
                 await a.end(content, dismissalPolicy: .after(Date().addingTimeInterval(12)))
-            } catch { log.error("failure activity failed: \(error.localizedDescription)") }
+            } catch {
+                log.error("failure activity failed: \(error.localizedDescription)")
+                AudioLog.add("live activity: failure notice refused: \(error.localizedDescription)")
+            }
         }
     }
 
     func end() {
         enqueue { [self] in
-            for a in Activity<ListeningActivityAttributes>.activities { await a.end(nil, dismissalPolicy: .immediate) }
+            let open = Activity<ListeningActivityAttributes>.activities
+            for a in open { await a.end(nil, dismissalPolicy: .immediate) }
+            if !open.isEmpty { AudioLog.add("live activity: ended") }
             activity = nil
         }
     }
