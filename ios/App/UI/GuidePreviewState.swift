@@ -23,6 +23,8 @@ struct GuidePreviewState: Equatable {
     }
     mutating func failTranscription() { capture = .nothingHeard }
     mutating func useSample() { capture = .sample; previews = [:] }
+    /// Discards a recording or transcription in progress (leaving the guide's recording page by any route).
+    mutating func cancelRecording() { if isBusy { capture = .idle } }
 
     /// The rule styles are ready at once; the model styles wait for the cleanup model.
     mutating func begin(rules: [Style: String]) {

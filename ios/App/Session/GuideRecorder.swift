@@ -1,21 +1,50 @@
 import AVFoundation
 
+/// The microphone and audio session the guide records through; tests pass a fake.
+@MainActor protocol GuideRecording: AnyObject {
+    func activate() throws
+    func deactivate()
+    func start() throws
+    func beginCapture()
+    func endCapture() -> [Float]
+    func stop()
+}
+
+/// The real record-only audio session and microphone: MicCapture writes through a file handle and the guide discards the audio.
+@MainActor final class SystemGuideRecording: GuideRecording {
+    private let mic = MicCapture()
+    private let session = AVAudioSession.sharedInstance()
+
+    func activate() throws {
+        try session.setCategory(.record, mode: .default, options: [])
+        try session.setActive(true)
+    }
+    func deactivate() { try? session.setActive(false, options: .notifyOthersOnDeactivation) }
+    func start() throws { try mic.start() }
+    func beginCapture() { mic.beginCapture(file: FileHandle(forWritingAtPath: "/dev/null")!) }
+    func endCapture() -> [Float] { mic.endCapture().samples }
+    func stop() { mic.stop() }
+}
+
 /// One try at the guide's first sentence: record, transcribe with the shared speech model, keep nothing (no file, no History entry).
 @MainActor final class GuideRecorder {
     let speech: SpeechModel
-    private let mic = MicCapture()
+    private let audio: GuideRecording
     private var startedAt = Date()
+    /// True from `start()` until the recording is stopped or discarded.
+    private(set) var isRecording = false
 
-    init(speech: SpeechModel = .shared) { self.speech = speech }
+    init(speech: SpeechModel = .shared, audio: GuideRecording? = nil) {
+        self.speech = speech
+        self.audio = audio ?? SystemGuideRecording()
+    }
 
     func start() throws {
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.record, mode: .default, options: [])
-        try session.setActive(true)
-        do { try mic.start() } catch { try? session.setActive(false, options: .notifyOthersOnDeactivation); throw error }
-        // MicCapture writes through a file handle; the guide discards the audio.
-        mic.beginCapture(file: FileHandle(forWritingAtPath: "/dev/null")!)
+        try audio.activate()
+        do { try audio.start() } catch { audio.deactivate(); throw error }
+        audio.beginCapture()
         startedAt = Date()
+        isRecording = true
         warm()
     }
 
@@ -35,11 +64,29 @@ import AVFoundation
 
     func stop() async throws -> (text: String, seconds: Double) {
         let seconds = Date().timeIntervalSince(startedAt)
-        let samples = mic.endCapture().samples
-        mic.stop()
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        isRecording = false
+        let samples = audio.endCapture()
+        audio.stop()
+        audio.deactivate()
         return (try await speech.transcribe(samples), seconds)
     }
+
+    /// Stops the mic and discards the recording without transcribing: leaving the guide's page while recording
+    /// (Use a Sample Sentence, another page, or closing the guide). Does nothing when not recording.
+    func cancel() {
+        guard isRecording else { return }
+        isRecording = false
+        _ = audio.endCapture()
+        audio.stop()
+        audio.deactivate()
+    }
+}
+
+/// Leaving the guide's recording page by any route (Use a Sample Sentence, another page, closing the guide): stops the
+/// mic and discards a recording in progress. A second call does nothing.
+@MainActor func leaveGuideRecording(guide: inout GuidePreviewState, recorder: GuideRecorder) {
+    recorder.cancel()
+    guide.cancelRecording()
 }
 
 /// The four styles of one sentence. Tidy and Natural are the local rules at once (the same words without the
