@@ -62,12 +62,18 @@ public struct DictationResult: Codable, Equatable, Identifiable {
 
 /// Written by the keyboard before it asks the app to record; results are typed only into the request that asked for them.
 /// `adopted` marks a field the keyboard claimed for an app-started recording, where the target field was not known at the start.
+/// `goBack` marks the request the go-back screen's "Start recording now" writes: the user came from a keyboard and will return
+/// to it, so the keyboard adopts this fieldless request while it is processing or after it finished, whatever the Control Center
+/// switch says. It still asks before inserting, and inserts once into the field that adopts it.
 public struct KeyboardRequest: Codable, Equatable {
     public var id: UUID
     public var field: UUID?
     public var adopted: Bool?
+    public var goBack: Bool?
     public var at = Date()
-    public init(id: UUID, field: UUID?, adopted: Bool? = nil) { self.id = id; self.field = field; self.adopted = adopted }
+    public init(id: UUID, field: UUID?, adopted: Bool? = nil, goBack: Bool? = nil) {
+        self.id = id; self.field = field; self.adopted = adopted; self.goBack = goBack
+    }
 }
 
 /// Binds a delivery to the immutable request that asked and the result (recording) that answered.

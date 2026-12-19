@@ -279,49 +279,99 @@ final class DeliveryReliabilityTests: XCTestCase {
         session.stop()
     }
 
-    /// The go-back screen's Stop finishes a keyboard-started recording the way the keyboard's Finish does:
-    /// one result for the waiting request, inserted once, and neither a second tap nor a late keyboard Finish adds another.
-    func testGoBackStopDeliversExactlyOnceToTheWaitingKeyboardField() async throws {
+    /// A go-back session whose keyboard request was written by "Start recording now", with listening on.
+    private func goBackSession(pipeline: @escaping () -> DictationPipeline = { FixedPipeline() }) async throws
+        -> (ListeningSession, SharedStore, UUID) {
         let root = tempDir()
         let defaults = UserDefaults(suiteName: UUID().uuidString)!
         KeepListening.fifteen.store(defaults)
         let store = SharedStore(dir: root.appendingPathComponent("shared"))
         let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
         let audio = FakeSessionAudio(); audio.samples = speech
-        let session = session(store: store, archive: archive, audio: audio, defaults: defaults)
+        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: pipeline, audio: audio, defaults: defaults)
         var s = store.session; s.listening = true; store.session = s
-
         await session.beginForKeyboard()
-        let req = try XCTUnwrap(store.request?.id)
+        let req = try XCTUnwrap(store.request)
+        XCTAssertEqual(req.goBack, true, "the go-back screen marks its request")
+        XCTAssertNil(req.field)
         XCTAssertEqual(session.state, .dictating)
-        // The waiting keyboard adopts the in-flight recording for its field, as the go-back flow does.
-        let model = KeyboardModel()
-        let host = FakeKeyboardHost(documentIdentifier: UUID()); model.attach(host: host, store: store)
-        XCTAssertEqual(store.request?.field, host.documentIdentifier, "the keyboard adopted the recording")
-        XCTAssertEqual(model.phase, .talking)
+        return (session, store, req.id)
+    }
 
+    /// The real order: the user taps Stop on the go-back screen while still in Murmur, the dictation finishes, and only then
+    /// does the keyboard reconnect in their field. With the Control Center switch pinned off or on, the keyboard asks once
+    /// and inserts once; a second tap, a late keyboard Finish and a second attach add nothing.
+    func testGoBackStopThenKeyboardReconnectsInsertsOnce() async throws {
+        for switchOn in [false, true] {
+            let (session, store, req) = try await goBackSession()
+            session.finishDictation()   // Stop, with no keyboard attached
+            session.finishDictation()   // a second tap while writing it down is a no-op
+            await waitUntil { session.state != .processing }
+            XCTAssertNil(session.lastError)
+            XCTAssertEqual(store.pending?.request, req)
+            XCTAssertEqual(store.pending?.cleaned, "Test.")
+
+            // A late Finish from the keyboard for the same request cannot deliver a second result.
+            store.command = KeyboardCommand(request: req, finish: true)
+            session.keyboardCommand(finish: true)
+            await waitUntil { session.state != .processing }
+            XCTAssertEqual(store.history.filter { $0.request == req }.count, 1, "switch \(switchOn): saved once")
+
+            // Back in the field: the keyboard reconnects, adopts the finished result and asks before inserting.
+            let field = UUID()
+            let model = KeyboardModel(coldStartEnabled: { switchOn })
+            let host = FakeKeyboardHost(documentIdentifier: field)
+            model.attach(host: host, store: store)
+            XCTAssertEqual(model.phase, .confirm, "switch \(switchOn): the keyboard asks first")
+            XCTAssertEqual(store.request?.field, field)
+            XCTAssertTrue(host.inserted.isEmpty, "nothing goes in before the user confirms")
+            model.confirmInsert()
+            XCTAssertEqual(host.inserted, ["Test."], "switch \(switchOn): inserted exactly once")
+            XCTAssertNil(store.pending)
+            XCTAssertNil(store.request)
+            XCTAssertNotNil(store.readAck(request: req))
+
+            // Coming back to the field again, or with a new keyboard instance, inserts nothing more.
+            model.attach(host: host, store: store)
+            let again = KeyboardModel(coldStartEnabled: { switchOn })
+            again.attach(host: host, store: store)
+            XCTAssertEqual(host.inserted, ["Test."])
+            XCTAssertEqual(store.history.filter { $0.request == req }.count, 1)
+            session.stop()
+        }
+    }
+
+    /// The user taps Stop and returns while the dictation is still being written down: with the switch pinned off, the
+    /// keyboard waits for the go-back result, asks, and inserts it once into the field it adopted, never into another field.
+    func testGoBackStopKeyboardReconnectsWhileProcessingWithSwitchOff() async throws {
+        let (session, store, req) = try await goBackSession(pipeline: { SlowPipeline(delay: 300_000_000) })
         session.finishDictation()
-        session.finishDictation()   // a second tap while writing it down is a no-op
+        XCTAssertEqual(session.state, .processing)
+
+        let field = UUID()
+        let model = KeyboardModel(coldStartEnabled: { false })
+        let host = FakeKeyboardHost(documentIdentifier: field)
+        model.attach(host: host, store: store)
+        XCTAssertEqual(model.phase, .processing, "the keyboard waits for the go-back result")
+        XCTAssertEqual(store.request?.field, field)
+        XCTAssertEqual(store.request?.adopted, true)
+
+        // Another field's keyboard does not take it.
+        let other = FakeKeyboardHost(documentIdentifier: UUID())
+        let otherModel = KeyboardModel(coldStartEnabled: { false })
+        otherModel.attach(host: other, store: store)
+        XCTAssertEqual(otherModel.phase, .keys)
+
         await waitUntil { session.state != .processing }
-
-        XCTAssertNil(session.lastError)
         XCTAssertEqual(store.pending?.request, req)
-        XCTAssertEqual(store.pending?.cleaned, "Test.")
-        XCTAssertEqual(store.history.filter { $0.request == req }.count, 1, "the dictation is saved once")
-
-        // A late Finish from the keyboard for the same request cannot deliver a second result.
-        store.command = KeyboardCommand(request: req, finish: true)
-        session.keyboardCommand(finish: true)
-        await waitUntil { session.state != .processing }
-        XCTAssertEqual(store.pending?.request, req)
-        XCTAssertEqual(store.history.filter { $0.request == req }.count, 1)
-
-        // Back in the field, the keyboard asks once and inserts the text once.
         model.resultReady()
+        otherModel.resultReady()
         XCTAssertEqual(model.phase, .confirm)
         model.confirmInsert()
         XCTAssertEqual(host.inserted, ["Test."])
+        XCTAssertTrue(other.inserted.isEmpty, "never inserted into another field")
         XCTAssertNil(store.pending)
+        XCTAssertEqual(store.history.filter { $0.request == req }.count, 1)
         session.stop()
     }
 

@@ -381,13 +381,14 @@ private struct GoBackView: View {
         VStack(alignment: .leading, spacing: 10) {
             let recording = session.state == .dictating
             Text(recording ? "Recording." : "Listening is on.").font(Fonts.title(34)).foregroundStyle(Palette.ink).accessibilityAddTraits(.isHeader)
-            Text(recording ? "Keep talking. Tap Stop to send your text to where you were typing, or tap the back control at the top left to finish in the keyboard." : "Tap the back control at the top left to go back, then tap the mic.").font(Fonts.body(17)).foregroundStyle(Palette.muted)
+            Text(recording ? "Keep talking. Tap Stop, then go back to where you were typing: the keyboard asks before it adds your text. Or tap the back control at the top left to finish in the keyboard." : "Tap the back control at the top left to go back, then tap the mic.").font(Fonts.body(17)).foregroundStyle(Palette.muted)
             Text("You can also swipe right along the bottom edge.").font(Fonts.body(15)).foregroundStyle(Palette.muted)
             if let error = session.lastError { Text(error).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
             Spacer()
             if recording {
-                // Same path as the keyboard's Finish: the session delivers the result once to the waiting request.
-                Button("Stop") { session.finishDictation() }.buttonStyle(PillButton(kind: .blue)).accessibilityLabel("Stop recording and insert text")
+                // Same path as the keyboard's Finish: the session delivers the result once to the go-back request, which the
+                // keyboard adopts (asking first) when the user returns to their field.
+                Button("Stop") { session.finishDictation() }.buttonStyle(PillButton(kind: .blue)).accessibilityLabel("Stop recording")
                 Button("Cancel recording") { session.cancelDictation() }.font(Fonts.body(15)).foregroundStyle(Palette.blue).frame(maxWidth: .infinity, minHeight: 44)
             } else {
                 Button("Start recording now") { Task { await session.beginForKeyboard() } }.buttonStyle(PillButton(kind: .blue))
