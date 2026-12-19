@@ -176,6 +176,30 @@ final class MurmurUITests: XCTestCase {
         }
     }
 
+    /// The insert offer shows the whole dictation and scrolls when it is long; Insert and Discard stay on screen
+    /// at the default and at a larger text size.
+    func testKeyboardConfirmLongDictation() {
+        for (label, extra) in [("default", [] as [String]), ("large", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXL"])] {
+            let app = launch(onboarded: true, extra: ["-kbstate", "confirm"] + extra)
+            XCTAssertTrue(app.staticTexts["Sam"].waitForExistence(timeout: 10))
+            let insert = app.buttons["Insert"], discard = app.buttons["Discard"]
+            XCTAssertTrue(insert.waitForExistence(timeout: 5), "Insert is shown (\(label))")
+            XCTAssertTrue(discard.exists, "Discard is shown (\(label))")
+            XCTAssertTrue(insert.isHittable && discard.isHittable, "Insert and Discard stay tappable (\(label))")
+            let screen = app.windows.firstMatch.frame
+            XCTAssertLessThanOrEqual(insert.frame.maxY, screen.maxY, "Insert stays on screen (\(label))")
+            XCTAssertLessThanOrEqual(discard.frame.maxY, screen.maxY, "Discard stays on screen (\(label))")
+            XCTAssertGreaterThanOrEqual(insert.frame.height, 44, "Insert keeps its tap target (\(label))")
+            shot("keyboard-confirm-long-" + label)
+            let text = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Hey Sam'")).firstMatch
+            XCTAssertTrue(text.exists, "the dictation text is shown (\(label))")
+            text.swipeUp()
+            XCTAssertTrue(insert.isHittable && discard.isHittable, "buttons stay tappable after scrolling (\(label))")
+            shot("keyboard-confirm-long-scrolled-" + label)
+            app.terminate()
+        }
+    }
+
     /// On a phone that cannot run the cleanup model the keyboard shows Tidy with no style menu.
     func testKeyboardTidyOnlyOnUnsupportedPhone() {
         let app = launch(onboarded: true, extra: ["-kbstate", "idle", "-tidyOnlyDevice"])

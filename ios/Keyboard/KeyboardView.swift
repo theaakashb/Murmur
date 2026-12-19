@@ -262,11 +262,20 @@ private struct ConfirmPanel: View {
     var body: some View {
         VStack(spacing: 10) {
             Text("Insert this dictation?").font(.footnote).foregroundStyle(muted)
-            Text(model.confirmationText).font(.callout).foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            // The whole dictation wraps and scrolls in the space between the title and the buttons, so Insert and
+            // Discard stay on screen however long the dictation is or large the text size.
+            ScrollView {
+                Text(model.confirmationText).font(.callout).foregroundStyle(.primary).multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 2)
+            }
+            .frame(maxHeight: .infinity)
             HStack(spacing: 10) {
                 Button { model.confirmDiscard() } label: { Chip(title: "Discard") }
                 Button { model.confirmInsert() } label: { Chip(title: "Insert", fill: blue, ink: .white) }
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity).padding(.horizontal, 8)
     }
