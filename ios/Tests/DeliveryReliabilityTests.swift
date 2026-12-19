@@ -1224,6 +1224,31 @@ final class ListeningStateTests: XCTestCase {
         XCTAssertEqual(model.phase, .processing)
     }
 
+    /// After the keyboard gave up, a late answer for its own request is offered with a confirmation, never typed
+    /// straight in (the user may have typed it meanwhile), and an answer older than the pending lifetime is not offered.
+    func testLateAnswerAfterGivingUpAsksFirstAndOnlyWhileFresh() {
+        let store = tempStore()
+        let (model, host, req) = processing(store)
+        model.checkProcessing(now: Date().addingTimeInterval(KeyboardModel.sessionFreshness + 1))
+        guard case .failed = model.phase else { return XCTFail("expected the give-up panel, got \(model.phase)") }
+
+        var stale = DictationResult(raw: "late", cleaned: "Late.", style: .polish)
+        stale.request = req; stale.at = Date().addingTimeInterval(-DeliveryContract.pendingLifetime - 1)
+        store.pending = stale
+        model.resultReady()
+        guard case .failed = model.phase else { return XCTFail("an expired answer is not offered, got \(model.phase)") }
+
+        var late = DictationResult(raw: "late", cleaned: "Late.", style: .polish)
+        late.request = req
+        store.pending = late
+        model.resultReady()
+        XCTAssertEqual(model.phase, .confirm)
+        XCTAssertTrue(host.inserted.isEmpty)
+        model.confirmInsert()
+        XCTAssertEqual(host.inserted, ["Late."])
+        XCTAssertNil(store.request)
+    }
+
     func testProcessingGivesUpAsSoonAsTheHeartbeatGoesStale() {
         let store = tempStore()
         let (model, _, _) = processing(store)
