@@ -722,7 +722,8 @@ enum ScreenRequest: Equatable {
     /// Writing mode for the app (and page) focused at start, and screen context when an AI route will
     /// use it. The page URL is read through Accessibility (no Automation prompt), only when an enabled
     /// mode lists a website, and is used here and dropped. Screen text is read only with screen context
-    /// on (globally or in a mode), never under Secure Input or in a secure field, and stays in memory.
+    /// on (globally or in a mode) and only when the dictation can send it (never under Tidy), never under
+    /// Secure Input or in a secure field, and stays in memory.
     private func captureModeAndContext(aiCleanup: Bool) {
         dictation.mode = nil; dictation.context = nil
         let front = NSWorkspace.shared.frontmostApplication
