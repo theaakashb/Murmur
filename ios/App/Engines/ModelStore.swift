@@ -4,7 +4,7 @@ import Foundation
 
 enum ModelID: CaseIterable { case murmurCleanupQ8, lfmStockQ4 }
 
-enum ModelStoreError: Error { case badStatus(Int), checksumMismatch }
+enum ModelStoreError: Error { case badStatus(Int), checksumMismatch, unsupported }
 
 /// Downloads the cleanup GGUFs into Application Support, verified against the pinned SHA-256, and the speech model.
 @MainActor final class ModelStore: ObservableObject {
@@ -26,8 +26,13 @@ enum ModelStoreError: Error { case badStatus(Int), checksumMismatch }
     @Published var progress: [ModelID: Double] = [:]
 
     private nonisolated let directory: URL
+    private let cleanupSupported: () -> Bool
 
-    init(directory: URL = URL.applicationSupportDirectory.appending(path: "Models", directoryHint: .isDirectory)) { self.directory = directory }
+    init(directory: URL = URL.applicationSupportDirectory.appending(path: "Models", directoryHint: .isDirectory),
+         cleanupSupported: @escaping () -> Bool = { CleanupModelSupport.isSupported }) {
+        self.directory = directory
+        self.cleanupSupported = cleanupSupported
+    }
 
     private nonisolated func path(_ id: ModelID) -> URL { directory.appending(path: Self.pins[id]!.file) }
 
@@ -38,6 +43,8 @@ enum ModelStoreError: Error { case badStatus(Int), checksumMismatch }
     }
 
     func download(_ id: ModelID) async throws {
+        // A phone that cannot run the cleanup model downloads no cleanup GGUF, whatever screen asks (Diagnostics included).
+        if !cleanupSupported() { throw ModelStoreError.unsupported }
         let pin = Self.pins[id]!
         progress[id] = 0
         defer { progress[id] = nil }
@@ -63,6 +70,13 @@ enum ModelStoreError: Error { case badStatus(Int), checksumMismatch }
     }
 
     func delete(_ id: ModelID) { try? FileManager.default.removeItem(at: path(id)) }
+
+    /// On a phone that cannot run the cleanup model, removes any cleanup GGUF an earlier build downloaded: it could
+    /// never be used or deleted from Settings there, and nothing may load it.
+    func removeUnsupportedModels() {
+        guard !cleanupSupported() else { return }
+        for id in ModelID.allCases { delete(id) }
+    }
 
     nonisolated static func sha256(of url: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)

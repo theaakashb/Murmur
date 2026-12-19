@@ -22,8 +22,8 @@ extension Style {
         cleanupStyle?.help
             ?? "Removes fillers, fixes punctuation and applies spoken corrections and commands, without the cleanup model: “Let’s meet Thursday at the cafe.”"
     }
-    /// Tidy and Natural run without the cleanup model; Polish and Professional need it.
-    var needsModel: Bool { self == .polish || self == .professional }
+    /// On iPhone every style except Tidy uses the cleanup model (Natural is one guarded model pass).
+    var needsModel: Bool { self != .tidy }
     /// A stored style: a removed `faithful` becomes Tidy, its closest replacement; a missing or unknown value falls back to Polish.
     static func stored(_ raw: String?, fallback: Style = .polish) -> Style {
         guard let raw else { return fallback }
@@ -93,29 +93,34 @@ final class VoicePreference: ObservableObject {
     @Published private(set) var style: Style
     private let store: SharedStore
     private let defaults: UserDefaults
+    /// A phone that cannot run the cleanup model lands on Tidy and stays there.
+    private let cleanupSupported: Bool
 
-    init(store: SharedStore, defaults: UserDefaults = .standard) {
+    init(store: SharedStore, defaults: UserDefaults = .standard, cleanupSupported: Bool = CleanupModelSupport.isSupported) {
         self.store = store
         self.defaults = defaults
+        self.cleanupSupported = cleanupSupported
         let sessionStyle = CleanupSettings.rawStyle(in: store).map { Style.stored($0) }
         let legacy = defaults.string(forKey: CleanupSettings.styleKey)
-        let resolved = CleanupSettings.resolvedStyle(sessionStyle: sessionStyle, legacy: legacy, defaults: defaults)
+        let resolved = cleanupSupported ? CleanupSettings.resolvedStyle(sessionStyle: sessionStyle, legacy: legacy, defaults: defaults) : .tidy
         style = resolved
         if resolved != (sessionStyle ?? legacy.map { Style.stored($0) }) || sessionStyle != nil { write(resolved) }
     }
 
     /// Picks a style; the style goes to the session, which the keyboard and the pipeline read directly.
+    /// On a phone that cannot run the cleanup model the pick is Tidy.
     @discardableResult
     func select(_ style: Style) -> Style {
-        write(style)
-        return style
+        let picked = cleanupSupported ? style : .tidy
+        write(picked)
+        return picked
     }
 
     /// The keyboard writes the shared session directly; call when the app becomes active or a screen appears.
-    /// A pick made on the chip persists: nothing is normalized away.
+    /// A pick made on the chip persists: nothing is normalized away, except on a phone that cannot run the model.
     func refresh() {
         let raw = CleanupSettings.rawStyle(in: store).map { Style.stored($0) } ?? style
-        write(raw)
+        write(cleanupSupported ? raw : .tidy)
     }
 
     private func set(_ s: Style) {

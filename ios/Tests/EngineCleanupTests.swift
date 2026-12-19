@@ -139,6 +139,24 @@ final class EngineCleanupTests: XCTestCase {
         XCTAssertEqual(cleaner.cleans, 1)
     }
 
+    /// On a phone that cannot run the cleanup model, every style takes the local rules and the model is never looked for or loaded.
+    func testUnsupportedPhoneNeverLooksForOrLoadsTheCleanupModel() async throws {
+        let cleaner = StubCleaner { _ in "Changed." }
+        var modelLookups = 0
+        let cleanup = DictationCleanup(cleaner: cleaner, modelURL: { modelLookups += 1; return someModel }, supported: { false })
+        let out = try await cleanup.cleanup(raw: "Um, please send the report.", style: .professional)
+        XCTAssertEqual(out, "Please send the report.", "the local rules did not clean the text")
+        XCTAssertEqual(cleaner.loads, 0, "an unsupported phone loaded the cleanup model")
+        XCTAssertEqual(cleaner.cleans, 0)
+        XCTAssertEqual(modelLookups, 0, "an unsupported phone even looked for the cleanup model")
+        await cleanup.warm(style: .polish)
+        XCTAssertEqual(cleaner.loads, 0, "warming on an unsupported phone loaded the cleanup model")
+        let ready = await cleanup.prepareModel()
+        XCTAssertFalse(ready)
+        XCTAssertEqual(cleaner.loads, 0)
+        XCTAssertEqual(modelLookups, 0)
+    }
+
     /// The guide asks whether cleanup can run before previewing, so it can offer Tidy when it cannot.
     func testPrepareModelReportsUnavailableAndLoadsOnCPUWhenPresent() async {
         let missing = DictationCleanup(cleaner: StubCleaner { $0 }, modelURL: { nil })

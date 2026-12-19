@@ -76,9 +76,16 @@ final class KeyboardModel: ObservableObject {
     /// Whether the Control Center cold-start prototype is on (App Group setting). Only then does the keyboard
     /// adopt a fieldless recording while it is processing or after it finished.
     private let coldStartEnabled: () -> Bool
+    /// Whether this phone can run the cleanup model; when it cannot, the chip offers Tidy alone.
+    private let cleanupSupported: () -> Bool
 
-    init(coldStartEnabled: @escaping () -> Bool = { ColdStartFeature.isEnabled() }) {
+    var availableStyles: [Style] { Style.offered(cleanupSupported: cleanupSupported()) }
+
+    init(coldStartEnabled: @escaping () -> Bool = { ColdStartFeature.isEnabled() },
+         cleanupSupported: @escaping () -> Bool = { CleanupModelSupport.isSupported }) {
         self.coldStartEnabled = coldStartEnabled
+        self.cleanupSupported = cleanupSupported
+        if !cleanupSupported() { style = .tidy }
         Darwin.observe(Murmur.Note.stateChanged) { [weak self] in Task { @MainActor in self?.sessionChanged() } }
         Darwin.observe(Murmur.Note.levelChanged) { [weak self] in Task { @MainActor in self?.levelChanged() } }
         Darwin.observe(Murmur.Note.resultReady) { [weak self] in Task { @MainActor in self?.resultReady() } }
@@ -100,7 +107,8 @@ final class KeyboardModel: ObservableObject {
         } else if let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Murmur.appGroup) {
             SharedStore(dir: dir).write(KeyboardSeen(seen: true, fullAccess: hasFullAccess), "keyboard.json")
         }
-        if let s = store?.session { readListening(s); if phase == .keys { style = s.style } }
+        if !cleanupSupported() { style = .tidy }
+        if let s = store?.session { readListening(s); if phase == .keys { style = cleanupSupported() ? s.style : .tidy } }
         if phase == .setup, hasFullAccess { phase = .keys }
         var cancelled = false, finishing = false
         if awaiting, let r = request {
@@ -291,9 +299,10 @@ final class KeyboardModel: ObservableObject {
     }
 
     func setStyle(_ s: Style) {
-        style = s
+        let picked = cleanupSupported() ? s : .tidy
+        style = picked
         guard let store else { return }
-        var v = store.session; v.style = s; store.session = v
+        var v = store.session; v.style = picked; store.session = v
     }
 
     func sessionChanged() {
@@ -309,7 +318,7 @@ final class KeyboardModel: ObservableObject {
             if s.dictating { sawDictating = true }
             if sawDictating, !s.listening { forget(); return }
             if sawDictating, !s.dictating { phase = .processing; armTimeout(); return }
-        case .keys: style = s.style; adopt(); recoverPending()
+        case .keys: style = cleanupSupported() ? s.style : .tidy; adopt(); recoverPending()
         case .off: adopt(); recoverPending()
         case .failed: recoverPending()   // an answer that arrived after the keyboard gave up replaces the failure
         default: break

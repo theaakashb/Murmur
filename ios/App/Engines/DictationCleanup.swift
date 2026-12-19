@@ -10,12 +10,14 @@ actor DictationCleanup {
     private let cleaner: CleanupEngine
     private let modelURL: () -> URL?
     private let storedOptions: () -> CleanupOptions?
+    private let modelSupported: () -> Bool
     private var loading: Task<Void, Error>?
     /// Dictionary terms the guard may respell to, and the model's `[vocab:]` line.
     var terms: [String] = []
 
-    init(cleaner: CleanupEngine, modelURL: @escaping () -> URL?, options: @escaping () -> CleanupOptions? = { nil }) {
-        self.cleaner = cleaner; self.modelURL = modelURL; self.storedOptions = options
+    init(cleaner: CleanupEngine, modelURL: @escaping () -> URL?, options: @escaping () -> CleanupOptions? = { nil },
+         supported: @escaping () -> Bool = { CleanupModelSupport.isSupported }) {
+        self.cleaner = cleaner; self.modelURL = modelURL; self.storedOptions = options; self.modelSupported = supported
     }
 
     /// The iPhone's styles carry their own edits (the switches are gone): every style runs the standard edits.
@@ -41,10 +43,10 @@ actor DictationCleanup {
 
     /// Tidy is the local rules alone with every rule on: the cleanup model is never loaded, present or not.
     /// For the other styles, when the model is missing or cannot load, the local rules alone clean the text
-    /// instead of failing the dictation.
+    /// instead of failing the dictation. A phone that cannot run the cleanup model never looks for or loads it.
     func cleanup(raw: String, style: Style, options: CleanupOptions? = nil) async throws -> String {
-        if style == .tidy {
-            let o = options ?? .standard
+        if style == .tidy || !modelSupported() {
+            let o = options ?? .standard   // a phone that cannot run the model gets exactly Tidy, whatever the stored style
             return raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? raw : Self.localOnly(raw, terms: terms, options: o)
         }
         let (options, trusted) = Self.settings(style, options: options ?? storedOptions())
@@ -69,9 +71,9 @@ actor DictationCleanup {
         return parts.joined(separator: " ")
     }
 
-    /// Loads the cleanup model on CPU when it is present; false when it is missing or cannot load, so the guide's previews can fall back to the local rules.
+    /// Loads the cleanup model on CPU when it is present and this phone can run it; false when it is missing, unsupported or cannot load, so the guide's previews can fall back to the local rules.
     func prepareModel() async -> Bool {
-        guard let url = modelURL() else { return false }
+        guard modelSupported(), let url = modelURL() else { return false }
         do { try await ready(url); return true } catch { return false }
     }
 
@@ -81,9 +83,9 @@ actor DictationCleanup {
         if loading == nil { loading = Task { try await cleaner.load(model: url, gpuLayers: 0) } }
         do { try await loading?.value } catch { loading = nil; throw error }
     }
-    /// Loads the cleanup model ahead of the first cleanup, when this style uses it. Tidy never does.
+    /// Loads the cleanup model ahead of the first cleanup, when this style uses it. Tidy never does, and neither does a phone that cannot run the model.
     func warm(style: Style, options: CleanupOptions? = nil) async {
-        if style != .tidy, let url = modelURL() { try? await ready(url) }
+        if style != .tidy, modelSupported(), let url = modelURL() { try? await ready(url) }
     }
 
     private func clean(_ section: String, style: Style, options: CleanupOptions, trusted: Bool) async -> String {
