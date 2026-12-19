@@ -90,8 +90,7 @@ import AVFoundation
 }
 
 /// The four styles of one sentence. Tidy is the local rules at once, as a Tidy dictation writes it; Natural, Polish and
-/// Professional run the cleanup model through the same guard as a dictation, and are nil when it cannot (model missing
-/// or the run failed).
+/// Professional start from the prewritten samples and, when the cleanup model is ready, can be replaced by live output.
 enum GuidePreviews {
     static let rules = CleanupOptions.standard
 
@@ -100,28 +99,16 @@ enum GuidePreviews {
 
     static func instant(_ raw: String) -> [Style: String] { [.tidy: tidy(raw)] }
 
-    /// The sample sentence's styles: Tidy from the rules, and the written-out model styles only while the cleanup model
-    /// is there to back them, so the sample never shows a style this phone cannot run.
-    static func sample(_ use: GuideText.Use, cleanupReady: Bool) -> [Style: String] {
-        var styles = instant(use.samples[0])
-        if cleanupReady { styles[.strict] = use.samples[1]; styles[.polish] = use.samples[2]; styles[.professional] = use.samples[3] }
-        return styles
+    /// The sample sentence's styles, shown at once without waiting for the cleanup model: Tidy from the local rules
+    /// and the written-out Natural, Polish and Professional samples.
+    static func sample(_ use: GuideText.Use) -> [Style: String] {
+        [.tidy: tidy(use.samples[0]), .strict: use.samples[1], .polish: use.samples[2], .professional: use.samples[3]]
     }
+    /// Live cleanup-model output for one style, or nil when the model is missing, cannot load or the run failed.
     static func model(_ raw: String, style: Style) async -> String? {
         guard !Task.isCancelled, await DictationCleanup.shared.prepareModel() else { return nil }
         let text = try? await DictationCleanup.shared.cleanup(raw: raw, style: style, options: rules)
         guard !Task.isCancelled else { return nil }
         return text.flatMap { $0.isEmpty ? nil : $0 }
-    }
-
-    /// Waits while the cleanup model downloads, so the guide's previews can run once it is ready. Cancellation ends the
-    /// wait at once instead of spinning: the sleep throws CancellationError and it is not swallowed.
-    static func waitForCleanupModel(ready: () -> Bool, downloading: () -> Bool,
-                                    sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) async throws {
-        while !ready(), downloading() {
-            try Task.checkCancellation()
-            try await sleep(.milliseconds(500))
-        }
-        try Task.checkCancellation()
     }
 }
