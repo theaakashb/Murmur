@@ -136,6 +136,9 @@ final class KeyboardModel: ObservableObject {
         guard !awaiting, let store, let host, let field = host.documentIdentifier else { return }
         switch phase { case .keys, .off, .failed: break; default: return }
         guard let r = store.request, let asked = r.field else { return }   // fieldless requests have their own paths
+        // A fieldless recording this keyboard adopted (Control Center, app cold start) keeps its own rule: with the switch
+        // off it is never taken while processing or after it finished, unless the go-back screen started it.
+        guard r.adopted != true || r.goBack == true || coldStartEnabled() else { return }
         let s = store.session
         let fresh = s.updatedAt.map { now.timeIntervalSince($0) < Self.sessionFreshness } ?? false
         let inFlight = s.listening && s.request == r.id && fresh

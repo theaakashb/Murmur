@@ -292,6 +292,37 @@ final class LockInsertTests: XCTestCase {
         XCTAssertEqual(model.phase, .failed("Murmur is already recording."))
     }
 
+    /// A Control Center recording the keyboard adopted while it was recording is not the keyboard's own: with the switch
+    /// off, another field never takes it after it finished, as before.
+    func testAdoptedControlRecordingWithTheSwitchOffIsNotTakenInAnotherField() async throws {
+        let r = try await rig()
+        let control = KeyboardRequest(id: UUID(), field: nil)
+        r.store.request = control
+        await r.session.beginDictation(source: .keyboard)
+        let field = UUID()
+        let host = FakeKeyboardHost(documentIdentifier: field)
+        let model = KeyboardModel(coldStartEnabled: { false })
+        model.attach(host: host, store: r.store)
+        XCTAssertEqual(model.phase, .talking, "adopted while recording, as before")
+        XCTAssertEqual(r.store.request?.adopted, true)
+
+        model.detach(host: host)
+        host.documentIdentifier = UUID()
+        model.attach(host: host, store: r.store)
+        XCTAssertEqual(model.phase, .keys)
+        XCTAssertEqual(r.store.request?.field, field, "not moved to the new field")
+        XCTAssertNil(r.store.request?.goBack)
+        r.session.keyboardCommand(finish: true)
+        await waitUntil { r.store.pending?.request == control.id }
+
+        let other = KeyboardModel(coldStartEnabled: { false })
+        let back = FakeKeyboardHost(documentIdentifier: UUID())
+        other.attach(host: back, store: r.store)
+        XCTAssertEqual(other.phase, .keys)
+        XCTAssertTrue(back.inserted.isEmpty)
+        XCTAssertEqual(r.store.pending?.request, control.id, "left for History and expiry")
+    }
+
     /// The reopened keyboard waits, the app goes quiet past the freshness window, and the keyboard gives up; the answer
     /// that lands afterwards is still offered through the late-answer path, asking first.
     func testReopenedKeyboardStillOffersAnAnswerThatLandsAfterItGaveUp() async throws {
