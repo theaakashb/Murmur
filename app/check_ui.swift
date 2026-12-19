@@ -75,17 +75,17 @@ extension AppController {
         // Exercise the style binding without capture, providers, or saved user data.
         let styleView = SettingsView(controller: controller)
         let savedChoice = controller.cleanupChoice
-        controller.cleanupChoice = .localRules
-        styleView.cleanupStyle.wrappedValue = .faithful
-        precondition(styleView.cleanupStyle.wrappedValue == .faithful)
-        precondition(!controller.cleanupFillers && !controller.cleanupCorrections && !controller.cleanupLists && !controller.cleanupPunctuation && !controller.cleanupSpoken)
+        controller.cleanupChoice = .localModel
+        styleView.cleanupStyle.wrappedValue = .tidy
+        precondition(styleView.cleanupStyle.wrappedValue == .tidy && controller.cleanupTidy)
+        precondition(controller.cleanupFillers && controller.cleanupCorrections && controller.cleanupLists && controller.cleanupPunctuation && controller.cleanupSpoken)
         styleView.cleanupStyle.wrappedValue = .strict
         precondition(styleView.cleanupStyle.wrappedValue == .strict && controller.cleanupFillers && controller.cleanupPunctuation)
         controller.cleanupChoice = .customAPI
         styleView.cleanupStyle.wrappedValue = .professional
         precondition(styleView.cleanupStyle.wrappedValue == .professional && controller.cleanupPolish && controller.cleanupProfessional)
-        styleView.cleanupStyle.wrappedValue = .faithful
-        precondition(styleView.cleanupStyle.wrappedValue == .faithful)
+        styleView.cleanupStyle.wrappedValue = .tidy
+        precondition(styleView.cleanupStyle.wrappedValue == .tidy && controller.cleanupChoice == .customAPI)
         styleView.cleanupStyle.wrappedValue = .polish
         precondition(styleView.cleanupStyle.wrappedValue == .polish && controller.cleanupPolish && !controller.cleanupProfessional && controller.cleanupSpoken)
         styleView.cleanupStyle.wrappedValue = .strict
@@ -178,10 +178,10 @@ extension AppController {
             if args.contains("--cleanup-pane") { controller.screenRequest = .settingsPane(.cleanup) }
             if args.contains("--modes-pane") { controller.screenRequest = .settingsPane(.modes) }
             if args.contains("--transcription-pane") { controller.screenRequest = .settingsPane(.transcription) }
-            // --cleanup-style -1|0|1|2: Faithful, Strict, Polish or Professional, with an AI model stored.
+            // --cleanup-style -1|0|1|2: Tidy, Strict, Polish or Professional, with an AI model stored.
             if let flag = args.firstIndex(of: "--cleanup-style"), args.indices.contains(flag + 1), let style = Int(args[flag + 1]) {
                 controller.cleanupChoice = args.contains("--custom-cleanup") ? .customAPI : .localModel; controller.cleanupPolish = style >= 1; controller.cleanupProfessional = style == 2
-                if style == -1 { controller.useFaithfulTranscription() }
+                if style == -1 { controller.cleanupStyle = .tidy }
             }
             // --local-model ready|downloading|failed|notice|update: the managed local cleanup row in its states (no download runs).
             if let flag = args.firstIndex(of: "--local-model"), args.indices.contains(flag + 1) {

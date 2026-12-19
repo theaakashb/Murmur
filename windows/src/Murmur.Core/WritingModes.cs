@@ -4,7 +4,8 @@ using System.Text.Json.Serialization;
 namespace Murmur.Core;
 
 // Writing modes: presets, dictation style, persistence, matching and trigger stripping. The Mac's migrations of older saved modes are not ported
-// (Windows starts fresh, spec/settings.md); the preset seeding, the unreadable-list safeguard and everything else match. App identifiers are
+// (Windows starts fresh, spec/settings.md), except that a mode's saved switches load as its style (CleanupOptions.Migrated()); the preset
+// seeding, the unreadable-list safeguard and everything else match. App identifiers are
 // lowercased process names on Windows; the matching logic is the Swift logic.
 
 /// <summary>A user-defined writing mode. Unset overrides inherit the Cleanup settings.</summary>
@@ -68,9 +69,13 @@ public sealed record DictationStyle
         var style = new DictationStyle((mode?.Options ?? globalOptions) with { TrustModel = globalOptions.TrustModel }, mode?.Tone ?? Tone.Formal,
             SwiftText.Prefix(mode?.Instructions ?? "", WritingModeLimits.Instructions), (mode?.ScreenContext ?? globalScreenContext) ? context : null)
         { Transform = mode?.Transform, UsesEngine = mode is not null };
-        // With every option off nothing runs. Natural keeps its context: the Local model cleans Natural with it (the app reads it only then).
-        return style.Options.AnyEnabled ? style : style with { Context = null };
+        // With every option off nothing runs, and plain Tidy sends nothing. Natural keeps its context: the Local model cleans Natural with it
+        // (the app reads it only then). A mode's rewrite keeps it under Tidy, as on the removed Local rules route.
+        return style.SendsContext ? style : style with { Context = null };
     }
+
+    /// <summary>Whether this dictation may carry screen context: a cleanup style that uses the route, or a mode's rewrite (under Tidy too).</summary>
+    public bool SendsContext => Options.UsesRoute || (Options.Tidy && Transform is not null);
 
     /// <summary>Trigger modes are chosen after transcription, so capture for any enabled candidate that needs it.
     /// <paramref name="localModel"/>: the cleanup route is a Local model that takes screen text and also runs Natural as a model pass.</summary>
@@ -79,13 +84,21 @@ public sealed record DictationStyle
         bool Needs(WritingMode? m)
         {
             var style = ForMode(m, globalOptions, globalScreenContext);
-            return (m?.ScreenContext ?? globalScreenContext) && (style.UsesModel || (localModel && !style.UsesEngine && style.Options.AnyEnabled));
+            // Plain Tidy drops context (ForMode), so it captures none; a mode's rewrite under Tidy still does.
+            return (m?.ScreenContext ?? globalScreenContext) && style.SendsContext && (style.UsesModel || (localModel && !style.UsesEngine && style.Options.UsesRoute));
         }
         return Needs(mode) || modes.Any(m => m.Enabled && m.Triggers.Count > 0 && Needs(m));
     }
 
-    /// <summary>Only the rewrite styles and preset rewrites use the AI model.</summary>
-    public bool UsesModel => Options.Polish || Options.Professional || Transform is not null;
+    /// <summary>Whether dictation start preloads the cleanup route's Local model: when a cleanup style that uses the route is on (globally or in
+    /// an enabled mode), as before, or when the mode matched at start has a rewrite. Plain Tidy dictation preloads nothing, even though the
+    /// provider is built for an enabled rewrite mode; a rewrite a trigger word picks later loads the model when it runs.</summary>
+    public static bool PreloadsModel(WritingMode? startMode, IEnumerable<WritingMode> modes, CleanupOptions globalOptions) =>
+        globalOptions.UsesRoute || modes.Any(m => m.Enabled && m.Options?.UsesRoute == true) || startMode?.Transform is not null;
+
+    /// <summary>Only the rewrite styles and preset rewrites use the AI model. Tidy never does for cleanup, but a mode's rewrite still runs
+    /// (a preset inheriting Tidy included); if it fails, Tidy falls back to local rules (ProcessingCoordinator.ProcessSegmentAsync).</summary>
+    public bool UsesModel => Transform is not null || (!Options.Tidy && (Options.Polish || Options.Professional));
 }
 
 public static class WritingModes
@@ -101,7 +114,8 @@ public static class WritingModes
         var modes = new List<WritingMode>();
         if (store.Get(DefaultsKey) is string saved)
         {
-            try { modes = StoreJson.Decode<List<WritingMode>>(System.Text.Encoding.UTF8.GetBytes(saved)); }
+            // A mode's own saved switches become its style (CleanupOptions.Migrated()); "Same as Cleanup" stays null.
+            try { modes = StoreJson.Decode<List<WritingMode>>(System.Text.Encoding.UTF8.GetBytes(saved)).Select(m => m with { Options = m.Options?.Migrated() }).ToList(); }
             catch (Exception e) when (e is System.Text.Json.JsonException or StoreError) { store.Set(UnreadableKey, saved); }
         }
         if (store.Get(PresetsSeededKey) is not true)

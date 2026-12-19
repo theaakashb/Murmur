@@ -111,7 +111,8 @@ internal sealed partial class SettingsView
             for (int i = 0; i < names.Length; i++)
                 if (panes[names[i]] is Panel body)
                     foreach (var row in body.Children)
-                        if (Texts(row).ToList() is { Count: > 0 } texts && texts[0].Length <= 60 && !texts[0].EndsWith('.') && texts.Any(x => x.Contains(query, StringComparison.OrdinalIgnoreCase)))
+                        if (Texts(row).ToList() is { Count: > 0 } texts && texts[0].Length <= 60 && !texts[0].EndsWith('.')
+                            && (texts.Any(x => x.Contains(query, StringComparison.OrdinalIgnoreCase)) || SettingsSearchKeywords.Matches(texts[0], query)))
                             found.Add((pane, i, texts[0], names.Length > 1 ? $"{pane} > {names[i]}" : pane));
         }
         return found;
@@ -354,8 +355,6 @@ internal sealed partial class SettingsView
 
     // ---- routes ----
 
-    static readonly (CleanupChoice Choice, string Label)[] CleanupChoices = [(CleanupChoice.LocalRules, "Local rules"), (CleanupChoice.LocalModel, "Local model")];
-
     string TranscriptionNote(TranscriptionRoute route)
     {
         if (route == TranscriptionRoute.Local) return speechFilesPresent ? "Audio stays on this PC. Downloading the model uses the network once. Dictation does not." : "Audio stays on this PC. Download the speech model on this page to use this.";
@@ -366,7 +365,6 @@ internal sealed partial class SettingsView
 
     string CleanupNote(CleanupChoice choice)
     {
-        if (choice == CleanupChoice.LocalRules) return "Text stays on this PC.";
         if (choice == CleanupChoice.LocalModel) return cleanupFilesPresent ? "Text stays on this PC." : "Text stays on this PC. Download the cleanup model on this page to use this.";
         var plan = RoutePlan.Make(Routes with { Cleanup = choice }, true, s.Key);
         return DisclosureText.Summary(plan, ProcessingStage.Cleanup)
@@ -430,48 +428,40 @@ internal sealed partial class SettingsView
     CleanupOptions SavedCleanupOptions => ProcessingSettings.Load(s.Settings).Options;
     CleanupStyle CleanupStyleNow => CleanupStyles.Current(Routes.Cleanup, SavedCleanupOptions);
 
+    /// <summary>Users choose only a style; it writes every cleanup flag (<see cref="CleanupStyles.Select"/>).</summary>
     void SetCleanupStyle(CleanupStyle style)
     {
-        var (route, options) = CleanupStyles.Select(style, Routes.Cleanup, SavedCleanupOptions);
-        s.Settings.Set(Prefs.CleanupFillers, options.Fillers);
-        s.Settings.Set(Prefs.CleanupCorrections, options.Corrections);
-        s.Settings.Set(Prefs.CleanupLists, options.Lists);
-        s.Settings.Set(Prefs.CleanupPunctuation, options.Punctuation);
-        s.Settings.Set(Prefs.CleanupSpoken, options.Spoken);
-        s.Settings.Set(Prefs.CleanupPolish, options.Polish);
-        s.Settings.Set(Prefs.CleanupProfessional, options.Professional);
+        var (route, options) = CleanupStyles.Select(style, Routes.Cleanup);
+        options.Save(s.Settings);
         if (route != Routes.Cleanup) SaveRoutes(r => r with { Cleanup = route });
     }
 
-    string StyleHelp(CleanupStyle style) => style switch
-    {
-        CleanupStyle.Natural => "Removes fillers and applies clear spoken corrections, otherwise keeping your wording: “Let’s meet Thursday at the cafe.”",
-        CleanupStyle.Polish => "Also resolves backtracks and false starts, and fixes small grammar slips, keeping your voice: “Let’s meet Thursday at the cafe.”",
-        _ => "Rewrites into clear, professional writing of what you meant: “Let’s meet on Thursday at the café.”"
-    };
+    /// <summary>Where Natural, Polish and Professional run: the Local model, or the Custom Provider chosen under Advanced. Tidy covers the removed Local rules route.</summary>
+    string RunsOnNote(CleanupChoice route) => route == CleanupChoice.CustomAPI
+        ? "Your Custom Provider, set up under Advanced. " + CleanupNote(CleanupChoice.CustomAPI)
+        : "Local model (this PC), unless you choose a Custom Provider under Advanced. " + CleanupNote(CleanupChoice.LocalModel);
 
     void BuildCleanup()
     {
-        // Polish and Professional run on the Local model too, so the style tabs carry no gating or cloud icon.
-        styleTabs = SegmentedRow("Cleanup style", null, ["Natural", "Polish", "Professional"], (int)CleanupStyleNow,
+        // Polish and Professional run on the Local model too, so the style tabs carry no gating or cloud icon. There are no cleanup switches:
+        // every style runs all five edits.
+        styleTabs = SegmentedRow("Cleanup style", null, Enum.GetValues<CleanupStyle>().Select(x => x.Label()).ToArray(), (int)CleanupStyleNow,
             i =>
             {
                 SetCleanupStyle((CleanupStyle)i);
                 foreach (var refresh in refreshRules) refresh();
                 StyleChanged();
-            }, i => StyleHelp((CleanupStyle)i));
+            }, i => ((CleanupStyle)Math.Max(0, i)).Help());
 
         var body = page;
         var routeSection = new StackPanel();
         body.Children.Add(routeSection);
         page = routeSection;
-        // Custom Provider is chosen under Advanced, so while it is on none of these is selected.
-        var runsOn = SegmentedRow("Cleanup runs on", null, CleanupChoices.Select(c => c.Label).ToArray(), Routes.Cleanup == CleanupChoice.CustomAPI ? -1 : Array.FindIndex(CleanupChoices, c => c.Choice == Routes.Cleanup),
-            i =>
-            {
-                SaveRoutes(r => r with { Cleanup = CleanupChoices[i].Choice });
-                StyleChanged();
-            }, i => CleanupNote(i < 0 ? CleanupChoice.CustomAPI : CleanupChoices[i].Choice));
+        // Tidy never uses a route, so the section is hidden then; the stored route waits for the other styles.
+        Heading("Cleanup runs on");
+        var runsOn = MurmurStyle.Text(RunsOnNote(Routes.Cleanup));
+        runsOn.Margin = new Thickness(0, 8, 0, 0);
+        routeSection.Children.Add(runsOn);
         var naturalHelp = MurmurStyle.Text("");
         routeSection.Children.Add(naturalHelp);
         var cleanupRow = new ModelRow(s, s.CleanupSlot, controller, root, go => { LocalCleanupRunner.Shared.Shutdown(); go(); }, UpdateModelRoutes);
@@ -479,12 +469,7 @@ internal sealed partial class SettingsView
         routeSection.Children.Add(modelCard);
         page = body;
         page.Children.Add(new Border { Height = 1, Margin = new Thickness(0, 16, 0, 8), Style = MurmurStyle.Style("MurmurRuleLine") });
-        Toggle("Remove filler words", "Takes out “um”, “uh” and similar.", Prefs.CleanupFillers, StyleChanged);
-        Toggle("Apply spoken corrections", "Uses your final wording for clear corrections. Ambiguous corrections stay.", Prefs.CleanupCorrections, StyleChanged);
-        Toggle("Format spoken lists", "Turns “one, two, three” into a numbered list.", Prefs.CleanupLists, StyleChanged);
-        Toggle("Fix punctuation and capitalization", "Adds commas, periods and capitals.", Prefs.CleanupPunctuation, StyleChanged);
-        Toggle("Spoken commands and numbers", "Interprets “comma” and “new paragraph”, and writes spoken numbers as digits.", Prefs.CleanupSpoken, StyleChanged);
-        var screenContext = Toggle("Use screen context", "AI cleanup also gets the selected text, the clipboard and the focused window’s text, as reference for spelling names and terms. Never read in password fields or from clipboard items marked private. Not used by Local rules. Modes can turn it on or off.", Prefs.ScreenContext);
+        var screenContext = Toggle("Use screen context", "AI cleanup also gets the selected text, the clipboard and the focused window’s text, as reference for spelling names and terms. Never read in password fields or from clipboard items marked private. Not used by Tidy. Modes can turn it on or off.", Prefs.ScreenContext);
         Note("Website modes use the focused page in Edge, Chrome, Brave, Vivaldi, Opera, Arc, or Firefox when Windows can read it. App matching still works in other browsers and when the page is unavailable.");
         var (advanced, advancedBody) = AdvancedSection("Cleanup advanced settings", Routes.Cleanup == CleanupChoice.CustomAPI);
         body.Children.Add(advanced);
@@ -501,21 +486,17 @@ internal sealed partial class SettingsView
         {
             var route = Routes.Cleanup;
             var style = CleanupStyleNow;
-            routeSection.Visibility = advanced.Visibility = ProviderFieldGating.ShowCleanupRoute(SavedCleanupOptions.AnyEnabled) ? Visibility.Visible : Visibility.Collapsed;
-            providerSection.Visibility = ProviderFieldGating.ShowCleanupFields(route, SavedCleanupOptions.AnyEnabled) ? Visibility.Visible : Visibility.Collapsed;
+            routeSection.Visibility = advanced.Visibility = ProviderFieldGating.ShowCleanupRoute(SavedCleanupOptions.UsesRoute) ? Visibility.Visible : Visibility.Collapsed;
+            providerSection.Visibility = ProviderFieldGating.ShowCleanupFields(route, SavedCleanupOptions.UsesRoute) ? Visibility.Visible : Visibility.Collapsed;
             if (providerSection.Visibility == Visibility.Visible) advanced.IsExpanded = true;
             custom.IsOn = route == CleanupChoice.CustomAPI;
-            runsOn.Select(route == CleanupChoice.CustomAPI ? -1 : Math.Max(0, Array.FindIndex(CleanupChoices, c => c.Choice == route)));
+            runsOn.Text = RunsOnNote(route);
             modelCard.Visibility = route == CleanupChoice.LocalModel ? Visibility.Visible : Visibility.Collapsed;
             // Screen context reaches Polish and Professional, and Natural on the Local model.
             screenContext.IsEnabled = style.NeedsModel() || (style == CleanupStyle.Natural && route == CleanupChoice.LocalModel);
             naturalHelp.Visibility = style == CleanupStyle.Natural ? Visibility.Visible : Visibility.Collapsed;
-            naturalHelp.Text = !SavedCleanupOptions.AnyEnabled ? "Every switch is off: your words stay as dictated, apart from dictionary spellings." : route switch
-            {
-                CleanupChoice.LocalRules => "Natural uses built-in rules on this PC.",
-                CleanupChoice.LocalModel => "Natural runs the Local model’s one cleanup under Murmur’s guard.",
-                _ => "On this route Natural uses built-in rules on this PC. Choose Polish or Professional to use the AI model.",
-            };
+            naturalHelp.Text = route == CleanupChoice.LocalModel ? "Natural runs the Local model’s one cleanup under Murmur’s guard."
+                : "On this route Natural uses built-in rules on this PC. Choose Polish or Professional to use the AI model.";
         }
         refreshNotes.Add(RefreshGating);
         RefreshGating();

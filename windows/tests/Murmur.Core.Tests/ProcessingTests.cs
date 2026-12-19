@@ -93,10 +93,13 @@ public class ProcessingTests
         defaults.Set(Prefs.ShowInDock, false);
         c.Check(!defaults.Get(Prefs.ShowInDock), "stored Dock opt-out takes precedence");
         defaults.Remove(Prefs.ShowInDock.Key);
-        var next = new ProcessingSettings { Options = new CleanupOptions(fillers: false, corrections: true, lists: false, professional: true, trustModel: true), Route = CleanupRoute.Cloud, LearningEnabled = false };
+        var next = new ProcessingSettings { Options = new CleanupOptions(punctuation: true, professional: true, spoken: true, trustModel: true), Route = CleanupRoute.Cloud, LearningEnabled = false };
         next.Save(defaults);
         defaults.Set(Prefs.ReadableLearning, true); defaults.Set(Prefs.HistoryMode, HistoryMode.Off); defaults.Set(Prefs.UpdateChecks, false);
         c.Check(ProcessingSettings.Load(defaults) == next, "settings round-trip");
+        // Users choose a style, not switches: stored switches load as their style with every edit on.
+        (next with { Options = new CleanupOptions(fillers: false, corrections: true, lists: false, professional: true, trustModel: true) }).Save(defaults);
+        c.Check(ProcessingSettings.Load(defaults).Options == new CleanupOptions(punctuation: true, professional: true, spoken: true, trustModel: true), "stored switches are ignored; the style stays");
         c.Check(defaults.Get(Prefs.ReadableLearning) && defaults.Get(Prefs.HistoryMode) == HistoryMode.Off && !defaults.Get(Prefs.UpdateChecks), "controller settings round-trip");
         defaults.Remove(Prefs.ReadableLearning.Key);
         c.Check(!defaults.Get(Prefs.ReadableLearning), "strict learning is opt-in");
@@ -111,7 +114,7 @@ public class ProcessingTests
         c.Check(ProcessingSettings.Load(suite).Options.Spoken, "spoken commands are on when never saved");
         var saved = ProcessingSettings.Load(suite);
         (saved with { Options = saved.Options with { Spoken = false } }).Save(suite);
-        c.Check(!ProcessingSettings.Load(suite).Options.Spoken, "spoken commands off round-trips");
+        c.Check(ProcessingSettings.Load(suite).Options == new ProcessingSettings().Options, "a stored spoken-commands-off switch is ignored: Natural runs every edit");
 
         // main(): a transient probe update does not change the stored preferences.
         var store = new InMemorySettingsStore();

@@ -156,7 +156,7 @@ internal sealed class WelcomeWindow : Window
                 if (code == "3g")
                 {
                     dictation = new SetupDictation("Hi, Sam, how are you?", "Hi, Sam, how are you?", 3);
-                    previews[CleanupStyle.Natural] = "Hi Sam, how are you?"; previews[CleanupStyle.Polish] = "Hi Sam, how are you!"; previews[CleanupStyle.Professional] = "hi sam, how are you";
+                    previews[CleanupStyle.Tidy] = "Hi, Sam, how are you?"; previews[CleanupStyle.Natural] = "Hi Sam, how are you?"; previews[CleanupStyle.Polish] = "Hi Sam, how are you!"; previews[CleanupStyle.Professional] = "hi sam, how are you";
                     previewsSame = true;
                     foreach (var st in Enum.GetValues<CleanupStyle>()) samplePreviews[st] = u.Sample[(int)st + 1];
                 }
@@ -170,7 +170,7 @@ internal sealed class WelcomeWindow : Window
                 if (code is "4m" or "4n") { sayStage = true; app = code == "4n" ? GuideText.AnyApp : "Notion"; }
                 if (code is "4e" or "4f" or "4g" or "4h") sayStage = true;
                 if (code == "4e") waitingReal = true;
-                if (code is "4f" or "4g" or "4h") { realDone = true; real = new SetupDictation(u.Sample[2], u.Sample[2], 8); }
+                if (code is "4f" or "4g" or "4h") { realDone = true; real = new SetupDictation(u.Sample[3], u.Sample[3], 8); }
                 break;
         }
     }
@@ -187,7 +187,7 @@ internal sealed class WelcomeWindow : Window
     GuideUseText UseText => GuideText.For(First);
     ModelSlot Speech => controller.RequiredSpeechSlot;
     bool MicBlocked => presetMic ?? MicrophonePrivacy.Read() == MicrophonePrivacy.State.Blocked;
-    IReadOnlyList<CleanupStyle> Styles => WelcomeGuide.UsableStyles(RouteSettings.Load(s.Settings).Cleanup, (presetCleanup is null ? s.CleanupSlot.Row.IsReady : presetCleanup == ModelState.Ready) && EnglishModel);
+    IReadOnlyList<CleanupStyle> Styles => WelcomeGuide.UsableStyles(RouteSettings.Load(s.Settings).Cleanup, presetCleanup is null ? s.CleanupSlot.Row.IsReady : presetCleanup == ModelState.Ready, EnglishModel);
 
     // ---- model state: what page two and the left pane say ----
     enum ModelState { Ready, Wait, Failed, Idle, Paused }
@@ -842,7 +842,7 @@ internal sealed class WelcomeWindow : Window
         var named = app is { } a && a != GuideText.AnyApp;
         var target = named ? app! : GuideText.YourApp;
         var chosen = style ?? guide.Style ?? CleanupStyle.Polish;
-        if (!Styles.Contains(chosen)) chosen = CleanupStyle.Natural;
+        if (!Styles.Contains(chosen)) chosen = CleanupStyle.Tidy;
         var panel = new StackPanel { Spacing = 16 };
         if (realDone)
         {

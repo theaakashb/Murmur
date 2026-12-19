@@ -70,16 +70,16 @@ public sealed record ProcessingSettings
     static CleanupRoute RouteFrom(string raw) => raw == CleanupRoute.Cloud.RawValue() ? CleanupRoute.Cloud : CleanupRoute.Local;
 
     static CleanupOptions Make(Func<Setting<bool>, bool> flag) => OptionsFor(flag(Prefs.CleanupFillers), flag(Prefs.CleanupCorrections), flag(Prefs.CleanupLists),
-        flag(Prefs.CleanupPunctuation), flag(Prefs.CleanupPolish), flag(Prefs.CleanupProfessional), flag(Prefs.CleanupSpoken));
+        flag(Prefs.CleanupPunctuation), flag(Prefs.CleanupPolish), flag(Prefs.CleanupProfessional), flag(Prefs.CleanupSpoken), flag(Prefs.CleanupTidy));
 
     /// <summary>The options for these cleanup flags; every settings source builds them here, with <c>TrustModel</c> on.</summary>
-    public static CleanupOptions OptionsFor(bool fillers, bool corrections, bool lists, bool punctuation, bool polish, bool professional, bool spoken) =>
-        new(fillers, corrections, lists, punctuation, polish, professional, spoken, trustModel: true);
+    public static CleanupOptions OptionsFor(bool fillers, bool corrections, bool lists, bool punctuation, bool polish, bool professional, bool spoken, bool tidy = false) =>
+        new(fillers, corrections, lists, punctuation, polish, professional, spoken, trustModel: true, tidy: tidy);
 
-    /// <summary>Missing or unknown values fall back to the approved defaults (all comforts on, local route).</summary>
+    /// <summary>Missing or unknown values fall back to the approved defaults (all comforts on, local route); saved switches become a style (<see cref="CleanupOptions.Migrated()"/>).</summary>
     public static ProcessingSettings Load(ISettingsStore defaults) => new()
     {
-        Options = Make(defaults.Get),
+        Options = Make(defaults.Get).Migrated(),
         Route = RouteFrom(defaults.Get(Prefs.CleanupRoute)),
         LearningEnabled = defaults.Get(Prefs.LearningEnabled),
         ScreenContext = defaults.Get(Prefs.ScreenContext),
@@ -94,6 +94,7 @@ public sealed record ProcessingSettings
         defaults.Set(Prefs.CleanupPolish, Options.Polish);
         defaults.Set(Prefs.CleanupProfessional, Options.Professional);
         defaults.Set(Prefs.CleanupSpoken, Options.Spoken);
+        defaults.Set(Prefs.CleanupTidy, Options.Tidy);
         defaults.Set(Prefs.CleanupRoute, Route.RawValue());
         defaults.Set(Prefs.LearningEnabled, LearningEnabled);
         defaults.Set(Prefs.ScreenContext, ScreenContext);
@@ -279,7 +280,7 @@ public sealed class ProcessingCoordinator
         var onEngine = style.UsesEngine && !(style.Transform is not null && CloudCleaner?.Id == ProviderID.LocalModel && LocalCleanupModels.Current.TakesContextAndPresets);
         var cleaner = onEngine ? EngineCleaner : CloudCleaner;
         // Natural on the Local model is one Polish model pass; other routes use the model for the rewrite styles and presets only.
-        var naturalOnLocalModel = !style.UsesEngine && CloudCleaner?.Id == ProviderID.LocalModel && style.Options.AnyEnabled;
+        var naturalOnLocalModel = !style.UsesEngine && CloudCleaner?.Id == ProviderID.LocalModel && style.Options.UsesRoute;
         if (!(Settings.Route == CleanupRoute.Cloud || style.UsesEngine) || !(style.UsesModel || naturalOnLocalModel)) return ProcessSegment(raw, style);
         var prepared = Prepare(raw);
         var options = style.Options; var terms = prepared.Terms;
@@ -309,6 +310,13 @@ public sealed class ProcessingCoordinator
                 return evidence;
             }
             evidence.Fallback = CleanupFailureReason.CleanerFailed; // Rewrite failed or was rejected: ordinary cleanup below.
+        }
+        // Tidy sends no ordinary cleanup to a model: a mode's rewrite that failed or had no provider falls back to local rules.
+        if (options.Tidy)
+        {
+            evidence.Fallback = CleanupFailureReason.CleanerFailed; evidence.CleanupPath = Core.CleanupPath.LocalRules;
+            evidence.Outcome = new ProcessingOutcome.Insert(Toned(LocalClean(prepared.Text, terms, options, evidence), prepared.Text, style));
+            return evidence;
         }
         if (!options.AnyEnabled) evidence.CleanupPath = Core.CleanupPath.Off;
         if (!options.AnyEnabled || blank) { evidence.Outcome = new ProcessingOutcome.Insert(Toned(prepared.Text, prepared.Text, style)); return evidence; }

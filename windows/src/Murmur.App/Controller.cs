@@ -289,7 +289,11 @@ internal sealed partial class Controller : IDisposable
             return StartFailed("languages-invalid", "Choose at least one supported dictation language.");
         var english = languages.Equals(DictationLanguages.English);
         var options = routes.Cleanup.EffectiveOptions(ProcessingSettings.Load(s.Settings).Options with { TrustModel = false });
-        var plan = RoutePlan.Make(routes, english && activeEdit is null && options.AnyEnabled, s.Key);
+        List<WritingMode> modes;
+        try { modes = WritingModes.Load(s.Settings); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or StoreError) { modes = []; }
+        // Plain Tidy dictation builds no cleanup provider; an enabled rewrite mode does, and never makes an unset provider refuse the dictation.
+        var plan = RoutePlan.ForDictation(routes, english && activeEdit is null, options, modes, s.CleanupSlot.Row.IsReady, s.Key);
         if (plan.Refusal is { } refusal) return StartFailed("route-refused", refusal);
         // A cloud route that is not configured never falls back to local; a local route needs the model files and the helper.
         if (plan.UsesLocalModel)
@@ -298,8 +302,6 @@ internal sealed partial class Controller : IDisposable
             if (!SpeechModelReady(languages.LocalModel)) return StartFailed("local-model-missing", "The speech model is not installed yet. Download it in Settings, or pick a Custom Provider.");
             if (english && s.Local.ModelDamaged) return StartFailed("local-model-damaged", "The speech model failed its checksum check. Remove it in Settings and download it again.");
         }
-        // Load the cleanup model while the user speaks, so that cost is not inside the dictation.
-        (plan.Cleaner as LocalModelCleanupProvider)?.Prewarm();
 
         // The recorder was started from the hook thread at key down; a UUID per recording, created exclusively by the recorder.
         var pre = early ?? StartEarly();
@@ -331,6 +333,14 @@ internal sealed partial class Controller : IDisposable
         // The password check goes through UI Automation, which can block: it runs beside the recording, and a password field discards it.
         ss.Focus = Task.Run(() => FocusProbe.Capture(readText: false));
         if (activeEdit is null && english) ss.Mode = Task.Run(() => s.SelectModeAsync(ss.Focus, ss.Cts.Token));
+        // Load the cleanup model while the user speaks, so that cost is not inside the dictation, but only when this dictation can use it:
+        // plain Tidy dictation does not (DictationStyle.PreloadsModel). The mode is matched off the UI thread, so a rewrite mode preloads once it is known.
+        if (plan.Cleaner is LocalModelCleanupProvider local)
+        {
+            if (DictationStyle.PreloadsModel(null, modes, options)) local.Prewarm();
+            else if (ss.Mode is { } matching && modes.Any(m => m.Enabled && m.Transform is not null))
+                _ = matching.ContinueWith(t => { if (t.IsCompletedSuccessfully && DictationStyle.PreloadsModel(t.Result, modes, options)) local.Prewarm(); }, TaskScheduler.Default);
+        }
         // Screen text is read only for an AI cleanup route (the Mac's aiCleanup guard); EffectiveStyle drops it again on any other route.
         if (activeEdit is null && english && routes.Cleanup.RunsModelLevels())
             ss.Context = Task.Run(() => s.CaptureScreenContextAsync(ss.Focus, ss.Mode, plan.Cleaner?.Id == ProviderID.LocalModel, ss.Cts.Token));
@@ -567,6 +577,8 @@ internal sealed partial class Controller : IDisposable
         var result = await s.Processor.ProcessAsync(new DictationRequest(spoken, ss.Options, ss.Routes.Cleanup, ss.Plan.Cleaner, focus?.ProcessName, mode, engine, ManualDictionaryOnly: !english, Context: screen, ScreenContextOn: ProcessingSettings.Load(s.Settings).ScreenContext), ss.Cts.Token);
         if (Stale(ss)) return;
         TestEvents.Emit("cleaned", ("path", JsonNamingPolicy.CamelCase.ConvertName(result.Path.ToString())));
+        // Rules on this PC (Tidy, or Natural off the Local model) sent nothing, even when a provider was built for a mode's rewrite.
+        var label = HistoryCleanupLabel.For(result.Engine, engine?.ModelID, ss.Plan.Cleaner?.Id, ss.Plan.Cleaner?.ModelID, result.Path);
         entry = entry.With(result.FinalText, fallback: result.Fallback is { } f ? JsonNamingPolicy.CamelCase.ConvertName(f.ToString()) : null, rejected: result.RejectedOutput) with
         {
             CleanupOutcome = result.Path, AppVersion = AppInfo.Version, ContextUsed = result.ContextUsed,
@@ -577,7 +589,7 @@ internal sealed partial class Controller : IDisposable
                 ContextApp = result.ContextUsed ? focus?.ProcessName : null,
                 ContextChars = result.ContextUsed && screen is not null ? new() { ["selected"] = SwiftText.Count(screen.Selected), ["clipboard"] = SwiftText.Count(screen.Clipboard), ["window"] = SwiftText.Count(screen.Window) } : null,
             },
-            CleanupProvider = english ? ss.Plan.Cleaner?.Id.RawValue() ?? "local-rules" : null, CleanupModel = english ? ss.Plan.Cleaner?.ModelID : null,
+            CleanupProvider = english ? label.Provider : null, CleanupModel = english ? label.Model : null,
             Timing = new StageTiming { Transcription = transcribeSeconds, Cleanup = Stopwatch.GetElapsedTime(cleanupStart).TotalSeconds, Capture = capture.Seconds },
         };
         try { s.History.Save(entry); }

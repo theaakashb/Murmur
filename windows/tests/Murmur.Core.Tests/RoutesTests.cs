@@ -86,7 +86,6 @@ public class RoutesTests
         var unset = new RouteSettings();
         Assert.True(unset.CustomAPIBaseURL.Length == 0 && unset.CustomTranscriptionAPIBaseURL.Length == 0 && unset.CustomAPIModel.Length == 0 && unset.CustomTranscriptionModel.Length == 0);
         Assert.Empty(RoutePlan.Make(unset with { Transcription = TranscriptionRoute.Cloud, Cleanup = CleanupChoice.CustomAPI }, true, _ => TestKey).Stages);
-        Assert.Null(Routes.MakeCleanupProvider(CleanupChoice.LocalRules, TestKey, "", ""));
         Assert.IsType<OpenAICompatibleCleanupProvider>(Routes.MakeCleanupProvider(CleanupChoice.CustomAPI, null, "http://localhost:11434", "llama3.2"));
         Assert.Null(Routes.MakeCleanupProvider(CleanupChoice.CustomAPI, null, "http://localhost:11434", " "));
         Assert.True(((OpenAICompatibleCleanupProvider)Routes.MakeCleanupProvider(CleanupChoice.CustomAPI, null, "http://localhost:11434", "m", " low ")!).ReasoningEffort == "low"
@@ -94,14 +93,16 @@ public class RoutesTests
                     && new RouteSettings().CustomAPIReasoningEffort == "low", "reasoning effort defaults to low, is trimmed, and empty sends none");
         Assert.Null(Routes.MakeCleanupProvider(CleanupChoice.CustomAPI, TestKey, "ftp://x", "m"));
         Assert.IsType<OpenAICompatibleCleanupProvider>(Routes.MakeCleanupProvider(CleanupChoice.CustomAPI, null, "https://api.example.com/v1", "m"));
-        Assert.Equal([CleanupChoice.LocalRules, CleanupChoice.LocalModel, CleanupChoice.CustomAPI], Enum.GetValues<CleanupChoice>());
+        // Cleanup runs on the Local model or a Custom Provider; Local rules is gone (Tidy covers it).
+        Assert.Equal([CleanupChoice.LocalModel, CleanupChoice.CustomAPI], Enum.GetValues<CleanupChoice>());
+        Assert.Null(RouteRawValues.CleanupChoiceFrom("local-rules"));
         Assert.True(CleanupChoice.LocalModel.ProviderID() == ProviderID.LocalModel && CleanupChoice.LocalModel.ProviderID() != CleanupChoice.CustomAPI.ProviderID() && CleanupChoice.LocalModel.CredentialID() == ProviderID.LocalModel);
         Assert.IsType<LocalModelCleanupProvider>(Routes.MakeCleanupProvider(CleanupChoice.LocalModel, null, "https://api.example.com/v1", "m"));
         var localPlan = RoutePlan.Make(new RouteSettings { Cleanup = CleanupChoice.LocalModel }, true, _ => null);
         Assert.True(localPlan.Refusal is null && localPlan.Stages.Count == 0 && localPlan.Cleaner?.Id == ProviderID.LocalModel, "local model needs no key and discloses nothing leaving the computer");
         Assert.Contains("nothing leaves this Mac", localPlan.Cleaner!.Disclosure.Summary);
         Assert.True(ProviderID.CustomAPI.DisplayName() == "Custom Provider" && CleanupChoice.CustomAPI.DisplayName() == "Custom Provider");
-        Assert.True(CleanupChoice.LocalRules.ProcessingRoute() == CleanupRoute.Local && CleanupChoice.CustomAPI.ProcessingRoute() == CleanupRoute.Cloud);
+        Assert.All(Enum.GetValues<CleanupChoice>(), c => Assert.Equal(CleanupRoute.Cloud, c.ProcessingRoute())); // every choice has a provider
     }
 
     // MARK: Plans, no fallback
@@ -111,7 +112,8 @@ public class RoutesTests
     {
         Func<ProviderID, APIKey?> none = _ => null, all = _ => TestKey;
         var local = RoutePlan.Make(new RouteSettings(), true, all);
-        Assert.True(local.UsesLocalModel && local.Cleaner is null && local.Stages.Count == 0 && local.Refusal is null);
+        // Defaults are this computer's speech model and the Local model, with no disclosure.
+        Assert.True(local.UsesLocalModel && local.Cleaner?.Id == ProviderID.LocalModel && local.Stages.Count == 0 && local.Refusal is null);
 
         var cloud = new RouteSettings { Transcription = TranscriptionRoute.Cloud };
         var unconfigured = RoutePlan.Make(cloud, true, all);
@@ -171,18 +173,97 @@ public class RoutesTests
     public void Settings()
     {
         var defaults = new InMemorySettingsStore();
+        // Missing settings load as the local defaults, on Tidy: no stored route was Local rules.
         Assert.Equal(new RouteSettings(), RouteSettings.Load(defaults));
+        Assert.True(defaults.Get(Prefs.CleanupTidy));
+        defaults.Set(Prefs.CleanupTidy, false);
         var settings = new RouteSettings { Transcription = TranscriptionRoute.Cloud, Cleanup = CleanupChoice.CustomAPI, CustomAPIBaseURL = "https://api.example.com/v1", CustomAPIModel = "qwen" };
         settings.Save(defaults);
         Assert.Equal(settings, RouteSettings.Load(defaults));
-        defaults.Set(RouteSettings.Key.Cleanup, "gemini");
-        Assert.Equal(CleanupChoice.LocalRules, RouteSettings.Load(defaults).Cleanup);
+        Assert.False(defaults.Get(Prefs.CleanupTidy)); // a stored Custom Provider route keeps its style
+        defaults.Set(RouteSettings.Key.Cleanup, "custom-api");
         // Windows: a wrongly typed value reads as the default (spec/settings.md).
         defaults.Set(RouteSettings.Key.Transcription, 5L);
         defaults.Set(RouteSettings.Key.CustomAPIModel, true);
         Assert.True(RouteSettings.Load(defaults) is { Transcription: TranscriptionRoute.Local, CustomAPIModel: "" });
         // No key is ever stored with the settings.
         Assert.DoesNotContain(defaults.Snapshot().Values, v => $"{v}".Contains(Secret));
+    }
+
+    // The removed Local rules route, no stored route (it was the default), and any value that is not a current route (older builds loaded
+    // those as Local rules, e.g. the retired murmur-cloud and apple-intelligence) open as Tidy on the Local model, once.
+    [Theory]
+    [InlineData("local-rules")]
+    [InlineData(null)]
+    [InlineData("murmur-cloud")]
+    [InlineData("apple-intelligence")]
+    [InlineData("removed-route-7d1c")]
+    public void ARetiredCleanupRouteBecomesTidyOnTheLocalModelOnce(string? stored)
+    {
+        var old = new InMemorySettingsStore();
+        if (stored is not null) old.Set(RouteSettings.Key.Cleanup, stored);
+        old.Set(Prefs.CleanupPolish, true);
+        Assert.Equal(CleanupChoice.LocalModel, RouteSettings.Load(old).Cleanup);
+        Assert.Equal("local-model", old.Get(RouteSettings.Key.Cleanup));
+        Assert.True(old.Get(Prefs.CleanupTidy));
+        Assert.Equal(new CleanupOptions(punctuation: true, spoken: true, trustModel: true, tidy: true), ProcessingSettings.Load(old).Options);
+        // The migration runs once: a style chosen later stays.
+        old.Set(Prefs.CleanupTidy, false);
+        Assert.Equal(CleanupChoice.LocalModel, RouteSettings.Load(old).Cleanup);
+        Assert.False(old.Get(Prefs.CleanupTidy));
+        Assert.Equal(CleanupStyle.Polish, CleanupStyles.Current(CleanupChoice.LocalModel, ProcessingSettings.Load(old).Options));
+    }
+
+    [Fact]
+    public void ACurrentRouteKeepsItsStyle()
+    {
+        foreach (var choice in Enum.GetValues<CleanupChoice>())
+        {
+            var store = new InMemorySettingsStore();
+            store.Set(RouteSettings.Key.Cleanup, choice.RawValue());
+            store.Set(Prefs.CleanupProfessional, true);
+            Assert.Equal(choice, RouteSettings.Load(store).Cleanup);
+            Assert.Null(store.Get(Prefs.CleanupTidy.Key));
+            Assert.Equal(CleanupStyle.Professional, CleanupStyles.Current(CleanupChoice.CustomAPI, ProcessingSettings.Load(store).Options));
+        }
+    }
+
+    // Dictation start (check_controller "dictationPlan"): plain Tidy dictation builds no cleanup provider, an enabled rewrite mode does,
+    // and a provider that is not set up never refuses Tidy dictation.
+    [Fact]
+    public void TheDictationPlanBuildsTheProviderOnlyForWhatCanUseIt()
+    {
+        var tidy = CleanupStyle.Tidy.Options();
+        var custom = new RouteSettings { Cleanup = CleanupChoice.CustomAPI, CustomAPIBaseURL = "http://localhost:11434/v1", CustomAPIModel = "m" };
+        APIKey? None(ProviderID _) => null;
+        Assert.Null(RoutePlan.ForDictation(custom, true, tidy, [], false, None).Cleaner); // plain Tidy dictation
+        Assert.NotNull(RoutePlan.ForDictation(custom, true, tidy, WritingMode.Presets, false, None).Cleaner); // a preset inheriting Tidy rewrites
+        Assert.Null(RoutePlan.ForDictation(custom, false, tidy, WritingMode.Presets, false, None).Cleaner); // a voice edit or another language
+        Assert.Null(RoutePlan.ForDictation(custom, true, tidy, WritingMode.Presets.Select(m => m with { Enabled = false }), false, None).Cleaner);
+        Assert.NotNull(RoutePlan.ForDictation(custom, true, CleanupStyle.Natural.Options(), [], false, None).Cleaner); // Natural uses the route
+        Assert.NotNull(RoutePlan.ForDictation(custom, true, tidy, [new WritingMode { Options = CleanupStyle.Polish.Options() }], false, None).Cleaner);
+        // A Custom Provider with no model is not set up: it refuses a style that uses it, never a rewrite mode under Tidy.
+        var unset = custom with { CustomAPIModel = "" };
+        Assert.NotNull(RoutePlan.Make(unset, true, None).Refusal);
+        Assert.Null(RoutePlan.ForDictation(unset, true, tidy, WritingMode.Presets, false, None).Refusal);
+        Assert.NotNull(RoutePlan.ForDictation(unset, true, CleanupStyle.Natural.Options(), WritingMode.Presets, false, None).Refusal);
+        // The Local model: before it is downloaded the presets fall back to rules, so no provider; once ready it rewrites them.
+        var local = new RouteSettings { Cleanup = CleanupChoice.LocalModel };
+        Assert.Null(RoutePlan.ForDictation(local, true, tidy, WritingMode.Presets, false, None).Cleaner);
+        Assert.IsType<LocalModelCleanupProvider>(RoutePlan.ForDictation(local, true, tidy, WritingMode.Presets, true, None).Cleaner);
+    }
+
+    [Fact]
+    public void HistoryNamesRulesOnlyCleanupAsLocalRules()
+    {
+        // Tidy (or Natural off the Local model) ran rules on this computer: nothing was sent, even with a provider built for a mode's rewrite.
+        Assert.Equal(("local-rules", null), HistoryCleanupLabel.For(null, null, ProviderID.LocalModel, "m@1", CleanupPath.LocalRoute));
+        Assert.Equal(("local-rules", null), HistoryCleanupLabel.For(null, null, null, null, CleanupPath.LocalRoute));
+        Assert.Equal(("local-rules", null), HistoryCleanupLabel.For(null, null, null, null, CleanupPath.LocalRules));
+        // A rewrite or a model style that ran keeps its engine or provider.
+        Assert.Equal(("customAPI", "gpt"), HistoryCleanupLabel.For(ProviderID.CustomAPI, "gpt", ProviderID.CustomAPI, "other", CleanupPath.ModelAccepted));
+        Assert.Equal(("local-model", "m@1"), HistoryCleanupLabel.For(null, null, ProviderID.LocalModel, "m@1", CleanupPath.ModelAccepted));
+        Assert.Equal(("local-model", "m@1"), HistoryCleanupLabel.For(null, null, ProviderID.LocalModel, "m@1", CleanupPath.LocalRules)); // tried, fell back
     }
 
     // MARK: Audio

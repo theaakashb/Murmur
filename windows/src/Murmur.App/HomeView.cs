@@ -97,7 +97,9 @@ internal sealed class HomeView(AppServices s, Controller controller, HomeView.Ac
     UIElement RouteLine(RouteSettings routes)
     {
         string transcription = routes.Transcription switch { TranscriptionRoute.Local => "On this PC", _ => "Custom Provider" };
-        string cleanup = routes.Cleanup switch { CleanupChoice.LocalRules => "Local rules", CleanupChoice.LocalModel => "Local model", _ => "Custom Provider" };
+        // As the Mac's Home: a model style names its route; Tidy and Natural name the rules.
+        string cleanup = !CleanupStyles.Current(routes.Cleanup, ProcessingSettings.Load(s.Settings).Options).NeedsModel() ? "Local rules"
+            : routes.Cleanup == CleanupChoice.LocalModel ? "Local model" : "Custom Provider";
         var plan = RoutePlan.Make(routes, true, s.Key);
         var details = new List<string>();
         foreach (var stage in new[] { ProcessingStage.Transcription, ProcessingStage.Cleanup })

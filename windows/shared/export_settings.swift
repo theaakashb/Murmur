@@ -33,7 +33,7 @@ func row(_ s: Setting<[Double]>) -> Row { Row(key: s.key, type: "doubleList", ma
     static func main() throws {
         var rows: [Row] = [
             row(Prefs.cleanupFillers), row(Prefs.cleanupCorrections), row(Prefs.cleanupLists), row(Prefs.cleanupPunctuation), row(Prefs.cleanupPolish),
-            row(Prefs.cleanupProfessional), row(Prefs.cleanupSpoken), row(Prefs.cleanupRoute), row(Prefs.learningEnabled), row(Prefs.readableLearning),
+            row(Prefs.cleanupProfessional), row(Prefs.cleanupSpoken), row(Prefs.cleanupTidy), row(Prefs.cleanupRoute), row(Prefs.learningEnabled), row(Prefs.readableLearning),
             row(Prefs.screenContext), row(Prefs.historyMode), row(Prefs.updateChecks), row(Prefs.retention), row(Prefs.showMenuBar), row(Prefs.showInDock),
             row(Prefs.inputDeviceUID), row(Prefs.intelligentLeadingSpace), row(Prefs.automaticInsertion), row(Prefs.pressToToggle), row(Prefs.recordingSounds),
             row(Prefs.keepRecordings), row(Prefs.liveWords), row(Prefs.liveWordsOnCloud), row(Prefs.settingsSection), row(Prefs.sidebarCollapsed),

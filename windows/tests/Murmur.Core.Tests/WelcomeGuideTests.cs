@@ -297,10 +297,16 @@ public class WelcomeGuideTests
     [Fact]
     public void OnlyUsableStylesAreOffered()
     {
-        Assert.Equal([CleanupStyle.Natural], WelcomeGuide.UsableStyles(CleanupChoice.LocalRules, false));
-        Assert.Equal([CleanupStyle.Natural, CleanupStyle.Polish, CleanupStyle.Professional], WelcomeGuide.UsableStyles(CleanupChoice.LocalRules, true));
-        Assert.Equal(3, WelcomeGuide.UsableStyles(CleanupChoice.CustomAPI, false).Count);
-        Assert.Single(WelcomeGuide.UsableStyles(CleanupChoice.LocalModel, false));
+        // Without model-based cleanup the guide offers Tidy alone; the local model once ready, or a Custom Provider, offers all four.
+        Assert.Equal([CleanupStyle.Tidy], WelcomeGuide.UsableStyles(CleanupChoice.LocalModel, false));
+        Assert.Equal([CleanupStyle.Tidy, CleanupStyle.Natural, CleanupStyle.Polish, CleanupStyle.Professional], WelcomeGuide.UsableStyles(CleanupChoice.LocalModel, true));
+        Assert.Equal(Enum.GetValues<CleanupStyle>(), WelcomeGuide.UsableStyles(CleanupChoice.CustomAPI, false));
+        // Other languages: Tidy is the only offer, on every route.
+        Assert.Equal([CleanupStyle.Tidy], WelcomeGuide.UsableStyles(CleanupChoice.LocalModel, true, english: false));
+        Assert.Equal([CleanupStyle.Tidy], WelcomeGuide.UsableStyles(CleanupChoice.CustomAPI, false, english: false));
+        // A Local model that runs no model levels offers Tidy only, even when ready.
+        using var _ = LocalCleanupModels.Use(PlainModel.Profile);
+        Assert.Equal([CleanupStyle.Tidy], WelcomeGuide.UsableStyles(CleanupChoice.LocalModel, true));
     }
 
     [Fact]
@@ -341,7 +347,11 @@ public class WelcomeGuideTests
         store.Set(WelcomeGuide.StyleKey, 3L);
         Assert.Equal(CleanupStyle.Professional, again.Style); // a style saved in the four-style numbering keeps its meaning
         store.Set(WelcomeGuide.StyleKey, 0L);
-        Assert.Null(again.Style); // and the dropped style's number is cleared
+        Assert.Equal(CleanupStyle.Tidy, again.Style); // and a saved Faithful (number 0) restores as Tidy
+        store.Set(WelcomeGuide.StyleKey, 7L);
+        Assert.Null(again.Style); // an unknown number is cleared
+        again.Style = CleanupStyle.Tidy;
+        Assert.Equal(0L, store.Get(WelcomeGuide.StyleKey));
         store.Set(WelcomeGuide.UsesKey, "Notes,Bogus,Notes,99");
         Assert.Equal([GuideUse.Notes], again.Uses);
         store.Set(WelcomeGuide.WpmKey, 4000.0);
@@ -377,7 +387,9 @@ public class WelcomeGuideTests
         foreach (var use in Enum.GetValues<GuideUse>())
         {
             var t = GuideText.For(use);
-            Assert.Equal(4, t.Sample.Length);
+            Assert.Equal(5, t.Sample.Length); // raw, then Tidy, Natural, Polish, Professional
+            // The stored Tidy sample is what Tidy's rules really write.
+            Assert.Equal(t.Sample[1], ProcessingCoordinator.LocalRules(t.Sample[0], [], CleanupStyle.Tidy.Options()).Text);
             Assert.All(t.Apps, a => Assert.DoesNotContain("iMessage", a));
         }
         Assert.DoesNotContain("Mac", GuideText.SayMore);
@@ -503,27 +515,26 @@ public class WelcomeGuideTests
     [Fact]
     public void TheCleanupModelDownloadAndPreviewFollowTheUsersRoute()
     {
-        // Windows has three cleanup routes (no Cloud or Apple route): built-in rules and the managed local model run on this computer; a Custom Provider never triggers a model download.
-        Assert.True(WelcomeGuide.DownloadsCleanupModel(CleanupChoice.LocalRules, english: true));
+        // Windows has two cleanup routes (no Cloud or Apple route, and Local rules is gone: Tidy covers it): the managed local model runs on this
+        // computer; a Custom Provider never triggers a model download.
         Assert.True(WelcomeGuide.DownloadsCleanupModel(CleanupChoice.LocalModel, english: true));
         Assert.False(WelcomeGuide.DownloadsCleanupModel(CleanupChoice.CustomAPI, english: true));
-        Assert.False(WelcomeGuide.DownloadsCleanupModel(CleanupChoice.LocalRules, english: false));
-        Assert.False(WelcomeGuide.PreviewsThroughOwnProvider(CleanupChoice.LocalRules));
+        Assert.False(WelcomeGuide.DownloadsCleanupModel(CleanupChoice.LocalModel, english: false));
         Assert.False(WelcomeGuide.PreviewsThroughOwnProvider(CleanupChoice.LocalModel));
         Assert.True(WelcomeGuide.PreviewsThroughOwnProvider(CleanupChoice.CustomAPI));
-        // Only the styles the route offers: a Custom Provider offers all three at once; the local routes only after the model is ready.
-        Assert.Equal(3, WelcomeGuide.UsableStyles(CleanupChoice.CustomAPI, localModelReady: false).Count);
-        Assert.Single(WelcomeGuide.UsableStyles(CleanupChoice.LocalRules, localModelReady: false));
-        Assert.Single(WelcomeGuide.UsableStyles(CleanupChoice.LocalModel, localModelReady: false));
+        // Only the styles the route offers: a Custom Provider offers all four at once; the local model only after it is ready (Tidy until then).
+        Assert.Equal(4, WelcomeGuide.UsableStyles(CleanupChoice.CustomAPI, localModelReady: false).Count);
+        Assert.Equal([CleanupStyle.Tidy], WelcomeGuide.UsableStyles(CleanupChoice.LocalModel, localModelReady: false));
     }
 
     [Fact]
     public void ASavedStyleThePageCannotShowIsDropped()
     {
-        var two = WelcomeGuide.UsableStyles(CleanupChoice.LocalRules, localModelReady: false);
-        Assert.Null(WelcomeGuide.Visible(CleanupStyle.Professional, two));
-        Assert.Equal(CleanupStyle.Natural, WelcomeGuide.Visible(CleanupStyle.Natural, two));
-        Assert.Null(WelcomeGuide.Visible(null, two));
+        var one = WelcomeGuide.UsableStyles(CleanupChoice.LocalModel, localModelReady: false);
+        Assert.Null(WelcomeGuide.Visible(CleanupStyle.Professional, one));
+        Assert.Null(WelcomeGuide.Visible(CleanupStyle.Natural, one));
+        Assert.Equal(CleanupStyle.Tidy, WelcomeGuide.Visible(CleanupStyle.Tidy, one));
+        Assert.Null(WelcomeGuide.Visible(null, one));
     }
 
     [Fact]
@@ -553,7 +564,7 @@ public class GuidePreviewTests
     [Fact]
     public void LocalRoutesNeverFailAndShowTheTranscriptWhenNothingCameBack()
     {
-        foreach (var route in new[] { CleanupChoice.LocalRules, CleanupChoice.LocalModel })
+        foreach (var route in new[] { CleanupChoice.LocalModel })
         {
             Assert.Equal("raw", GuidePreview.Resolve(route, CleanupStyle.Polish, new PreviewRun("", false, true, true), "raw"));
             Assert.Equal("Clean.", GuidePreview.Resolve(route, CleanupStyle.Natural, new PreviewRun("Clean.", true, false, false), "raw"));
@@ -687,24 +698,24 @@ public class GuideDownloadSizeTests
     [Fact]
     public void TheTotalIsOnlyWhatDownloadsOnTheRoute()
     {
-        // built-in rules and the managed local model: both models
-        Assert.Equal(Speech + Cleanup, GuideDownloads.Pending(CleanupChoice.LocalRules, true, true, false, Speech, false, Cleanup));
+        // the managed local model: both models
+        Assert.Equal(Speech + Cleanup, GuideDownloads.Pending(CleanupChoice.LocalModel, true, true, false, Speech, false, Cleanup));
         Assert.Equal(Speech + Cleanup, GuideDownloads.Pending(CleanupChoice.LocalModel, true, true, false, Speech, false, Cleanup));
         // a Custom Provider: no cleanup bytes
         Assert.Equal(Speech, GuideDownloads.Pending(CleanupChoice.CustomAPI, true, true, false, Speech, false, Cleanup));
         // non-English dictation: no cleanup model
-        Assert.Equal(Speech, GuideDownloads.Pending(CleanupChoice.LocalRules, false, true, false, Speech, false, Cleanup));
+        Assert.Equal(Speech, GuideDownloads.Pending(CleanupChoice.LocalModel, false, true, false, Speech, false, Cleanup));
         // cloud-only transcription: no speech bytes
-        Assert.Equal(Cleanup, GuideDownloads.Pending(CleanupChoice.LocalRules, true, false, false, Speech, false, Cleanup));
+        Assert.Equal(Cleanup, GuideDownloads.Pending(CleanupChoice.LocalModel, true, false, false, Speech, false, Cleanup));
         Assert.Equal(0, GuideDownloads.Pending(CleanupChoice.CustomAPI, true, false, false, Speech, false, Cleanup));
     }
 
     [Fact]
     public void ModelsAlreadyHereAreLeftOutAndTheLineUsesTheFormatter()
     {
-        Assert.Equal(Cleanup, GuideDownloads.Pending(CleanupChoice.LocalRules, true, true, speechPresent: true, Speech, false, Cleanup));
-        Assert.Equal(Speech, GuideDownloads.Pending(CleanupChoice.LocalRules, true, true, false, Speech, cleanupPresent: true, Cleanup));
-        Assert.Equal(0, GuideDownloads.Pending(CleanupChoice.LocalRules, true, true, true, Speech, true, Cleanup));
+        Assert.Equal(Cleanup, GuideDownloads.Pending(CleanupChoice.LocalModel, true, true, speechPresent: true, Speech, false, Cleanup));
+        Assert.Equal(Speech, GuideDownloads.Pending(CleanupChoice.LocalModel, true, true, false, Speech, cleanupPresent: true, Cleanup));
+        Assert.Equal(0, GuideDownloads.Pending(CleanupChoice.LocalModel, true, true, true, Speech, true, Cleanup));
         Assert.Equal(ModelFacts.FormatBytes(Speech + Cleanup) + " to download", GuideText.SizeLine(Speech + Cleanup));
     }
 }

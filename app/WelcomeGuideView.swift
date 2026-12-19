@@ -163,7 +163,7 @@ extension SettingsView {
                                 else if guideStep == .cleanup {
                                     if controller.chosenSpeechModel == .parakeetEnglish {
                                         cleanupChoices
-                                        if cleanupStyle.wrappedValue != .faithful, controller.cleanupChoice == .customAPI { customCleanupSettings }
+                                        if cleanupStyle.wrappedValue != .tidy, controller.cleanupChoice == .customAPI { customCleanupSettings }
                                         disclosure(controller.routeDisclosure(.cleanup)).padding(.top, 12)
                                     }
                                 }

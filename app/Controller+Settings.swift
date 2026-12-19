@@ -45,30 +45,32 @@ extension AppController {
         PersistedSetting(Prefs.cleanupFillers, \.cleanupFillers, savedByProcessing: true), PersistedSetting(Prefs.cleanupCorrections, \.cleanupCorrections, savedByProcessing: true),
         PersistedSetting(Prefs.cleanupLists, \.cleanupLists, savedByProcessing: true), PersistedSetting(Prefs.cleanupPunctuation, \.cleanupPunctuation, savedByProcessing: true),
         PersistedSetting(Prefs.cleanupPolish, \.cleanupPolish, savedByProcessing: true), PersistedSetting(Prefs.cleanupProfessional, \.cleanupProfessional, savedByProcessing: true),
-        PersistedSetting(Prefs.cleanupSpoken, \.cleanupSpoken, savedByProcessing: true), PersistedSetting(Prefs.screenContext, \.screenContext, savedByProcessing: true),
+        PersistedSetting(Prefs.cleanupSpoken, \.cleanupSpoken, savedByProcessing: true), PersistedSetting(Prefs.cleanupTidy, \.cleanupTidy, savedByProcessing: true), PersistedSetting(Prefs.screenContext, \.screenContext, savedByProcessing: true),
         PersistedSetting(Prefs.learningEnabled, \.learningEnabled, savedByProcessing: true),
     ]
 
     func loadSettings(from defaults: UserDefaults) {
         for setting in Self.persisted { setting.load(defaults, self) }
-        cleanupPolish = cleanupPolish || cleanupProfessional // As CleanupOptions does: Professional includes Polish.
+        cleanupOptions = cleanupOptions.migrated // Saved switches become a style; every style runs all five edits.
+    }
+
+    /// The cleanup style's flags as options; `ProcessingCoordinator.update` persists them.
+    var cleanupOptions: CleanupOptions {
+        get { CleanupOptions(fillers: cleanupFillers, corrections: cleanupCorrections, lists: cleanupLists, punctuation: cleanupPunctuation, polish: cleanupPolish, professional: cleanupProfessional, spoken: cleanupSpoken, tidy: cleanupTidy) }
+        set {
+            cleanupFillers = newValue.fillers; cleanupCorrections = newValue.corrections; cleanupLists = newValue.lists; cleanupPunctuation = newValue.punctuation
+            cleanupPolish = newValue.polish; cleanupProfessional = newValue.professional; cleanupSpoken = newValue.spoken; cleanupTidy = newValue.tidy
+        }
     }
     func saveSettings(to defaults: UserDefaults) { for setting in Self.persisted { setting.save(defaults, self) } }
 
-    /// Faithful disables the edit toggles; choosing another style restores the standard edits. The one place the style maps to the cleanup flags and route.
+    /// The one place the style maps to the cleanup flags and route. Every style runs all five edits; Tidy keeps the route stored for the others.
     var cleanupStyle: CleanupStyle {
         get {
-            guard cleanupFillers || cleanupCorrections || cleanupLists || cleanupPunctuation || cleanupSpoken else { return .faithful }
-            // Local rules has no model levels: its one cleanup is Natural. A stored level is kept for when a model route is chosen again.
-            return !cleanupChoice.runsModelLevels ? .strict : cleanupProfessional ? .professional : cleanupPolish ? .polish : .strict
+            guard cleanupOptions.usesRoute else { return .tidy }
+            return cleanupProfessional ? .professional : cleanupPolish ? .polish : .strict
         }
-        set {
-            if newValue == .faithful { useFaithfulTranscription(); return }
-            if cleanupStyle == .faithful { cleanupFillers = true; cleanupCorrections = true; cleanupLists = true; cleanupPunctuation = true; cleanupSpoken = true }
-            cleanupPolish = newValue.needsModel; cleanupProfessional = newValue == .professional
-            // Polish and Professional need a model route; from Local rules they move to the Local model.
-            if newValue.needsModel, !cleanupChoice.runsModelLevels { cleanupChoice = .localModel }
-        }
+        set { cleanupOptions = newValue.options }
     }
 
     func engineProvider() -> CleanupProvider? { aiEngine?.provider(routes: appliedRoutes, key: { (try? self.credentials.read($0)) ?? nil }) }

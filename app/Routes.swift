@@ -32,32 +32,30 @@ func makeTranscriptionProvider(key: APIKey?, apiBaseURL: String, model: String) 
     return try? OpenAICompatibleTranscriptionProvider(baseURL: apiBaseURL, model: name, apiKey: key)
 }
 
+/// Where Natural, Polish and Professional run. Tidy runs the built-in rules on any of them. "local-rules" (Local rules) was removed:
+/// a stored one loads as Tidy on the Local model (`Prefs.migrateLocalRulesRoute`).
 enum CleanupChoice: String, CaseIterable, Identifiable, Sendable {
-    /// The built-in RuleCleaner. The default.
-    case localRules = "local-rules"
-    /// The managed local model (LocalCleanup.swift): downloaded on request, runs on this Mac.
+    /// The managed local model (LocalCleanup.swift): downloaded on request, runs on this Mac. The default.
     case localModel = "local-model"
     case customAPI = "custom-api"
 
     var id: String { rawValue }
 
-    /// Polish and Professional need a model: the Local model or a Custom Provider (not Local rules).
-    var runsModelLevels: Bool { self != .localRules }
+    /// How Home and diagnostics name cleanup that runs no model (Tidy, or Natural off the Local model).
+    static let rulesDisplayName = "Local rules (this Mac)"
 
     var displayName: String {
         switch self {
-        case .localRules: return "Local rules (this Mac)"
         case .localModel: return "Local model (this Mac)"
         case .customAPI: return "Custom Provider"
         }
     }
 
-    /// ProcessingCoordinator's route: anything but the rule cleaner goes through a provider.
-    var processingRoute: CleanupRoute { self == .localRules ? .local : .cloud }
+    /// ProcessingCoordinator's route: every choice goes through a provider (Tidy still runs only rules).
+    var processingRoute: CleanupRoute { .cloud }
 
     var providerID: ProviderID? {
         switch self {
-        case .localRules: return nil
         case .localModel: return .localModel
         case .customAPI: return .customAPI
         }
@@ -66,10 +64,9 @@ enum CleanupChoice: String, CaseIterable, Identifiable, Sendable {
     var credentialID: ProviderID? { self == .customAPI ? .customCleanup : providerID }
 }
 
-/// The one place a cleanup provider is constructed. Nil for local rules or invalid custom settings.
+/// The one place a cleanup provider is constructed. Nil for invalid custom settings.
 func makeCleanupProvider(_ choice: CleanupChoice, key: APIKey?, apiBaseURL: String, model: String, reasoningEffort: String = "") -> CleanupProvider? {
     switch choice {
-    case .localRules: return nil
     case .localModel: return LocalModelCleanupProvider()
     case .customAPI:
         let name = model.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -88,7 +85,7 @@ struct RouteSettings: Equatable, Sendable {
     static let placeholderModel = "model-name"
 
     var transcription: TranscriptionRoute = .local
-    var cleanup: CleanupChoice = .localRules
+    var cleanup: CleanupChoice = .localModel
     var customAPIBaseURL = ""
     var customTranscriptionAPIBaseURL = ""
     var customAPIModel = ""
@@ -160,15 +157,17 @@ struct RouteSettings: Equatable, Sendable {
         defaults.set(true, forKey: "customAPIKeysSplitMigrationComplete")
     }
 
-    /// Missing or unknown values fall back to the approved local defaults.
+    /// Missing or unknown values fall back to the approved local defaults. A removed Local rules route is migrated first
+    /// (`Prefs.migrateLocalRulesRoute`), so the style loaded after it is Tidy.
     static func load(from defaults: UserDefaults) -> RouteSettings {
         var settings = RouteSettings()
         settings.transcription = defaults.string(forKey: Key.transcription).flatMap(TranscriptionRoute.init(rawValue:)) ?? .local
         let legacyTranscription = defaults.string(forKey: Key.legacyCloudTranscriber) == "openrouter-whisper"
         settings.customTranscriptionModel = defaults.string(forKey: Key.customTranscriptionModel) ?? (legacyTranscription ? "openai/whisper-large-v3-turbo" : "")
         let oldChoice = defaults.string(forKey: Key.cleanup)
-        // Apple Intelligence is meeting notes only now: a stored cleanup choice of it becomes the Local model (local rules clean until it is downloaded).
-        settings.cleanup = (oldChoice == "apple-intelligence" ? .localModel : oldChoice.flatMap(CleanupChoice.init(rawValue:))) ?? (legacyCustomAPIKey(from: oldChoice) == nil ? .localRules : .customAPI)
+        // A legacy custom provider keeps its route; anything else that is not a current route loaded as Local rules and becomes Tidy on the Local model.
+        if legacyCustomAPIKey(from: oldChoice) == nil { Prefs.migrateLocalRulesRoute(in: defaults) }
+        settings.cleanup = defaults.string(forKey: Key.cleanup).flatMap(CleanupChoice.init(rawValue:)) ?? .customAPI
         settings.customAPIBaseURL = defaults.string(forKey: Key.customAPIBaseURL) ?? {
             switch oldChoice {
             case "cerebras": return "https://api.cerebras.ai/v1"
@@ -271,7 +270,7 @@ struct RoutePlan {
             if let disclosure = transcriber?.disclosure, !disclosure.staysOnThisMac { stages.append(disclosure) }
         }
         var cleaner: CleanupProvider?
-        if settings.cleanup != .localRules && cleanupSendsText, let provider = settings.cleanup.providerID {
+        if cleanupSendsText, let provider = settings.cleanup.providerID {
             let storedKey = settings.cleanup == .localModel ? nil : key(settings.cleanup.credentialID ?? provider)
             cleaner = makeCleanupProvider(settings.cleanup, key: storedKey, apiBaseURL: settings.customAPIBaseURL, model: settings.customAPIModel, reasoningEffort: settings.customAPIReasoningEffort)
             if cleaner == nil, refusal == nil { refusal = ProviderError.invalidConfiguration(provider).userMessage }
@@ -425,5 +424,17 @@ enum CloudTranscription {
         token = UUID()
         task?.cancel()
         task = nil
+    }
+}
+
+extension Prefs {
+    /// The Local rules cleanup route was removed, since Tidy covers it. A stored Local rules route, none (Local rules was the
+    /// default), or any value that is not a current route (a retired one such as `murmur-cloud` or `apple-intelligence` loaded
+    /// as Local rules) becomes Tidy on the Local model, so Natural, Polish or Professional chosen later uses the model. Writes
+    /// the result back, so it runs once.
+    static func migrateLocalRulesRoute(in defaults: UserDefaults) {
+        let key = RouteSettings.Key.cleanup, stored = defaults.string(forKey: key)
+        guard stored.flatMap(CleanupChoice.init(rawValue:)) == nil else { return }
+        defaults[cleanupTidy] = true; defaults.set(CleanupChoice.localModel.rawValue, forKey: key)
     }
 }

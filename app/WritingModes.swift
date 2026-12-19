@@ -59,22 +59,35 @@ struct DictationStyle: Equatable, Sendable {
         options.trustModel = settings.options.trustModel
         transform = mode?.transform
         usesEngine = mode != nil
-        // With every option off nothing runs. Natural keeps it: the Local model cleans Natural with it (the app reads it only then).
-        if !options.anyEnabled { self.context = nil }
+        // With every option off nothing runs, and plain Tidy sends nothing. Natural keeps it: the Local model cleans Natural with it
+        // (the app reads it only then). A mode's rewrite keeps it under Tidy, as on the removed Local rules route.
+        if !sendsContext { self.context = nil }
     }
+
+    /// Whether this dictation may carry screen context: a cleanup style that uses the route, or a mode's rewrite (under Tidy too).
+    var sendsContext: Bool { options.usesRoute || (options.tidy && transform != nil) }
 
     /// Trigger modes are chosen after transcription, so capture for any enabled candidate that needs it.
     /// `localModel`: the cleanup route is the Local model, which also runs Natural as a model pass.
     static func needsScreenContext(mode: WritingMode?, modes: [WritingMode], settings: ProcessingSettings, localModel: Bool = false) -> Bool {
         func needs(_ mode: WritingMode?) -> Bool {
             let style = DictationStyle(mode: mode, settings: settings)
-            return (mode?.screenContext ?? settings.screenContext) && (style.usesModel || (localModel && !style.usesEngine && style.options.anyEnabled))
+            // Plain Tidy drops context (`init(mode:settings:context:)`), so it captures none; a mode's rewrite under Tidy still does.
+            return (mode?.screenContext ?? settings.screenContext) && style.sendsContext && (style.usesModel || (localModel && !style.usesEngine && style.options.usesRoute))
         }
         return needs(mode) || modes.contains { $0.enabled && !$0.triggers.isEmpty && needs($0) }
     }
 
-    /// Only the rewrite styles and preset rewrites use the AI model.
-    var usesModel: Bool { options.polish || options.professional || transform != nil }
+    /// Whether dictation start preloads the cleanup route's Local model: when a cleanup style that uses the route is on (globally or in
+    /// an enabled mode), as before, or when the mode matched at start has a rewrite. Plain Tidy dictation preloads nothing, even though
+    /// the provider is built for an enabled rewrite mode; a rewrite a trigger word picks later loads the model when it runs.
+    static func preloadsModel(startMode: WritingMode?, modes: [WritingMode], settings: ProcessingSettings) -> Bool {
+        settings.options.usesRoute || modes.contains { $0.enabled && $0.options?.usesRoute == true } || startMode?.transform != nil
+    }
+
+    /// Only the rewrite styles and preset rewrites use the AI model. Tidy never does for cleanup, but a mode's rewrite still runs
+    /// (a preset inheriting Tidy included); if it fails, Tidy falls back to local rules (`Processing.processSegmentAsync`).
+    var usesModel: Bool { transform != nil || (!options.tidy && (options.polish || options.professional)) }
 }
 
 enum WritingModes {
@@ -89,7 +102,9 @@ enum WritingModes {
     static func load(from defaults: UserDefaults) -> [WritingMode] {
         var modes: [WritingMode] = []
         if let saved = defaults.data(forKey: defaultsKey) {
-            if let decoded = try? JSONDecoder().decode([WritingMode].self, from: saved) { modes = decoded } else { defaults.set(saved, forKey: unreadableKey) }
+            // A mode's own saved switches become its style (`CleanupOptions.migrated`); "Same as Cleanup" stays nil.
+            if let decoded = try? JSONDecoder().decode([WritingMode].self, from: saved) { modes = decoded.map { var m = $0; m.options = m.options?.migrated; return m } }
+            else { defaults.set(saved, forKey: unreadableKey) }
         }
         if !defaults.bool(forKey: presetsSeededKey) {
             modes += WritingMode.presets.filter { preset in !modes.contains { $0.id == preset.id } }

@@ -203,31 +203,13 @@ internal sealed partial class SettingsView
         var route = Routes.Cleanup;
         var cloud = route.RunsModelLevels();
         var style = mode.Options is { } saved ? 1 + (int)CleanupStyles.Current(route, saved) : 0;
-        var cleanup = new Segmented("Mode cleanup", ["Same as Cleanup", "Natural", "Polish", "Professional"], style,
-            i => ChangeMode(id, x => x with { Options = ModeOptions(x, i) }, true), cloud: cloud ? null : [2, 3], fontSize: 13);
-        cleanup.SetEnabled(2, cloud);
+        // "Same as Cleanup" or one of the four styles; no switches: every style runs all five edits.
+        var cleanup = new Segmented("Mode cleanup", ["Same as Cleanup", .. Enum.GetValues<CleanupStyle>().Select(x => x.Label())], style,
+            i => ChangeMode(id, x => x with { Options = ModeOptions(i) }, true), cloud: cloud ? null : [3, 4], fontSize: 13);
         cleanup.SetEnabled(3, cloud);
+        cleanup.SetEnabled(4, cloud);
         panel.Children.Add(cleanup);
-        if (mode.Options is { } options && route.EffectiveOptions(options) is var opts)
-        {
-            (string, string, Func<CleanupOptions, bool>, Func<CleanupOptions, bool, CleanupOptions>)[] flags =
-            [
-                ("Remove filler words", "Takes out “um”, “uh” and similar.", x => x.Fillers, (x, v) => x with { Fillers = v }),
-                ("Apply spoken corrections", "Uses your final wording for clear corrections. Ambiguous corrections stay.", x => x.Corrections, (x, v) => x with { Corrections = v }),
-                ("Format spoken lists", "Turns “one, two, three” into a numbered list.", x => x.Lists, (x, v) => x with { Lists = v }),
-                ("Fix punctuation and capitalization", "Adds commas, periods and capitals.", x => x.Punctuation, (x, v) => x with { Punctuation = v }),
-                ("Spoken commands and numbers", "“comma”, “new paragraph”, numbers as digits.", x => x.Spoken, (x, v) => x with { Spoken = v }),
-            ];
-            foreach (var (title, help, get, set) in flags)
-            {
-                var t = MurmurStyle.Named(new ToggleSwitch { IsOn = get(opts), OnContent = null, OffContent = null, MinWidth = 0 }, title);
-                t.Toggled += (_, _) => ChangeMode(id, x => x with { Options = x.Options is { } cur ? set(cur, t.IsOn) : x.Options });
-                var row = new Grid { MinHeight = 48, ColumnSpacing = 8, ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } } };
-                row.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, Children = { MurmurStyle.Text(title, "MurmurSettingLabel"), Help(help) } });
-                Grid.SetColumn(t, 1); row.Children.Add(t);
-                panel.Children.Add(row);
-            }
-        }
+        if (mode.Options is { } options) panel.Children.Add(Caption(CleanupStyles.Current(route, options).Help()));
 
         Label("Tone");
         Tone[] tones = [Tone.Formal, Tone.Casual, Tone.VeryCasual, Tone.Excited];
@@ -246,15 +228,8 @@ internal sealed partial class SettingsView
         return panel;
     }
 
-    // As the Mac's modeStyle: Natural keeps the rules as they are (all off keeps the words); a model style starts from the global rules (or the defaults when those are all off).
-    CleanupOptions? ModeOptions(WritingMode mode, int index)
-    {
-        if (index == 0) return null;
-        var current = mode.Options is { } c ? c
-            : new CleanupOptions(s.Settings.Get(Prefs.CleanupFillers), s.Settings.Get(Prefs.CleanupCorrections), s.Settings.Get(Prefs.CleanupLists), s.Settings.Get(Prefs.CleanupPunctuation), spoken: s.Settings.Get(Prefs.CleanupSpoken));
-        if (index >= 2 && !current.AnyEnabled) current = CleanupOptions.Standard;
-        return current with { Polish = index >= 2, Professional = index == 3 };
-    }
+    // As the Mac's modeStyle: "Same as Cleanup" is null, a style writes its own options.
+    static CleanupOptions? ModeOptions(int index) => index == 0 ? null : ((CleanupStyle)(index - 1)).Options();
 
     // ---- Dictionary ----
 

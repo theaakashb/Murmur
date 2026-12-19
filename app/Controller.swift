@@ -88,6 +88,8 @@ enum ScreenRequest: Equatable {
     /// Professional above Polish (`CleanupOptions.professional`).
     @Published var cleanupProfessional = Prefs.cleanupProfessional.fallback
     @Published var cleanupSpoken = Prefs.cleanupSpoken.fallback
+    /// Tidy: local rules only, never a model (`CleanupOptions.tidy`).
+    @Published var cleanupTidy = Prefs.cleanupTidy.fallback
     /// Screen context for AI cleanup, opt-in; a writing mode can override it.
     @Published var screenContext = Prefs.screenContext.fallback
     /// Writing modes, saved as soon as they change and read at each recording start.
@@ -556,7 +558,7 @@ enum ScreenRequest: Equatable {
                 stopWatching()
             }
             var next = processing.settings
-            next.options = ProcessingSettings.options(fillers: cleanupFillers, corrections: cleanupCorrections, lists: cleanupLists, punctuation: cleanupPunctuation, polish: cleanupPolish, professional: cleanupProfessional, spoken: cleanupSpoken)
+            next.options = ProcessingSettings.options(fillers: cleanupFillers, corrections: cleanupCorrections, lists: cleanupLists, punctuation: cleanupPunctuation, polish: cleanupPolish, professional: cleanupProfessional, spoken: cleanupSpoken, tidy: cleanupTidy)
             next.learningEnabled = learningEnabled; next.route = routes.cleanup.processingRoute
             next.screenContext = screenContext
             do { try processing.update(next) } catch { setPhase(.error, "Could not save cleanup and learning settings.") }
@@ -671,7 +673,7 @@ enum ScreenRequest: Equatable {
             guard let languages = DictationLanguages(codes: Set(dictationLanguages)) else {
                 refuse("Choose at least one supported dictation language.", done: done); return
             }
-            let sendsText = !editing && languages == .english && ((processing?.settings.options.anyEnabled ?? false) || writingModes.contains { $0.enabled && $0.options?.anyEnabled == true })
+            let sendsText = !editing && languages == .english && ((processing?.settings.options.usesRoute ?? false) || writingModes.contains { $0.enabled && $0.options?.usesRoute == true })
             let plan = routePlan(appliedRoutes, cleanupSendsText: sendsText)
             if let refusal = plan.refusal { refuse(refusal, done: done); return }
             let slot = self[keyPath: speechModelSlot(for: languages.localModel)]
@@ -1196,7 +1198,7 @@ enum ScreenRequest: Equatable {
             endDictation(done); return
         }
         lastDictationText = processed
-        professionalHint.consider(entryID: entry.id, raw: text, professionalActive: cleanupProfessional && cleanupChoice.runsModelLevels)
+        professionalHint.consider(entryID: entry.id, raw: text, professionalActive: cleanupProfessional)
         if !preview { tips.recordDictation(final: processed, seconds: entry.seconds) }
         if insertThisSession {
             // Murmur never pastes into itself, but a text view in its own window (the Report an Issue box) takes the text directly.
@@ -1318,7 +1320,6 @@ enum ScreenRequest: Equatable {
         guard let retry else { hasRecoveryAudio = false; return }
         hasRecoveryAudio = ((try? FileManager.default.contentsOfDirectory(at: retry.directory, includingPropertiesForKeys: nil)) ?? []).contains { $0.pathExtension == "wav" }
     }
-    func useFaithfulTranscription() { cleanupFillers = false; cleanupCorrections = false; cleanupLists = false; cleanupPunctuation = false; cleanupSpoken = false }
     /// Starts (or restarts, when what it loads changed) the warm helper in the background, so the
     /// next dictation does not wait for a model load.
     func prewarm() {

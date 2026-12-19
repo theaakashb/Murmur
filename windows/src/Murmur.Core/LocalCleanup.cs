@@ -112,7 +112,7 @@ public sealed partial record ModelFacts
         SummaryTail = ["English", "LFM Open License v1.0"],
         Placement = _ => "Cleanup then runs on this PC without the network.",
         RemoveTitle = "Remove the local cleanup model?",
-        RemoveBody = (_, _) => "Cleanup falls back to Local rules until you download it again.",
+        RemoveBody = (_, _) => "Cleanup falls back to the built-in rules until you download it again.",
         Completed = "The model is downloaded and verified.",
         Removed = "The local cleanup model was removed.",
     };
