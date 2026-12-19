@@ -33,6 +33,8 @@ struct BenchmarkView: View {
                             .font(Fonts.body(12)).foregroundStyle(Palette.muted)
                     }
                 }
+                // The event trace (no speech, no text): how a TestFlight build gets audio-log.txt and the keyboard's log off the phone.
+                ShareLink("Share event log", item: AudioLog.report(store: SharedStore())).buttonStyle(.bordered)
                 if !runner.report.entries.isEmpty {
                     HStack {
                         Button("Copy") { UIPasteboard.general.string = runner.report.table() }

@@ -25,7 +25,10 @@ struct FinishDictationIntent: LiveActivityIntent {
     func perform() async throws -> some IntentResult {
         #if !WIDGET_EXTENSION
         guard ColdStartFeature.isEnabled() else { return .result() }
-        await MainActor.run { ListeningSession.shared.finishDictation() }
+        await MainActor.run {
+            AudioLog.add("finish tapped in the Live Activity (app \(AppLifecycleLog.state), session \(ListeningSession.shared.state))")
+            ListeningSession.shared.finishDictation()
+        }
         #endif
         return .result()
     }
