@@ -387,7 +387,7 @@ private struct GoBackView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             let recording = session.state == .dictating
-            Text(recording ? "Recording." : "Listening is on.").font(Fonts.title(34)).foregroundStyle(Palette.ink).accessibilityAddTraits(.isHeader)
+            Text(recording ? "Recording." : "Ready in the background.").font(Fonts.title(34)).foregroundStyle(Palette.ink).accessibilityAddTraits(.isHeader)
             Text(recording ? "Keep talking. Tap Stop, then go back to where you were typing: the keyboard asks before it adds your text. Or tap the back control at the top left to finish in the keyboard." : "Tap the back control at the top left to go back, then tap the mic.").font(Fonts.body(17)).foregroundStyle(Palette.muted)
             Text("You can also swipe right along the bottom edge.").font(Fonts.body(15)).foregroundStyle(Palette.muted)
             if let error = session.lastError { Text(error).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
