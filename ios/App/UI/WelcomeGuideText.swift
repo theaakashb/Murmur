@@ -188,7 +188,7 @@ enum GuideText {
 
     // iPhone page 5: the first message, step by step.
     static let sendTitle = "Send your first message."
-    static let sendShort = "Murmur is ready in the background, so it won’t open."
+    static let sendShort = "Murmur is ready in the background, so you stay in Messages."
     static let sendSteps = [
         "Open Messages and tap where you type.",
         "Touch and hold the globe key, then pick Murmur.",
