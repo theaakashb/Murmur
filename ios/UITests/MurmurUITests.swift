@@ -50,7 +50,7 @@ final class MurmurUITests: XCTestCase {
         app.buttons["Skip. Use the sample sentence."].tap()
         XCTAssertTrue(app.staticTexts["What do you want to sound like?"].waitForExistence(timeout: 20))
         XCTAssertTrue(app.staticTexts["Here’s a sample sentence one way."].exists)
-        XCTAssertTrue(app.buttons["style-Tidy"].exists)
+        XCTAssertTrue(app.buttons["style-Tidy"].isSelected, "the only offered style shows as the one Continue saves")
         for label in ["Natural", "Polish", "Professional"] { XCTAssertFalse(app.buttons["style-" + label].exists, "\(label) needs the cleanup model") }
         XCTAssertTrue(app.staticTexts["previewNotice"].exists)
         XCTAssertFalse(app.staticTexts["Word for word"].exists, "the separate Word for word offer is gone; its all-off state is now Tidy")

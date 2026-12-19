@@ -175,6 +175,8 @@ struct OnboardingView: View {
     private var voicePage: some View {
         let tones = Dictionary(uniqueKeysWithValues: zip(Style.allCases, GuideText.tone))
         let offered = guide.offeredStyles(cleanupAvailable: cleanupReady || cleanupDownloading)
+        // The row shown as picked is the style Continue saves: Tidy when the stored style is not offered here.
+        let picked = guide.savedStyle(voice.style, offered: offered)
         return VStack(alignment: .leading, spacing: 18) {
             guideHeader(GuideText.voiceTitle, line: guide.header, more: GuideText.voiceMore + (guide.heardText == nil ? " " + GuideText.sampleShort : ""))
             ScrollView {
@@ -186,10 +188,10 @@ struct OnboardingView: View {
                                 Text(style.label).font(Fonts.body(16, .medium))
                                 Text(tones[style] ?? "").font(Fonts.body(12)).foregroundStyle(Palette.muted)
                                 RevealText(text: previewText(style)).font(Fonts.body(14)).foregroundStyle(Palette.muted)
-                                    .lineLimit(voice.style == style ? nil : 2)
-                            }.foregroundStyle(Palette.ink).row(on: voice.style == style)
+                                    .lineLimit(picked == style ? nil : 2)
+                            }.foregroundStyle(Palette.ink).row(on: picked == style)
                         }.buttonStyle(.plain).disabled(!ready).accessibilityIdentifier("style-" + style.label)
-                            .accessibilityAddTraits(voice.style == style ? .isSelected : [])
+                            .accessibilityAddTraits(picked == style ? .isSelected : [])
                     }
                 }
             }
@@ -203,7 +205,7 @@ struct OnboardingView: View {
                     }.font(Fonts.body(14)).foregroundStyle(Palette.blue)
                 }
             }
-            Button("Continue") { voice.select(guide.savedStyle(voice.style, offered: offered)); next() }.buttonStyle(PillButton())
+            Button("Continue") { voice.select(picked); next() }.buttonStyle(PillButton())
         }
         .task(id: cleanupReady) { await loadPreviews() }
     }
