@@ -107,11 +107,12 @@ struct OnboardingView: View {
             }
             if !ready.canStart || guide.heardText == nil { ReadinessLine(readiness: ready) }
             if let recordError { Text(recordError).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
-            Button(guide.capture == .recording ? "Finish dictation" : guide.capture == .transcribing ? "Transcribing…" : ready.canStart || guide.capture != .idle ? (guide.heardText == nil ? "Start dictating" : "Try again") : GuideText.waitingButton) { toggleRecording() }
+            Button(guide.capture == .recording ? "Finish dictation" : guide.capture == .transcribing ? "Transcribing…" : ready.kind == .waiting && guide.capture == .idle ? GuideText.waitingButton : guide.heardText == nil ? "Start dictating" : "Try again") { toggleRecording() }
                 .buttonStyle(PillButton(kind: .blue)).disabled(!GuideRecorder.buttonEnabled(capture: guide.capture, micGranted: mic == .granted, state: speech.state) || AppEnv.uitest)
                 .accessibilityIdentifier("dictate")
             HStack(spacing: 16) {
                 if downloadTask != nil, !ready.canStart { Button("Cancel download") { downloadTask?.cancel() }.accessibilityHint("Stops model downloads") }
+                if mic == .denied { Button("Open Settings") { openSettings() } }
                 if ready.canRetry { Button("Retry download") { if downloadTask == nil { startDownloads() } else { SpeechModel.shared.startPreparing() } } }
             }.font(Fonts.body(14)).foregroundStyle(Palette.blue).frame(maxWidth: .infinity)
             if guide.heardText == nil {
