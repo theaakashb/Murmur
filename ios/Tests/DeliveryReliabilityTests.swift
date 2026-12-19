@@ -279,6 +279,52 @@ final class DeliveryReliabilityTests: XCTestCase {
         session.stop()
     }
 
+    /// The go-back screen's Stop finishes a keyboard-started recording the way the keyboard's Finish does:
+    /// one result for the waiting request, inserted once, and neither a second tap nor a late keyboard Finish adds another.
+    func testGoBackStopDeliversExactlyOnceToTheWaitingKeyboardField() async throws {
+        let root = tempDir()
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        KeepListening.fifteen.store(defaults)
+        let store = SharedStore(dir: root.appendingPathComponent("shared"))
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let audio = FakeSessionAudio(); audio.samples = speech
+        let session = session(store: store, archive: archive, audio: audio, defaults: defaults)
+        var s = store.session; s.listening = true; store.session = s
+
+        await session.beginForKeyboard()
+        let req = try XCTUnwrap(store.request?.id)
+        XCTAssertEqual(session.state, .dictating)
+        // The waiting keyboard adopts the in-flight recording for its field, as the go-back flow does.
+        let model = KeyboardModel()
+        let host = FakeKeyboardHost(documentIdentifier: UUID()); model.attach(host: host, store: store)
+        XCTAssertEqual(store.request?.field, host.documentIdentifier, "the keyboard adopted the recording")
+        XCTAssertEqual(model.phase, .talking)
+
+        session.finishDictation()
+        session.finishDictation()   // a second tap while writing it down is a no-op
+        await waitUntil { session.state != .processing }
+
+        XCTAssertNil(session.lastError)
+        XCTAssertEqual(store.pending?.request, req)
+        XCTAssertEqual(store.pending?.cleaned, "Test.")
+        XCTAssertEqual(store.history.filter { $0.request == req }.count, 1, "the dictation is saved once")
+
+        // A late Finish from the keyboard for the same request cannot deliver a second result.
+        store.command = KeyboardCommand(request: req, finish: true)
+        session.keyboardCommand(finish: true)
+        await waitUntil { session.state != .processing }
+        XCTAssertEqual(store.pending?.request, req)
+        XCTAssertEqual(store.history.filter { $0.request == req }.count, 1)
+
+        // Back in the field, the keyboard asks once and inserts the text once.
+        model.resultReady()
+        XCTAssertEqual(model.phase, .confirm)
+        model.confirmInsert()
+        XCTAssertEqual(host.inserted, ["Test."])
+        XCTAssertNil(store.pending)
+        session.stop()
+    }
+
     /// Regression: Discard in the keyboard's Insert/Discard panel must release the retained recording.
     func testKeyboardDiscardReleasesRetainedRecording() async throws {
         let root = tempDir()
