@@ -207,6 +207,36 @@ final class MurmurUITests: XCTestCase {
         }
     }
 
+    /// The insert offer shows the whole dictation and scrolls when it is long; Insert and Discard stay on screen
+    /// at the default and at larger text sizes, up to the largest accessibility size.
+    func testKeyboardConfirmLongDictation() {
+        let sizes = [("default", [] as [String]), ("large", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXL"]),
+                     ("accessibility-xxxl", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])]
+        for (label, extra) in sizes {
+            let app = launch(onboarded: true, extra: ["-kbstate", "confirm"] + extra)
+            XCTAssertTrue(app.staticTexts["Sam"].waitForExistence(timeout: 10))
+            let insert = app.buttons["Insert"], discard = app.buttons["Discard"]
+            XCTAssertTrue(insert.waitForExistence(timeout: 5), "Insert is shown (\(label))")
+            XCTAssertTrue(discard.exists, "Discard is shown (\(label))")
+            XCTAssertTrue(insert.isHittable && discard.isHittable, "Insert and Discard stay tappable (\(label))")
+            // The extension pins the keyboard to 252 pt and clips what overflows; it starts 6 pt above the panel title.
+            let keyboardBottom = app.staticTexts["Insert this dictation?"].frame.minY - 6 + 252
+            XCTAssertLessThanOrEqual(insert.frame.maxY, keyboardBottom + 1, "Insert stays inside the keyboard (\(label))")
+            XCTAssertLessThanOrEqual(discard.frame.maxY, keyboardBottom + 1, "Discard stays inside the keyboard (\(label))")
+            XCTAssertGreaterThanOrEqual(insert.frame.height, 44, "Insert keeps its tap target (\(label))")
+            shot("keyboard-confirm-long-" + label)
+            let text = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Hey Sam'")).firstMatch
+            XCTAssertTrue(text.exists, "the dictation text is shown (\(label))")
+            XCTAssertGreaterThan(text.frame.height, 2 * insert.frame.height, "the dictation is not cut to two lines (\(label))")
+            let top = text.frame.minY
+            text.swipeUp()
+            XCTAssertLessThan(text.frame.minY, top, "the long dictation scrolls (\(label))")
+            XCTAssertTrue(insert.isHittable && discard.isHittable, "buttons stay tappable after scrolling (\(label))")
+            shot("keyboard-confirm-long-scrolled-" + label)
+            app.terminate()
+        }
+    }
+
     /// On a phone that cannot run the cleanup model the keyboard shows Tidy with no style menu.
     func testKeyboardTidyOnlyOnUnsupportedPhone() {
         let app = launch(onboarded: true, extra: ["-kbstate", "idle", "-tidyOnlyDevice"])
