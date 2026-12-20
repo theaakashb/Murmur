@@ -1,22 +1,23 @@
 import SwiftUI
 import UIKit
 
-extension Style {
-    var chipTitle: String {
-        switch self { case .tidy: return "Tidy"; case .strict: return "Natural"; case .polish: return "Polish"; case .professional: return "Professional" }
-    }
-}
-
 /// The field the keyboard types into, so the model can be driven by a fake host in tests.
 @MainActor
 protocol KeyboardHost: AnyObject {
     var hasFullAccess: Bool { get }
+    /// UIInputViewController's own property; a requirement so `any KeyboardHost` dispatches to it, not to the default.
+    var needsInputModeSwitchKey: Bool { get }
     var documentIdentifier: UUID? { get }
     var contextBeforeInput: String? { get }
     func insertText(_ text: String)
     func deleteBackward()
     func nextKeyboard()
     func openContainingApp(_ url: URL, completion: @escaping (Bool) -> Void)
+}
+
+extension KeyboardHost {
+    /// Test hosts need no input-mode switch.
+    var needsInputModeSwitchKey: Bool { false }
 }
 
 extension UIInputViewController: KeyboardHost {
@@ -44,11 +45,11 @@ final class KeyboardModel: ObservableObject {
     struct Undo { var typed: String; var rawTyped: String }
 
     @Published var phase = Phase.keys
-    @Published var symbols = false
     @Published var style = Style.polish
     @Published var levels = [Float](repeating: 0, count: 7)
     @Published var undo: Undo?
     @Published var hasFullAccess = false
+    @Published var needsInputModeSwitchKey = false
     @Published var confirmationText = ""
     /// Whether the app's session is listening, and until when (nil: until the user turns it off), as session.json says.
     @Published var listening = false
@@ -99,6 +100,7 @@ final class KeyboardModel: ObservableObject {
     func attach(host: any KeyboardHost, store injected: SharedStore?) {
         self.host = host
         hasFullAccess = host.hasFullAccess
+        needsInputModeSwitchKey = host.needsInputModeSwitchKey
         // Without Full Access the App Group container is unavailable: never touch the store.
         store = injected
         // Tell the app (onboarding) the keyboard loaded. Needs the container, which may be missing without Full Access.
@@ -484,10 +486,8 @@ final class KeyboardModel: ObservableObject {
         Haptics.success()
     }
 
-    // MARK: Typing
+    // MARK: Host
 
-    func type(_ s: String) { undo = nil; host?.insertText(s) }
-    func backspace() { undo = nil; host?.deleteBackward() }
     func nextKeyboard() { host?.nextKeyboard() }
 
     func undoTapped() {

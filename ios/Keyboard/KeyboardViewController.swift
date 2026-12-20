@@ -27,6 +27,13 @@ final class KeyboardViewController: UIInputViewController {
         KeyboardModel.shared.attach(self)
     }
 
+    // needsInputModeSwitchKey is only reliable once the view is laid out in its host.
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        let needs = needsInputModeSwitchKey
+        if KeyboardModel.shared.needsInputModeSwitchKey != needs { KeyboardModel.shared.needsInputModeSwitchKey = needs }
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         KeyboardModel.shared.detach(self)

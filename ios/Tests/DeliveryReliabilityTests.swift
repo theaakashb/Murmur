@@ -1033,6 +1033,28 @@ final class FakeKeyboardHost: KeyboardHost {
     func openContainingApp(_ url: URL, completion: @escaping (Bool) -> Void) { opened.append(url); completion(false) }
 }
 
+/// The globe key follows the host's needsInputModeSwitchKey, read through `any KeyboardHost`.
+final class GlobeKeyTests: XCTestCase {
+    private final class GlobeHost: KeyboardHost {
+        let hasFullAccess = false
+        let needsInputModeSwitchKey = true
+        let documentIdentifier: UUID? = UUID()
+        let contextBeforeInput: String? = nil
+        func insertText(_ text: String) {}
+        func deleteBackward() {}
+        func nextKeyboard() {}
+        func openContainingApp(_ url: URL, completion: @escaping (Bool) -> Void) { completion(false) }
+    }
+
+    @MainActor func testGlobeKeyFollowsTheHost() {
+        let model = KeyboardModel(cleanupSupported: { true })
+        model.attach(host: GlobeHost(), store: nil)
+        XCTAssertTrue(model.needsInputModeSwitchKey)
+        model.attach(host: FakeKeyboardHost(documentIdentifier: UUID()), store: nil)
+        XCTAssertFalse(model.needsInputModeSwitchKey)
+    }
+}
+
 /// Listening state, time left and Stop on every surface; the keyboard's start confirmation, quick Finish and
 /// re-reads that replace the old 90 s stale wait.
 @MainActor

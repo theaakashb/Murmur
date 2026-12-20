@@ -198,11 +198,90 @@ final class MurmurUITests: XCTestCase {
         }
     }
 
+    /// Every keyboard state and the buttons it keeps on screen.
+    private static let keyboardStates: [(state: String, buttons: [String])] = [
+        ("idle", ["Dictate"]),
+        ("idle-off", ["Dictate"]),
+        ("noaccess", ["Finish setup, turn on Full Access"]),
+        ("talking", ["Cancel dictation", "Finish dictation"]),
+        ("starting", ["Cancel dictation", "Finish dictation"]),
+        ("processing", ["Stop waiting"]),
+        ("status", ["Stay ready", "Stop"]),
+        ("confirm", ["Discard", "Insert"]),
+        ("off", ["Cancel"]),
+        ("failed", ["OK"]),
+        ("setup", ["Back"]),
+    ]
+
     func testKeyboardStates() {
-        for state in ["idle", "listening", "typed", "setup"] {
-            let app = launch(onboarded: true, extra: ["-kbstate", state])
+        for entry in Self.keyboardStates {
+            let app = launch(onboarded: true, extra: ["-kbstate", entry.state, "-kbglobe"])
             XCTAssertTrue(app.staticTexts["Sam"].waitForExistence(timeout: 10))
-            shot("keyboard-" + state)
+            for label in entry.buttons { XCTAssertTrue(app.buttons[label].waitForExistence(timeout: 5), "\(label) in \(entry.state)") }
+            XCTAssertTrue(app.buttons["Next keyboard"].exists, "globe key shown in \(entry.state)")
+            shot("keyboard-" + entry.state)
+            app.terminate()
+        }
+    }
+
+    /// The keyboard has no typing keys, no style picker and no Undo: only the record action, plus the globe key when
+    /// the host needs an input-mode switch.
+    func testKeyboardHasOnlyTheRecordAction() {
+        let app = launch(onboarded: true, extra: ["-kbstate", "idle"])
+        XCTAssertTrue(app.staticTexts["Sam"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Dictate"].exists)
+        XCTAssertTrue(app.buttons["Ready in the background"].exists, "the Ready chip sits in the recording format")
+        XCTAssertFalse(app.buttons["Next keyboard"].exists, "no globe key when the host does not need one")
+        for key in ["1", "2", "0", ".", ",", "?", "!", "Delete", "Space", "return", "Switch keyboard", "#+=", "123", "Undo"] {
+            XCTAssertFalse(app.buttons[key].exists, "\(key) is gone")
+        }
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Style,'")).firstMatch.exists, "no style picker")
+        shot("keyboard-idle-plain")
+    }
+
+    /// Every keyboard state keeps its buttons on screen and tappable at the largest accessibility text size.
+    func testKeyboardStatesAtLargestText() {
+        for entry in Self.keyboardStates {
+            let app = launch(onboarded: true, extra: ["-kbstate", entry.state, "-kbglobe", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+            XCTAssertTrue(app.staticTexts["Sam"].waitForExistence(timeout: 10))
+            let panel = app.otherElements["keyboardPanel"]
+            XCTAssertTrue(panel.waitForExistence(timeout: 5), "panel exists (\(entry.state))")
+            shot("keyboard-a11y-" + entry.state)
+            // The panel element spans from the top row (6 pt below the keyboard's top) to the globe key at its bottom.
+            let frame = panel.frame
+            XCTAssertEqual(frame.height, 246, accuracy: 1, "panel keeps the 252 pt keyboard height (\(entry.state))")
+            let keyboardTop = frame.minY - 6, keyboardBottom = frame.maxY
+            for label in entry.buttons {
+                let b = app.buttons[label]
+                XCTAssertTrue(b.waitForExistence(timeout: 5), "\(label) shown (\(entry.state))")
+                XCTAssertTrue(b.isHittable, "\(label) tappable (\(entry.state))")
+                XCTAssertGreaterThanOrEqual(b.frame.height, 44, "\(label) keeps its tap target (\(entry.state))")
+                XCTAssertGreaterThanOrEqual(b.frame.minY, keyboardTop - 1, "\(label) inside the keyboard top (\(entry.state))")
+                XCTAssertLessThanOrEqual(b.frame.maxY, keyboardBottom + 1, "\(label) inside the keyboard bottom (\(entry.state))")
+            }
+            let globe = app.buttons["Next keyboard"]
+            XCTAssertTrue(globe.exists && globe.isHittable, "globe stays tappable (\(entry.state))")
+            XCTAssertLessThanOrEqual(globe.frame.maxY, keyboardBottom + 1, "globe inside the keyboard (\(entry.state))")
+            app.terminate()
+        }
+    }
+
+    /// The setup, off and failure messages scroll at the largest accessibility size while their button stays pinned.
+    func testKeyboardMessagesScrollAtLargestText() {
+        let cases = [("setup", "Back", "Allow Full Access in Settings › Keyboards › Murmur."),
+                     ("off", "Cancel", "Murmur isn't ready in the background. Open Murmur to start."),
+                     ("failed", "OK", "Murmur stopped before answering. Check History.")]
+        for (state, button, text) in cases {
+            let app = launch(onboarded: true, extra: ["-kbstate", state, "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+            XCTAssertTrue(app.staticTexts["Sam"].waitForExistence(timeout: 10))
+            let message = app.staticTexts.matching(NSPredicate(format: "label == %@", text)).firstMatch
+            XCTAssertTrue(message.waitForExistence(timeout: 5), "message shown (\(state))")
+            let control = app.buttons[button]
+            XCTAssertTrue(control.isHittable, "\(button) stays tappable (\(state))")
+            let top = message.frame.minY
+            message.swipeUp()
+            XCTAssertLessThan(message.frame.minY, top, "the message scrolls (\(state))")
+            XCTAssertTrue(control.isHittable, "\(button) stays tappable after scrolling (\(state))")
             app.terminate()
         }
     }
@@ -237,12 +316,12 @@ final class MurmurUITests: XCTestCase {
         }
     }
 
-    /// On a phone that cannot run the cleanup model the keyboard shows Tidy with no style menu.
+    /// On a phone that cannot run the cleanup model the keyboard still shows only the record action, with no style picker.
     func testKeyboardTidyOnlyOnUnsupportedPhone() {
-        let app = launch(onboarded: true, extra: ["-kbstate", "idle", "-tidyOnlyDevice"])
+        let app = launch(onboarded: true, extra: ["-kbstate", "idle", "-tidyOnlyDevice", "-kbglobe"])
         XCTAssertTrue(app.staticTexts["Sam"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.descendants(matching: .any)["Style, Tidy"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["Polish"].exists)
+        XCTAssertTrue(app.buttons["Dictate"].exists)
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Style,'")).firstMatch.exists)
         shot("keyboard-tidy-only-device")
     }
 }
