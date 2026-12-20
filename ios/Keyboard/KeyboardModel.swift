@@ -1,12 +1,6 @@
 import SwiftUI
 import UIKit
 
-extension Style {
-    var chipTitle: String {
-        switch self { case .tidy: return "Tidy"; case .strict: return "Natural"; case .polish: return "Polish"; case .professional: return "Professional" }
-    }
-}
-
 /// The field the keyboard types into, so the model can be driven by a fake host in tests.
 @MainActor
 protocol KeyboardHost: AnyObject {
@@ -51,7 +45,6 @@ final class KeyboardModel: ObservableObject {
     struct Undo { var typed: String; var rawTyped: String }
 
     @Published var phase = Phase.keys
-    @Published var symbols = false
     @Published var style = Style.polish
     @Published var levels = [Float](repeating: 0, count: 7)
     @Published var undo: Undo?
@@ -493,10 +486,8 @@ final class KeyboardModel: ObservableObject {
         Haptics.success()
     }
 
-    // MARK: Typing
+    // MARK: Host
 
-    func type(_ s: String) { undo = nil; host?.insertText(s) }
-    func backspace() { undo = nil; host?.deleteBackward() }
     func nextKeyboard() { host?.nextKeyboard() }
 
     func undoTapped() {
