@@ -4,7 +4,14 @@ private let blue = Color(red: 0x45 / 255, green: 0x68 / 255, blue: 0xE8 / 255)
 private func dyn(_ light: UIColor, _ dark: UIColor) -> Color { Color(UIColor { $0.userInterfaceStyle == .dark ? dark : light }) }
 private let chipFill = dyn(.white, UIColor(white: 0.34, alpha: 1))
 private let muted = dyn(UIColor(red: 0.31, green: 0.35, blue: 0.30, alpha: 1), UIColor(white: 0.75, alpha: 1))
-private let inkFill = Color(red: 0.125, green: 0.133, blue: 0.122)
+/// The filled Finish circle and Stop chip: near-black in light mode, near-white in dark mode, so both stand out from the
+/// keyboard's background by at least 3:1 (WCAG non-text contrast). The glyph or label on them flips with it.
+enum KeyboardInk {
+    static let fill = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.93, alpha: 1) : UIColor(red: 0.125, green: 0.133, blue: 0.122, alpha: 1) }
+    static let onFill = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.125, green: 0.133, blue: 0.122, alpha: 1) : .white }
+}
+private let inkFill = Color(KeyboardInk.fill)
+private let onInk = Color(KeyboardInk.onFill)
 /// Buttons and status lines scale with Dynamic Type up to a size that still fits the keyboard's fixed height; messages
 /// scale further and scroll.
 private let controlType = DynamicTypeSize.accessibility2
@@ -30,18 +37,54 @@ struct KeyboardView: View {
         .overlay(alignment: .bottomLeading) {
             // iOS requires the next-keyboard key whenever the host needs an input-mode switch (App Review 4.4.1).
             if model.needsInputModeSwitchKey {
-                Button { model.nextKeyboard() } label: {
-                    Image(systemName: "globe").font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary)
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("Next keyboard")
-                .padding(.leading, 4)
+                GlobeKey(controller: model.inputController) { model.nextKeyboard() }
+                    .frame(width: 44, height: 44)
+                    .padding(.leading, 4)
             }
         }
     }
 }
 
 // MARK: Shared pieces
+
+/// The globe key, a UIKit button like the system keyboards': every touch goes to the controller's
+/// `handleInputModeList(from:with:)`, so a tap switches to the next keyboard and a long press shows the keyboard list.
+/// VoiceOver activation switches to the next keyboard. Without a controller (the UI-test harness) a tap calls `fallback`.
+struct GlobeKey: UIViewRepresentable {
+    weak var controller: UIInputViewController?
+    let fallback: () -> Void
+
+    final class Button: UIButton {
+        var activate: () -> Void = {}
+        override func accessibilityActivate() -> Bool { activate(); return true }
+    }
+
+    func makeUIView(context: Context) -> Button {
+        let b = Button(type: .system)
+        b.setImage(UIImage(systemName: "globe", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)), for: .normal)
+        b.tintColor = .label
+        b.accessibilityLabel = "Next keyboard"
+        Self.wire(b, controller: controller, fallback: fallback)
+        return b
+    }
+
+    func updateUIView(_ b: Button, context: Context) { Self.wire(b, controller: controller, fallback: fallback) }
+
+    static let fallbackAction = UIAction.Identifier("globe.fallback")
+
+    /// Points the button at the current controller; the controller can attach after the view is first made.
+    static func wire(_ b: Button, controller: UIInputViewController?, fallback: @escaping () -> Void) {
+        b.removeTarget(nil, action: nil, for: .allEvents)
+        b.removeAction(identifiedBy: fallbackAction, for: .primaryActionTriggered)
+        if let controller {
+            b.addTarget(controller, action: #selector(UIInputViewController.handleInputModeList(from:with:)), for: .allTouchEvents)
+            b.activate = { [weak controller] in controller?.advanceToNextInputMode() }
+        } else {
+            b.addAction(UIAction(identifier: fallbackAction) { _ in fallback() }, for: .primaryActionTriggered)
+            b.activate = fallback
+        }
+    }
+}
 
 private struct Bars: View {
     var heights: [CGFloat] = [6, 15, 9, 12, 5]
@@ -75,7 +118,7 @@ private struct RoundButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(filled ? Color.white : .primary)
+                .foregroundStyle(filled ? onInk : .primary)
                 .frame(width: 40, height: 40)
                 .background(filled ? inkFill : chipFill, in: Circle())
                 .frame(width: 44, height: 44)
@@ -205,7 +248,7 @@ private struct StatusPanel: View {
                 .fixedSize(horizontal: false, vertical: true).dynamicTypeSize(...controlType)
             GeometryReader { geo in
                 ScrollView {
-                    Text("Murmur is ready in the background. Nothing is recorded until you tap the mic.")
+                    Text("Murmur is ready in the background. Nothing is recorded until you tap the record button.")
                         .font(.callout).foregroundStyle(muted).multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: geo.size.height, alignment: .center)
@@ -214,7 +257,7 @@ private struct StatusPanel: View {
             }
             HStack(spacing: 10) {
                 Button { model.dismissPanel() } label: { Chip(title: "Stay ready") }
-                Button { model.stopListeningTapped() } label: { Chip(title: "Stop", fill: inkFill, ink: .white) }
+                Button { model.stopListeningTapped() } label: { Chip(title: "Stop", fill: inkFill, ink: onInk) }
             }
             .fixedSize(horizontal: false, vertical: true)
         }

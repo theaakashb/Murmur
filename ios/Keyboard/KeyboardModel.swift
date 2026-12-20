@@ -59,6 +59,8 @@ final class KeyboardModel: ObservableObject {
     private(set) var startedAt = Date()
 
     private weak var host: (any KeyboardHost)?
+    /// The real controller, for the globe key's `handleInputModeList(from:with:)`; nil under a test host.
+    private(set) weak var inputController: UIInputViewController?
     private var store: SharedStore?
     private var awaiting = false
     private var confirmed = false              // the user confirmed inserting into a field the keyboard adopted
@@ -69,7 +71,7 @@ final class KeyboardModel: ObservableObject {
     /// Last resort only: while processing, the keyboard re-reads the app's state every second and gives up as soon as
     /// the app is no longer working on this request.
     static let processingTimeout: TimeInterval = 90
-    /// How long the app has to confirm capture after a mic tap before the keyboard re-reads state and opens Murmur.
+    /// How long the app has to confirm capture after a record-button tap before the keyboard re-reads state and opens Murmur.
     static let startTimeout: TimeInterval = 1
     /// How old the app's session heartbeat may be before a request in session.json is treated as abandoned.
     static let sessionFreshness: TimeInterval = 5
@@ -93,6 +95,7 @@ final class KeyboardModel: ObservableObject {
     }
 
     func attach(_ c: UIInputViewController) {
+        inputController = c
         attach(host: c, store: c.hasFullAccess ? SharedStore() : nil)
     }
 

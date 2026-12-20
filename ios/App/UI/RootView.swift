@@ -145,7 +145,7 @@ private struct ListeningCard: View {
         } else {
             switch session.state {
             case .off: "Turn on to dictate from the Murmur keyboard without opening Murmur."
-            case .listening: speech.state == .preparing ? "Preparing the speech model…" : speech.state == .unloaded ? "The speech model reloads when you dictate." : "Nothing is recorded until you tap the mic."
+            case .listening: speech.state == .preparing ? "Preparing the speech model…" : speech.state == .unloaded ? "The speech model reloads when you dictate." : "Nothing is recorded until you tap the record button."
             case .dictating: "Finish in the keyboard or here."
             case .processing: "Your text is on its way."
             }
@@ -269,7 +269,7 @@ struct DictionaryView: View {
 
 enum SettingsCopy {
     /// Must stay true: the microphone is open (iOS shows the orange dot) and only a 0.5 s pre-roll is kept, in memory.
-    static let stayReadyNote = "While Murmur is ready, the microphone stays open and iOS shows the orange dot. Only the last half second is kept, in memory, and nothing is recorded until you tap the mic. Staying ready uses some extra battery, so a shorter time or Off saves it."
+    static let stayReadyNote = "While Murmur is ready, the microphone stays open and iOS shows the orange dot. Only the last half second is kept, in memory, and nothing is recorded until you tap the record button. Staying ready uses some extra battery, so a shorter time or Off saves it."
 }
 
 struct SettingsView: View {
@@ -399,7 +399,7 @@ private struct GoBackView: View {
         VStack(alignment: .leading, spacing: 10) {
             let recording = session.state == .dictating
             Text(recording ? "Recording." : "Ready in the background.").font(Fonts.title(34)).foregroundStyle(Palette.ink).accessibilityAddTraits(.isHeader)
-            Text(recording ? "Keep talking. Tap Stop, then go back to where you were typing: the keyboard asks before it adds your text. Or tap the back control at the top left to finish in the keyboard." : "Tap the back control at the top left to go back, then tap the mic.").font(Fonts.body(17)).foregroundStyle(Palette.muted)
+            Text(recording ? "Keep talking. Tap Stop, then go back to where you were typing: the keyboard asks before it adds your text. Or tap the back control at the top left to finish in the keyboard." : "Tap the back control at the top left to go back, then tap the record button.").font(Fonts.body(17)).foregroundStyle(Palette.muted)
             Text("You can also swipe right along the bottom edge.").font(Fonts.body(15)).foregroundStyle(Palette.muted)
             if let error = session.lastError { Text(error).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
             Spacer()

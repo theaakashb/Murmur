@@ -548,7 +548,7 @@ final class ListeningSession: ObservableObject {
         if stopWhenDone { stop(); return }
         if ListeningPace.endsAfterDictation(KeepListening.stored(defaults)) { stop(); return }
         state = .listening
-        // The recording is done: the Live Activity goes, listening stays on quietly for the next mic tap.
+        // The recording is done: the Live Activity goes, listening stays on quietly for the next record-button tap.
         rearm(); persist(); live.end()
     }
 

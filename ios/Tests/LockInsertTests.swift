@@ -41,7 +41,7 @@ final class LockInsertTests: XCTestCase {
         while !condition() && Date() < deadline { try? await Task.sleep(nanoseconds: 10_000_000) }
     }
 
-    /// The keyboard's mic tap, confirmed by the app: the keyboard shows Listening for its own request.
+    /// The keyboard's record-button tap, confirmed by the app: the keyboard shows Listening for its own request.
     private func startFromKeyboard(_ r: Rig, model: KeyboardModel, host: FakeKeyboardHost) async throws -> UUID {
         model.attach(host: host, store: r.store)
         model.micTapped()
@@ -239,7 +239,7 @@ final class LockInsertTests: XCTestCase {
     }
 
     /// The same extension survived the lock but the field came back under a new identifier: the keyboard finishes the
-    /// recording, waits for it, and offers it here. A mic tap meanwhile never says "already recording".
+    /// recording, waits for it, and offers it here. A record-button tap meanwhile never says "already recording".
     func testSameKeyboardInANewFieldFinishesAndOffersTheRecording() async throws {
         let r = try await rig(delay: 200_000_000)
         let host = FakeKeyboardHost(documentIdentifier: UUID())
