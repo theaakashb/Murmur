@@ -1055,6 +1055,27 @@ final class GlobeKeyTests: XCTestCase {
         XCTAssertFalse(model.needsInputModeSwitchKey)
     }
 
+    /// Like the system keyboards, every touch on the globe key goes to handleInputModeList(from:with:): a tap switches
+    /// keyboards and a long press shows the keyboard list.
+    @MainActor func testGlobeKeySendsTouchesToTheInputModeList() {
+        let controller = UIInputViewController()
+        let key = GlobeKey.Button(type: .system)
+        var fallbacks = 0
+        GlobeKey.wire(key, controller: controller) { fallbacks += 1 }
+        let list = NSStringFromSelector(#selector(UIInputViewController.handleInputModeList(from:with:)))
+        for event: UIControl.Event in [.touchDown, .touchDragInside, .touchUpInside, .touchUpOutside, .touchCancel] {
+            XCTAssertEqual(key.actions(forTarget: controller, forControlEvent: event), [list], "event \(event.rawValue)")
+        }
+        key.sendActions(for: .primaryActionTriggered)
+        XCTAssertEqual(fallbacks, 0, "the controller handles taps, not the fallback")
+
+        // Without a controller (the UI-test harness) a tap still does something, and rewiring drops the old target.
+        GlobeKey.wire(key, controller: nil) { fallbacks += 1 }
+        XCTAssertFalse(key.allTargets.contains(AnyHashable(controller)), "the old controller target is gone")
+        key.sendActions(for: .primaryActionTriggered)
+        XCTAssertEqual(fallbacks, 1)
+    }
+
     /// The filled Finish circle and Stop chip keep at least 3:1 against the keyboard background in both appearances,
     /// and their glyph or label at least 4.5:1 against the fill.
     func testFinishAndStopContrast() {
@@ -1071,7 +1092,7 @@ final class GlobeKeyTests: XCTestCase {
         for style in [UIUserInterfaceStyle.light, .dark] {
             let traits = UITraitCollection(userInterfaceStyle: style)
             let fill = KeyboardInk.fill.resolvedColor(with: traits), ink = KeyboardInk.onFill.resolvedColor(with: traits)
-            // systemGray5 is the keyboard background in the screenshot harness and close to the system keyboard's.
+            // systemGray5 is the keyboard background in the screenshot harness.
             let background = UIColor.systemGray5.resolvedColor(with: traits)
             XCTAssertGreaterThanOrEqual(ratio(fill, background), 3, "fill against the background, style \(style.rawValue)")
             XCTAssertGreaterThanOrEqual(ratio(ink, fill), 4.5, "glyph against the fill, style \(style.rawValue)")

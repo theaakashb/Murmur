@@ -59,6 +59,8 @@ final class KeyboardModel: ObservableObject {
     private(set) var startedAt = Date()
 
     private weak var host: (any KeyboardHost)?
+    /// The real controller, for the globe key's `handleInputModeList(from:with:)`; nil under a test host.
+    private(set) weak var inputController: UIInputViewController?
     private var store: SharedStore?
     private var awaiting = false
     private var confirmed = false              // the user confirmed inserting into a field the keyboard adopted
@@ -93,6 +95,7 @@ final class KeyboardModel: ObservableObject {
     }
 
     func attach(_ c: UIInputViewController) {
+        inputController = c
         attach(host: c, store: c.hasFullAccess ? SharedStore() : nil)
     }
 

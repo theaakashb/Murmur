@@ -37,18 +37,54 @@ struct KeyboardView: View {
         .overlay(alignment: .bottomLeading) {
             // iOS requires the next-keyboard key whenever the host needs an input-mode switch (App Review 4.4.1).
             if model.needsInputModeSwitchKey {
-                Button { model.nextKeyboard() } label: {
-                    Image(systemName: "globe").font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary)
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("Next keyboard")
-                .padding(.leading, 4)
+                GlobeKey(controller: model.inputController) { model.nextKeyboard() }
+                    .frame(width: 44, height: 44)
+                    .padding(.leading, 4)
             }
         }
     }
 }
 
 // MARK: Shared pieces
+
+/// The globe key, a UIKit button like the system keyboards': every touch goes to the controller's
+/// `handleInputModeList(from:with:)`, so a tap switches to the next keyboard and a long press shows the keyboard list.
+/// VoiceOver activation switches to the next keyboard. Without a controller (the UI-test harness) a tap calls `fallback`.
+struct GlobeKey: UIViewRepresentable {
+    weak var controller: UIInputViewController?
+    let fallback: () -> Void
+
+    final class Button: UIButton {
+        var activate: () -> Void = {}
+        override func accessibilityActivate() -> Bool { activate(); return true }
+    }
+
+    func makeUIView(context: Context) -> Button {
+        let b = Button(type: .system)
+        b.setImage(UIImage(systemName: "globe", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)), for: .normal)
+        b.tintColor = .label
+        b.accessibilityLabel = "Next keyboard"
+        Self.wire(b, controller: controller, fallback: fallback)
+        return b
+    }
+
+    func updateUIView(_ b: Button, context: Context) { Self.wire(b, controller: controller, fallback: fallback) }
+
+    static let fallbackAction = UIAction.Identifier("globe.fallback")
+
+    /// Points the button at the current controller; the controller can attach after the view is first made.
+    static func wire(_ b: Button, controller: UIInputViewController?, fallback: @escaping () -> Void) {
+        b.removeTarget(nil, action: nil, for: .allEvents)
+        b.removeAction(identifiedBy: fallbackAction, for: .primaryActionTriggered)
+        if let controller {
+            b.addTarget(controller, action: #selector(UIInputViewController.handleInputModeList(from:with:)), for: .allTouchEvents)
+            b.activate = { [weak controller] in controller?.advanceToNextInputMode() }
+        } else {
+            b.addAction(UIAction(identifier: fallbackAction) { _ in fallback() }, for: .primaryActionTriggered)
+            b.activate = fallback
+        }
+    }
+}
 
 private struct Bars: View {
     var heights: [CGFloat] = [6, 15, 9, 12, 5]
