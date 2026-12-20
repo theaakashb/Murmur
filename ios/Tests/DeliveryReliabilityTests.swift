@@ -1074,6 +1074,9 @@ final class GlobeKeyTests: XCTestCase {
         XCTAssertFalse(key.allTargets.contains(AnyHashable(controller)), "the old controller target is gone")
         key.sendActions(for: .primaryActionTriggered)
         XCTAssertEqual(fallbacks, 1)
+        // VoiceOver activation switches keyboards too.
+        XCTAssertTrue(key.accessibilityActivate())
+        XCTAssertEqual(fallbacks, 2)
     }
 
     /// The filled Finish circle and Stop chip keep at least 3:1 against the keyboard background in both appearances,
