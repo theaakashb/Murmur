@@ -11,6 +11,8 @@ extension Style {
 @MainActor
 protocol KeyboardHost: AnyObject {
     var hasFullAccess: Bool { get }
+    /// UIInputViewController's own property; a requirement so `any KeyboardHost` dispatches to it, not to the default.
+    var needsInputModeSwitchKey: Bool { get }
     var documentIdentifier: UUID? { get }
     var contextBeforeInput: String? { get }
     func insertText(_ text: String)
@@ -20,7 +22,7 @@ protocol KeyboardHost: AnyObject {
 }
 
 extension KeyboardHost {
-    /// Hosts that offer another input mode set this through UIInputViewController.needsInputModeSwitchKey.
+    /// Test hosts need no input-mode switch.
     var needsInputModeSwitchKey: Bool { false }
 }
 
