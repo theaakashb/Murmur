@@ -1,4 +1,5 @@
 import Combine
+import UIKit
 import XCTest
 @testable import Murmur
 
@@ -1052,6 +1053,29 @@ final class GlobeKeyTests: XCTestCase {
         XCTAssertTrue(model.needsInputModeSwitchKey)
         model.attach(host: FakeKeyboardHost(documentIdentifier: UUID()), store: nil)
         XCTAssertFalse(model.needsInputModeSwitchKey)
+    }
+
+    /// The filled Finish circle and Stop chip keep at least 3:1 against the keyboard background in both appearances,
+    /// and their glyph or label at least 4.5:1 against the fill.
+    func testFinishAndStopContrast() {
+        func luminance(_ c: UIColor) -> CGFloat {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            c.getRed(&r, green: &g, blue: &b, alpha: &a)
+            func lin(_ v: CGFloat) -> CGFloat { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+            return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+        }
+        func ratio(_ x: UIColor, _ y: UIColor) -> CGFloat {
+            let (a, b) = (luminance(x), luminance(y))
+            return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+        }
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            let fill = KeyboardInk.fill.resolvedColor(with: traits), ink = KeyboardInk.onFill.resolvedColor(with: traits)
+            // systemGray5 is the keyboard background in the screenshot harness and close to the system keyboard's.
+            let background = UIColor.systemGray5.resolvedColor(with: traits)
+            XCTAssertGreaterThanOrEqual(ratio(fill, background), 3, "fill against the background, style \(style.rawValue)")
+            XCTAssertGreaterThanOrEqual(ratio(ink, fill), 4.5, "glyph against the fill, style \(style.rawValue)")
+        }
     }
 }
 

@@ -4,7 +4,14 @@ private let blue = Color(red: 0x45 / 255, green: 0x68 / 255, blue: 0xE8 / 255)
 private func dyn(_ light: UIColor, _ dark: UIColor) -> Color { Color(UIColor { $0.userInterfaceStyle == .dark ? dark : light }) }
 private let chipFill = dyn(.white, UIColor(white: 0.34, alpha: 1))
 private let muted = dyn(UIColor(red: 0.31, green: 0.35, blue: 0.30, alpha: 1), UIColor(white: 0.75, alpha: 1))
-private let inkFill = Color(red: 0.125, green: 0.133, blue: 0.122)
+/// The filled Finish circle and Stop chip: near-black in light mode, near-white in dark mode, so both stand out from the
+/// keyboard's background by at least 3:1 (WCAG non-text contrast). The glyph or label on them flips with it.
+enum KeyboardInk {
+    static let fill = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.93, alpha: 1) : UIColor(red: 0.125, green: 0.133, blue: 0.122, alpha: 1) }
+    static let onFill = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.125, green: 0.133, blue: 0.122, alpha: 1) : .white }
+}
+private let inkFill = Color(KeyboardInk.fill)
+private let onInk = Color(KeyboardInk.onFill)
 /// Buttons and status lines scale with Dynamic Type up to a size that still fits the keyboard's fixed height; messages
 /// scale further and scroll.
 private let controlType = DynamicTypeSize.accessibility2
@@ -75,7 +82,7 @@ private struct RoundButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(filled ? Color.white : .primary)
+                .foregroundStyle(filled ? onInk : .primary)
                 .frame(width: 40, height: 40)
                 .background(filled ? inkFill : chipFill, in: Circle())
                 .frame(width: 44, height: 44)
@@ -214,7 +221,7 @@ private struct StatusPanel: View {
             }
             HStack(spacing: 10) {
                 Button { model.dismissPanel() } label: { Chip(title: "Stay ready") }
-                Button { model.stopListeningTapped() } label: { Chip(title: "Stop", fill: inkFill, ink: .white) }
+                Button { model.stopListeningTapped() } label: { Chip(title: "Stop", fill: inkFill, ink: onInk) }
             }
             .fixedSize(horizontal: false, vertical: true)
         }
