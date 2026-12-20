@@ -205,7 +205,7 @@ private struct StatusPanel: View {
                 .fixedSize(horizontal: false, vertical: true).dynamicTypeSize(...controlType)
             GeometryReader { geo in
                 ScrollView {
-                    Text("Murmur is ready in the background. Nothing is recorded until you tap the mic.")
+                    Text("Murmur is ready in the background. Nothing is recorded until you tap the record button.")
                         .font(.callout).foregroundStyle(muted).multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: geo.size.height, alignment: .center)

@@ -124,6 +124,13 @@ final class GuidePreviewStateTests: XCTestCase {
         XCTAssertEqual(GuideText.use("email").to, "Reply to an email")
     }
 
+    /// The keyboard has one centred record button, no mic key: the copy that tells people what to tap names it.
+    func testCopyNamesTheRecordButton() {
+        let copy = GuideText.sendSteps + [GuideText.sendMore, SettingsCopy.stayReadyNote]
+        for text in copy { XCTAssertNil(text.range(of: #"\bthe mic\b"#, options: [.regularExpression, .caseInsensitive]), "still says the mic: \(text)") }
+        XCTAssertTrue(GuideText.sendSteps.contains("Tap the record button on the Murmur keyboard."))
+    }
+
     /// The first dictation is written in Tidy: page 2 shows the rules' output for exactly what was heard.
     func testFirstDictationResultIsShownInTidy() {
         var s = GuidePreviewState()
