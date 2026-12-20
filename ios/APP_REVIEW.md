@@ -4,7 +4,7 @@ Review date: 2026-12-04. This is a source review of the iOS prototype, not an Ap
 
 ## Top risk: keyboard opens the containing app
 
-`Keyboard/KeyboardModel.swift` walks the responder chain to reach `UIApplication` and open `murmur://listen` after a mic tap. Guideline 4.4.1 says keyboards must not launch other apps besides Settings. The containing app may be considered another app, and `UIApplication` use from an extension also needs an extension-safe API review. Treat this as a release blocker until Apple confirms the flow or the hop is removed. The fallback is the existing no-hop panel: tell the user Murmur isn't ready in the background and ask them to open Murmur themselves. Test this on a physical iPhone; the simulator UI tests do not prove keyboard-host behavior.
+`Keyboard/KeyboardModel.swift` walks the responder chain to reach `UIApplication` and open `murmur://listen` after a record-button tap. Guideline 4.4.1 says keyboards must not launch other apps besides Settings. The containing app may be considered another app, and `UIApplication` use from an extension also needs an extension-safe API review. Treat this as a release blocker until Apple confirms the flow or the hop is removed. The fallback is the existing no-hop panel: tell the user Murmur isn't ready in the background and ask them to open Murmur themselves. Test this on a physical iPhone; the simulator UI tests do not prove keyboard-host behavior.
 
 ## Guideline assessment
 

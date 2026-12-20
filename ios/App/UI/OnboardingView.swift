@@ -253,7 +253,7 @@ struct OnboardingView: View {
         kb = (try? JSONDecoder().decode(KeyboardFlags.self, from: Data(contentsOf: SharedStore().dir.appendingPathComponent("keyboard.json")))) ?? KeyboardFlags()
     }
 
-    // 5. The first message, step by step: keyboard, mic, message, finish.
+    // 5. The first message, step by step: keyboard, record button, message, finish.
     private var sayIn: some View {
         VStack(alignment: .leading, spacing: 14) {
             guideHeader(GuideText.sendTitle, line: GuideText.sendShort, more: GuideText.sendMore)

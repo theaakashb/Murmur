@@ -126,7 +126,9 @@ final class GuidePreviewStateTests: XCTestCase {
 
     /// The keyboard has one centred record button, no mic key: the copy that tells people what to tap names it.
     func testCopyNamesTheRecordButton() {
-        let copy = GuideText.sendSteps + [GuideText.sendMore, SettingsCopy.stayReadyNote]
+        let prompt = Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") as? String
+        XCTAssertNotNil(prompt, "the microphone permission prompt")
+        let copy = GuideText.sendSteps + [GuideText.sendMore, SettingsCopy.stayReadyNote, prompt ?? ""]
         for text in copy { XCTAssertNil(text.range(of: #"\bthe mic\b"#, options: [.regularExpression, .caseInsensitive]), "still says the mic: \(text)") }
         XCTAssertTrue(GuideText.sendSteps.contains("Tap the record button on the Murmur keyboard."))
     }
