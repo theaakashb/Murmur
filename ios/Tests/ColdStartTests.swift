@@ -548,6 +548,7 @@ final class ColdStartTests: XCTestCase {
         h.session.finishDictation()
         // Wait until processing has returned, so a failure notice posted late would be seen by the check below.
         await waitUntil { !ledger.ended.isEmpty }
+        XCTAssertEqual(ledger.ended.count, 1, "processing never returned")
         XCTAssertNotNil(h.session.lastError, "the dictation was expected to fail")
         if h.store.pending != nil { model.resultReady() }   // the result note may already have been handled
         guard case .failed = model.phase else { return XCTFail("the adopting keyboard did not show the failure, got \(model.phase)") }
@@ -568,6 +569,7 @@ final class ColdStartTests: XCTestCase {
         h.session.finishDictation()
         // Wait until processing has returned, so a failure notice posted late would be seen by the check below.
         await waitUntil { !ledger.ended.isEmpty }
+        XCTAssertEqual(ledger.ended.count, 1, "processing never returned")
         XCTAssertNotNil(h.session.lastError, "the dictation was expected to fail")
         XCTAssertTrue(h.live.failures.isEmpty, "flag off: the failure must not reach the Live Activity")
         XCTAssertNil(h.live.notice)
@@ -588,6 +590,7 @@ final class ColdStartTests: XCTestCase {
             h.session.finishDictation()
             // Wait until processing has returned, so a failure notice posted late would be seen by the check below.
             await waitUntil { !ledger.ended.isEmpty }
+            XCTAssertEqual(ledger.ended.count, 1, "processing never returned")
             XCTAssertNotNil(h.session.lastError)
             XCTAssertTrue(h.live.failures.isEmpty, "Start recording now is not a cold start")
             XCTAssertNil(h.live.notice)
@@ -605,6 +608,7 @@ final class ColdStartTests: XCTestCase {
             h.session.finishDictation()
             // Wait until processing has returned, so a failure notice posted late would be seen by the check below.
             await waitUntil { !ledger.ended.isEmpty }
+            XCTAssertEqual(ledger.ended.count, 1, "processing never returned")
             XCTAssertNotNil(h.session.lastError)
             XCTAssertTrue(h.live.failures.isEmpty, "the switch was turned off before the failure")
             h.session.stop()
