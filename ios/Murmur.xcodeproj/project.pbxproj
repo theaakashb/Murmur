@@ -119,6 +119,7 @@
 		F411626836DE0A54A664FBFD /* KeyboardShot.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6E500C5753E2E4DDFF00484 /* KeyboardShot.swift */; };
 		F88904F14632BB281836F37E /* ColdStartController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1722D1A3DF978C339ECE94D /* ColdStartController.swift */; };
 		F8A9464AA7505954A7879995 /* GuidePreviewState.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFF5934EBB3932C18EC2D5E1 /* GuidePreviewState.swift */; };
+		49EA68B014CA701D8BB0F90F /* ParakeetTranscriberTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 606DAA7B5DF07DE83740F480 /* ParakeetTranscriberTests.swift */; };
 		F98A738C22AC5A23A81BB0CC /* SpeechModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E03770C8241BBCCD6B654E14 /* SpeechModelTests.swift */; };
 		FC03E02EF259113CC2330496 /* ListeningSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42F75895B7B16B1582A6D55A /* ListeningSession.swift */; };
 /* End PBXBuildFile section */
@@ -259,6 +260,7 @@
 		D4993368E4EA05FC04B17AEC /* ModelStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelStore.swift; sourceTree = "<group>"; };
 		D8B9E798071F8A70D1D5C5DC /* SessionPaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionPaceTests.swift; sourceTree = "<group>"; };
 		DCA0C81BE773B3F2E082125E /* ColdStartFeature.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColdStartFeature.swift; sourceTree = "<group>"; };
+		606DAA7B5DF07DE83740F480 /* ParakeetTranscriberTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParakeetTranscriberTests.swift; sourceTree = "<group>"; };
 		E03770C8241BBCCD6B654E14 /* SpeechModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechModelTests.swift; sourceTree = "<group>"; };
 		E0ECA7A49FA6CC38D2A7F639 /* MurmurApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MurmurApp.swift; sourceTree = "<group>"; };
 		E44258FE315694479AE28C2E /* SessionAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionAudio.swift; sourceTree = "<group>"; };
@@ -372,6 +374,7 @@
 				D8B9E798071F8A70D1D5C5DC /* SessionPaceTests.swift */,
 				5E5BC7D6DBA4FF2652EE90A1 /* SessionStoreTests.swift */,
 				FE00D2933EEE629FA98C3B63 /* SharedStoreTests.swift */,
+				606DAA7B5DF07DE83740F480 /* ParakeetTranscriberTests.swift */,
 				E03770C8241BBCCD6B654E14 /* SpeechModelTests.swift */,
 			);
 			path = Tests;
@@ -946,6 +949,7 @@
 				03A4ABABB627679F62E71C72 /* SessionPaceTests.swift in Sources */,
 				92EDD55FC730F27706A78219 /* SessionStoreTests.swift in Sources */,
 				45D191E1E85D5DCF02813E9B /* SharedStoreTests.swift in Sources */,
+				49EA68B014CA701D8BB0F90F /* ParakeetTranscriberTests.swift in Sources */,
 				F98A738C22AC5A23A81BB0CC /* SpeechModelTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
