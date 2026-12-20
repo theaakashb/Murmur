@@ -523,7 +523,9 @@ final class ColdStartTests: XCTestCase {
         try await controller.start()
         h.audio.samples = speech
         h.session.finishDictation()
-        await waitUntil { h.session.state != .processing }
+        // The failure is posted after settle() ends the activity and the recovery scan suspends, so wait for the
+        // notice itself rather than for the state change that precedes it.
+        await waitUntil { h.live.failures.count == 1 }
         XCTAssertEqual(h.session.state, .listening)
         let message = try XCTUnwrap(h.session.lastError)
         XCTAssertEqual(h.live.failures, [message], "the Live Activity disappeared without showing the failure")
@@ -534,7 +536,8 @@ final class ColdStartTests: XCTestCase {
 
     /// A keyboard that adopted the recording shows the failure in its own panel, so the Live Activity stays quiet.
     func testFailedColdStartDictationAdoptedByTheKeyboardKeepsTheActivityQuiet() async throws {
-        let h = makeSession(root: tempDir(), pipeline: { ColdBrokenPipeline() })
+        let ledger = BackgroundLedger()
+        let h = makeSession(root: tempDir(), pipeline: { ColdBrokenPipeline() }, background: ledger.activity)
         let (controller, _) = makeController(h)
         try await controller.start()
         let model = KeyboardModel(coldStartEnabled: { true })
@@ -543,7 +546,9 @@ final class ColdStartTests: XCTestCase {
         XCTAssertEqual(h.store.request?.field, field)
         h.audio.samples = speech
         h.session.finishDictation()
-        await waitUntil { h.session.state != .processing }
+        // Wait until processing has returned, so a failure notice posted late would be seen by the check below.
+        await waitUntil { !ledger.ended.isEmpty }
+        XCTAssertEqual(ledger.ended.count, 1, "processing never returned")
         XCTAssertNotNil(h.session.lastError, "the dictation was expected to fail")
         if h.store.pending != nil { model.resultReady() }   // the result note may already have been handled
         guard case .failed = model.phase else { return XCTFail("the adopting keyboard did not show the failure, got \(model.phase)") }
@@ -554,13 +559,17 @@ final class ColdStartTests: XCTestCase {
     /// Regression (review B1): with the switch off, a failed "Start recording now" dictation must not open a
     /// Live Activity. It ends as it did before the cold-start work.
     func testFailedStartRecordingNowWithFlagOffLeavesTheLiveActivityAlone() async throws {
-        let h = makeSession(root: tempDir(), pipeline: { ColdBrokenPipeline() }, coldStart: { false })
+        let ledger = BackgroundLedger()
+        let h = makeSession(root: tempDir(), pipeline: { ColdBrokenPipeline() }, coldStart: { false },
+                            background: ledger.activity)
         await h.session.beginForKeyboard()
         XCTAssertEqual(h.session.state, .dictating)
         let begins = h.live.begins.count
         h.audio.samples = speech
         h.session.finishDictation()
-        await waitUntil { h.session.state != .processing }
+        // Wait until processing has returned, so a failure notice posted late would be seen by the check below.
+        await waitUntil { !ledger.ended.isEmpty }
+        XCTAssertEqual(ledger.ended.count, 1, "processing never returned")
         XCTAssertNotNil(h.session.lastError, "the dictation was expected to fail")
         XCTAssertTrue(h.live.failures.isEmpty, "flag off: the failure must not reach the Live Activity")
         XCTAssertNil(h.live.notice)
@@ -573,11 +582,15 @@ final class ColdStartTests: XCTestCase {
     /// now" dictation keeps the original behaviour, and a cold start whose switch was turned off meanwhile stays quiet.
     func testFailureNoticeWithFlagOnIsOnlyForColdStarts() async throws {
         do {
-            let h = makeSession(root: tempDir(), pipeline: { ColdBrokenPipeline() }, coldStart: { true })
+            let ledger = BackgroundLedger()
+            let h = makeSession(root: tempDir(), pipeline: { ColdBrokenPipeline() }, coldStart: { true },
+                                background: ledger.activity)
             await h.session.beginForKeyboard()
             h.audio.samples = speech
             h.session.finishDictation()
-            await waitUntil { h.session.state != .processing }
+            // Wait until processing has returned, so a failure notice posted late would be seen by the check below.
+            await waitUntil { !ledger.ended.isEmpty }
+            XCTAssertEqual(ledger.ended.count, 1, "processing never returned")
             XCTAssertNotNil(h.session.lastError)
             XCTAssertTrue(h.live.failures.isEmpty, "Start recording now is not a cold start")
             XCTAssertNil(h.live.notice)
@@ -585,13 +598,17 @@ final class ColdStartTests: XCTestCase {
         }
         do {
             let flag = FlagSwitch()
-            let h = makeSession(root: tempDir(), pipeline: { ColdBrokenPipeline() }, coldStart: { flag.on })
+            let ledger = BackgroundLedger()
+            let h = makeSession(root: tempDir(), pipeline: { ColdBrokenPipeline() }, coldStart: { flag.on },
+                                background: ledger.activity)
             let (controller, _) = makeController(h)
             try await controller.start()
             flag.on = false
             h.audio.samples = speech
             h.session.finishDictation()
-            await waitUntil { h.session.state != .processing }
+            // Wait until processing has returned, so a failure notice posted late would be seen by the check below.
+            await waitUntil { !ledger.ended.isEmpty }
+            XCTAssertEqual(ledger.ended.count, 1, "processing never returned")
             XCTAssertNotNil(h.session.lastError)
             XCTAssertTrue(h.live.failures.isEmpty, "the switch was turned off before the failure")
             h.session.stop()
