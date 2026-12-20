@@ -19,6 +19,11 @@ protocol KeyboardHost: AnyObject {
     func openContainingApp(_ url: URL, completion: @escaping (Bool) -> Void)
 }
 
+extension KeyboardHost {
+    /// Hosts that offer another input mode set this through UIInputViewController.needsInputModeSwitchKey.
+    var needsInputModeSwitchKey: Bool { false }
+}
+
 extension UIInputViewController: KeyboardHost {
     var documentIdentifier: UUID? { textDocumentProxy.documentIdentifier }
     var contextBeforeInput: String? { textDocumentProxy.documentContextBeforeInput }
@@ -49,6 +54,7 @@ final class KeyboardModel: ObservableObject {
     @Published var levels = [Float](repeating: 0, count: 7)
     @Published var undo: Undo?
     @Published var hasFullAccess = false
+    @Published var needsInputModeSwitchKey = false
     @Published var confirmationText = ""
     /// Whether the app's session is listening, and until when (nil: until the user turns it off), as session.json says.
     @Published var listening = false
@@ -99,6 +105,7 @@ final class KeyboardModel: ObservableObject {
     func attach(host: any KeyboardHost, store injected: SharedStore?) {
         self.host = host
         hasFullAccess = host.hasFullAccess
+        needsInputModeSwitchKey = host.needsInputModeSwitchKey
         // Without Full Access the App Group container is unavailable: never touch the store.
         store = injected
         // Tell the app (onboarding) the keyboard loaded. Needs the container, which may be missing without Full Access.

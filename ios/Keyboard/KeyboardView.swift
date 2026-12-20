@@ -2,10 +2,12 @@ import SwiftUI
 
 private let blue = Color(red: 0x45 / 255, green: 0x68 / 255, blue: 0xE8 / 255)
 private func dyn(_ light: UIColor, _ dark: UIColor) -> Color { Color(UIColor { $0.userInterfaceStyle == .dark ? dark : light }) }
-private let letterKey = dyn(.white, UIColor(white: 0.42, alpha: 1))
-private let darkKey = dyn(UIColor(red: 0.67, green: 0.69, blue: 0.73, alpha: 1), UIColor(white: 0.26, alpha: 1))
 private let chipFill = dyn(.white, UIColor(white: 0.34, alpha: 1))
 private let muted = dyn(UIColor(red: 0.31, green: 0.35, blue: 0.30, alpha: 1), UIColor(white: 0.75, alpha: 1))
+private let inkFill = Color(red: 0.125, green: 0.133, blue: 0.122)
+/// Buttons and status lines scale with Dynamic Type up to a size that still fits the keyboard's fixed height; messages
+/// scale further and scroll.
+private let controlType = DynamicTypeSize.accessibility2
 
 struct KeyboardView: View {
     static let height: CGFloat = 252
@@ -14,10 +16,9 @@ struct KeyboardView: View {
     var body: some View {
         VStack(spacing: 5) {
             switch model.phase {
-            case .keys: TopBar(model: model); Keys(model: model)
-            case .starting, .talking: TalkingPanel(model: model)
-            case .status: StatusPanel(model: model)
+            case .keys, .starting, .talking: RecordingPanel(model: model)
             case .processing: ProcessingPanel(model: model)
+            case .status: StatusPanel(model: model)
             case .confirm: ConfirmPanel(model: model)
             case .off: MessagePanel(text: "Murmur isn't ready in the background. Open Murmur to start.", button: "Cancel", model: model)
             case .failed(let why): MessagePanel(text: why, button: "OK", model: model)
@@ -26,16 +27,30 @@ struct KeyboardView: View {
         }
         .padding(.horizontal, 4).padding(.top, 6).padding(.bottom, 4)
         .frame(height: Self.height, alignment: .top)
+        .overlay(alignment: .bottomLeading) {
+            // iOS requires the next-keyboard key whenever the host needs an input-mode switch (App Review 4.4.1).
+            if model.needsInputModeSwitchKey {
+                Button { model.nextKeyboard() } label: {
+                    Image(systemName: "globe").font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Next keyboard")
+                .padding(.leading, 4)
+            }
+        }
     }
 }
 
-// MARK: Logo and chips
+// MARK: Shared pieces
 
 private struct Bars: View {
     var heights: [CGFloat] = [6, 15, 9, 12, 5]
     var width: CGFloat = 3
+    var spacing: CGFloat = 2
     var body: some View {
-        HStack(spacing: 2) { ForEach(heights.indices, id: \.self) { RoundedRectangle(cornerRadius: width / 2).frame(width: width, height: heights[$0]) } }
+        HStack(alignment: .center, spacing: spacing) {
+            ForEach(heights.indices, id: \.self) { RoundedRectangle(cornerRadius: width / 2).frame(width: width, height: heights[$0]) }
+        }
     }
 }
 
@@ -44,7 +59,9 @@ private struct Chip: View {
     var fill: Color = chipFill
     var ink: Color = .primary
     var body: some View {
-        Text(title).font(.system(size: 14, weight: .medium)).foregroundStyle(ink)
+        Text(title).font(.subheadline.weight(.medium)).foregroundStyle(ink)
+            .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            .dynamicTypeSize(...controlType)
             .padding(.horizontal, 12).frame(minHeight: 36)
             .background(fill, in: Capsule())
             .frame(minHeight: 44)
@@ -52,58 +69,95 @@ private struct Chip: View {
 }
 
 private struct RoundButton: View {
-    let symbol: String, label: String, filled: Bool, action: () -> Void
+    let symbol: String, label: String, filled: Bool
+    var disabled = false
+    let action: () -> Void
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(filled ? Color.white : .primary)
                 .frame(width: 40, height: 40)
-                .background(filled ? Color(red: 0.125, green: 0.133, blue: 0.122) : chipFill, in: Circle())
+                .background(filled ? inkFill : chipFill, in: Circle())
                 .frame(width: 44, height: 44)
         }
+        .disabled(disabled)
+        .opacity(disabled ? 0.3 : 1)
         .accessibilityLabel(label)
     }
 }
 
-// MARK: Top bar
-
-private struct TopBar: View {
-    @ObservedObject var model: KeyboardModel
+/// The app's five-bar waveform: flat when idle, live while recording.
+private struct Waveform: View {
+    let levels: [Float]
     var body: some View {
-        HStack(spacing: 6) {
-            if model.hasFullAccess {
-                if model.availableStyles.count > 1 {
-                    Menu {
-                        ForEach(model.availableStyles, id: \.self) { s in Button(s.chipTitle) { model.setStyle(s) } }
-                    } label: { Chip(title: model.style.chipTitle + " ▾") }
-                        .accessibilityLabel("Style, \(model.style.chipTitle)")
-                } else {
-                    // A phone that cannot run the cleanup model offers Tidy alone: no menu to pick another style.
-                    Chip(title: model.style.chipTitle)
-                        .accessibilityLabel("Style, \(model.style.chipTitle)")
-                }
-            }
-            Spacer(minLength: 0)
-            if model.hasFullAccess, model.listening {
-                Button { model.statusTapped() } label: { ListeningChip() }
-                    .accessibilityLabel(ListeningChip.spoken)
-                    .accessibilityHint("Shows Stop")
-            }
-            if model.undo != nil {
-                Button { model.undoTapped() } label: { Chip(title: "Undo") }
-                    .accessibilityLabel("Undo, put back the word-for-word text")
-            }
-            if model.hasFullAccess {
-                Button { model.micTapped() } label: {
-                    Bars().foregroundStyle(.white).frame(width: 40, height: 40).background(blue, in: Circle()).frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("Dictate")
-            } else {
-                Button { model.phase = .setup } label: { Chip(title: "Finish setup", fill: Color(red: 0.125, green: 0.133, blue: 0.122), ink: .white) }
-                    .accessibilityLabel("Finish setup, turn on Full Access")
+        HStack(spacing: 5) {
+            ForEach(levels.indices, id: \.self) { i in
+                Capsule().fill(blue).frame(width: 5, height: 8 + CGFloat(levels[i]) * 36)
             }
         }
-        .frame(height: 44)
+        .animation(.easeOut(duration: 0.1), value: levels)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: Recording format
+
+/// The keyboard's one look: Cancel top left, status top centre, Finish top right, the waveform and the large centred
+/// record button. Idle shows the same format with a flat waveform and a record button; recording shows the live
+/// waveform with the same Cancel and Finish in the same places.
+private struct RecordingPanel: View {
+    @ObservedObject var model: KeyboardModel
+    private var recording: Bool { model.phase != .keys }
+
+    var body: some View {
+        VStack(spacing: 5) {
+            HStack(spacing: 6) {
+                RoundButton(symbol: "xmark", label: "Cancel dictation", filled: false, disabled: !recording) { model.cancelTapped() }
+                Spacer(minLength: 0)
+                if model.phase == .talking {
+                    TimelineView(.periodic(from: model.startedAt, by: 1)) { ctx in
+                        let s = Int(ctx.date.timeIntervalSince(model.startedAt))
+                        Chip(title: String(format: "%d:%02d", s / 60, s % 60)).monospacedDigit()
+                            .accessibilityLabel("Recording time \(s) seconds")
+                    }
+                } else if model.phase == .keys, model.hasFullAccess, model.listening {
+                    Button { model.statusTapped() } label: { ListeningChip() }
+                        .accessibilityLabel(ListeningChip.spoken)
+                        .accessibilityHint("Shows Stop")
+                }
+                Spacer(minLength: 0)
+                RoundButton(symbol: "checkmark", label: "Finish dictation", filled: true, disabled: !recording) { model.finishTapped() }
+            }
+            .frame(minHeight: 44)
+            Spacer(minLength: 0)
+            Group {
+                if model.phase == .keys {
+                    Button { model.micTapped() } label: {
+                        Bars(heights: [9, 22, 13, 18, 7], width: 5, spacing: 3.5).foregroundStyle(.white)
+                            .frame(width: 80, height: 80)
+                            .background(blue, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(model.hasFullAccess ? "Dictate" : "Finish setup, turn on Full Access")
+                } else {
+                    Color.clear   // keeps the waveform and label in place while recording
+                }
+            }
+            .frame(height: 80)
+            Waveform(levels: model.phase == .talking ? model.levels : [Float](repeating: 0, count: 7))
+                .frame(height: 44)
+            Text(statusText).font(.footnote).foregroundStyle(muted)
+                .lineLimit(1).minimumScaleFactor(0.6).dynamicTypeSize(...controlType)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var statusText: String {
+        switch model.phase {
+        case .talking: return "Recording"
+        case .starting: return model.finishQueued ? "Finishing…" : "Starting…"
+        default: return model.hasFullAccess ? "Tap to record" : "Finish setup"
+        }
     }
 }
 
@@ -115,113 +169,29 @@ private struct ListeningChip: View {
             Circle().fill(blue).frame(width: 7, height: 7)
             Text("Ready")
         }
-        .font(.system(size: 14, weight: .medium)).foregroundStyle(.primary)
+        .font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+        .dynamicTypeSize(...controlType)
         .padding(.horizontal, 12).frame(minHeight: 36)
         .background(chipFill, in: Capsule())
         .frame(minHeight: 44)
     }
 }
 
-// MARK: Keys
+// MARK: Other states in the same format
 
-private struct Keys: View {
-    @ObservedObject var model: KeyboardModel
-    private var rows: [[String]] {
-        model.symbols
-            ? [["[", "]", "{", "}", "#", "%", "^", "*", "+", "="], ["_", "\\", "|", "~", "<", ">", "€", "£", "¥", "•"]]
-            : [["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"], ["-", "/", ":", ";", "(", ")", "$", "&", "@", "”"]]
-    }
-    var body: some View {
-        VStack(spacing: 5) {
-            ForEach(rows.indices, id: \.self) { r in
-                HStack(spacing: 4) { ForEach(rows[r], id: \.self) { k in Key(title: k) { model.type(k) } } }
-            }
-            HStack(spacing: 4) {
-                Key(title: model.symbols ? "123" : "#+=", dark: true, width: 56, size: 14) { model.symbols.toggle() }
-                ForEach([".", ",", "?", "!", "’"], id: \.self) { k in Key(title: k) { model.type(k) } }
-                DeleteKey(model: model)
-            }
-            HStack(spacing: 4) {
-                Key(title: "ABC", dark: true, width: 56, size: 14, label: "Switch keyboard") { model.nextKeyboard() }
-                Key(title: "Murmur", size: 13, label: "Space", muted: true) { model.type(" ") }
-                Key(title: "return", dark: true, width: 80, size: 14) { model.type("\n") }
-            }
-        }
-    }
-}
-
-private struct Key: View {
-    let title: String
-    var dark = false
-    var width: CGFloat?
-    var size: CGFloat = 20
-    var label: String?
-    var muted = false
-    let action: () -> Void
-    var body: some View {
-        Button { Haptics.light(); action() } label: {
-            Text(title).font(.system(size: size)).foregroundStyle(muted ? Color.secondary : .primary)
-                .frame(maxWidth: width == nil ? .infinity : nil).frame(width: width, height: 44)
-                .background(dark ? darkKey : letterKey, in: RoundedRectangle(cornerRadius: 7))
-                .shadow(color: .black.opacity(0.25), radius: 0, y: 1)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label ?? title)
-    }
-}
-
-private struct DeleteKey: View {
-    @ObservedObject var model: KeyboardModel
-    @State private var repeater: Task<Void, Never>?
-    var body: some View {
-        Image(systemName: "delete.left").font(.system(size: 16))
-            .frame(width: 56, height: 44)
-            .background(darkKey, in: RoundedRectangle(cornerRadius: 7))
-            .shadow(color: .black.opacity(0.25), radius: 0, y: 1)
-            .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { _ in
-                    guard repeater == nil else { return }
-                    Haptics.light(); model.backspace()
-                    repeater = Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 400_000_000)
-                        while !Task.isCancelled { model.backspace(); try? await Task.sleep(nanoseconds: 80_000_000) }
-                    }
-                }
-                .onEnded { _ in repeater?.cancel(); repeater = nil })
-            .accessibilityElement().accessibilityLabel("Delete").accessibilityAddTraits(.isButton)
-            .accessibilityAction { model.backspace() }
-    }
-}
-
-// MARK: Panels
-
-private struct TalkingPanel: View {
+private struct ProcessingPanel: View {
     @ObservedObject var model: KeyboardModel
     var body: some View {
         VStack(spacing: 5) {
-            HStack {
-                RoundButton(symbol: "xmark", label: "Cancel dictation", filled: false) { model.cancelTapped() }
-                Spacer()
-                if model.phase == .talking {
-                    TimelineView(.periodic(from: model.startedAt, by: 1)) { ctx in
-                        let s = Int(ctx.date.timeIntervalSince(model.startedAt))
-                        Chip(title: String(format: "%d:%02d", s / 60, s % 60)).monospacedDigit()
-                            .accessibilityLabel("Recording time \(s) seconds")
-                    }
-                }
-                Spacer()
-                RoundButton(symbol: "checkmark", label: "Finish dictation", filled: true) { model.finishTapped() }
+            HStack(spacing: 6) {
+                RoundButton(symbol: "xmark", label: "Stop waiting", filled: false) { model.dismissPanel() }
+                Spacer(minLength: 0)
+                RoundButton(symbol: "checkmark", label: "Finish dictation", filled: true, disabled: true) {}
             }
-            .frame(height: 44)
+            .frame(minHeight: 44)
             Spacer(minLength: 0)
-            HStack(spacing: 5) {
-                ForEach(model.levels.indices, id: \.self) { i in
-                    Capsule().fill(blue).frame(width: 5, height: 8 + CGFloat(model.levels[i]) * 36)
-                }
-            }
-            .frame(height: 44).animation(.easeOut(duration: 0.1), value: model.levels)
-            .accessibilityHidden(true)
-            Text(model.phase == .talking ? "Recording" : model.finishQueued ? "Finishing…" : "Starting…").font(.footnote).foregroundStyle(muted)
+            ProgressView()
+            Text("Tidying up…").font(.footnote).foregroundStyle(muted).lineLimit(1).minimumScaleFactor(0.6).dynamicTypeSize(...controlType)
             Spacer(minLength: 0)
         }
     }
@@ -230,30 +200,25 @@ private struct TalkingPanel: View {
 private struct StatusPanel: View {
     @ObservedObject var model: KeyboardModel
     var body: some View {
-        VStack(spacing: 14) {
-            Spacer(minLength: 0)
-            Text("Murmur is ready in the background. Nothing is recorded until you tap the mic.")
-                .font(.callout).foregroundStyle(muted).multilineTextAlignment(.center).padding(.horizontal, 12)
+        VStack(spacing: 10) {
+            Text("Ready in the background").font(.footnote).foregroundStyle(muted)
+                .fixedSize(horizontal: false, vertical: true).dynamicTypeSize(...controlType)
+            GeometryReader { geo in
+                ScrollView {
+                    Text("Murmur is ready in the background. Nothing is recorded until you tap the mic.")
+                        .font(.callout).foregroundStyle(muted).multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: geo.size.height, alignment: .center)
+                        .padding(.vertical, 2)
+                }
+            }
             HStack(spacing: 10) {
                 Button { model.dismissPanel() } label: { Chip(title: "Stay ready") }
-                Button { model.stopListeningTapped() } label: { Chip(title: "Stop", fill: Color(red: 0.125, green: 0.133, blue: 0.122), ink: .white) }
+                Button { model.stopListeningTapped() } label: { Chip(title: "Stop", fill: inkFill, ink: .white) }
             }
-            Spacer(minLength: 0)
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: .infinity)
-    }
-}
-
-private struct ProcessingPanel: View {
-    @ObservedObject var model: KeyboardModel
-    var body: some View {
-        VStack(spacing: 10) {
-            HStack { RoundButton(symbol: "xmark", label: "Stop waiting", filled: false) { model.dismissPanel() }; Spacer() }.frame(height: 44)
-            Spacer(minLength: 0)
-            ProgressView()
-            Text("Tidying up…").font(.footnote).foregroundStyle(muted)
-            Spacer(minLength: 0)
-        }
+        .frame(maxWidth: .infinity).padding(.horizontal, 8)
     }
 }
 
@@ -262,7 +227,7 @@ private struct ConfirmPanel: View {
     var body: some View {
         VStack(spacing: 10) {
             Text("Insert this dictation?").font(.footnote).foregroundStyle(muted)
-                .fixedSize(horizontal: false, vertical: true)
+                .fixedSize(horizontal: false, vertical: true).dynamicTypeSize(...controlType)
             // The whole dictation wraps and scrolls in the space between the title and the buttons, so Insert and
             // Discard stay on screen however long the dictation is or large the text size.
             ScrollView {
@@ -285,12 +250,19 @@ private struct MessagePanel: View {
     let text: String, button: String
     @ObservedObject var model: KeyboardModel
     var body: some View {
-        VStack(spacing: 14) {
-            Spacer(minLength: 0)
-            Text(text).font(.callout).foregroundStyle(muted).multilineTextAlignment(.center)
+        VStack(spacing: 10) {
+            // The message scrolls in the space above the button, so the button stays on screen at every text size.
+            GeometryReader { geo in
+                ScrollView {
+                    Text(text).font(.callout).foregroundStyle(muted).multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: geo.size.height, alignment: .center)
+                        .padding(.vertical, 2)
+                }
+            }
             Button { model.dismissPanel() } label: { Chip(title: button) }
-            Spacer(minLength: 0)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity).padding(.horizontal, 8)
     }
 }
