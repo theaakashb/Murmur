@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// UI-test only: the real KeyboardView and KeyboardModel hosted under a mock message field, one state per launch
-/// (`-kbstate idle|idle-off|talking|starting|processing|status|confirm|off|failed|setup`), plus `-kbglobe` to show the
+/// (`-kbstate idle|idle-off|noaccess|talking|starting|processing|status|confirm|off|failed|setup`), plus `-kbglobe` to show the
 /// globe key as it is when the host needs an input-mode switch.
 struct KeyboardShot: View {
     let state: String
@@ -22,7 +22,7 @@ struct KeyboardShot: View {
         }
         .background(Palette.card.ignoresSafeArea()).foregroundStyle(Palette.ink)
         .onAppear {
-            model.hasFullAccess = state != "setup"
+            model.hasFullAccess = state != "setup" && state != "noaccess"
             model.phase = .keys; model.undo = nil
             model.needsInputModeSwitchKey = ProcessInfo.processInfo.arguments.contains("-kbglobe")
             switch state {

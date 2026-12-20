@@ -202,6 +202,7 @@ final class MurmurUITests: XCTestCase {
     private static let keyboardStates: [(state: String, buttons: [String])] = [
         ("idle", ["Dictate"]),
         ("idle-off", ["Dictate"]),
+        ("noaccess", ["Finish setup, turn on Full Access"]),
         ("talking", ["Cancel dictation", "Finish dictation"]),
         ("starting", ["Cancel dictation", "Finish dictation"]),
         ("processing", ["Stop waiting"]),
