@@ -296,7 +296,8 @@ final class MurmurUITests: XCTestCase {
         }
     }
 
-    /// The setup, off and failure messages scroll at the largest accessibility size while their button stays pinned.
+    /// The setup, off and failure messages scroll at the largest accessibility size while their button stays pinned;
+    /// a message that fits on a large phone sits whole above its button and does not scroll.
     func testKeyboardMessagesScrollAtLargestText() {
         let cases = [("setup", "Back", "Allow Full Access in Settings › Keyboards › Murmur."),
                      ("off", "Cancel", "Murmur isn't ready in the background. Open Murmur to start."),
@@ -308,9 +309,13 @@ final class MurmurUITests: XCTestCase {
             XCTAssertTrue(message.waitForExistence(timeout: 5), "message shown (\(state))")
             let control = app.buttons[button]
             XCTAssertTrue(control.isHittable, "\(button) stays tappable (\(state))")
-            let top = message.frame.minY
-            message.swipeUp()
-            XCTAssertLessThan(message.frame.minY, top, "the message scrolls (\(state))")
+            let panel = app.otherElements["keyboardPanel"].frame
+            let overflows = message.frame.minY < panel.minY - 1 || message.frame.maxY > control.frame.minY - 9
+            if overflows {
+                let top = message.frame.minY
+                message.swipeUp()
+                XCTAssertLessThan(message.frame.minY, top, "the message scrolls (\(state))")
+            }
             XCTAssertTrue(control.isHittable, "\(button) stays tappable after scrolling (\(state))")
             app.terminate()
         }

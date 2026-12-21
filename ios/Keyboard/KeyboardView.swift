@@ -259,6 +259,8 @@ private struct KeyRow: View {
         .frame(height: 44)
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.35)
+        // A disabled key may never see its touch end: stop a held delete when a dictation starts.
+        .onChange(of: enabled) { _, on in if !on { model.deleteUp() } }
     }
 }
 

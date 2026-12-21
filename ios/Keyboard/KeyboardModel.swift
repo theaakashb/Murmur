@@ -248,6 +248,7 @@ final class KeyboardModel: ObservableObject {
     // MARK: Mic and panel
 
     func micTapped() {
+        deleteUp()   // never keep deleting under a dictation
         guard let store, hasFullAccess else { phase = .setup; return }
         guard !awaiting else { return }   // a second tap never replaces an in-flight request
         let s = store.session

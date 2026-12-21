@@ -78,4 +78,16 @@ final class KeyboardKeysTests: XCTestCase {
         XCTAssertEqual(model.style, .tidy)
         XCTAssertEqual(s.session.style, .tidy)
     }
+
+    func testRecordTapStopsARepeatingDelete() async throws {
+        let model = KeyboardModel(coldStartEnabled: { false }, cleanupSupported: { true })
+        let host = FakeKeyboardHost(documentIdentifier: UUID())
+        host.contextBeforeInput = String(repeating: "x", count: 100)
+        model.attach(host: host, store: store())
+        model.deleteDown(delay: 0.02, interval: 0.01)
+        model.micTapped()
+        let left = host.contextBeforeInput?.count
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(host.contextBeforeInput?.count, left)
+    }
 }
