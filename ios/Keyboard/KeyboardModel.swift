@@ -51,9 +51,12 @@ final class KeyboardModel: ObservableObject {
     @Published var hasFullAccess = false
     @Published var needsInputModeSwitchKey = false
     @Published var confirmationText = ""
-    /// Whether the app's session is listening, and until when (nil: until the user turns it off), as session.json says.
+    /// Whether the app's session is listening (and the app answered the liveness ping), and until when (nil: until the
+    /// user turns it off), as session.json says.
     @Published var listening = false
     @Published var listeningUntil: Date?
+    /// Whether the speech model is loaded: the chip and status panel say "Ready" only when it is `.ready`.
+    @Published var speechReadiness: SpeechReadiness = .unavailable
     /// Finish was tapped before the app confirmed capture: it is sent the moment capture is confirmed.
     @Published private(set) var finishQueued = false
     private(set) var startedAt = Date()
@@ -75,6 +78,14 @@ final class KeyboardModel: ObservableObject {
     static let startTimeout: TimeInterval = 1
     /// How old the app's session heartbeat may be before a request in session.json is treated as abandoned.
     static let sessionFreshness: TimeInterval = 5
+    /// How long the app has to answer the liveness ping when the keyboard appears before the session file is trusted
+    /// no more: a killed app leaves "listening" on disk, but cannot answer.
+    static let pingTimeout: TimeInterval = 0.8
+    private var alive: Bool?                  // nil until the app answers (or misses) the ping sent on appearance
+    private var pingID: UUID?                 // the ping still waiting for its answer
+    private var lastPingID: UUID?             // the ping this appearance sent; a late pong within freshness still counts
+    private var pingTimeoutWork: DispatchWorkItem?
+    private let sendPing: (SharedStore, AppPing) -> Void
     private var sawDictating = false
     /// Whether the Control Center cold-start prototype is on (App Group setting). Only then does the keyboard
     /// adopt a fieldless recording while it is processing or after it finished.
@@ -85,13 +96,19 @@ final class KeyboardModel: ObservableObject {
     var availableStyles: [Style] { Style.offered(cleanupSupported: cleanupSupported()) }
 
     init(coldStartEnabled: @escaping () -> Bool = { ColdStartFeature.isEnabled() },
-         cleanupSupported: @escaping () -> Bool = { CleanupModelSupport.isSupported }) {
+         cleanupSupported: @escaping () -> Bool = { CleanupModelSupport.isSupported },
+         sendPing: @escaping (SharedStore, AppPing) -> Void = { store, ping in
+             store.ping = ping
+             Darwin.post(Murmur.Note.ping)
+         }) {
         self.coldStartEnabled = coldStartEnabled
         self.cleanupSupported = cleanupSupported
+        self.sendPing = sendPing
         if !cleanupSupported() { style = .tidy }
         Darwin.observe(Murmur.Note.stateChanged) { [weak self] in Task { @MainActor in self?.sessionChanged() } }
         Darwin.observe(Murmur.Note.levelChanged) { [weak self] in Task { @MainActor in self?.levelChanged() } }
         Darwin.observe(Murmur.Note.resultReady) { [weak self] in Task { @MainActor in self?.resultReady() } }
+        Darwin.observe(Murmur.Note.pong) { [weak self] in Task { @MainActor in self?.pongArrived() } }
     }
 
     func attach(_ c: UIInputViewController) {
@@ -113,7 +130,10 @@ final class KeyboardModel: ObservableObject {
             SharedStore(dir: dir).write(KeyboardSeen(seen: true, fullAccess: hasFullAccess), "keyboard.json")
         }
         if !cleanupSupported() { style = .tidy }
-        if let s = store?.session { readListening(s); if phase == .keys { style = cleanupSupported() ? s.style : .tidy } }
+        if let s = store?.session {
+            if phase == .keys { style = cleanupSupported() ? s.style : .tidy }
+            sessionAppeared(s)
+        }
         if phase == .setup, hasFullAccess { phase = .keys }
         var cancelled = false, finishing = false
         if awaiting, let r = request {
@@ -182,8 +202,44 @@ final class KeyboardModel: ObservableObject {
     }
 
     private func readListening(_ s: SessionState) {
-        listening = s.listening && (s.expiresAt.map { $0 > Date() } ?? true)
-        listeningUntil = s.listening ? s.expiresAt : nil
+        let live = s.listening && (s.expiresAt.map { $0 > Date() } ?? true) && alive == true
+        listening = live
+        listeningUntil = live ? s.expiresAt : nil
+        speechReadiness = s.speechReadiness ?? .unavailable
+    }
+
+    /// The keyboard appeared: never trust a session file on its own, because an app killed without cleanup leaves
+    /// "listening" and "ready" on disk until expiry. Ask the app to answer a ping; until it does, nothing says Ready.
+    private func sessionAppeared(_ s: SessionState) {
+        pingTimeoutWork?.cancel(); pingTimeoutWork = nil; pingID = nil; lastPingID = nil; alive = nil
+        readListening(s)
+        let live = s.listening && (s.expiresAt.map { $0 > Date() } ?? true)
+        guard live, let store else { return }
+        let ping = AppPing()
+        pingID = ping.id
+        lastPingID = ping.id
+        sendPing(store, ping)
+        let w = DispatchWorkItem { [weak self] in self?.pingMissed(ping.id) }
+        pingTimeoutWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.pingTimeout, execute: w)
+    }
+
+    /// The app answered the ping: it is running, so the session file's listening and readiness can be shown.
+    /// A late answer still counts within freshness: a busy or briefly suspended app may answer after the timeout.
+    func pongArrived(now: Date = Date()) {
+        guard let id = lastPingID, let store, let pong = store.pong, pong.id == id,
+              now.timeIntervalSince(pong.at) < Self.sessionFreshness else { return }
+        pingTimeoutWork?.cancel(); pingTimeoutWork = nil; pingID = nil
+        alive = true
+        readListening(store.session)
+    }
+
+    /// No answer in time: the app is not running, so a stale session file must not leave "Ready" on screen.
+    func pingMissed(_ id: UUID) {
+        guard pingID == id else { return }
+        pingTimeoutWork = nil; pingID = nil
+        alive = false
+        if let s = store?.session { readListening(s) }
     }
 
     /// Waiting for the answer: re-read the app's state every second instead of spinning for the whole timeout.
@@ -244,7 +300,7 @@ final class KeyboardModel: ObservableObject {
         guard let store, hasFullAccess else { phase = .setup; return }
         guard !awaiting else { return }   // a second tap never replaces an in-flight request
         let s = store.session
-        guard s.listening, s.expiresAt.map({ $0 > Date() }) ?? true else { openApp(); return }
+        guard s.listening, s.expiresAt.map({ $0 > Date() }) ?? true, alive != false else { openApp(); return }
         // Another keyboard's request is still being recorded or processed: leave it alone.
         // A session file whose heartbeat is stale belongs to an app that was killed mid-dictation:
         // fall through to the start + watchdog path, which opens Murmur instead of dead-ending the mic.
@@ -312,6 +368,9 @@ final class KeyboardModel: ObservableObject {
 
     func sessionChanged() {
         guard let s = store?.session else { return }
+        // The app wrote this note: it is running, so the session file can be trusted without waiting for a pong.
+        pingTimeoutWork?.cancel(); pingTimeoutWork = nil; pingID = nil
+        alive = true
         readListening(s)
         switch phase {
         case .starting:

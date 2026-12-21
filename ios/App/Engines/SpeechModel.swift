@@ -13,6 +13,15 @@ enum SpeechModelState: Equatable {
     case ready
     case unloaded
     case failed(String)
+
+    /// What the keyboard, Home and the Live Activity may claim: only a loaded model is ready.
+    var readiness: SpeechReadiness {
+        switch self {
+        case .ready: return .ready
+        case .preparing, .downloading: return .loading
+        case .notDownloaded, .unloaded, .failed: return .unavailable
+        }
+    }
 }
 
 /// The one speech-model loader shared by the guide and the live pipeline: one Parakeet manager and one load in flight.

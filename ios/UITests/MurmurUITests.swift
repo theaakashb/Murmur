@@ -202,11 +202,14 @@ final class MurmurUITests: XCTestCase {
     private static let keyboardStates: [(state: String, buttons: [String])] = [
         ("idle", ["Dictate"]),
         ("idle-off", ["Dictate"]),
+        ("loading", ["Dictate"]),
+        ("notready", ["Dictate"]),
         ("noaccess", ["Finish setup, turn on Full Access"]),
         ("talking", ["Cancel dictation", "Finish dictation"]),
         ("starting", ["Cancel dictation", "Finish dictation"]),
         ("processing", ["Stop waiting"]),
         ("status", ["Stay ready", "Stop"]),
+        ("status-loading", ["Stay ready", "Stop"]),
         ("confirm", ["Discard", "Insert"]),
         ("off", ["Cancel"]),
         ("failed", ["OK"]),
@@ -222,6 +225,38 @@ final class MurmurUITests: XCTestCase {
             shot("keyboard-" + entry.state)
             app.terminate()
         }
+    }
+
+    /// The keyboard's chip and status panel say "Ready" only when the app says the speech model is loaded; while
+    /// it loads (or is not loaded) they say so instead, and the recording action stays available.
+    func testKeyboardSaysGettingReadyUntilTheModelIsLoaded() {
+        let loading = launch(onboarded: true, extra: ["-kbstate", "loading"])
+        XCTAssertTrue(loading.staticTexts["Sam"].waitForExistence(timeout: 10))
+        XCTAssertTrue(loading.buttons["Getting ready"].waitForExistence(timeout: 5))
+        XCTAssertFalse(loading.buttons["Ready in the background"].exists)
+        XCTAssertTrue(loading.buttons["Dictate"].isHittable, "recording stays available while the model loads")
+        shot("keyboard-loading")
+        loading.terminate()
+
+        let notReady = launch(onboarded: true, extra: ["-kbstate", "notready"])
+        XCTAssertTrue(notReady.staticTexts["Sam"].waitForExistence(timeout: 10))
+        XCTAssertTrue(notReady.buttons["Not ready"].waitForExistence(timeout: 5))
+        XCTAssertFalse(notReady.buttons["Ready in the background"].exists)
+        shot("keyboard-notready")
+        notReady.terminate()
+
+        let status = launch(onboarded: true, extra: ["-kbstate", "status-loading"])
+        XCTAssertTrue(status.staticTexts["Sam"].waitForExistence(timeout: 10))
+        XCTAssertTrue(status.staticTexts["Getting ready…"].waitForExistence(timeout: 5))
+        XCTAssertFalse(status.staticTexts["Ready in the background"].exists)
+        XCTAssertTrue(status.buttons["Stay ready"].exists && status.buttons["Stop"].exists)
+        shot("keyboard-status-loading")
+        status.terminate()
+
+        let ready = launch(onboarded: true, extra: ["-kbstate", "status"])
+        XCTAssertTrue(ready.staticTexts["Sam"].waitForExistence(timeout: 10))
+        XCTAssertTrue(ready.staticTexts["Ready in the background"].waitForExistence(timeout: 5))
+        ready.terminate()
     }
 
     /// The keyboard has no typing keys, no style picker and no Undo: only the record action, plus the globe key when

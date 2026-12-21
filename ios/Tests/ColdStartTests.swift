@@ -955,10 +955,10 @@ final class ColdStartTests: XCTestCase {
 
     func testLiveActivityPresentationWithFlagOffMatchesOriginalDesign() {
         let future = Date().addingTimeInterval(60)
-        let dictating = ListeningActivityAttributes.ContentState(expiresAt: nil, dictating: true)
-        let processing = ListeningActivityAttributes.ContentState(expiresAt: future, dictating: false, processing: true)
-        let listening = ListeningActivityAttributes.ContentState(expiresAt: future, dictating: false)
-        let failed = ListeningActivityAttributes.ContentState(expiresAt: nil, dictating: false, failure: "Microphone access is off.")
+        let dictating = ListeningActivityAttributes.ContentState(expiresAt: nil, dictating: true, speechReadiness: .ready)
+        let processing = ListeningActivityAttributes.ContentState(expiresAt: future, dictating: false, processing: true, speechReadiness: .ready)
+        let listening = ListeningActivityAttributes.ContentState(expiresAt: future, dictating: false, speechReadiness: .ready)
+        let failed = ListeningActivityAttributes.ContentState(expiresAt: nil, dictating: false, failure: "Microphone access is off.", speechReadiness: .unavailable)
 
         for (state, detail, compact) in [(dictating, ListeningActivityPresentation.Detail.recording, "mic.fill"),
                                          (processing, .listening, "waveform"),

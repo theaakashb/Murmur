@@ -164,8 +164,8 @@ private struct RecordingPanel: View {
                             .accessibilityLabel("Recording time \(s) seconds")
                     }
                 } else if model.phase == .keys, model.hasFullAccess, model.listening {
-                    Button { model.statusTapped() } label: { ListeningChip() }
-                        .accessibilityLabel(ListeningChip.spoken)
+                    Button { model.statusTapped() } label: { ListeningChip(readiness: model.speechReadiness) }
+                        .accessibilityLabel(ListeningChip.spoken(model.speechReadiness))
                         .accessibilityHint("Shows Stop")
                 }
                 Spacer(minLength: 0)
@@ -197,20 +197,35 @@ private struct RecordingPanel: View {
 
     private var statusText: String {
         switch model.phase {
-        case .talking: return "Recording"
+        case .talking: return model.speechReadiness == .ready ? "Recording" : "Recording · getting ready…"
         case .starting: return model.finishQueued ? "Finishing…" : "Starting…"
         default: return model.hasFullAccess ? "Tap to record" : "Finish setup"
         }
     }
 }
 
-/// The app is ready in the background. No countdown: a ticking timer read as if Murmur were recording.
+/// The app is listening in the background. "Ready" only while the speech model is loaded; no countdown
+/// (a ticking timer read as if Murmur were recording).
 private struct ListeningChip: View {
-    static let spoken = "Ready in the background"
+    var readiness: SpeechReadiness = .ready
+    static func spoken(_ readiness: SpeechReadiness) -> String {
+        switch readiness {
+        case .ready: return "Ready in the background"
+        case .loading: return "Getting ready"
+        case .unavailable: return "Not ready"
+        }
+    }
+    private var title: String {
+        switch readiness {
+        case .ready: return "Ready"
+        case .loading: return "Getting ready…"
+        case .unavailable: return "Not ready"
+        }
+    }
     var body: some View {
         HStack(spacing: 5) {
-            Circle().fill(blue).frame(width: 7, height: 7)
-            Text("Ready")
+            Circle().fill(readiness == .ready ? blue : muted).frame(width: 7, height: 7)
+            Text(title).lineLimit(1).minimumScaleFactor(0.7)
         }
         .font(.subheadline.weight(.medium)).foregroundStyle(.primary)
         .dynamicTypeSize(...controlType)
@@ -234,7 +249,7 @@ private struct ProcessingPanel: View {
             .frame(minHeight: 44)
             Spacer(minLength: 0)
             ProgressView()
-            Text("Tidying up…").font(.footnote).foregroundStyle(muted).lineLimit(1).minimumScaleFactor(0.6).dynamicTypeSize(...controlType)
+            Text(model.speechReadiness == .ready ? "Tidying up…" : "Getting ready…").font(.footnote).foregroundStyle(muted).lineLimit(1).minimumScaleFactor(0.6).dynamicTypeSize(...controlType)
             Spacer(minLength: 0)
         }
     }
@@ -244,11 +259,11 @@ private struct StatusPanel: View {
     @ObservedObject var model: KeyboardModel
     var body: some View {
         VStack(spacing: 10) {
-            Text("Ready in the background").font(.footnote).foregroundStyle(muted)
+            Text(heading).font(.footnote).foregroundStyle(muted)
                 .fixedSize(horizontal: false, vertical: true).dynamicTypeSize(...controlType)
             GeometryReader { geo in
                 ScrollView {
-                    Text("Murmur is ready in the background. Nothing is recorded until you tap the record button.")
+                    Text(bodyText)
                         .font(.callout).foregroundStyle(muted).multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: geo.size.height, alignment: .center)
@@ -262,6 +277,23 @@ private struct StatusPanel: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity).padding(.horizontal, 8)
+    }
+    private var heading: String {
+        switch model.speechReadiness {
+        case .ready: return "Ready in the background"
+        case .loading: return "Getting ready…"
+        case .unavailable: return "Not ready"
+        }
+    }
+    private var bodyText: String {
+        switch model.speechReadiness {
+        case .ready:
+            return "Murmur is ready in the background. Nothing is recorded until you tap the record button."
+        case .loading:
+            return "Murmur is loading the speech model. You can record now; the text takes a moment longer until it's ready. Nothing is recorded until you tap the record button."
+        case .unavailable:
+            return "The speech model isn't loaded, so Murmur isn't ready yet. Tap the record button to load it. Nothing is recorded until you tap."
+        }
     }
 }
 
