@@ -10,15 +10,17 @@ enum ColdStartError: LocalizedError, CustomLocalizedStringResourceConvertible, E
     case microphoneDenied
     case speechModelMissing
     case liveActivitiesOff
+    case liveActivityRefused
     case alreadyRecording
     case startFailed(String)
 
     var errorDescription: String? { message }
     var localizedStringResource: LocalizedStringResource { LocalizedStringResource(stringLiteral: message) }
     /// Whether to replace the activity with a failure notice. A recording already in flight keeps its own activity.
+    /// A switched-off control shows one too: it stays tappable so a tap explains itself instead of doing nothing.
     var showsFailureNotice: Bool {
         switch self {
-        case .disabled, .alreadyRecording: return false
+        case .alreadyRecording: return false
         default: return true
         }
     }
@@ -29,6 +31,7 @@ enum ColdStartError: LocalizedError, CustomLocalizedStringResourceConvertible, E
         case .microphoneDenied: return "Microphone access is off. Turn it on in Settings."
         case .speechModelMissing: return "Open Murmur to finish downloading the speech model."
         case .liveActivitiesOff: return "Turn on Live Activities for Murmur in Settings to record from the control."
+        case .liveActivityRefused: return "iOS didn't let Murmur show its Live Activity, so it couldn't record. Open Murmur and try again."
         case .alreadyRecording: return "Murmur is already recording."
         case .startFailed(let why): return why
         }
@@ -45,7 +48,8 @@ final class ColdStartController {
         var speechModelState: @MainActor () -> SpeechModelState
         var liveActivitiesEnabled: @MainActor () -> Bool
         var begin: @MainActor () async throws -> Void
-        var showFailure: @MainActor (String) -> Void
+        /// Awaited before the intent returns: after `perform()` iOS no longer lets a background app start the notice.
+        var showFailure: @MainActor (String) async -> Void
         var noteError: @MainActor (String) -> Void
         /// Whether the speech model's files are on disk; a failed download that left none is gated like not downloaded.
         var speechFilesPresent: @MainActor () -> Bool = { true }
@@ -57,7 +61,7 @@ final class ColdStartController {
         speechModelState: { SpeechModel.shared.state },
         liveActivitiesEnabled: { ActivityAuthorizationInfo().areActivitiesEnabled },
         begin: { try await ListeningSession.shared.beginColdStart() },
-        showFailure: { ListeningSession.shared.showFailureNotice($0) },
+        showFailure: { await ListeningSession.shared.showFailureNotice($0) },
         noteError: { ListeningSession.shared.noteError($0) },
         speechFilesPresent: { SpeechModel.shared.hasFiles }
     ))
@@ -79,7 +83,8 @@ final class ColdStartController {
     }
 
     /// Starts a recording for the keyboard. Throws a `ColdStartError` carrying the message the system can show;
-    /// when the flag is on, the failure is also shown in a short Live Activity notice and noted in the app.
+    /// the failure is also shown in a short Live Activity notice and noted in the app. Returns, and lets the intent's
+    /// `perform()` return, only after the recording's Live Activity or the failure notice was requested.
     func start() async throws {
         AudioLog.add("cold start: control tapped (app \(AppLifecycleLog.state))")
         do {
@@ -95,18 +100,21 @@ final class ColdStartController {
             }
             guard dependencies.liveActivitiesEnabled() else { throw ColdStartError.liveActivitiesOff }
             try await dependencies.begin()
+            AudioLog.add("cold start: started, returning to iOS")
         } catch let error as ColdStartError {
             AudioLog.add("cold start: refused: \(error.message)")
             if error.showsFailureNotice {
                 dependencies.noteError(error.message)
-                dependencies.showFailure(error.message)
+                await dependencies.showFailure(error.message)
             }
+            AudioLog.add("cold start: returning the refusal to iOS")
             throw error
         } catch {
             let message = error.localizedDescription
             AudioLog.add("cold start: failed: \(message)")
             dependencies.noteError(message)
-            dependencies.showFailure(message)
+            await dependencies.showFailure(message)
+            AudioLog.add("cold start: returning the failure to iOS")
             throw ColdStartError.startFailed(message)
         }
     }
