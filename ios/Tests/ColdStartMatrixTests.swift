@@ -36,7 +36,7 @@ final class ColdStartMatrixTests: XCTestCase {
         addTeardownBlock { @MainActor in session.stop() }
         let controller = ColdStartController(dependencies: .init(
             enabled: { true }, micPermission: { .granted }, speechModelState: { .ready }, liveActivitiesEnabled: { true },
-            begin: { try await session.beginColdStart() }, showFailure: { session.showFailureNotice($0) },
+            begin: { try await session.beginColdStart() }, showFailure: { await session.showFailureNotice($0) },
             noteError: { session.noteError($0) }))
         return Rig(store: store, audio: audio, session: session, controller: controller)
     }

@@ -41,14 +41,27 @@ final class RecordingLiveActivity: LiveActivityDriving {
     func begin(_ s: ListeningActivityAttributes.ContentState) {
         begins.append(s); active = s; notice = nil
     }
-    func ensureActive(_ s: ListeningActivityAttributes.ContentState) {
+    /// Set to make every request fail, as ActivityKit does when iOS refuses the activity.
+    var refuse = false
+    /// Whether the microphone was open at each `ensureActive` call; the harness wires `microphoneOpen`.
+    private(set) var requestsSawMicrophone: [Bool] = []
+    var microphoneOpen: @MainActor () -> Bool = { false }
+
+    func ensureActive(_ s: ListeningActivityAttributes.ContentState) async -> Bool {
+        requestsSawMicrophone.append(microphoneOpen())
+        // Like ActivityKit, the activity is on screen only after a suspension: a caller that does not await this
+        // returns before it exists, which is what build 1121 did.
+        try? await Task.sleep(nanoseconds: 5_000_000)
+        if refuse { return false }
         if active != nil { active = s; updates.append(s) } else { begin(s) }
+        return true
     }
     func update(_ s: ListeningActivityAttributes.ContentState) {
         guard active != nil else { ignoredUpdates.append(s); return }
         active = s; updates.append(s)
     }
-    func fail(_ message: String) {
+    func fail(_ message: String) async {
+        await Task.yield()
         failures.append(message); active = nil; notice = message
     }
     func end() { ends += 1; active = nil; notice = nil }
@@ -119,6 +132,7 @@ final class ColdStartTests: XCTestCase {
         let archive = archive ?? RecordingArchive(directory: root.appendingPathComponent("audio"))
         let live = RecordingLiveActivity()
         let fake = fakeAudio ?? FakeSessionAudio()
+        live.microphoneOpen = { [fake] in fake.started }
         let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: pipeline,
                                        audio: audio ?? fake, defaults: defaults, live: live, coldStartEnabled: coldStart,
                                        background: background)
@@ -138,7 +152,7 @@ final class ColdStartTests: XCTestCase {
             speechModelState: { modelState },
             liveActivitiesEnabled: { activitiesEnabled },
             begin: { try await h.session.beginColdStart() },
-            showFailure: { messages.failures.append($0); h.session.showFailureNotice($0) },
+            showFailure: { messages.failures.append($0); await h.session.showFailureNotice($0) },
             noteError: { h.session.noteError($0); messages.notes.append($0) },
             speechFilesPresent: { filesPresent }
         ))
@@ -172,15 +186,23 @@ final class ColdStartTests: XCTestCase {
         XCTAssertFalse(ColdStartFeature.isEnabled(defaults))
     }
 
-    func testDisabledFlagFailsVisiblyWithoutStartingCapture() async {
-        let h = makeSession(root: tempDir())
+    /// The control stays tappable with the switch off, so a tap must explain itself: a short notice and a note on
+    /// Home, and nothing recorded. A disabled control used to do nothing at all.
+    func testSwitchedOffControlSaysWhyWithoutStartingCapture() async {
+        let h = makeSession(root: tempDir(), coldStart: { false })
         let (controller, messages) = makeController(h, enabled: false)
         await assertThrows(.disabled) { try await controller.start() }
         XCTAssertEqual(h.session.state, .off)
         XCTAssertFalse(h.audio.started)
-        XCTAssertTrue(h.live.begins.isEmpty)
-        XCTAssertTrue(messages.failures.isEmpty, "a disabled control does not pop a failure notice")
+        XCTAssertTrue(h.live.begins.isEmpty, "no recording activity")
+        XCTAssertNil(h.store.request)
         XCTAssertEqual(ColdStartError.disabled.message, "Turn on Control Center recording in Murmur Settings.")
+        XCTAssertEqual(messages.failures, [ColdStartError.disabled.message])
+        XCTAssertEqual(h.live.notice, ColdStartError.disabled.message, "requested before the intent returned")
+        XCTAssertEqual(h.session.lastError, ColdStartError.disabled.message, "Home says it too")
+        let p = ListeningActivityPresentation(state: .init(expiresAt: nil, dictating: false, failure: ColdStartError.disabled.message), coldStart: false)
+        XCTAssertEqual(p.title, "Murmur couldn't record", "with the switch off the notice must not read as Murmur is ready")
+        XCTAssertEqual(p.action, .none)
     }
 
     func testMicrophonePermissionMustAlreadyBeGranted() async {
@@ -267,7 +289,9 @@ final class ColdStartTests: XCTestCase {
         XCTAssertEqual(messages.failures, ["Microphone access is off. Turn it on in Settings."])
         XCTAssertEqual(messages.notes, ["Microphone access is off. Turn it on in Settings."])
         XCTAssertNil(h.store.request)
-        XCTAssertTrue(h.live.begins.isEmpty, "no activity was started for a capture that never began")
+        XCTAssertEqual(h.live.begins.count, 1, "the activity comes up before the microphone is asked for")
+        XCTAssertNil(h.live.active, "and goes when the microphone fails")
+        XCTAssertEqual(h.live.notice, "Microphone access is off. Turn it on in Settings.")
     }
 
     func testArchiveFailureStopsTheSessionItStartedAndShowsTheFailure() async throws {
@@ -401,6 +425,79 @@ final class ColdStartTests: XCTestCase {
         XCTAssertEqual(h.store.request, first)
         XCTAssertTrue(messages.failures.isEmpty, "a second tap must not replace the recording's activity with a failure notice")
         XCTAssertTrue(messages.notes.isEmpty)
+        h.session.stop()
+    }
+
+    // MARK: Live Activity ordering (build 1121: the app died right after every Control tap)
+
+    /// Apple: an `AudioRecordingIntent` must start its Live Activity when recording begins, and a background app may
+    /// start one only inside `perform()`. With the app killed, the activity must be on screen before the microphone
+    /// opens and before `start()` (and so `perform()`) returns.
+    func testControlStartFromAKilledAppPutsTheActivityUpBeforeTheMicrophoneAndBeforeReturning() async throws {
+        let h = makeSession(root: tempDir())
+        let (controller, _) = makeController(h)
+        try await controller.start()
+        XCTAssertEqual(h.live.requestsSawMicrophone, [false], "the activity was requested after the microphone opened")
+        XCTAssertEqual(h.live.active?.dictating, true, "start() returned before the Live Activity was on screen")
+        XCTAssertEqual(h.live.begins.count, 1, "the session must not start a second, Ready activity over it")
+        XCTAssertEqual(h.live.begins.first?.dictating, true, "the activity starts as Recording")
+        XCTAssertEqual(h.session.state, .dictating)
+        XCTAssertTrue(h.audio.capturing)
+        h.session.stop()
+    }
+
+    /// With the app alive and ready (its earlier dictation's activity already ended), a tap gets an activity on
+    /// screen before `start()` returns.
+    func testControlStartWhileReadyPutsTheActivityUpBeforeReturning() async throws {
+        let h = makeSession(root: tempDir())
+        try await h.session.start()
+        h.live.end()   // a settled dictation ends the activity while listening stays on
+        let (controller, _) = makeController(h)
+        try await controller.start()
+        XCTAssertEqual(h.live.active?.dictating, true, "start() returned before the Live Activity was on screen")
+        XCTAssertEqual(h.live.begins.count, 2)
+        XCTAssertEqual(h.session.state, .dictating)
+        h.session.stop()
+    }
+
+    /// iOS refuses the activity: nothing records (it would be stopped anyway), the session is left as it was, and
+    /// the user is told why in the thrown message and on Home. Killed app and ready app.
+    func testRefusedLiveActivityStopsCleanlyWithAMessage() async throws {
+        for appRunning in [false, true] {
+            let h = makeSession(root: tempDir())
+            if appRunning { try await h.session.start(); h.live.end() }
+            h.live.refuse = true
+            let (controller, messages) = makeController(h)
+            await assertThrows(.liveActivityRefused) { try await controller.start() }
+            XCTAssertEqual(h.session.state, appRunning ? .listening : .off, "app running \(appRunning)")
+            XCTAssertEqual(h.audio.started, appRunning, "the microphone must not open for a refused start")
+            XCTAssertFalse(h.audio.capturing)
+            XCTAssertNil(h.store.request, "no request for the keyboard to adopt")
+            XCTAssertFalse(h.store.session.dictating)
+            XCTAssertEqual(messages.notes, [ColdStartError.liveActivityRefused.message])
+            XCTAssertEqual(h.session.lastError, ColdStartError.liveActivityRefused.message)
+            XCTAssertEqual(try h.archive.recordings(), [], "nothing was recorded")
+            h.session.stop()
+        }
+    }
+
+    /// The process can die mid-recording (as build 1121 did). The Control recording is in the archive like any
+    /// other, so the next launch offers it on Home.
+    func testAControlRecordingCutShortByACrashIsRecoverableOnTheNextLaunch() async throws {
+        let root = tempDir()
+        let h = makeSession(root: root)
+        let (controller, _) = makeController(h)
+        try await controller.start()
+        let recording = try XCTUnwrap(try h.archive.recordings().first)
+        XCTAssertTrue(h.archive.isIncomplete(recording))
+
+        // A new process over the same files, with the old one never having finished or stopped.
+        let relaunched = ListeningSession(store: SharedStore(dir: root.appendingPathComponent("shared")), archive: h.archive,
+                                          copy: { _ in }, pipeline: { ColdPipeline() }, audio: FakeSessionAudio(),
+                                          defaults: h.defaults, live: RecordingLiveActivity(), coldStartEnabled: { true },
+                                          background: .app)
+        await relaunched.recoveryScanned()
+        XCTAssertEqual(relaunched.recoverable, [recording])
         h.session.stop()
     }
 
@@ -840,10 +937,11 @@ final class ColdStartTests: XCTestCase {
             XCTAssertEqual(p.action, .stop, "flag off: the activity always shows Stop, never Finish")
             XCTAssertEqual(p.detail, detail)
         }
+        // A failure notice only ever comes from a Control tap, which now also explains a tap with the switch off.
         let off = ListeningActivityPresentation(state: failed, coldStart: false)
-        XCTAssertEqual(off.title, "Murmur is ready")
-        XCTAssertEqual(off.action, .stop)
-        XCTAssertEqual(off.detail, .listening)
+        XCTAssertEqual(off.title, "Murmur couldn't record")
+        XCTAssertEqual(off.action, .none)
+        XCTAssertEqual(off.detail, .failure("Microphone access is off."))
 
         let onDictating = ListeningActivityPresentation(state: dictating, coldStart: true)
         XCTAssertEqual(onDictating.title, "Murmur is recording")
