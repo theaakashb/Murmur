@@ -254,18 +254,22 @@ final class ListeningSession: ObservableObject {
     /// Order matters. Apple: an `AudioRecordingIntent` must start a Live Activity when it begins recording, or the
     /// recording stops, and a background app may start one only inside the intent's `perform()`. So the activity is
     /// requested and awaited before the microphone opens, and this returns (letting `perform()` return) only once it
-    /// is on screen. Build 1121 enqueued the request and returned first; the app died right after every Control tap.
+    /// is on screen. Build 1121 enqueued the request and returned first; the app died right after every Control tap:
+    /// App Intents stops the process when such an intent returns with an active audio session and no Live Activity.
     func beginColdStart() async throws {
         guard state == .off || state == .listening else { throw ColdStartError.alreadyRecording }
         guard volatileRecording == nil else { throw ColdStartError.startFailed("Recover or discard the unsaved recording first.") }
         // A previous dictation ends the activity when it settles, even while listening stays on, so this usually
         // starts a new one; an activity still on screen is switched to Recording.
         let recording = ListeningActivityAttributes.ContentState(expiresAt: nil, dictating: true, processing: false, paused: interrupted)
+        let mine = epoch
         guard await live.ensureActive(recording) else {
             AudioLog.add("cold start: no Live Activity, not recording")
             throw ColdStartError.liveActivityRefused
         }
-        // The session may have moved on while the activity was requested.
+        // The session may have moved on while the activity was requested. A stop() also queued the end of that
+        // activity, so going on would record without one.
+        guard mine == epoch else { throw ColdStartError.startFailed("Murmur stopped.") }
         guard state == .off || state == .listening else { throw ColdStartError.alreadyRecording }
         let wasOff = state == .off
         if wasOff {
@@ -293,7 +297,11 @@ final class ListeningSession: ObservableObject {
 
     /// Shows the short failure notice for a Control start that could not begin. Sent through this session's
     /// controller so it runs after any `end()` this session already queued and is not dismissed right away.
-    func showFailureNotice(_ message: String) async { await live.fail(message) }
+    /// A dictation in flight keeps its own activity: the switched-off control can be tapped during one.
+    func showFailureNotice(_ message: String) async {
+        guard state == .off || state == .listening else { return }
+        await live.fail(message)
+    }
 
     /// Records a failure that happened before the session could start, so Home shows it when the app opens.
     func noteError(_ message: String) { lastError = message }

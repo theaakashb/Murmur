@@ -46,6 +46,8 @@ final class RecordingLiveActivity: LiveActivityDriving {
     /// Whether the microphone was open at each `ensureActive` call; the harness wires `microphoneOpen`.
     private(set) var requestsSawMicrophone: [Bool] = []
     var microphoneOpen: @MainActor () -> Bool = { false }
+    /// Runs once the activity is up but before `ensureActive` returns: what else happened during the request.
+    var duringRequest: (@MainActor () -> Void)?
 
     func ensureActive(_ s: ListeningActivityAttributes.ContentState) async -> Bool {
         requestsSawMicrophone.append(microphoneOpen())
@@ -54,6 +56,7 @@ final class RecordingLiveActivity: LiveActivityDriving {
         try? await Task.sleep(nanoseconds: 5_000_000)
         if refuse { return false }
         if active != nil { active = s; updates.append(s) } else { begin(s) }
+        duringRequest?()
         return true
     }
     func update(_ s: ListeningActivityAttributes.ContentState) {
@@ -479,6 +482,36 @@ final class ColdStartTests: XCTestCase {
             XCTAssertEqual(try h.archive.recordings(), [], "nothing was recorded")
             h.session.stop()
         }
+    }
+
+    /// Stay ready running out, or a Stop, while the activity is being requested ends that activity. Going on would
+    /// record without one and return normally, which iOS answers by killing the app.
+    func testStopWhileTheActivityIsRequestedRecordsNothing() async throws {
+        let h = makeSession(root: tempDir())
+        try await h.session.start()
+        h.live.end()
+        h.live.duringRequest = { h.session.stop() }
+        let (controller, _) = makeController(h)
+        await assertThrows(.startFailed("Murmur stopped.")) { try await controller.start() }
+        XCTAssertEqual(h.session.state, .off)
+        XCTAssertFalse(h.audio.started, "the microphone must not reopen after a Stop")
+        XCTAssertNil(h.live.active)
+        XCTAssertNil(h.store.request)
+        XCTAssertEqual(try h.archive.recordings(), [])
+    }
+
+    /// The switched-off control is tappable, so it can be tapped during a dictation: that dictation keeps its activity.
+    func testSwitchedOffTapDuringADictationKeepsItsActivity() async throws {
+        let h = makeSession(root: tempDir(), coldStart: { false })
+        try await h.session.start()
+        await h.session.beginForKeyboard()
+        XCTAssertEqual(h.session.state, .dictating)
+        let (controller, _) = makeController(h, enabled: false)
+        await assertThrows(.disabled) { try await controller.start() }
+        XCTAssertEqual(h.session.state, .dictating)
+        XCTAssertEqual(h.live.active?.dictating, true)
+        XCTAssertNil(h.live.notice, "a recording in flight must not read as \"Murmur couldn't record\"")
+        h.session.stop()
     }
 
     /// The process can die mid-recording (as build 1121 did). The Control recording is in the archive like any
