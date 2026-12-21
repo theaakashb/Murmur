@@ -38,7 +38,7 @@ final class ColdStartMatrixTests: XCTestCase {
             enabled: { true }, micPermission: { .granted }, speechModelState: { .ready }, liveActivitiesEnabled: { true },
             begin: { try await session.beginColdStart() }, showFailure: { await session.showFailureNotice($0) },
             noteError: { session.noteError($0) }, state: { session.state },
-            finishRecording: { try await session.finishControlRecording() }))
+            finishRecording: { try await session.finishControlRecording() }, keepRecording: { try await session.keepControlRecording() }))
         return Rig(store: store, audio: audio, session: session, controller: controller)
     }
 

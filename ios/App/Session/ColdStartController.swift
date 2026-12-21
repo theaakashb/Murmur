@@ -11,6 +11,7 @@ enum ColdStartError: LocalizedError, CustomLocalizedStringResourceConvertible, E
     case speechModelMissing
     case liveActivitiesOff
     case liveActivityRefused
+    case liveActivityHidden
     case alreadyRecording
     case startFailed(String)
 
@@ -32,6 +33,7 @@ enum ColdStartError: LocalizedError, CustomLocalizedStringResourceConvertible, E
         case .speechModelMissing: return "Open Murmur to finish downloading the speech model."
         case .liveActivitiesOff: return "Turn on Live Activities for Murmur in Settings to record from the control."
         case .liveActivityRefused: return "iOS didn't let Murmur show its Live Activity, so it couldn't record. Open Murmur and try again."
+        case .liveActivityHidden: return "iOS didn't let Murmur show its Live Activity. Your recording is kept. Open Murmur to see it."
         case .alreadyRecording: return "Murmur is already recording."
         case .startFailed(let why): return why
         }
@@ -59,6 +61,8 @@ final class ColdStartController {
         /// The toggle's off tap: finishes a recording and delivers it, leaves processing to deliver, and returns only
         /// once it is safe for an `AudioRecordingIntent` to return (audio session off, or a Live Activity up).
         var finishRecording: @MainActor () async throws -> Void = {}
+        /// The toggle's on tap during a recording: leaves it alone, and returns only once that is safe in the same way.
+        var keepRecording: @MainActor () async throws -> Void = {}
     }
 
     static let shared = ColdStartController(dependencies: .init(
@@ -71,7 +75,8 @@ final class ColdStartController {
         noteError: { ListeningSession.shared.noteError($0) },
         speechFilesPresent: { SpeechModel.shared.hasFiles },
         state: { ListeningSession.shared.state },
-        finishRecording: { try await ListeningSession.shared.finishControlRecording() }
+        finishRecording: { try await ListeningSession.shared.finishControlRecording() },
+        keepRecording: { try await ListeningSession.shared.keepControlRecording() }
     ))
 
     private let dependencies: Dependencies
@@ -102,6 +107,7 @@ final class ColdStartController {
             if on {
                 if self.dependencies.state() == .dictating {
                     AudioLog.add("cold start: toggle on while already recording, staying on")
+                    try await self.dependencies.keepRecording()
                     return
                 }
                 try await self.startCore()

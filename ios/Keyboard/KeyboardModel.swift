@@ -72,25 +72,6 @@ final class KeyboardModel: ObservableObject {
     /// The real controller, for the globe key's `handleInputModeList(from:with:)`; nil under a test host.
     private(set) weak var inputController: UIInputViewController?
     private var store: SharedStore?
-    /// A stand-in field identity for a host that reports no `documentIdentifier` (some do on iOS 27). It lasts only
-    /// for this keyboard appearance: when the keyboard goes, the request is handed back as fieldless so the next
-    /// appearance can adopt it again. The insert is still confirmed first, so nothing goes into the wrong field silently.
-    private var appearanceField: UUID?
-    /// The field this keyboard appearance is typing into, or nil while detached.
-    private var field: UUID? {
-        guard host != nil else { return nil }
-        if let id = host?.documentIdentifier { return id }
-        if appearanceField == nil { appearanceField = UUID() }
-        return appearanceField
-    }
-    /// Whether the request targets the field this keyboard is typing in now. A host with no documentIdentifier cannot
-    /// be checked across appearances, so a request adopted there stays fieldless and matches while this keyboard is
-    /// attached; the user still confirms before it is inserted.
-    private func targetsCurrentField(_ req: KeyboardRequest) -> Bool {
-        if let id = host?.documentIdentifier { return req.field == id }
-        guard host != nil else { return false }
-        return req.field == nil || req.field == appearanceField
-    }
     /// The last "not adopted" reason written to the keyboard trace, so a repeated state note does not repeat it.
     private var lastAdoptionBlock: String?
     private var awaiting = false
@@ -148,7 +129,6 @@ final class KeyboardModel: ObservableObject {
     /// Internal seam: tests attach a fake host and an isolated store instead of the App Group container.
     func attach(host: any KeyboardHost, store injected: SharedStore?) {
         deleteUp()   // a delete held in the last field never carries over to this one
-        if self.host !== host { appearanceField = nil }   // a new appearance: a stand-in field never carries over
         self.host = host
         hasFullAccess = host.hasFullAccess
         needsInputModeSwitchKey = host.needsInputModeSwitchKey
@@ -169,7 +149,7 @@ final class KeyboardModel: ObservableObject {
         if phase == .setup, hasFullAccess { phase = .keys }
         var cancelled = false, finishing = false
         if awaiting, let r = request {
-            if targetsCurrentField(r) { resultReady() }   // same field: insert if the answer is already there
+            if r.field == host.documentIdentifier { resultReady() }   // same field: insert if the answer is already there
             else if phase == .starting {
                 // Unconfirmed capture has nothing worth keeping: cancel it rather than finish it.
                 if let store { store.command = KeyboardCommand(request: r.id, finish: false) }
@@ -198,7 +178,7 @@ final class KeyboardModel: ObservableObject {
     /// take it into this field, ask before inserting, insert it once, and let it expire with the other unclaimed text.
     /// Reads only the shared request, session and pending answer, never History.
     private func reclaimInterrupted(finishing: Bool = false, now: Date = Date()) {
-        guard !awaiting, let store, let host, let field = self.field else { return }
+        guard !awaiting, let store, let host, let field = host.documentIdentifier else { return }
         switch phase { case .keys, .off, .failed: break; default: return }
         guard let r = store.request, let asked = r.field else { return }   // fieldless requests have their own paths
         // A fieldless recording this keyboard adopted (Control Center, app cold start) keeps its own rule: with the switch
@@ -227,9 +207,6 @@ final class KeyboardModel: ObservableObject {
         guard let h = host, h === c else { return }
         deleteUp()
         host = nil   // a dictation in flight keeps going; attach() decides what to do with its text
-        // A host with no documentIdentifier gave this appearance a stand-in field. Requests adopted there stay
-        // fieldless in the store, so the next appearance adopts the recording again instead of losing its text.
-        appearanceField = nil
     }
 
     private func forget() {
@@ -354,12 +331,13 @@ final class KeyboardModel: ObservableObject {
             let lastSeen = s.updatedAt ?? store.request?.at
             if let lastSeen, Date().timeIntervalSince(lastSeen) < Self.sessionFreshness {
                 // This keyboard's own dictation that it lost track of (the phone was locked mid-dictation): show it here.
-                reclaimInterrupted()
+                // Nor is a Control recording refused here because its start note was missed.
+                adopt(); reclaimInterrupted()
                 if awaiting { return }
                 Haptics.warn(); phase = .failed("Murmur is already recording."); return
             }
         }
-        let req = KeyboardRequest(id: UUID(), field: field)
+        let req = KeyboardRequest(id: UUID(), field: host?.documentIdentifier)
         request = req; store.request = req
         awaiting = true; confirmed = false; sawDictating = false; finishQueued = false; startedAt = Date()
         levels = [Float](repeating: 0, count: 7)
@@ -450,7 +428,10 @@ final class KeyboardModel: ObservableObject {
     /// Waveform samples arrive on their own note and file, apart from control state changes.
     /// A missing file, or a level older than a few seconds (its write was lost), leaves the waveform as it was.
     /// The file's time is ISO 8601 to the whole second, so the window allows for that truncation.
+    /// They come ten times a second while recording, so they also bring in a Control recording whose one state note was
+    /// lost: a keyboard left on screen under Control Center does not reappear, and would never look again.
     func levelChanged(now: Date = Date()) {
+        switch phase { case .keys, .off, .failed: adopt(); default: break }
         guard phase == .talking, let store, let w = store.waveform, now.timeIntervalSince(w.at) < 3 else { return }
         levels.removeFirst(); levels.append(w.level)
     }
@@ -474,18 +455,15 @@ final class KeyboardModel: ObservableObject {
             return
         }
         clearAdoptionBlock()
-        guard field != nil else { return }
-        // The target field was not known when recording started: ask before inserting. A host that gives no
-        // documentIdentifier keeps the request fieldless, so a later keyboard appearance can adopt it again.
-        if let id = host?.documentIdentifier { r.field = id }
-        r.adopted = true
+        guard let field = host?.documentIdentifier else { return }
+        r.field = field
+        r.adopted = true   // the target field was not known when recording started: ask before inserting
         request = r; store.request = r
         awaiting = true; confirmed = false; sawDictating = true; startedAt = r.at; gaveUp = nil
         levels = [Float](repeating: 0, count: 7)
         undo = nil
         if s.dictating { phase = .talking } else { phase = .processing; armTimeout() }
-        let noDocumentID = host?.documentIdentifier == nil ? " (no document id)" : ""
-        store.appendKeyboardLog("adopted \(Self.short(r.id)) while \(s.dictating ? "recording" : "processing")\(r.goBack == true ? " (go-back)" : "")\(noDocumentID)")
+        store.appendKeyboardLog("adopted \(Self.short(r.id)) while \(s.dictating ? "recording" : "processing")\(r.goBack == true ? " (go-back)" : "")")
     }
 
     /// Why the fieldless request the session is working on is not being adopted right now, or nil when it can be.
@@ -497,8 +475,8 @@ final class KeyboardModel: ObservableObject {
         case .keys, .off, .failed: break
         default: return "keyboard showing \(phase)"
         }
-        if host == nil { return "keyboard closed" }
-        if field == nil { return "no field" }
+        guard let host else { return "keyboard closed" }
+        if host.documentIdentifier == nil { return "no field" }
         if !s.dictating {
             // A Control-started recording that already finished and is processing: wait for its result like a
             // request the keyboard started. With the prototype off, only a recording in flight is adopted,
@@ -532,7 +510,7 @@ final class KeyboardModel: ObservableObject {
             // and only while that answer is still fresh.
             guard let id = gaveUp, var req = store.request, req.id == id, let answer = Self.answer(store, for: id),
                   Date().timeIntervalSince(answer.at) <= DeliveryContract.pendingLifetime,
-                  targetsCurrentField(req) else { return }
+                  let field = req.field, field == host.documentIdentifier else { return }
             store.appendKeyboardLog("answer for \(Self.short(id)) arrived after giving up: offered")
             gaveUp = nil
             // The user was told it failed and may have typed it meanwhile: always ask before inserting a late answer.
@@ -567,15 +545,14 @@ final class KeyboardModel: ObservableObject {
                 return
             }
             // A recording started from a system Control or the go-back screen while no field was known: adopt this field and ask before inserting.
-            guard field != nil else { return }
+            guard let field = host.documentIdentifier else { return }
             clearAdoptionBlock()
-            if let id = host.documentIdentifier { req.field = id }
+            req.field = field
             req.adopted = true
             store.request = req
-            let noDocumentID = host.documentIdentifier == nil ? " (no document id)" : ""
-            store.appendKeyboardLog("adopted \(Self.short(req.id)) after it finished\(req.goBack == true ? " (go-back)" : "")\(noDocumentID)")
+            store.appendKeyboardLog("adopted \(Self.short(req.id)) after it finished\(req.goBack == true ? " (go-back)" : "")")
         }
-        guard targetsCurrentField(req) else { return }   // other field: leave it until it expires
+        guard let field = req.field, field == host.documentIdentifier else { return }   // other field: leave it until it expires
         request = req; awaiting = true; confirmed = false
         phase = .processing
         resultReady()
@@ -605,7 +582,7 @@ final class KeyboardModel: ObservableObject {
             return
         }
         if let f = r.failure { showFailure(r, f, store: store); return }
-        guard let host, let req = request, targetsCurrentField(req) else {
+        guard let host, let req = request, let field = req.field, field == host.documentIdentifier else {
             // The field changed: never insert into a different document. The text stays in History and the pending result until it expires.
             store.appendKeyboardLog("answer for \((request?.id).map(Self.short) ?? "none") not shown: \(host == nil ? "keyboard closed" : "field changed")")
             forget()
@@ -618,8 +595,10 @@ final class KeyboardModel: ObservableObject {
 
     /// Confirms insertion of a result whose target field the keyboard adopted without knowing it at the start.
     func confirmInsert() {
-        guard let store, let r = Self.answer(store, for: request?.id), let req = request, let host, targetsCurrentField(req) else {
-            forget(); return
+        guard let store, let r = Self.answer(store, for: request?.id), let req = request, let host, req.field == host.documentIdentifier else {
+            forget()
+            adopt(); recoverPending()   // a newer Control recording replaced this answer: offer that one
+            return
         }
         if let f = r.failure { showFailure(r, f, store: store); return }
         confirmed = true
@@ -669,11 +648,11 @@ final class KeyboardModel: ObservableObject {
     /// system delete key. It also ends on its own when the keyboard loses its field or moves to another one.
     func deleteDown(delay: TimeInterval = 0.4, interval: TimeInterval = 0.08) {
         guard deleteRepeat == nil, phase == .keys else { return }
-        let field = self.field
+        let field = host?.documentIdentifier
         backspace()
         deleteRepeat = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-            while !Task.isCancelled, let self, self.field == field {
+            while !Task.isCancelled, let self, self.host?.documentIdentifier == field {
                 self.backspace()
                 try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
             }

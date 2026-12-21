@@ -195,6 +195,20 @@ final class MurmurUITests: XCTestCase {
         shot("home-after-finish")
     }
 
+    /// At the largest text sizes Finish and Cancel stay on screen, tappable and apart.
+    func testHomeRecordingControlsAtLargeText() {
+        for size in ["XXXL", "AccessibilityXXXL"] {
+            let app = launch(onboarded: true, extra: ["-homestate", "recording", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory" + size])
+            let finish = app.buttons["finishRecording"], cancel = app.buttons["cancelRecording"]
+            XCTAssertTrue(finish.waitForExistence(timeout: 10))
+            shot("home-recording-" + size)
+            XCTAssertTrue(finish.isHittable && cancel.isHittable, size)
+            XCTAssertTrue(app.frame.contains(finish.frame) && app.frame.contains(cancel.frame), size)
+            XCTAssertFalse(finish.frame.insetBy(dx: -8, dy: 0).intersects(cancel.frame), "a tap on one can land on the other at \(size)")
+            app.terminate()
+        }
+    }
+
     /// The Live Activity's content in each state: Finish while recording, nothing while processing (so a second tap
     /// can never reach Stop), Stop for "Stop staying ready", and none on a failure notice.
     func testLiveActivityStates() {

@@ -178,7 +178,7 @@ private struct ListeningCard: View {
                     Button("Turn on") { AudioLog.add("home: turn on tapped"); Task { await session.startListening() } }
                         .font(Fonts.body(15, .semibold)).foregroundStyle(Palette.blue).frame(minHeight: 44).accessibilityLabel("Turn on, stay ready in the background").accessibilityIdentifier("startListening")
                 case .listening:
-                    Button("Stop") { AudioLog.add("home: stop tapped"); session.stop() }
+                    Button("Stop") { AudioLog.add("home: stop tapped"); session.stopStayingReady() }
                         .font(Fonts.body(15, .semibold)).foregroundStyle(Palette.blue).frame(minWidth: 44, minHeight: 44)
                         .accessibilityLabel("Stop staying ready").accessibilityIdentifier("stopListening")
                 case .dictating, .processing: EmptyView()

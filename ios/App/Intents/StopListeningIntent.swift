@@ -7,6 +7,7 @@ struct StopListeningIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Stop staying ready"
 
     func perform() async throws -> some IntentResult {
+        try NotInAppProcess.check()
         #if !WIDGET_EXTENSION
         await MainActor.run {
             AudioLog.add("stop tapped in the Live Activity (app \(AppLifecycleLog.state), session \(ListeningSession.shared.state))")

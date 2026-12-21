@@ -1,5 +1,16 @@
 import AppIntents
 
+/// These intents work only in the app process, which owns the microphone and the session. `LiveActivityIntent` makes iOS
+/// run them there; should it ever run one in the widget extension, the tap fails visibly instead of doing nothing.
+struct NotInAppProcess: Error, CustomLocalizedStringResourceConvertible {
+    let localizedStringResource: LocalizedStringResource = "Open Murmur and try again."
+    static func check() throws {
+        #if WIDGET_EXTENSION
+        throw NotInAppProcess()
+        #endif
+    }
+}
+
 /// Control Center / Action button entry: starts a keyboard-adopted recording without opening Murmur.
 /// `AudioRecordingIntent` marks the intent as starting microphone capture; `LiveActivityIntent` lets it run
 /// in the app process (launched in the background when needed) and start the Live Activity.
@@ -10,6 +21,7 @@ struct ColdStartRecordingIntent: AudioRecordingIntent, LiveActivityIntent {
     static let openAppWhenRun = false
 
     @MainActor func perform() async throws -> some IntentResult {
+        try NotInAppProcess.check()
         #if !WIDGET_EXTENSION
         try await ColdStartController.shared.start()
         #endif
@@ -35,6 +47,7 @@ struct ColdStartToggleIntent: SetValueIntent, AudioRecordingIntent, LiveActivity
     init(value: Bool) { self.value = value }
 
     @MainActor func perform() async throws -> some IntentResult {
+        try NotInAppProcess.check()
         #if !WIDGET_EXTENSION
         try await ColdStartController.shared.setRecording(value)
         #endif
@@ -49,6 +62,7 @@ struct FinishDictationIntent: LiveActivityIntent {
     static let isDiscoverable = false
 
     func perform() async throws -> some IntentResult {
+        try NotInAppProcess.check()
         #if !WIDGET_EXTENSION
         guard ColdStartFeature.isEnabled() else { return .result() }
         await MainActor.run {

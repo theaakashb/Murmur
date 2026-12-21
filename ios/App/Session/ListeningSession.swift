@@ -74,6 +74,11 @@ final class ListeningSession: ObservableObject {
     /// Reloads the Murmur Recording control when recording starts or ends, so the toggle matches the session.
     private let reloadControl: () -> Void
     private var lastControlOn = false        // what the control was last reloaded to show
+    /// iOS checks as soon as a Control intent's `perform()` returns: audio active with no Live Activity ends the app.
+    /// Until then the activity stays up, however fast the recording settled ("Nothing heard" comes back at once).
+    private var keepActivityUntil = Date.distantPast
+    private let controlCheckGrace: TimeInterval
+    private var retiring: Task<Void, Never>?
     private var settledRequest: UUID?        // the last keyboard request answered; a late start note for it is not a new tap
     private var processingRecording: UUID?   // the recording the pipeline is working on; never offered for recovery meanwhile
     @Published private(set) var recoverable: [UUID] = []
@@ -117,11 +122,13 @@ final class ListeningSession: ObservableObject {
          postNote: @escaping (String) -> Void = Darwin.post,
          background: BackgroundActivity = .app,
          speech: SpeechModel? = nil,
+         controlCheckGrace: TimeInterval = 1,
          reloadControl: @escaping () -> Void = { ControlCenter.shared.reloadControls(ofKind: ColdStartFeature.controlKind) }) {
         self.store = store
         self.background = background
         self.coldStartEnabled = coldStartEnabled
         self.reloadControl = reloadControl
+        self.controlCheckGrace = controlCheckGrace
         let wasRecording = store.session.dictating
         self.archive = archive
         self.live = live ?? LiveActivityController()
@@ -268,9 +275,10 @@ final class ListeningSession: ObservableObject {
     /// The intent conforms to `AudioRecordingIntent`, so it must not return with an active audio session and no Live
     /// Activity: iOS ends the app then. The audio session stays active while listening or processing, so a Live
     /// Activity is made sure to be on screen before this returns (this runs inside a `LiveActivityIntent`, the one
-    /// place a background app may start one). If iOS refuses and there is a dictation to keep, it throws instead of
+    /// place a background app may start one). If iOS refuses, the recording still finishes and this throws instead of
     /// returning: a thrown error skips the check and the dictation still delivers.
     func finishControlRecording() async throws {
+        holdActivity(); defer { releaseActivity() }
         switch state {
         case .off:
             AudioLog.add("cold start: toggle off, nothing recording")
@@ -279,19 +287,27 @@ final class ListeningSession: ObservableObject {
             try await ensureActivityForAudio()
         case .dictating:
             AudioLog.add("cold start: toggle off, finishing the recording to deliver it")
-            try await ensureActivityForAudio()
-            if state == .dictating { finishDictation() }
+            try await ensureActivityForAudio(finishing: true)
         case .processing:
             AudioLog.add("cold start: toggle off, dictation already processing; left to deliver")
             try await ensureActivityForAudio()
         }
     }
 
+    /// The Control toggle's on tap during a recording: it carries on, with a Live Activity up. A keyboard recording in
+    /// the listening window has none of its own.
+    func keepControlRecording() async throws {
+        holdActivity(); defer { releaseActivity() }
+        try await ensureActivityForAudio()
+    }
+
     /// Makes sure a Live Activity is up before an `AudioRecordingIntent` returns with the audio session still active.
     /// When iOS refuses and there is a dictation to keep, it throws: a thrown error skips the iOS check and the
     /// dictation still delivers. When nothing is recording or processing, it stops listening so the audio is off.
-    private func ensureActivityForAudio() async throws {
-        if await live.ensureActive(liveState) { return }
+    private func ensureActivityForAudio(finishing: Bool = false) async throws {
+        let shown = await live.ensureActive(liveState)
+        if finishing, state == .dictating { finishDictation() }
+        if shown { return }
         switch state {
         case .off: return
         case .listening:
@@ -299,7 +315,25 @@ final class ListeningSession: ObservableObject {
             stop()
         case .dictating, .processing:
             AudioLog.add("cold start: no Live Activity; audio kept, returning the refusal")
-            throw ColdStartError.liveActivityRefused
+            throw ColdStartError.liveActivityHidden
+        }
+    }
+
+    private func holdActivity() { keepActivityUntil = .distantFuture }
+    private func releaseActivity() { keepActivityUntil = Date().addingTimeInterval(controlCheckGrace) }
+
+    /// A recording is over and listening stays on quietly: its Live Activity goes, but never while a Control intent is
+    /// running or iOS may still be checking it.
+    private func retireActivity() {
+        retiring?.cancel(); retiring = nil
+        guard keepActivityUntil > Date() else { live.end(); return }
+        live.update(liveState)
+        let mine = epoch
+        retiring = Task { [weak self] in
+            while let self, self.keepActivityUntil > Date(), !Task.isCancelled { try? await Task.sleep(nanoseconds: 50_000_000) }
+            // A new recording took the activity over, or a stop already ended it.
+            guard let self, !Task.isCancelled, mine == self.epoch, self.state == .listening else { return }
+            self.live.end()
         }
     }
 
@@ -347,7 +381,8 @@ final class ListeningSession: ObservableObject {
         guard state == .off || state == .listening, !coldStartStarting else { throw ColdStartError.alreadyRecording }
         guard volatileRecording == nil else { throw ColdStartError.startFailed("Recover or discard the unsaved recording first.") }
         coldStartStarting = true
-        defer { coldStartStarting = false }
+        holdActivity()
+        defer { coldStartStarting = false; releaseActivity() }
         // A previous dictation ends the activity when it settles, even while listening stays on, so this usually
         // starts a new one; an activity still on screen is switched to Recording.
         let recording = ListeningActivityAttributes.ContentState(expiresAt: nil, dictating: true, processing: false, paused: interrupted, speechReadiness: speechReadiness)
@@ -429,8 +464,13 @@ final class ListeningSession: ObservableObject {
 
     static func short(_ id: UUID) -> String { String(id.uuidString.prefix(8)) }
 
-    func cancelDictation() {
+    func cancelDictation(byKeyboard: Bool = false) {
         guard state == .dictating else { return }
+        // Canceled in the app: a keyboard showing this recording is told, instead of concluding that Murmur stopped.
+        if !byKeyboard, source == .keyboard, let r = requestID {
+            if store.request?.id == r, store.request?.field == nil { store.request = nil }   // no keyboard took it
+            else { tellKeyboard(request: r, "Recording canceled.") }
+        }
         _ = audio.endCapture()
         if let id = recordingID { try? archive.discard(id); recordingID = nil; refreshRecovery() }
         // A Control start that opened the session itself ends with its canceled recording: audio off, no activity.
@@ -442,14 +482,10 @@ final class ListeningSession: ObservableObject {
             stop()
             return
         }
-        let wasColdStart = requestID != nil && requestID == coldStartRequest
         requestID = nil
         if stopWhenDone { stop(); return }
         state = .listening; level = 0; lastLevelWrite = .distantPast
-        rearm(); persist()
-        // A canceled Control recording on a session that was already ready keeps its activity, showing Ready, rather
-        // than ending it in the milliseconds after the start intent returned with the audio session still on.
-        if wasColdStart { live.update(liveState) } else { live.end() }
+        rearm(); persist(); retireActivity()
     }
 
     // MARK: Pipeline and delivery
@@ -479,7 +515,10 @@ final class ListeningSession: ObservableObject {
         // Sent after settle()'s end() so the notice is queued behind it and stays up.
         let wasColdStart = request != nil && request == coldStartRequest
         if wasColdStart { coldStartRequest = nil }
-        if let failure, mine == epoch, wasColdStart, coldStartEnabled(), unadoptedFieldless(request: request) { await live.fail(failure) }
+        if let failure, mine == epoch, wasColdStart, coldStartEnabled(), unadoptedFieldless(request: request) {
+            await retiring?.value   // the notice replaces the activity: not before iOS has checked a Control tap
+            if mine == epoch { await showFailureNotice(failure) }
+        }
     }
 
     /// Whether the request this dictation answered is still in the shared store with no field: no keyboard ever
@@ -674,7 +713,7 @@ final class ListeningSession: ObservableObject {
         if ListeningPace.endsAfterDictation(KeepListening.stored(defaults)) { stop(); return }
         state = .listening
         // The recording is done: the Live Activity goes, listening stays on quietly for the next record-button tap.
-        rearm(); persist(); live.end()
+        rearm(); persist(); retireActivity()
     }
 
     // MARK: Internals
@@ -776,6 +815,8 @@ final class ListeningSession: ObservableObject {
         // The keyboard gives up when this heartbeat is more than a few seconds old: record any gap while it is watched.
         if let last = lastTick, now.timeIntervalSince(last) > 3, state == .dictating || state == .processing {
             AudioLog.add(String(format: "heartbeat gap %.1fs while %@", now.timeIntervalSince(last), state == .dictating ? "recording" : "processing"))
+            // The control may have been read as off meanwhile: its value needs a fresh heartbeat.
+            if state == .dictating { touch(); reloadControl() }
         }
         lastTick = now
         expirePending()
@@ -808,7 +849,7 @@ final class ListeningSession: ObservableObject {
     func keyboardCommand(finish: Bool) {
         guard keyboardOwnsDictation, let c = store.command, c.finish == finish, c.request == requestID else { return }
         store.command = nil
-        if finish { finishDictation() } else { cancelDictation() }
+        if finish { finishDictation() } else { cancelDictation(byKeyboard: true) }
     }
 
     /// The keyboard's Stop listening. Idle: stop now. A dictation in flight finishes and delivers first.
