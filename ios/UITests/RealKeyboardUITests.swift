@@ -87,11 +87,12 @@ final class RealKeyboardUITests: XCTestCase {
          ("confirm-long", host.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'The order shipped'")).firstMatch)]
     }
 
-    /// Screenshots of every state in the real extension. Run it once per appearance
-    /// (`xcrun simctl ui <device> appearance light|dark`); the screenshot names say which.
+    /// Screenshots of every state in the real extension. Run it once per appearance: set it with
+    /// `xcrun simctl ui <device> appearance dark`, then reboot the simulator (apps kept drawing light until a reboot),
+    /// and name it with `TEST_RUNNER_MURMUR_LOOK=dark` for the screenshot names.
     func testRealKeyboardStates() {
         enableKeyboard()
-        let look = UITraitCollection.current.userInterfaceStyle == .dark ? "dark" : "light"
+        let look = ProcessInfo.processInfo.environment["MURMUR_LOOK"] ?? "light"
         for (state, marker) in states() {
             seed(state)
             openMurmur(showing: marker)

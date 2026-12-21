@@ -174,6 +174,7 @@ private struct RecordingPanel: View {
                         StylePicker(model: model)
                         if model.listening {
                             Button { model.statusTapped() } label: { ListeningChip() }
+                                .buttonStyle(.plain)   // the label keeps its own ink instead of the tint
                                 .accessibilityLabel(ListeningChip.spoken)
                                 .accessibilityHint("Shows Stop")
                         }
