@@ -1,0 +1,48 @@
+#if DEBUG
+import UIKit
+
+/// UI-test only (`-uitest -kbseed <state>`): writes the App Group files the real keyboard extension reads, so a UI test
+/// can open the extension in a host app in a known state. States: `clear` (idle, Murmur off), `ready` (idle, ready in
+/// the background), `recording` (a recording the keyboard adopts), `confirm-short` and `confirm-long` (a saved
+/// dictation the keyboard offers with "Insert this dictation?"). `-goback` opens the go-back screen.
+enum KeyboardSeed {
+    static let shortText = "See you at noon."
+    static let longText = "The order shipped this morning and should arrive on Thursday. The tracking page updates once a day, so the status may lag behind. If the box is damaged, take a photo before opening it and reply to this message with the order number. Returns are free for thirty days, and the label is in the box. Thank you for your patience while the warehouse caught up after the holiday rush."
+
+    @MainActor static func applyFromLaunchArguments() {
+        let args = ProcessInfo.processInfo.arguments
+        guard AppEnv.uitest else { return }
+        // `-goback`: the screen shown after the keyboard opened Murmur.
+        if args.contains("-goback") { ListeningSession.shared.cameFromKeyboard = true }
+        guard let i = args.firstIndex(of: "-kbseed"), args.indices.contains(i + 1) else { return }
+        // The session writes its own (off) state when it is created: create it first so the seed is what stays.
+        _ = ListeningSession.shared
+        apply(args[i + 1], store: SharedStore())
+        // The keyboard shows Ready only while the app answers its ping: hold background time so it still can from there.
+        if args[i + 1] == "ready" { DispatchQueue.main.async { _ = UIApplication.shared.beginBackgroundTask(expirationHandler: nil) } }
+    }
+
+    static func apply(_ state: String, store: SharedStore, now: Date = Date()) {
+        store.request = nil; store.pending = nil; store.failure = nil; store.command = nil; store.stopCommand = nil; store.waveform = nil
+        var session = SessionState()
+        session.style = store.session.style
+        switch state {
+        case "ready":
+            session.listening = true; session.speechReadiness = .ready; session.updatedAt = now
+        case "recording":
+            let id = UUID()
+            store.request = KeyboardRequest(id: id, field: nil)
+            session.listening = true; session.dictating = true; session.request = id; session.speechReadiness = .ready; session.updatedAt = now
+        case "confirm-short", "confirm-long":
+            let id = UUID()
+            store.request = KeyboardRequest(id: id, field: nil, goBack: true)
+            let text = state == "confirm-short" ? shortText : longText
+            var result = DictationResult(raw: text, cleaned: text, style: session.style)
+            result.request = id; result.at = now
+            store.pending = result
+        default: break
+        }
+        store.session = session
+    }
+}
+#endif

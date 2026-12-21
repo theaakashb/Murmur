@@ -16,6 +16,9 @@ enum AppEnv {
         ModelStore.shared.removeUnsupportedModels()   // a phone below the memory gate keeps no cleanup model on disk
         MemoryPressureRelief.shared.install()   // unload the cleanup model first, then speech under critical pressure
         if AppEnv.uitest { UserDefaults.standard.set(ProcessInfo.processInfo.arguments.contains("-onboarded"), forKey: "onboarded"); UserDefaults.standard.removeObject(forKey: "iosGuidePage"); UserDefaults.standard.removeObject(forKey: "iosGuidePicks"); UserDefaults.standard.removeObject(forKey: "iosGuideDetails") }
+        #if DEBUG
+        KeyboardSeed.applyFromLaunchArguments()
+        #endif
     }
     var body: some Scene {
         WindowGroup {
