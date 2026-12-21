@@ -20,8 +20,11 @@ private struct ActivityDetail: View {
         case .failure(let message): Text(message)
         case .paused: Text("Paused. Another app is using the microphone.")
         case .recording: Text("Recording")
+        case .recordingLoading: Text("Recording · getting ready…")
         case .processing: Text("Writing it down…")
         case .listening: Text("Ready in the background")
+        case .loading: Text("Getting ready…")
+        case .notReady: Text("Speech model not loaded")
         }
     }
 }

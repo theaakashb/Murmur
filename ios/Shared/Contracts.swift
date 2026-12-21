@@ -15,6 +15,9 @@ public enum Murmur {
         public static let stopListening = "cc.clouddev.murmur.ios.stop"     // keyboard -> app
         /// Waveform samples only. Throttled apart from control notes so level traffic can never delay or drop a state change.
         public static let levelChanged = "cc.clouddev.murmur.ios.level"     // app -> keyboard
+        /// Liveness probe when the keyboard appears: the running app answers with `pong` (one ping per appearance, no heartbeat).
+        public static let ping = "cc.clouddev.murmur.ios.ping"              // keyboard -> app
+        public static let pong = "cc.clouddev.murmur.ios.pong"              // app -> keyboard
     }
 }
 
@@ -37,6 +40,14 @@ public enum Style: String, Codable, CaseIterable {
     }
 }
 
+/// Whether the speech model can transcribe right now, shared so the keyboard and the Live Activity say "Ready" only
+/// when the session is alive and the model is loaded.
+public enum SpeechReadiness: String, Codable, Equatable {
+    case ready          // loaded: a dictation transcribes straight away
+    case loading        // downloading or loading into memory: recording works, the text takes longer
+    case unavailable    // not downloaded, unloaded under memory pressure, or a failed load
+}
+
 public struct SessionState: Codable, Equatable {
     public var listening = false          // listening session alive
     public var dictating = false          // mic is capturing a dictation now
@@ -45,7 +56,23 @@ public struct SessionState: Codable, Equatable {
     public var level: Float = 0           // 0...1 for the keyboard waveform
     public var style: Style = .polish
     public var updatedAt: Date? = nil     // app heartbeat while the session is alive; lets the keyboard spot a killed app
+    /// The speech model's readiness; nil in a session file written by an older build, which is never treated as ready.
+    public var speechReadiness: SpeechReadiness? = nil
     public init() {}
+}
+
+/// A liveness probe from the keyboard when it appears. The running app answers it; a killed app cannot, so its
+/// stale session file cannot keep "Ready" showing. One ping per appearance, not an idle heartbeat.
+public struct AppPing: Codable, Equatable {
+    public var id: UUID
+    public var at: Date
+    public init(id: UUID = UUID(), at: Date = Date()) { self.id = id; self.at = at }
+}
+
+public struct AppPong: Codable, Equatable {
+    public var id: UUID
+    public var at: Date
+    public init(id: UUID, at: Date = Date()) { self.id = id; self.at = at }
 }
 
 public struct DictationResult: Codable, Equatable, Identifiable {
@@ -142,6 +169,10 @@ public struct SharedStore {
         if let v = newValue { write(v, "failure.json") } else { try? FileManager.default.removeItem(at: dir.appendingPathComponent("failure.json")) } } }
     public var stopCommand: StopCommand? { get { read(StopCommand.self, "stop.json") } nonmutating set {
         if let v = newValue { write(v, "stop.json") } else { try? FileManager.default.removeItem(at: dir.appendingPathComponent("stop.json")) } } }
+    public var ping: AppPing? { get { read(AppPing.self, "ping.json") } nonmutating set {
+        if let v = newValue { write(v, "ping.json") } else { try? FileManager.default.removeItem(at: dir.appendingPathComponent("ping.json")) } } }
+    public var pong: AppPong? { get { read(AppPong.self, "pong.json") } nonmutating set {
+        if let v = newValue { write(v, "pong.json") } else { try? FileManager.default.removeItem(at: dir.appendingPathComponent("pong.json")) } } }
     public var command: KeyboardCommand? { get { read(KeyboardCommand.self, "command.json") } nonmutating set {
         if let v = newValue { write(v, "command.json") } else { try? FileManager.default.removeItem(at: dir.appendingPathComponent("command.json")) } } }
     /// The keyboard's acknowledgement for a request; only a matching request and result releases the recovery copy.

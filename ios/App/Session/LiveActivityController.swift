@@ -14,6 +14,8 @@ protocol LiveActivityDriving: AnyObject {
     /// Shows a short failure notice and returns once it was requested, so an intent can await it before returning.
     func fail(_ message: String) async
     func end()
+    /// `end()` for a process about to exit, where queued work never runs: blocks briefly until iOS has the request.
+    func endBeforeExit()
 }
 
 /// Starts, updates and ends the Live Activity. Operations run in order.
@@ -72,12 +74,18 @@ final class LiveActivityController: LiveActivityDriving {
         }
     }
 
-    /// The state an activity shows, for the trace: which of ready, recording, processing, paused or a failure notice.
+    /// The state an activity shows, for the trace: recording, processing, paused, a failure notice, or how ready the speech model is.
     static func describe(_ s: ListeningActivityAttributes.ContentState) -> String {
         if s.failure != nil { return "failure notice" }
         if s.paused == true { return "paused" }
-        if s.dictating { return "recording" }
-        return s.processing == true ? "processing" : "ready"
+        let readiness = s.speechReadiness ?? .unavailable
+        if s.dictating { return readiness == .ready ? "recording" : "recording (getting ready)" }
+        if s.processing == true { return "processing" }
+        switch readiness {
+        case .ready: return "ready"
+        case .loading: return "getting ready"
+        case .unavailable: return "not ready"
+        }
     }
 
     func begin(_ s: ListeningActivityAttributes.ContentState) {
@@ -124,5 +132,17 @@ final class LiveActivityController: LiveActivityDriving {
             if !open.isEmpty { AudioLog.add("live activity: ended") }
             activity = nil
         }
+    }
+
+    /// Off the main actor and not through the queue: the main thread is blocked here, so anything on it would deadlock.
+    func endBeforeExit() {
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            for a in Activity<ListeningActivityAttributes>.activities { await a.end(nil, dismissalPolicy: .immediate) }
+            done.signal()
+        }
+        let ended = done.wait(timeout: .now() + 1) == .success
+        activity = nil
+        AudioLog.add("live activity: \(ended ? "ended" : "end not confirmed") before exit")
     }
 }

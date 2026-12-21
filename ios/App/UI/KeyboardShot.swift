@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// UI-test only: the real KeyboardView and KeyboardModel hosted under a mock message field, one state per launch
-/// (`-kbstate idle|idle-off|noaccess|talking|starting|processing|status|confirm|off|failed|setup`), plus `-kbglobe` to show the
-/// globe key as it is when the host needs an input-mode switch.
+/// (`-kbstate idle|idle-off|loading|notready|noaccess|talking|starting|processing|status|status-loading|confirm|off|failed|setup`),
+/// plus `-kbglobe` to show the globe key as it is when the host needs an input-mode switch.
 struct KeyboardShot: View {
     let state: String
     @StateObject private var model = KeyboardModel.shared
@@ -30,6 +30,7 @@ struct KeyboardShot: View {
             case "starting": model.phase = .starting
             case "processing": model.phase = .processing
             case "status": model.phase = .status
+            case "status-loading": model.phase = .status
             case "off": model.phase = .off
             case "failed": model.phase = .failed("Murmur stopped before answering. Check History.")
             case "setup": model.phase = .setup
@@ -40,7 +41,8 @@ struct KeyboardShot: View {
             #endif
             default: break
             }
-            model.listening = state == "idle" || state == "status"
+            model.listening = ["idle", "loading", "notready", "status", "status-loading"].contains(state)
+            model.speechReadiness = state == "loading" || state == "status-loading" ? .loading : state == "notready" ? .unavailable : .ready
             model.listeningUntil = model.listening ? Date().addingTimeInterval(12 * 60 + 30) : nil
         }
     }
