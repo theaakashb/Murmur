@@ -192,14 +192,14 @@ private struct ListeningCard: View {
                         AudioLog.add("home: cancel tapped (session \(session.state))")
                         session.cancelDictation()
                     }
-                    .font(Fonts.body(15, .semibold)).foregroundStyle(Palette.muted).frame(minWidth: 64, minHeight: 44)
+                    .font(Fonts.body(15, .semibold)).foregroundStyle(Palette.muted).lineLimit(1).minimumScaleFactor(0.6).frame(minWidth: 64, minHeight: 44)
                     .accessibilityLabel("Cancel recording").accessibilityIdentifier("cancelRecording")
                     Spacer(minLength: 8)
                     Button("Finish") {
                         AudioLog.add("home: finish tapped (session \(session.state))")
                         session.finishDictation()
                     }
-                    .font(Fonts.body(15, .semibold)).foregroundStyle(.white)
+                    .font(Fonts.body(15, .semibold)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6)
                     .padding(.horizontal, 18).frame(minHeight: 44)
                     .background(Palette.blue, in: Capsule())
                     .accessibilityLabel("Finish recording").accessibilityIdentifier("finishRecording")

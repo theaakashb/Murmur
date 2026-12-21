@@ -203,6 +203,7 @@ final class MurmurUITests: XCTestCase {
             XCTAssertTrue(finish.waitForExistence(timeout: 10))
             shot("home-recording-" + size)
             XCTAssertTrue(finish.isHittable && cancel.isHittable, size)
+            XCTAssertLessThan(finish.frame.height, 80, "Finish stays on one line at \(size)")
             XCTAssertTrue(app.frame.contains(finish.frame) && app.frame.contains(cancel.frame), size)
             XCTAssertFalse(finish.frame.insetBy(dx: -8, dy: 0).intersects(cancel.frame), "a tap on one can land on the other at \(size)")
             app.terminate()
