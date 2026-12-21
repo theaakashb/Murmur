@@ -50,7 +50,8 @@ final class KeyboardModel: ObservableObject {
     enum Phase: Equatable { case keys, starting, talking, processing, confirm, off, setup, status, failed(String) }
     struct Undo { var typed: String; var rawTyped: String }
 
-    @Published var phase = Phase.keys
+    /// Leaving the idle screen stops a held delete at once, so it never eats into a dictation or its inserted text.
+    @Published var phase = Phase.keys { didSet { if phase != .keys { deleteUp() } } }
     @Published var style = Style.polish
     @Published var levels = [Float](repeating: 0, count: 7)
     @Published var undo: Undo?
@@ -107,6 +108,7 @@ final class KeyboardModel: ObservableObject {
 
     /// Internal seam: tests attach a fake host and an isolated store instead of the App Group container.
     func attach(host: any KeyboardHost, store injected: SharedStore?) {
+        deleteUp()   // a delete held in the last field never carries over to this one
         self.host = host
         hasFullAccess = host.hasFullAccess
         needsInputModeSwitchKey = host.needsInputModeSwitchKey
@@ -499,19 +501,21 @@ final class KeyboardModel: ObservableObject {
 
     // MARK: Keys
 
-    func type(_ s: String) { undo = nil; host?.insertText(s) }
-    func backspace() { undo = nil; host?.deleteBackward() }
+    /// The keys work on the idle screen only, whoever calls them (VoiceOver included).
+    func type(_ s: String) { guard phase == .keys else { return }; undo = nil; host?.insertText(s) }
+    func backspace() { guard phase == .keys else { return }; undo = nil; host?.deleteBackward() }
 
     private var deleteRepeat: Task<Void, Never>?
     /// Delete key down: one character now, then one every `interval` after `delay` until `deleteUp()`, like the
-    /// system delete key.
+    /// system delete key. It also ends on its own when the keyboard loses its field or moves to another one.
     func deleteDown(delay: TimeInterval = 0.4, interval: TimeInterval = 0.08) {
-        guard deleteRepeat == nil else { return }
+        guard deleteRepeat == nil, phase == .keys else { return }
+        let field = host?.documentIdentifier
         backspace()
         deleteRepeat = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-            while !Task.isCancelled {
-                self?.backspace()
+            while !Task.isCancelled, let self, self.host?.documentIdentifier == field {
+                self.backspace()
                 try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
             }
         }

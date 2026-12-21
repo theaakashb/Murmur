@@ -48,9 +48,12 @@ struct PillButton: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(Fonts.body(17, .semibold)).frame(maxWidth: .infinity, minHeight: 52)
+            .font(Fonts.body(17, .semibold)).multilineTextAlignment(.center)
+            .padding(.horizontal, 20).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 52)
             .foregroundStyle(kind == .blue ? Color.white : Palette.ground)
-            .background(kind == .blue ? Palette.blue : Palette.ink, in: Capsule())
+            // A capsule at one line; at large text sizes the label wraps and the corners stay clear of it.
+            .background(kind == .blue ? Palette.blue : Palette.ink, in: RoundedRectangle(cornerRadius: 26))
             .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
     }
 }

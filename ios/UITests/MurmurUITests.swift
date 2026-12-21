@@ -243,6 +243,16 @@ final class MurmurUITests: XCTestCase {
         shot("keyboard-idle-keys")
     }
 
+    /// While recording, the key row is off but the globe key still switches keyboards.
+    func testKeyboardGlobeStaysOnWhileRecording() {
+        let app = launch(onboarded: true, extra: ["-kbstate", "talking", "-kbglobe"])
+        XCTAssertTrue(app.staticTexts["Sam"].waitForExistence(timeout: 10))
+        let globe = app.buttons["Next keyboard"]
+        XCTAssertTrue(globe.isEnabled && globe.isHittable, "the globe key works while recording")
+        for key in ["Space", "Return"] { XCTAssertFalse(app.buttons[key].isEnabled, "\(key) is off while recording") }
+        shot("keyboard-talking-globe")
+    }
+
     /// The style menu lists the four styles and the chip follows the pick.
     func testKeyboardStyleMenu() {
         let app = launch(onboarded: true, extra: ["-kbstate", "idle"])

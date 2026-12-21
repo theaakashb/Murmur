@@ -126,6 +126,19 @@ final class RealKeyboardUITests: XCTestCase {
         let left = (field.value as? String) ?? ""
         XCTAssertTrue(left.isEmpty || left == "Message" || left.count < 8, "holding delete repeats (left: \(left))")
         shot("real-after-delete-hold")
+        // The style menu opens inside the extension, and the pick outlives this keyboard.
+        for style in ["Professional", "Natural"] {
+            host.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Style,'")).firstMatch.tap()
+            tap(host.buttons[style].firstMatch, "\(style) in the menu")
+            XCTAssertTrue(host.buttons["Style, \(style)"].waitForExistence(timeout: 5), "the chip shows \(style)")
+        }
+        host.buttons["Style, Natural"].tap()
+        XCTAssertTrue(host.buttons["Tidy"].firstMatch.waitForExistence(timeout: 5))
+        shot("real-style-menu")
+        host.buttons["Tidy"].firstMatch.tap()
+        host.terminate()
+        seed("ready")
+        openMurmur(showing: host.buttons["Style, Tidy"].firstMatch)
         host.terminate()
     }
 }

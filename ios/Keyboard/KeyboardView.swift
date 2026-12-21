@@ -242,7 +242,7 @@ private struct StylePicker: View {
 }
 
 /// The only typing keys: space, delete (repeats while held) and return, plus the globe key when the host needs an
-/// input-mode switch. They stay in place but are off while a dictation is starting or recording.
+/// input-mode switch. They stay in place but are off while a dictation is starting or recording; the globe key stays on.
 private struct KeyRow: View {
     @ObservedObject var model: KeyboardModel
     let enabled: Bool
@@ -252,15 +252,15 @@ private struct KeyRow: View {
                 GlobeKey(controller: model.inputController) { model.nextKeyboard() }
                     .frame(width: 44, height: 44)
             }
-            Key(title: "space", label: "Space") { model.type(" ") }
-            DeleteKey(model: model).frame(width: 56)
-            Key(title: "return", label: "Return", width: 80, dark: true) { model.type("\n") }
+            Group {
+                Key(title: "space", label: "Space") { model.type(" ") }
+                DeleteKey(model: model).frame(width: 56)
+                Key(title: "return", label: "Return", width: 80, dark: true) { model.type("\n") }
+            }
+            .disabled(!enabled)
+            .opacity(enabled ? 1 : 0.35)
         }
         .frame(height: 44)
-        .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.35)
-        // A disabled key may never see its touch end: stop a held delete when a dictation starts.
-        .onChange(of: enabled) { _, on in if !on { model.deleteUp() } }
     }
 }
 
@@ -284,10 +284,12 @@ private struct Key: View {
 }
 
 /// Deletes one character on touch down, then repeats while the finger stays down, like the system delete key.
+/// `onEnded` is not called when the system cancels the touch (an alert, an edge swipe), but gesture state always resets.
 private struct DeleteKey: View {
     @ObservedObject var model: KeyboardModel
     @Environment(\.isEnabled) private var enabled
     @State private var down = false
+    @GestureState private var touching = false
     var body: some View {
         Image(systemName: "delete.left").font(.system(size: 17)).foregroundStyle(.primary)
             .frame(maxWidth: .infinity).frame(height: 42)
@@ -295,15 +297,18 @@ private struct DeleteKey: View {
             .shadow(color: .black.opacity(0.25), radius: 0, y: 1)
             .frame(height: 44).contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
+                .updating($touching) { _, touching, _ in touching = true }
                 .onChanged { _ in
                     guard enabled, !down else { return }
                     down = true; Haptics.light(); model.deleteDown()
                 }
-                .onEnded { _ in down = false; model.deleteUp() })
-            .onDisappear { down = false; model.deleteUp() }
+                .onEnded { _ in release() })
+            .onChange(of: touching) { _, on in if !on { release() } }
+            .onDisappear { release() }
             .accessibilityElement().accessibilityLabel("Delete").accessibilityAddTraits(.isButton)
             .accessibilityAction { model.backspace() }
     }
+    private func release() { down = false; model.deleteUp() }
 }
 
 /// The app is ready in the background. No countdown: a ticking timer read as if Murmur were recording.
