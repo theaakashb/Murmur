@@ -267,6 +267,7 @@ final class MurmurUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Sam"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["Dictate"].exists)
         XCTAssertTrue(app.buttons["Ready in the background"].exists, "the Ready chip sits in the recording format")
+        XCTAssertGreaterThanOrEqual(app.buttons["Ready in the background"].frame.height, 44, "the Ready chip keeps its tap target")
         XCTAssertTrue(app.buttons["Style, Polish"].exists, "the style picker is back")
         for key in ["Space", "Delete", "Return"] { XCTAssertTrue(app.buttons[key].isHittable, "\(key) key") }
         XCTAssertFalse(app.buttons["Next keyboard"].exists, "no globe key when the host does not need one")

@@ -107,7 +107,7 @@ private struct Chip: View {
     var oneLine = false
     var body: some View {
         Text(title).font(.subheadline.weight(.medium)).foregroundStyle(ink)
-            .multilineTextAlignment(.center).lineLimit(oneLine ? 1 : nil).minimumScaleFactor(oneLine ? 0.6 : 1)
+            .multilineTextAlignment(.center).lineLimit(oneLine ? 1 : nil).minimumScaleFactor(oneLine ? 0.4 : 1)
             .fixedSize(horizontal: false, vertical: !oneLine)
             .dynamicTypeSize(...controlType)
             .padding(.horizontal, 12).frame(minHeight: 36)
@@ -332,13 +332,13 @@ private struct ListeningChip: View {
     var body: some View {
         HStack(spacing: 5) {
             Circle().fill(readiness == .ready ? blue : muted).frame(width: 7, height: 7)
-            Text(title).lineLimit(1).minimumScaleFactor(0.6)
+            Text(title).lineLimit(1).minimumScaleFactor(0.4)
         }
         .font(.subheadline.weight(.medium)).foregroundStyle(.primary)
         .dynamicTypeSize(...controlType)
         .padding(.horizontal, 12).frame(minHeight: 36)
         .background(chipFill, in: Capsule())
-        .frame(minHeight: 44)
+        .frame(minHeight: 44).contentShape(Rectangle())   // a plain button's tap target is its label's shape
     }
 }
 
