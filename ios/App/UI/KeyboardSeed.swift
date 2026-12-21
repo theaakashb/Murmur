@@ -4,14 +4,17 @@ import Foundation
 /// UI-test only (`-uitest -kbseed <state>`): writes the App Group files the real keyboard extension reads, so a UI test
 /// can open the extension in a host app in a known state. States: `clear` (idle, Murmur off), `ready` (idle, ready in
 /// the background), `recording` (a recording the keyboard adopts), `confirm-short` and `confirm-long` (a saved
-/// dictation the keyboard offers with "Insert this dictation?").
+/// dictation the keyboard offers with "Insert this dictation?"). `-goback` opens the go-back screen.
 enum KeyboardSeed {
     static let shortText = "See you at noon."
     static let longText = "The order shipped this morning and should arrive on Thursday. The tracking page updates once a day, so the status may lag behind. If the box is damaged, take a photo before opening it and reply to this message with the order number. Returns are free for thirty days, and the label is in the box. Thank you for your patience while the warehouse caught up after the holiday rush."
 
     @MainActor static func applyFromLaunchArguments() {
         let args = ProcessInfo.processInfo.arguments
-        guard AppEnv.uitest, let i = args.firstIndex(of: "-kbseed"), args.indices.contains(i + 1) else { return }
+        guard AppEnv.uitest else { return }
+        // `-goback`: the screen shown after the keyboard opened Murmur.
+        if args.contains("-goback") { ListeningSession.shared.cameFromKeyboard = true }
+        guard let i = args.firstIndex(of: "-kbseed"), args.indices.contains(i + 1) else { return }
         // The session writes its own (off) state when it is created: create it first so the seed is what stays.
         _ = ListeningSession.shared
         apply(args[i + 1], store: SharedStore())

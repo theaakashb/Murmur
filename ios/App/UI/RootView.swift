@@ -396,13 +396,26 @@ private struct GoBackView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var slide = false
     var body: some View {
+        let recording = session.state == .dictating
         VStack(alignment: .leading, spacing: 10) {
-            let recording = session.state == .dictating
-            Text(recording ? "Recording." : "Ready in the background.").font(Fonts.title(34)).foregroundStyle(Palette.ink).accessibilityAddTraits(.isHeader)
-            Text(recording ? "Keep talking. Tap Stop, then go back to where you were typing: the keyboard asks before it adds your text. Or tap the back control at the top left to finish in the keyboard." : "Tap the back control at the top left to go back, then tap the record button.").font(Fonts.body(17)).foregroundStyle(Palette.muted)
-            Text("You can also swipe right along the bottom edge.").font(Fonts.body(15)).foregroundStyle(Palette.muted)
-            if let error = session.lastError { Text(error).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
-            Spacer()
+            // The text scrolls at large text sizes; the buttons stay pinned below it.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    // Points at the system's back control at the top left, in its own row so it never covers the text or
+                    // the buttons at any text size. It slides left only, on one line; with Reduce Motion it stays still.
+                    Image(systemName: "arrow.left").font(.system(size: 30, weight: .semibold)).foregroundStyle(Palette.blue)
+                        .offset(x: reduceMotion || slide ? 0 : 36)
+                        .opacity(reduceMotion ? 1 : (slide ? 1 : 0.35))
+                        .frame(height: 44)
+                        .accessibilityHidden(true)
+                    Text(recording ? "Recording." : "Ready in the background.").font(Fonts.title(34)).foregroundStyle(Palette.ink).accessibilityAddTraits(.isHeader)
+                    Text(recording ? "Keep talking. Tap Stop, then go back to where you were typing: the keyboard asks before it adds your text. Or tap the back control at the top left to finish in the keyboard." : "Tap the back control at the top left to go back, then tap the record button.").font(Fonts.body(17)).foregroundStyle(Palette.muted)
+                    Text("You can also swipe right along the bottom edge.").font(Fonts.body(15)).foregroundStyle(Palette.muted)
+                    if let error = session.lastError { Text(error).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
             if recording {
                 // Same path as the keyboard's Finish: the session delivers the result once to the go-back request, which the
                 // keyboard adopts (asking first) when the user returns to their field.
@@ -412,11 +425,9 @@ private struct GoBackView: View {
                 Button("Start recording now") { Task { await session.beginForKeyboard() } }.buttonStyle(PillButton(kind: .blue))
                 Button("Stay in Murmur") { session.cameFromKeyboard = false }.font(Fonts.body(15)).foregroundStyle(Palette.blue).frame(maxWidth: .infinity, minHeight: 44)
             }
-            Image(systemName: "arrow.up.left").font(.system(size: 34, weight: .semibold)).foregroundStyle(Palette.blue)
-                .offset(x: reduceMotion ? 0 : (slide ? -70 : 70), y: reduceMotion ? 0 : (slide ? -70 : 70)).frame(maxWidth: .infinity).accessibilityHidden(true)
         }
         .padding(20).background(Palette.ground.ignoresSafeArea())
-        .onAppear { withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: false)) { slide = true } }
+        .onAppear { if !reduceMotion { withAnimation(.easeOut(duration: 1.1).repeatForever(autoreverses: false)) { slide = true } } }
         .onChange(of: scenePhase) { _, phase in if phase == .background, session.state != .dictating { session.cameFromKeyboard = false } }
         .onChange(of: session.state) { _, state in if state == .processing || state == .off { session.cameFromKeyboard = false } }
     }

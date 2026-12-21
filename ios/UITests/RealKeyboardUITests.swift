@@ -99,4 +99,32 @@ final class RealKeyboardUITests: XCTestCase {
             host.terminate()
         }
     }
+
+    /// In the real extension: a one-line offer sits centred, Insert puts it in the Messages field, and the key row's
+    /// space and delete (tap and hold) edit that field. Return is covered by the unit tests: in Messages it can send.
+    func testRealKeyboardInsertAndKeys() {
+        enableKeyboard()
+        seed("confirm-short")
+        let field = openMurmur(showing: host.staticTexts["See you at noon."].firstMatch)
+        let text = host.staticTexts["See you at noon."].firstMatch.frame
+        let title = host.staticTexts["Insert this dictation?"].firstMatch.frame
+        let insert = host.buttons["Insert"].firstMatch
+        let above = text.minY - title.maxY, below = insert.frame.minY - text.maxY
+        XCTAssertEqual(above, below, accuracy: 8, "the one-line offer is centred: \(above) pt above, \(below) pt below")
+        insert.tap()
+        let space = host.buttons["Space"].firstMatch, delete = host.buttons["Delete"].firstMatch
+        XCTAssertTrue(space.waitForExistence(timeout: 5), "back to idle with the key row")
+        XCTAssertTrue(host.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Style,'")).firstMatch.exists, "style picker on the idle screen")
+        XCTAssertEqual(field.value as? String, "See you at noon.", "Insert put the dictation in the field")
+        shot("real-inserted")
+        delete.tap()
+        XCTAssertEqual(field.value as? String, "See you at noon", "delete removes one character")
+        space.tap()
+        XCTAssertEqual(field.value as? String, "See you at noon ", "space types a space")
+        delete.press(forDuration: 2)
+        let left = (field.value as? String) ?? ""
+        XCTAssertTrue(left.isEmpty || left == "Message" || left.count < 8, "holding delete repeats (left: \(left))")
+        shot("real-after-delete-hold")
+        host.terminate()
+    }
 }

@@ -1,6 +1,12 @@
 import SwiftUI
 import UIKit
 
+extension Style {
+    var chipTitle: String {
+        switch self { case .tidy: return "Tidy"; case .strict: return "Natural"; case .polish: return "Polish"; case .professional: return "Professional" }
+    }
+}
+
 /// The field the keyboard types into, so the model can be driven by a fake host in tests.
 @MainActor
 protocol KeyboardHost: AnyObject {
@@ -173,6 +179,7 @@ final class KeyboardModel: ObservableObject {
     /// Internal seam: the view went away (another app, or the phone was locked). Tests detach their fake host.
     func detach(host c: any KeyboardHost) {
         guard let h = host, h === c else { return }
+        deleteUp()
         host = nil   // a dictation in flight keeps going; attach() decides what to do with its text
     }
 
@@ -488,6 +495,27 @@ final class KeyboardModel: ObservableObject {
         Darwin.post(Murmur.Note.resultDelivered)
         Haptics.success()
     }
+
+    // MARK: Keys
+
+    func type(_ s: String) { undo = nil; host?.insertText(s) }
+    func backspace() { undo = nil; host?.deleteBackward() }
+
+    private var deleteRepeat: Task<Void, Never>?
+    /// Delete key down: one character now, then one every `interval` after `delay` until `deleteUp()`, like the
+    /// system delete key.
+    func deleteDown(delay: TimeInterval = 0.4, interval: TimeInterval = 0.08) {
+        guard deleteRepeat == nil else { return }
+        backspace()
+        deleteRepeat = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            while !Task.isCancelled {
+                self?.backspace()
+                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+            }
+        }
+    }
+    func deleteUp() { deleteRepeat?.cancel(); deleteRepeat = nil }
 
     // MARK: Host
 

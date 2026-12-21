@@ -3,6 +3,8 @@ import SwiftUI
 private let blue = Color(red: 0x45 / 255, green: 0x68 / 255, blue: 0xE8 / 255)
 private func dyn(_ light: UIColor, _ dark: UIColor) -> Color { Color(UIColor { $0.userInterfaceStyle == .dark ? dark : light }) }
 private let chipFill = dyn(.white, UIColor(white: 0.34, alpha: 1))
+private let letterKey = dyn(.white, UIColor(white: 0.42, alpha: 1))
+private let darkKey = dyn(UIColor(red: 0.67, green: 0.69, blue: 0.73, alpha: 1), UIColor(white: 0.26, alpha: 1))
 private let muted = dyn(UIColor(red: 0.31, green: 0.35, blue: 0.30, alpha: 1), UIColor(white: 0.75, alpha: 1))
 /// The filled Finish circle and Stop chip: near-black in light mode, near-white in dark mode, so both stand out from the
 /// keyboard's background by at least 3:1 (WCAG non-text contrast). The glyph or label on them flips with it.
@@ -36,7 +38,7 @@ struct KeyboardView: View {
         .frame(height: Self.height, alignment: .top)
         .overlay(alignment: .bottomLeading) {
             // iOS requires the next-keyboard key whenever the host needs an input-mode switch (App Review 4.4.1).
-            if model.needsInputModeSwitchKey {
+            if model.needsInputModeSwitchKey, !RecordingPanel.shows(model.phase) {
                 GlobeKey(controller: model.inputController) { model.nextKeyboard() }
                     .frame(width: 44, height: 44)
                     .padding(.leading, 4)
@@ -101,9 +103,12 @@ private struct Chip: View {
     let title: String
     var fill: Color = chipFill
     var ink: Color = .primary
+    /// Top-row chips stay on one line and shrink their text instead of growing taller than the row.
+    var oneLine = false
     var body: some View {
         Text(title).font(.subheadline.weight(.medium)).foregroundStyle(ink)
-            .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            .multilineTextAlignment(.center).lineLimit(oneLine ? 1 : nil).minimumScaleFactor(oneLine ? 0.6 : 1)
+            .fixedSize(horizontal: false, vertical: !oneLine)
             .dynamicTypeSize(...controlType)
             .padding(.horizontal, 12).frame(minHeight: 36)
             .background(fill, in: Capsule())
@@ -135,7 +140,7 @@ private struct Waveform: View {
     var body: some View {
         HStack(spacing: 5) {
             ForEach(levels.indices, id: \.self) { i in
-                Capsule().fill(blue).frame(width: 5, height: 8 + CGFloat(levels[i]) * 36)
+                Capsule().fill(blue).frame(width: 5, height: 8 + CGFloat(levels[i]) * 28)
             }
         }
         .animation(.easeOut(duration: 0.1), value: levels)
@@ -151,9 +156,10 @@ private struct Waveform: View {
 private struct RecordingPanel: View {
     @ObservedObject var model: KeyboardModel
     private var recording: Bool { model.phase != .keys }
+    static func shows(_ phase: KeyboardModel.Phase) -> Bool { phase == .keys || phase == .starting || phase == .talking }
 
     var body: some View {
-        VStack(spacing: 5) {
+        VStack(spacing: 4) {
             HStack(spacing: 6) {
                 RoundButton(symbol: "xmark", label: "Cancel dictation", filled: false, disabled: !recording) { model.cancelTapped() }
                 Spacer(minLength: 0)
@@ -163,21 +169,26 @@ private struct RecordingPanel: View {
                         Chip(title: String(format: "%d:%02d", s / 60, s % 60)).monospacedDigit()
                             .accessibilityLabel("Recording time \(s) seconds")
                     }
-                } else if model.phase == .keys, model.hasFullAccess, model.listening {
-                    Button { model.statusTapped() } label: { ListeningChip() }
-                        .accessibilityLabel(ListeningChip.spoken)
-                        .accessibilityHint("Shows Stop")
+                } else if model.phase == .keys, model.hasFullAccess {
+                    HStack(spacing: 6) {
+                        StylePicker(model: model)
+                        if model.listening {
+                            Button { model.statusTapped() } label: { ListeningChip() }
+                                .accessibilityLabel(ListeningChip.spoken)
+                                .accessibilityHint("Shows Stop")
+                        }
+                    }
                 }
                 Spacer(minLength: 0)
                 RoundButton(symbol: "checkmark", label: "Finish dictation", filled: true, disabled: !recording) { model.finishTapped() }
             }
-            .frame(minHeight: 44)
+            .frame(height: 44)
             Spacer(minLength: 0)
             Group {
                 if model.phase == .keys {
                     Button { model.micTapped() } label: {
-                        Bars(heights: [9, 22, 13, 18, 7], width: 5, spacing: 3.5).foregroundStyle(.white)
-                            .frame(width: 80, height: 80)
+                        Bars(heights: [8, 20, 12, 16, 6], width: 5, spacing: 3.5).foregroundStyle(.white)
+                            .frame(width: 72, height: 72)
                             .background(blue, in: Circle())
                     }
                     .buttonStyle(.plain)
@@ -186,12 +197,14 @@ private struct RecordingPanel: View {
                     Color.clear   // keeps the waveform and label in place while recording
                 }
             }
-            .frame(height: 80)
+            .frame(height: 72)
             Waveform(levels: model.phase == .talking ? model.levels : [Float](repeating: 0, count: 7))
-                .frame(height: 44)
+                .frame(height: 36)
+            // Capped below the other controls: the record format and the key row share the keyboard's fixed height.
             Text(statusText).font(.footnote).foregroundStyle(muted)
-                .lineLimit(1).minimumScaleFactor(0.6).dynamicTypeSize(...controlType)
+                .lineLimit(1).minimumScaleFactor(0.6).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             Spacer(minLength: 0)
+            KeyRow(model: model, enabled: !recording)
         }
     }
 
@@ -204,13 +217,99 @@ private struct RecordingPanel: View {
     }
 }
 
+/// The cleanup style for the next dictation. A phone that cannot run the cleanup model offers Tidy alone: a chip
+/// with no menu.
+private struct StylePicker: View {
+    @ObservedObject var model: KeyboardModel
+    var body: some View {
+        let styles = model.availableStyles
+        if styles.count > 1 {
+            Menu {
+                ForEach(styles, id: \.self) { s in
+                    Button { model.setStyle(s) } label: {
+                        if s == model.style { Label(s.chipTitle, systemImage: "checkmark") } else { Text(s.chipTitle) }
+                    }
+                }
+            } label: { Chip(title: model.style.chipTitle + " ▾", oneLine: true) }
+                .accessibilityLabel("Style, \(model.style.chipTitle)")
+        } else {
+            Chip(title: model.style.chipTitle, oneLine: true)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Style, \(model.style.chipTitle)")
+        }
+    }
+}
+
+/// The only typing keys: space, delete (repeats while held) and return, plus the globe key when the host needs an
+/// input-mode switch. They stay in place but are off while a dictation is starting or recording.
+private struct KeyRow: View {
+    @ObservedObject var model: KeyboardModel
+    let enabled: Bool
+    var body: some View {
+        HStack(spacing: 6) {
+            if model.needsInputModeSwitchKey {
+                GlobeKey(controller: model.inputController) { model.nextKeyboard() }
+                    .frame(width: 44, height: 44)
+            }
+            Key(title: "space", label: "Space") { model.type(" ") }
+            DeleteKey(model: model).frame(width: 56)
+            Key(title: "return", label: "Return", width: 80, dark: true) { model.type("\n") }
+        }
+        .frame(height: 44)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.35)
+    }
+}
+
+private struct Key: View {
+    let title: String, label: String
+    var width: CGFloat?
+    var dark = false
+    let action: () -> Void
+    var body: some View {
+        Button { Haptics.light(); action() } label: {
+            Text(title).font(.system(size: 16)).foregroundStyle(.primary)
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .frame(maxWidth: width == nil ? .infinity : nil).frame(width: width, height: 42)
+                .background(dark ? darkKey : letterKey, in: RoundedRectangle(cornerRadius: 8))
+                .shadow(color: .black.opacity(0.25), radius: 0, y: 1)
+                .frame(height: 44).contentShape(Rectangle())   // 44 pt tap target around the 42 pt key
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
+/// Deletes one character on touch down, then repeats while the finger stays down, like the system delete key.
+private struct DeleteKey: View {
+    @ObservedObject var model: KeyboardModel
+    @Environment(\.isEnabled) private var enabled
+    @State private var down = false
+    var body: some View {
+        Image(systemName: "delete.left").font(.system(size: 17)).foregroundStyle(.primary)
+            .frame(maxWidth: .infinity).frame(height: 42)
+            .background(darkKey, in: RoundedRectangle(cornerRadius: 8))
+            .shadow(color: .black.opacity(0.25), radius: 0, y: 1)
+            .frame(height: 44).contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    guard enabled, !down else { return }
+                    down = true; Haptics.light(); model.deleteDown()
+                }
+                .onEnded { _ in down = false; model.deleteUp() })
+            .onDisappear { down = false; model.deleteUp() }
+            .accessibilityElement().accessibilityLabel("Delete").accessibilityAddTraits(.isButton)
+            .accessibilityAction { model.backspace() }
+    }
+}
+
 /// The app is ready in the background. No countdown: a ticking timer read as if Murmur were recording.
 private struct ListeningChip: View {
     static let spoken = "Ready in the background"
     var body: some View {
         HStack(spacing: 5) {
             Circle().fill(blue).frame(width: 7, height: 7)
-            Text("Ready")
+            Text("Ready").lineLimit(1).minimumScaleFactor(0.6)
         }
         .font(.subheadline.weight(.medium)).foregroundStyle(.primary)
         .dynamicTypeSize(...controlType)
@@ -246,15 +345,7 @@ private struct StatusPanel: View {
         VStack(spacing: 10) {
             Text("Ready in the background").font(.footnote).foregroundStyle(muted)
                 .fixedSize(horizontal: false, vertical: true).dynamicTypeSize(...controlType)
-            GeometryReader { geo in
-                ScrollView {
-                    Text("Murmur is ready in the background. Nothing is recorded until you tap the record button.")
-                        .font(.callout).foregroundStyle(muted).multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                        .frame(minHeight: geo.size.height, alignment: .center)
-                        .padding(.vertical, 2)
-                }
-            }
+            ScrollingText(text: "Murmur is ready in the background. Nothing is recorded until you tap the record button.", ink: muted)
             HStack(spacing: 10) {
                 Button { model.dismissPanel() } label: { Chip(title: "Stay ready") }
                 Button { model.stopListeningTapped() } label: { Chip(title: "Stop", fill: inkFill, ink: onInk) }
@@ -272,13 +363,8 @@ private struct ConfirmPanel: View {
             Text("Insert this dictation?").font(.footnote).foregroundStyle(muted)
                 .fixedSize(horizontal: false, vertical: true).dynamicTypeSize(...controlType)
             // The whole dictation wraps and scrolls in the space between the title and the buttons, so Insert and
-            // Discard stay on screen however long the dictation is or large the text size.
-            ScrollView {
-                Text(model.confirmationText).font(.callout).foregroundStyle(.primary).multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 2)
-            }
-            .frame(maxHeight: .infinity)
+            // Discard stay on screen however long the dictation is or large the text size. A short one sits centred.
+            ScrollingText(text: model.confirmationText, ink: .primary)
             HStack(spacing: 10) {
                 Button { model.confirmDiscard() } label: { Chip(title: "Discard") }
                 Button { model.confirmInsert() } label: { Chip(title: "Insert", fill: blue, ink: .white) }
@@ -295,17 +381,30 @@ private struct MessagePanel: View {
     var body: some View {
         VStack(spacing: 10) {
             // The message scrolls in the space above the button, so the button stays on screen at every text size.
-            GeometryReader { geo in
-                ScrollView {
-                    Text(text).font(.callout).foregroundStyle(muted).multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                        .frame(minHeight: geo.size.height, alignment: .center)
-                        .padding(.vertical, 2)
-                }
-            }
+            ScrollingText(text: text, ink: muted)
             Button { model.dismissPanel() } label: { Chip(title: button) }
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity).padding(.horizontal, 8)
+    }
+}
+
+/// Panel text: centred in the space it is given when it fits, wrapped in full and scrolling when it does not.
+/// The iOS 26 scroll edge effect is off: in the keyboard extension its soft edge blurred whatever text sat at the
+/// scroll view's top or bottom edge, which turned a one-line dictation into an unreadable smear.
+private struct ScrollingText: View {
+    let text: String
+    let ink: Color
+    var body: some View {
+        GeometryReader { geo in
+            ScrollView {
+                Text(text).font(.callout).foregroundStyle(ink).multilineTextAlignment(.center)
+                    .padding(.vertical, 2)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: geo.size.height, alignment: .center)
+            }
+            .scrollEdgeEffectHidden(true, for: .vertical)
+            .scrollBounceBehavior(.basedOnSize)
+        }
     }
 }
