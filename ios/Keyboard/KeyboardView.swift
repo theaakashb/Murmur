@@ -290,9 +290,9 @@ private struct StatusPanel: View {
         case .ready:
             return "Murmur is ready in the background. Nothing is recorded until you tap the record button."
         case .loading:
-            return "Murmur is loading the speech model. You can record now; the text takes a moment longer until it's ready. Nothing is recorded until you tap the record button."
+            return "The speech model is loading. You can record now, but the text will take longer. Nothing is recorded until you tap the record button."
         case .unavailable:
-            return "The speech model isn't loaded, so Murmur isn't ready yet. Tap the record button to load it. Nothing is recorded until you tap."
+            return "The speech model isn't loaded. You can still record: Murmur tries to load it while you talk. Nothing is recorded until you tap the record button."
         }
     }
 }

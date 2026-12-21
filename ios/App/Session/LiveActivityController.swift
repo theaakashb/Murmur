@@ -14,6 +14,8 @@ protocol LiveActivityDriving: AnyObject {
     /// Shows a short failure notice and returns once it was requested, so an intent can await it before returning.
     func fail(_ message: String) async
     func end()
+    /// `end()` for a process about to exit, where queued work never runs: blocks briefly until iOS has the request.
+    func endBeforeExit()
 }
 
 /// Starts, updates and ends the Live Activity. Operations run in order.
@@ -130,5 +132,17 @@ final class LiveActivityController: LiveActivityDriving {
             if !open.isEmpty { AudioLog.add("live activity: ended") }
             activity = nil
         }
+    }
+
+    /// Off the main actor and not through the queue: the main thread is blocked here, so anything on it would deadlock.
+    func endBeforeExit() {
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            for a in Activity<ListeningActivityAttributes>.activities { await a.end(nil, dismissalPolicy: .immediate) }
+            done.signal()
+        }
+        let ended = done.wait(timeout: .now() + 1) == .success
+        activity = nil
+        AudioLog.add("live activity: \(ended ? "ended" : "end not confirmed") before exit")
     }
 }

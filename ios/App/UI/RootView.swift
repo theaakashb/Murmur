@@ -52,13 +52,13 @@ enum ReadyWording {
         case .listening:
             switch speech {
             case .ready: return "Nothing is recorded until you tap the record button."
-            case .preparing, .downloading: return "Loading the speech model. You can still record; the text takes a moment longer."
+            case .preparing, .downloading: return "The speech model is loading. You can record now, but the text will take longer."
             case .unloaded: return "The speech model reloads when you dictate."
             case .failed: return "The speech model couldn't load. Record again to retry."
             case .notDownloaded: return "Download the speech model in the guide to dictate."
             }
-        case .dictating: return "Finish in the keyboard or here."
-        case .processing: return "Your text is on its way."
+        case .dictating: return speech.readiness == .loading ? "The speech model is loading, so the text will take longer. Finish in the keyboard or here." : "Finish in the keyboard or here."
+        case .processing: return speech.readiness == .loading ? "The speech model is loading, so the text will take longer." : "Your text is on its way."
         }
     }
     static func goBackTitle(recording: Bool, speech: SpeechModelState) -> String {
@@ -72,14 +72,15 @@ enum ReadyWording {
     static func goBackBody(recording: Bool, speech: SpeechModelState) -> String {
         if recording {
             return "Keep talking. Tap Stop, then go back to where you were typing: the keyboard asks before it adds your text. Or tap the back control at the top left to finish in the keyboard."
+                + (speech.readiness == .loading ? " The speech model is loading, so the text will take longer." : "")
         }
         switch speech.readiness {
         case .ready:
             return "Tap the back control at the top left to go back, then tap the record button."
         case .loading:
-            return "The speech model is still loading. Tap the back control at the top left to go back, then tap the record button; your text will take a moment longer until Murmur is ready."
+            return "Tap the back control at the top left to go back, then tap the record button. The speech model is loading, so the text will take longer."
         case .unavailable:
-            return "The speech model isn't loaded yet. Tap the back control at the top left to go back, then tap the record button to load it."
+            return "Tap the back control at the top left to go back, then tap the record button. The speech model isn't loaded; Murmur tries to load it while you talk."
         }
     }
 }

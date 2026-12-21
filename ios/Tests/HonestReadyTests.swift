@@ -1,3 +1,4 @@
+import ActivityKit
 import Combine
 import UIKit
 import XCTest
@@ -61,6 +62,7 @@ final class HonestReadyTests: XCTestCase {
         let speech: SpeechModel
         let session: ListeningSession
         let defaults: UserDefaults
+        let transcriber: ReadinessTranscriber
     }
 
     private func tempDir() -> URL {
@@ -85,7 +87,7 @@ final class HonestReadyTests: XCTestCase {
                                        copy: { _ in }, pipeline: { ReadyPipeline() }, audio: audio, defaults: defaults,
                                        live: live, postNote: Darwin.post, speech: model)
         addTeardownBlock { @MainActor in session.stop() }
-        return Rig(store: store, audio: audio, live: live, speech: model, session: session, defaults: defaults)
+        return Rig(store: store, audio: audio, live: live, speech: model, session: session, defaults: defaults, transcriber: transcriber)
     }
 
     private func waitUntil(_ condition: @escaping () -> Bool, timeout: TimeInterval = 5) async {
@@ -174,6 +176,42 @@ final class HonestReadyTests: XCTestCase {
         r.session.stop()
     }
 
+    /// "Not ready" must not last until the next dictation: the keyboard appearing reloads a freed or failed model.
+    func testTheKeyboardAppearingReloadsAFreedOrFailedModel() async throws {
+        let r = makeRig()
+        await waitUntil { r.speech.state == .ready }
+        try await r.session.start()
+        await r.speech.unload()
+        XCTAssertEqual(r.store.session.speechReadiness, .unavailable)
+        let model = KeyboardModel()   // the real ping, answered by the session in this process
+        model.attach(host: FakeKeyboardHost(documentIdentifier: UUID()), store: r.store)
+        await waitUntil { model.listening && model.speechReadiness == .ready }
+        XCTAssertTrue(model.listening)
+        XCTAssertEqual(model.speechReadiness, .ready, "the chip recovers without a dictation")
+        XCTAssertEqual(r.live.last?.speechReadiness, .ready)
+
+        let failing = makeRig(loadError: ReadinessError())
+        await waitUntil { failing.speech.state.readiness == .unavailable }
+        try await failing.session.start()
+        XCTAssertEqual(failing.store.session.speechReadiness, .unavailable)
+        failing.transcriber.loadError = nil
+        failing.store.ping = AppPing()
+        failing.session.answerPing()
+        await waitUntil { failing.store.session.speechReadiness == .ready }
+        XCTAssertEqual(failing.store.session.speechReadiness, .ready, "a failed load is tried again")
+    }
+
+    func testAPingWithTheSessionOffLoadsNothing() async {
+        let r = makeRig()
+        await waitUntil { r.speech.state == .ready }
+        await r.speech.unload()
+        r.store.ping = AppPing()
+        r.session.answerPing()
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertNotNil(r.store.pong, "the app is running, so it answers")
+        XCTAssertEqual(r.speech.state, .unloaded)
+    }
+
     // MARK: Killed app, termination, expiry, old file
 
     func testKilledAppWithoutCleanupCannotLeaveReadyShowing() {
@@ -198,7 +236,114 @@ final class HonestReadyTests: XCTestCase {
         XCTAssertFalse(model.listening, "a stale session file from a killed app must not show Ready")
         XCTAssertNil(model.listeningUntil)
         model.micTapped()
+        XCTAssertEqual(model.phase, .starting)
+        model.checkStart()
         XCTAssertEqual(host.opened, [URL(string: "murmur://listen")!], "a dead app opens Murmur instead of recording into nothing")
+    }
+
+    /// The app is alive but missed the 0.8 s window (busy, or loading the model): the tap must reach it, not open Murmur.
+    func testATapAfterAMissedPingStillReachesASlowApp() async throws {
+        let gate = ReadinessGate()
+        defer { gate.open() }
+        let r = makeRig(gate: gate)
+        try await r.session.start()
+        let model = KeyboardModel(sendPing: { store, ping in store.ping = ping })   // the answer is late
+        let host = FakeKeyboardHost(documentIdentifier: UUID())
+        model.attach(host: host, store: r.store)
+        model.pingMissed(try XCTUnwrap(r.store.ping).id)
+        XCTAssertFalse(model.listening)
+
+        model.micTapped()   // the start note reaches the real session in this process
+        XCTAssertEqual(model.phase, .starting)
+        await waitUntil { model.phase == .talking }
+        XCTAssertEqual(model.phase, .talking, "the slow app recorded")
+        XCTAssertEqual(r.session.state, .dictating)
+        XCTAssertTrue(host.opened.isEmpty, "a live session never hops to Murmur")
+        XCTAssertEqual(model.speechReadiness, .loading, "and the keyboard says the text will wait for the model")
+
+        r.audio.samples = speech
+        model.finishTapped()
+        await waitUntil { !host.inserted.isEmpty }
+        XCTAssertEqual(host.inserted, ["Ready text."], "the dictation is not lost")
+    }
+
+    /// A tap before the answer goes to the app too, and a late answer brings the chip back.
+    func testATapBeforeTheAnswerRecordsAndALateAnswerShowsTheChip() throws {
+        let store = SharedStore(dir: tempDir())
+        var s = SessionState()
+        s.listening = true; s.speechReadiness = .ready; s.expiresAt = Date().addingTimeInterval(600)
+        store.session = s
+        let model = KeyboardModel(sendPing: { store, ping in store.ping = ping })
+        let host = FakeKeyboardHost(documentIdentifier: UUID())
+        model.attach(host: host, store: store)
+        let ping = try XCTUnwrap(store.ping)
+
+        store.pong = AppPong(id: UUID())   // an answer to someone else's ping
+        model.pongArrived()
+        XCTAssertFalse(model.listening, "only the answer to this keyboard's ping counts")
+
+        model.pingMissed(ping.id)
+        XCTAssertFalse(model.listening)
+        store.pong = AppPong(id: ping.id)
+        model.pongArrived()
+        XCTAssertTrue(model.listening, "a late answer still counts")
+
+        model.detach(host: host)
+        model.attach(host: host, store: store)
+        XCTAssertFalse(model.listening, "the previous appearance's answer proves nothing about this one")
+        model.pongArrived()
+        XCTAssertFalse(model.listening)
+        model.micTapped()
+        XCTAssertEqual(model.phase, .starting, "a tap never waits for the ping")
+        XCTAssertTrue(host.opened.isEmpty)
+        model.cancelTapped()
+    }
+
+    /// The answer is on disk but its note was lost: the timeout reads it before calling the app gone.
+    func testTheTimeoutReadsAnAnswerWhoseNoteWasLost() throws {
+        let store = SharedStore(dir: tempDir())
+        var s = SessionState(); s.listening = true; s.speechReadiness = .ready
+        store.session = s
+        let model = KeyboardModel(sendPing: { store, ping in store.ping = ping; store.pong = AppPong(id: ping.id) })
+        model.attach(host: FakeKeyboardHost(documentIdentifier: UUID()), store: store)
+        XCTAssertFalse(model.listening)
+        model.pingMissed(try XCTUnwrap(store.ping).id)
+        XCTAssertTrue(model.listening)
+    }
+
+    /// iOS delivers a suspended keyboard's notes when it resumes: a state note from an app that has since been killed
+    /// must not vouch for its session file.
+    func testAReplayedStateNoteFromAKilledAppDoesNotShowReady() throws {
+        let store = SharedStore(dir: tempDir())
+        var s = SessionState()
+        s.listening = true; s.speechReadiness = .ready; s.expiresAt = Date().addingTimeInterval(600)
+        s.updatedAt = Date().addingTimeInterval(-60)
+        store.session = s
+        let model = KeyboardModel(sendPing: { store, ping in store.ping = ping })
+        model.attach(host: FakeKeyboardHost(documentIdentifier: UUID()), store: store)
+        model.sessionChanged()
+        XCTAssertFalse(model.listening, "the file is older than this appearance: the note proves nothing")
+        model.pingMissed(try XCTUnwrap(store.ping).id)
+        model.sessionChanged()
+        XCTAssertFalse(model.listening)
+
+        s.updatedAt = Date(); store.session = s   // the app came back and wrote the file
+        model.sessionChanged()
+        XCTAssertTrue(model.listening)
+    }
+
+    /// The status panel left open when the keyboard closed must not reopen saying "Ready" for an app that was killed.
+    func testAStatusPanelLeftOpenDoesNotReopen() {
+        let store = SharedStore(dir: tempDir())
+        var s = SessionState(); s.listening = true; s.speechReadiness = .ready
+        store.session = s
+        let (model, host) = liveKeyboard(store)
+        model.statusTapped()
+        XCTAssertEqual(model.phase, .status)
+        model.detach(host: host)
+        model.attach(host: host, store: store)
+        XCTAssertEqual(model.phase, .keys)
+        XCTAssertFalse(model.listening)
     }
 
     func testAppAnsweringThePingShowsReady() {
@@ -243,10 +388,45 @@ final class HonestReadyTests: XCTestCase {
         XCTAssertEqual(r.store.session.speechReadiness, .unavailable, "termination never leaves ready behind")
         XCTAssertNil(r.live.active, "the Live Activity ends with the app")
 
+        XCTAssertEqual(r.live.endsBeforeExit, 1, "queued work never runs in an exiting process: the end must be waited for")
         let model = KeyboardModel(sendPing: { store, ping in store.ping = ping })
         model.attach(host: FakeKeyboardHost(documentIdentifier: UUID()), store: r.store)
         XCTAssertFalse(model.listening)
         XCTAssertNil(r.store.ping, "no ping is sent for a session that is off")
+    }
+
+    /// Terminating mid-dictation keeps the recording for Recover, and an answer waiting for its field stays claimable.
+    func testTerminationKeepsTheRecordingAndAPendingAnswer() async throws {
+        let r = makeRig()
+        await waitUntil { r.speech.state == .ready }
+        let waiting = UUID()
+        var answer = DictationResult(raw: "earlier", cleaned: "Earlier.", style: .tidy)
+        answer.request = waiting
+        r.store.pending = answer
+        try await r.session.start()
+        r.store.request = KeyboardRequest(id: UUID(), field: UUID())
+        await r.session.beginDictation(source: .keyboard)
+        XCTAssertEqual(r.session.state, .dictating)
+        r.audio.samples = speech
+
+        NotificationCenter.default.post(name: UIApplication.willTerminateNotification, object: nil)
+        XCTAssertFalse(r.store.session.listening, "written before the notification returns")
+        XCTAssertEqual(r.store.pending?.request, waiting, "the earlier answer is still there")
+        XCTAssertEqual(r.store.pending?.cleaned, "Earlier.")
+        await r.session.recoveryScanned()
+        XCTAssertEqual(r.session.recoverable.count, 1, "the recording can be recovered on Home")
+    }
+
+    /// The real ActivityKit path: the activity is gone when the call returns, with the main thread never yielding.
+    func testEndBeforeExitEndsARealLiveActivitySynchronously() async throws {
+        try XCTSkipUnless(ActivityAuthorizationInfo().areActivitiesEnabled, "Live Activities are off on this simulator")
+        let live = LiveActivityController()
+        let up = await live.ensureActive(.init(expiresAt: nil, dictating: false, speechReadiness: .ready))
+        try XCTSkipUnless(up, "iOS refused the activity")
+        func open() -> Int { Activity<ListeningActivityAttributes>.activities.filter { $0.activityState == .active }.count }
+        XCTAssertGreaterThan(open(), 0)
+        live.endBeforeExit()
+        XCTAssertEqual(open(), 0)
     }
 
     func testExpiredSessionIsNeverProbedOrShownReady() {

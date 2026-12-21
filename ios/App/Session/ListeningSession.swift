@@ -96,6 +96,7 @@ final class ListeningSession: ObservableObject {
     /// The speech model's readiness as last written to the shared session and Live Activity: only a loaded model is "ready".
     private var speechReadiness: SpeechReadiness = .unavailable
     private var speechCancellable: AnyCancellable?
+    private let speech: SpeechModel?
 
     init(store: SharedStore,
          archive: RecordingArchive = RecordingArchive(),
@@ -115,6 +116,7 @@ final class ListeningSession: ObservableObject {
         self.coldStartEnabled = coldStartEnabled
         self.archive = archive
         self.live = live ?? LiveActivityController()
+        self.speech = speech
         self.speechReadiness = speech?.state.readiness ?? .unavailable
         self.defaults = defaults
         self.deliveryLifetime = deliveryLifetime
@@ -606,11 +608,14 @@ final class ListeningSession: ObservableObject {
         live.update(liveState)
     }
 
-    /// Answers the keyboard's liveness ping while this process is running, even with the session off.
+    /// Answers the keyboard's liveness ping while this process is running, even with the session off. The Murmur keyboard
+    /// only records, so its appearance is also the moment to reload a model that memory pressure freed or that failed to
+    /// load: "Not ready" clears by itself instead of lasting until the next dictation. One attempt per appearance.
     func answerPing(now: Date = Date()) {
         guard let ping = store.ping, now.timeIntervalSince(ping.at) < 5 else { return }
         store.pong = AppPong(id: ping.id, at: now)
         postNote(Murmur.Note.pong)
+        if state != .off { speech?.startPreparing() }
     }
 
     /// The app is terminating: persist the session off (never "ready") and end the Live Activity so a stale file
@@ -626,7 +631,7 @@ final class ListeningSession: ObservableObject {
             store.session = s
             postNote(Murmur.Note.stateChanged)
         }
-        if !wasOn { live.end() }
+        live.endBeforeExit()
         AudioLog.add("terminate: session off")
     }
 

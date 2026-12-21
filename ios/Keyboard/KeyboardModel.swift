@@ -85,6 +85,7 @@ final class KeyboardModel: ObservableObject {
     private var pingID: UUID?                 // the ping still waiting for its answer
     private var lastPingID: UUID?             // the ping this appearance sent; a late pong within freshness still counts
     private var pingTimeoutWork: DispatchWorkItem?
+    private var appearedAt = Date()           // a state note counts as a sign of life only for a file written since then
     private let sendPing: (SharedStore, AppPing) -> Void
     private var sawDictating = false
     /// Whether the Control Center cold-start prototype is on (App Group setting). Only then does the keyboard
@@ -130,6 +131,7 @@ final class KeyboardModel: ObservableObject {
             SharedStore(dir: dir).write(KeyboardSeen(seen: true, fullAccess: hasFullAccess), "keyboard.json")
         }
         if !cleanupSupported() { style = .tidy }
+        if phase == .status { phase = .keys }   // left open last time: it must not speak for an app not yet checked
         if let s = store?.session {
             if phase == .keys { style = cleanupSupported() ? s.style : .tidy }
             sessionAppeared(s)
@@ -212,6 +214,7 @@ final class KeyboardModel: ObservableObject {
     /// "listening" and "ready" on disk until expiry. Ask the app to answer a ping; until it does, nothing says Ready.
     private func sessionAppeared(_ s: SessionState) {
         pingTimeoutWork?.cancel(); pingTimeoutWork = nil; pingID = nil; lastPingID = nil; alive = nil
+        appearedAt = Date()
         readListening(s)
         let live = s.listening && (s.expiresAt.map { $0 > Date() } ?? true)
         guard live, let store else { return }
@@ -234,8 +237,10 @@ final class KeyboardModel: ObservableObject {
         readListening(store.session)
     }
 
-    /// No answer in time: the app is not running, so a stale session file must not leave "Ready" on screen.
+    /// No answer in time: the app is gone or slow, so nothing says Ready. Only the chip follows this: a tap still asks
+    /// the app to record and lets `checkStart` decide, so a slow app is never treated as dead.
     func pingMissed(_ id: UUID) {
+        pongArrived()   // the answer may be on disk with its note late or lost
         guard pingID == id else { return }
         pingTimeoutWork = nil; pingID = nil
         alive = false
@@ -300,7 +305,7 @@ final class KeyboardModel: ObservableObject {
         guard let store, hasFullAccess else { phase = .setup; return }
         guard !awaiting else { return }   // a second tap never replaces an in-flight request
         let s = store.session
-        guard s.listening, s.expiresAt.map({ $0 > Date() }) ?? true, alive != false else { openApp(); return }
+        guard s.listening, s.expiresAt.map({ $0 > Date() }) ?? true else { openApp(); return }
         // Another keyboard's request is still being recorded or processed: leave it alone.
         // A session file whose heartbeat is stale belongs to an app that was killed mid-dictation:
         // fall through to the start + watchdog path, which opens Murmur instead of dead-ending the mic.
@@ -368,9 +373,13 @@ final class KeyboardModel: ObservableObject {
 
     func sessionChanged() {
         guard let s = store?.session else { return }
-        // The app wrote this note: it is running, so the session file can be trusted without waiting for a pong.
-        pingTimeoutWork?.cancel(); pingTimeoutWork = nil; pingID = nil
-        alive = true
+        // A note can be a replay: iOS holds notes for a suspended keyboard, so one from an app that has since died can
+        // arrive after the keyboard reappears. Only a file written since then (whole seconds on disk) proves the app
+        // is running; otherwise the ping decides.
+        if let written = s.updatedAt, written >= appearedAt.addingTimeInterval(-1) {
+            pingTimeoutWork?.cancel(); pingTimeoutWork = nil; pingID = nil
+            alive = true
+        }
         readListening(s)
         switch phase {
         case .starting:

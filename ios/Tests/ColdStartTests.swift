@@ -68,6 +68,8 @@ final class RecordingLiveActivity: LiveActivityDriving {
         failures.append(message); active = nil; notice = message
     }
     func end() { ends += 1; active = nil; notice = nil }
+    private(set) var endsBeforeExit = 0
+    func endBeforeExit() { endsBeforeExit += 1; active = nil; notice = nil }
 }
 
 private final class FailingAudio: SessionAudio {
