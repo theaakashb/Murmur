@@ -3,6 +3,7 @@ import AppIntents
 /// Control Center / Action button entry: starts a keyboard-adopted recording without opening Murmur.
 /// `AudioRecordingIntent` marks the intent as starting microphone capture; `LiveActivityIntent` lets it run
 /// in the app process (launched in the background when needed) and start the Live Activity.
+/// Kept for Shortcuts ("Record for Murmur") and existing setups; the control itself uses `ColdStartToggleIntent`.
 struct ColdStartRecordingIntent: AudioRecordingIntent, LiveActivityIntent {
     static let title: LocalizedStringResource = "Record for Murmur"
     static let description = IntentDescription("Starts a Murmur recording for the keyboard without opening the app.")
@@ -11,6 +12,31 @@ struct ColdStartRecordingIntent: AudioRecordingIntent, LiveActivityIntent {
     @MainActor func perform() async throws -> some IntentResult {
         #if !WIDGET_EXTENSION
         try await ColdStartController.shared.start()
+        #endif
+        return .result()
+    }
+}
+
+/// The Murmur Recording control toggle: `true` starts a recording, `false` finishes it and delivers the text.
+/// `SetValueIntent` gives the toggle its value; `AudioRecordingIntent` marks it as recording audio, so the start
+/// path must put its Live Activity up before the microphone opens and before `perform()` returns, and the stop path
+/// must never return with an active audio session and no Live Activity; `LiveActivityIntent` runs the intent in the
+/// app process (launched in the background when needed) and lets it start the Live Activity.
+struct ColdStartToggleIntent: SetValueIntent, AudioRecordingIntent, LiveActivityIntent {
+    static let title: LocalizedStringResource = "Murmur Recording"
+    static let description = IntentDescription("Starts and finishes a Murmur recording for the keyboard without opening the app.")
+    static let openAppWhenRun = false
+    static let isDiscoverable = false   // the control's toggle action; Shortcuts keeps "Record for Murmur"
+
+    @Parameter(title: "Recording")
+    var value: Bool
+
+    init() {}
+    init(value: Bool) { self.value = value }
+
+    @MainActor func perform() async throws -> some IntentResult {
+        #if !WIDGET_EXTENSION
+        try await ColdStartController.shared.setRecording(value)
         #endif
         return .result()
     }
@@ -28,6 +54,7 @@ struct FinishDictationIntent: LiveActivityIntent {
         await MainActor.run {
             AudioLog.add("finish tapped in the Live Activity (app \(AppLifecycleLog.state), session \(ListeningSession.shared.state))")
             ListeningSession.shared.finishDictation()
+            AudioLog.add("finish: requested from the Live Activity, session \(ListeningSession.shared.state)")
         }
         #endif
         return .result()

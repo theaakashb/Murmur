@@ -14,6 +14,18 @@ enum KeyboardSeed {
         guard AppEnv.uitest else { return }
         // `-goback`: the screen shown after the keyboard opened Murmur.
         if args.contains("-goback") { ListeningSession.shared.cameFromKeyboard = true }
+        // `-activitystate`: the Live Activity's content in one state, drawn with the Control Center switch on.
+        if args.contains("-activitystate") { ColdStartFeature.setEnabled(true) }
+        // `-homestate recording|processing|listening|off`: Home in a given session state without audio or models.
+        if let i = args.firstIndex(of: "-homestate"), args.indices.contains(i + 1) {
+            _ = ListeningSession.shared
+            switch args[i + 1] {
+            case "recording": ListeningSession.shared.debugUITestEnter(.dictating)
+            case "processing": ListeningSession.shared.debugUITestEnter(.processing)
+            case "listening": ListeningSession.shared.debugUITestEnter(.listening)
+            default: ListeningSession.shared.debugUITestEnter(.off)
+            }
+        }
         guard let i = args.firstIndex(of: "-kbseed"), args.indices.contains(i + 1) else { return }
         // The session writes its own (off) state when it is created: create it first so the seed is what stays.
         _ = ListeningSession.shared

@@ -159,7 +159,9 @@ final class ColdStartTests: XCTestCase {
             begin: { try await h.session.beginColdStart() },
             showFailure: { messages.failures.append($0); await h.session.showFailureNotice($0) },
             noteError: { h.session.noteError($0); messages.notes.append($0) },
-            speechFilesPresent: { filesPresent }
+            speechFilesPresent: { filesPresent },
+            state: { h.session.state },
+            finishRecording: { try await h.session.finishControlRecording() }
         ))
         return (controller, messages)
     }
@@ -986,13 +988,431 @@ final class ColdStartTests: XCTestCase {
         let onProcessing = ListeningActivityPresentation(state: processing, coldStart: true)
         XCTAssertEqual(onProcessing.title, "Murmur is writing it down")
         XCTAssertEqual(onProcessing.compactSymbol, "ellipsis")
-        XCTAssertEqual(onProcessing.action, .stop)
+        XCTAssertEqual(onProcessing.action, .none, "no action while processing: a second tap must never reach Stop")
         XCTAssertEqual(onProcessing.detail, .processing)
+        let onPausedProcessing = ListeningActivityPresentation(state: .init(expiresAt: nil, dictating: false, processing: true, paused: true), coldStart: true)
+        XCTAssertEqual(onPausedProcessing.action, .none, "still no action while a paused dictation is processing")
+        let onPausedRecording = ListeningActivityPresentation(state: .init(expiresAt: nil, dictating: true, paused: true), coldStart: true)
+        XCTAssertEqual(onPausedRecording.action, .stop, "Stop stays available while a recording is paused")
         let onFailed = ListeningActivityPresentation(state: failed, coldStart: true)
         XCTAssertEqual(onFailed.title, "Murmur couldn't record")
         XCTAssertEqual(onFailed.symbol, "exclamationmark.triangle")
         XCTAssertEqual(onFailed.action, .none)
         XCTAssertEqual(onFailed.detail, .failure("Microphone access is off."))
         XCTAssertFalse(FinishDictationIntent.isDiscoverable, "the prototype Finish intent is hidden from Shortcuts")
+    }
+
+    // MARK: Control toggle: on starts, off finishes and delivers
+
+    /// The control is a stateful toggle: on starts a recording (Live Activity up before the microphone and before
+    /// returning), off finishes it, the activity stays up through processing with no action, and the text is delivered.
+    func testControlToggleStartsAndFinishesWithItsTextDelivered() async throws {
+        let h = makeSession(root: tempDir())
+        let (controller, messages) = makeController(h)
+        try await controller.setRecording(true)
+        XCTAssertEqual(h.session.state, .dictating)
+        let req = try XCTUnwrap(h.store.request)
+        XCTAssertNil(req.field)
+        XCTAssertEqual(h.live.active?.dictating, true, "the Live Activity is up before perform() returns")
+        h.audio.samples = speech
+        try await controller.setRecording(false)
+        XCTAssertEqual(h.session.state, .processing, "off finishes the recording and starts processing")
+        XCTAssertEqual(h.live.active?.processing, true, "the activity stays up through processing")
+        let p = ListeningActivityPresentation(state: try XCTUnwrap(h.live.active), coldStart: true)
+        XCTAssertEqual(p.action, .none, "no Stop where Finish was while processing")
+        await waitUntil { h.session.state != .processing }
+        XCTAssertEqual(h.store.pending?.request, req.id)
+        XCTAssertEqual(h.store.pending?.cleaned, "Cold start.")
+        XCTAssertNil(h.store.pending?.failure)
+        XCTAssertTrue(messages.failures.isEmpty)
+        XCTAssertEqual(h.session.state, .listening, "stay ready stays on")
+        h.session.stop()
+    }
+
+    /// Double and repeated taps never lose the dictation: the off tap finishes it once, and taps while processing
+    /// leave it to deliver.
+    func testRepeatedOffTapsNeverLoseTheDictation() async throws {
+        let h = makeSession(root: tempDir(), pipeline: { ColdSlowPipeline(delay: 150_000_000) })
+        let (controller, _) = makeController(h)
+        try await controller.setRecording(true)
+        let req = try XCTUnwrap(h.store.request)
+        h.audio.samples = speech
+        try await controller.setRecording(false)
+        XCTAssertEqual(h.session.state, .processing)
+        try await controller.setRecording(false)   // a third tap while processing
+        try await controller.setRecording(false)
+        XCTAssertEqual(h.session.state, .processing, "taps while processing must not abort it")
+        await waitUntilDelivery(h, req)
+        XCTAssertEqual(h.store.pending?.cleaned, "Cold start.")
+        XCTAssertNil(h.store.pending?.failure, "the dictation was lost to a repeated tap")
+        XCTAssertEqual(h.store.history.filter { $0.request == req.id }.count, 1, "delivered exactly once")
+        h.session.stop()
+    }
+
+    /// A recording started from anywhere else (Home, the keyboard) puts the control on; an on tap while it records
+    /// leaves it alone, and the off tap finishes and delivers it.
+    func testToggleOnWhileAlreadyRecordingStaysOnAndLeavesTheRecordingAlone() async throws {
+        let h = makeSession(root: tempDir())
+        try await h.session.start()
+        await h.session.beginDictation(source: .app)
+        XCTAssertEqual(h.session.state, .dictating)
+        let (controller, messages) = makeController(h)
+        try await controller.setRecording(true)
+        XCTAssertEqual(h.session.state, .dictating, "an on tap must not restart or disturb a running recording")
+        XCTAssertTrue(messages.failures.isEmpty)
+        h.audio.samples = speech
+        try await controller.setRecording(false)
+        await waitUntil { h.session.state != .processing }
+        XCTAssertEqual(h.session.lastResult?.cleaned, "Cold start.", "an app dictation delivers to the clipboard as usual")
+        XCTAssertNil(h.session.lastError)
+        h.session.stop()
+    }
+
+    func testToggleOnWhileProcessingIsRefusedWithoutDisturbingTheDelivery() async throws {
+        let h = makeSession(root: tempDir(), pipeline: { ColdSlowPipeline(delay: 150_000_000) })
+        let (controller, _) = makeController(h)
+        try await controller.setRecording(true)
+        let req = try XCTUnwrap(h.store.request)
+        h.audio.samples = speech
+        h.session.finishDictation()
+        await assertThrows(.alreadyRecording) { try await controller.setRecording(true) }
+        await waitUntil { h.session.state != .processing }
+        XCTAssertEqual(h.store.pending?.request, req.id)
+        XCTAssertEqual(h.store.pending?.cleaned, "Cold start.")
+        h.session.stop()
+    }
+
+    // MARK: The stop path never returns with audio active and no Live Activity
+
+    /// A keyboard-started recording in the listening window has no Live Activity (the previous one ended on
+    /// delivery). The toggle's off tap must put one up before returning: an `AudioRecordingIntent` that returns
+    /// with an active audio session and no Live Activity ends the app.
+    func testToggleOffKeepsALiveActivityUpWhenTheRecordingHadNone() async throws {
+        let h = makeSession(root: tempDir())
+        try await h.session.start()
+        h.live.end()
+        let req = UUID()
+        h.store.request = KeyboardRequest(id: req, field: UUID())
+        await h.session.beginDictation(source: .keyboard)
+        XCTAssertEqual(h.session.state, .dictating)
+        XCTAssertNil(h.live.active)
+        h.audio.samples = speech
+        let (controller, _) = makeController(h)
+        try await controller.setRecording(false)
+        XCTAssertNotNil(h.live.active, "the activity is up before the intent returns")
+        XCTAssertEqual(h.session.state, .processing)
+        await waitUntil { h.session.state != .processing }
+        XCTAssertEqual(h.store.pending?.request, req)
+        h.session.stop()
+    }
+
+    /// A stale off tap (the recording ended just before the tap landed) leaves listening alone and still makes
+    /// sure an activity is on screen before returning.
+    func testToggleOffWhileListeningEnsuresAnActivityBeforeReturning() async throws {
+        let h = makeSession(root: tempDir())
+        try await h.session.start()
+        h.live.end()
+        let (controller, _) = makeController(h)
+        try await controller.setRecording(false)
+        XCTAssertEqual(h.session.state, .listening, "a stale off tap does not stop listening")
+        XCTAssertNotNil(h.live.active)
+        h.session.stop()
+    }
+
+    /// When iOS refuses an activity and there is a recording to keep, the intent throws instead of returning
+    /// normally: a thrown error skips the check, and the recording carries on.
+    func testToggleOffWhenIOSRefusesAnActivityKeepsTheRecording() async throws {
+        let h = makeSession(root: tempDir())
+        try await h.session.start()
+        h.live.end()
+        let req = UUID()
+        h.store.request = KeyboardRequest(id: req, field: UUID())
+        await h.session.beginDictation(source: .keyboard)
+        h.live.refuse = true
+        let (controller, _) = makeController(h)
+        await assertThrows(.liveActivityRefused) { try await controller.setRecording(false) }
+        XCTAssertEqual(h.session.state, .dictating, "the recording is kept rather than returning unsafe")
+        XCTAssertTrue(h.audio.capturing)
+        h.live.refuse = false
+        h.audio.samples = speech
+        try await controller.setRecording(false)
+        XCTAssertEqual(h.session.state, .processing)
+        await waitUntil { h.session.state != .processing }
+        XCTAssertEqual(h.store.pending?.request, req)
+        h.session.stop()
+    }
+
+    /// With nothing recording, a refused activity stops listening so the audio session is off before returning.
+    func testToggleOffWhileListeningStopsListeningWhenNoActivityCanBeShown() async throws {
+        let h = makeSession(root: tempDir())
+        try await h.session.start()
+        h.live.end()
+        h.live.refuse = true
+        let (controller, _) = makeController(h)
+        try await controller.setRecording(false)
+        XCTAssertEqual(h.session.state, .off)
+        XCTAssertFalse(h.audio.started)
+    }
+
+    /// A recording keeps processing while an activity is refused: the throw keeps the app alive and the text delivers.
+    func testToggleOffDuringProcessingWhenActivityIsRefusedStillDelivers() async throws {
+        let h = makeSession(root: tempDir(), pipeline: { ColdSlowPipeline(delay: 150_000_000) })
+        let (controller, _) = makeController(h)
+        try await controller.setRecording(true)
+        let req = try XCTUnwrap(h.store.request)
+        h.audio.samples = speech
+        h.session.finishDictation()
+        h.live.refuse = true
+        await assertThrows(.liveActivityRefused) { try await controller.setRecording(false) }
+        XCTAssertEqual(h.session.state, .processing)
+        await waitUntil { h.session.state != .processing }
+        XCTAssertEqual(h.store.pending?.request, req.id)
+        XCTAssertEqual(h.store.pending?.cleaned, "Cold start.")
+        h.session.stop()
+    }
+
+    // MARK: Stop (Live Activity) finishes and delivers first, then stops
+
+    func testStopDuringRecordingFinishesAndDeliversThenStops() async throws {
+        let h = makeSession(root: tempDir())
+        let (controller, _) = makeController(h)
+        try await controller.setRecording(true)
+        let req = try XCTUnwrap(h.store.request)
+        h.audio.samples = speech
+        h.session.stopStayingReady()
+        XCTAssertEqual(h.session.state, .processing, "Stop finishes the recording instead of discarding it")
+        await waitUntil { h.session.state != .processing }
+        XCTAssertEqual(h.store.pending?.request, req.id)
+        XCTAssertEqual(h.store.pending?.cleaned, "Cold start.")
+        XCTAssertNil(h.store.pending?.failure)
+        XCTAssertEqual(h.session.state, .off, "and then the session stops")
+    }
+
+    func testStopDuringProcessingWaitsForTheDeliveryThenStops() async throws {
+        let h = makeSession(root: tempDir(), pipeline: { ColdSlowPipeline(delay: 150_000_000) })
+        let (controller, _) = makeController(h)
+        try await controller.setRecording(true)
+        let req = try XCTUnwrap(h.store.request)
+        h.audio.samples = speech
+        h.session.finishDictation()
+        h.session.stopStayingReady()
+        XCTAssertEqual(h.session.state, .processing)
+        await waitUntil { h.session.state != .processing }
+        XCTAssertEqual(h.store.pending?.request, req.id)
+        XCTAssertEqual(h.store.pending?.cleaned, "Cold start.")
+        XCTAssertNil(h.store.pending?.failure, "Stop during processing aborted the dictation")
+        XCTAssertEqual(h.session.state, .off)
+    }
+
+    func testStopWhileIdleStillStopsAtOnce() async throws {
+        let h = makeSession(root: tempDir())
+        try await h.session.start()
+        h.session.stopStayingReady()
+        XCTAssertEqual(h.session.state, .off)
+        XCTAssertFalse(h.audio.started)
+    }
+
+    // MARK: The control's value and reloads
+
+    func testControlIsOnOnlyWhileAHeartbeatFreshRecordingIsRunning() {
+        var s = SessionState(); s.dictating = true; s.updatedAt = Date()
+        XCTAssertTrue(ColdStartFeature.isRecording(s))
+        XCTAssertFalse(ColdStartFeature.isRecording(s, now: Date().addingTimeInterval(ColdStartFeature.heartbeatFreshness + 1)), "a stale heartbeat is not believed")
+        s.updatedAt = nil
+        XCTAssertFalse(ColdStartFeature.isRecording(s), "no heartbeat, not believed")
+        s = SessionState(); s.listening = true; s.updatedAt = Date()
+        XCTAssertFalse(ColdStartFeature.isRecording(s), "idle listening is off")
+    }
+
+    func testControlReloadsWhenRecordingStartsAndEndsAndNotOnIdleTicks() async throws {
+        let root = tempDir()
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        KeepListening.fifteen.store(defaults)
+        let store = SharedStore(dir: root.appendingPathComponent("shared"))
+        let audio = FakeSessionAudio()
+        var reloads: [Bool] = []
+        let session = ListeningSession(store: store, archive: RecordingArchive(directory: root.appendingPathComponent("audio")),
+                                       copy: { _ in }, pipeline: { ColdPipeline() }, audio: audio, defaults: defaults,
+                                       live: RecordingLiveActivity(), coldStartEnabled: { true },
+                                       reloadControl: { reloads.append(store.session.dictating) })
+        addTeardownBlock { @MainActor in session.stop() }
+        let controller = ColdStartController(dependencies: .init(
+            enabled: { true }, micPermission: { .granted }, speechModelState: { .ready }, liveActivitiesEnabled: { true },
+            begin: { try await session.beginColdStart() }, showFailure: { await session.showFailureNotice($0) },
+            noteError: { session.noteError($0) }, state: { session.state },
+            finishRecording: { try await session.finishControlRecording() }))
+        try await controller.setRecording(true)
+        XCTAssertEqual(reloads, [true], "the control turns on when recording starts")
+        audio.samples = speech
+        try await controller.setRecording(false)
+        XCTAssertEqual(reloads, [true, false], "and off when the recording ends")
+        await waitUntil { session.state != .processing }
+        session.tick(now: Date().addingTimeInterval(1))
+        XCTAssertEqual(reloads, [true, false], "idle ticks and settling do not reload the control")
+        // A keyboard recording turns it on and cancelling turns it off too.
+        store.request = KeyboardRequest(id: UUID(), field: UUID())
+        await session.beginDictation(source: .keyboard)
+        XCTAssertEqual(reloads, [true, false, true])
+        session.cancelDictation()
+        XCTAssertEqual(reloads, [true, false, true, false])
+        session.stop()
+    }
+
+    func testToggleIntentCarriesTheNewValue() {
+        XCTAssertTrue(ColdStartToggleIntent(value: true).value)
+        XCTAssertFalse(ColdStartToggleIntent(value: false).value)
+        XCTAssertFalse(ColdStartToggleIntent.openAppWhenRun)
+    }
+
+    // MARK: Cancel of a cold start (the iOS check right after perform() returns)
+
+    /// A Control start that opened the session ends with its canceled recording: audio off and no activity, so an
+    /// active audio session can never outlive the start intent without its Live Activity.
+    func testCancelOfAColdStartThatStartedTheSessionStopsIt() async throws {
+        let h = makeSession(root: tempDir())
+        let (controller, _) = makeController(h)
+        try await controller.setRecording(true)
+        XCTAssertEqual(h.session.state, .dictating)
+        h.session.cancelDictation()
+        XCTAssertEqual(h.session.state, .off)
+        XCTAssertFalse(h.audio.started)
+        XCTAssertNil(h.live.active)
+    }
+
+    func testCancelOfAColdStartOnAReadySessionLeavesItListening() async throws {
+        let h = makeSession(root: tempDir())
+        try await h.session.start()
+        let (controller, _) = makeController(h)
+        try await controller.setRecording(true)
+        h.session.cancelDictation()
+        XCTAssertEqual(h.session.state, .listening, "the user's own session stays ready")
+        XCTAssertEqual(h.live.active?.dictating, false, "the activity stays up, showing Ready, rather than ending with the audio on")
+        XCTAssertEqual(h.live.ends, 0)
+        h.session.stop()
+    }
+
+    // MARK: Keyboard adoption when the host gives no documentIdentifier, and the trace for a refusal
+
+    /// Some hosts report no `documentIdentifier` (nil on some iOS 27 hosts). A recording opened from the Control is
+    /// still adopted, shown with Finish and Cancel, and its text inserted after the confirm prompt.
+    func testKeyboardAdoptsAControlRecordingWhenTheHostHasNoDocumentIdentifier() async throws {
+        let h = makeSession(root: tempDir())
+        let (controller, _) = makeController(h)
+        try await controller.setRecording(true)
+        let req = try XCTUnwrap(h.store.request)
+        let model = KeyboardModel(coldStartEnabled: { true })
+        let host = FakeKeyboardHost(documentIdentifier: nil)
+        model.attach(host: host, store: h.store)
+        XCTAssertEqual(model.phase, .talking, "a host with no documentIdentifier still adopts the recording: \(h.store.keyboardLog)")
+        XCTAssertTrue(h.store.keyboardLog.contains("adopted \(KeyboardModel.short(req.id)) while recording (no document id)"), h.store.keyboardLog)
+        h.audio.samples = speech
+        model.finishTapped()
+        h.session.keyboardCommand(finish: true)
+        model.sessionChanged()
+        XCTAssertEqual(model.phase, .processing)
+        await waitUntil { h.store.pending?.request == req.id }
+        model.resultReady()
+        XCTAssertEqual(model.phase, .confirm)
+        model.confirmInsert()
+        XCTAssertEqual(host.inserted, ["Cold start."])
+        XCTAssertNil(h.store.request)
+        XCTAssertTrue(h.store.keyboardLog.contains("inserted \(KeyboardModel.short(req.id))"), h.store.keyboardLog)
+        h.session.stop()
+    }
+
+    /// The stand-in field lasts only for one keyboard appearance: when the keyboard goes, the request is handed back
+    /// as fieldless, and the next appearance adopts the recording again instead of losing its text.
+    func testKeyboardWithNoDocumentIdentifierReAdoptsAfterTheKeyboardReappears() async throws {
+        let h = makeSession(root: tempDir())
+        let (controller, _) = makeController(h)
+        try await controller.setRecording(true)
+        let req = try XCTUnwrap(h.store.request)
+        let model = KeyboardModel(coldStartEnabled: { true })
+        let first = FakeKeyboardHost(documentIdentifier: nil)
+        model.attach(host: first, store: h.store)
+        XCTAssertEqual(model.phase, .talking)
+        model.detach(host: first)
+        XCTAssertNil(h.store.request?.field, "the stand-in field is handed back when the keyboard goes")
+        let second = FakeKeyboardHost(documentIdentifier: nil)
+        model.attach(host: second, store: h.store)
+        XCTAssertEqual(model.phase, .talking, "\(h.store.keyboardLog)")
+        h.audio.samples = speech
+        model.finishTapped()
+        h.session.keyboardCommand(finish: true)
+        model.sessionChanged()
+        await waitUntil { h.store.pending?.request == req.id }
+        model.resultReady()
+        XCTAssertEqual(model.phase, .confirm, "\(h.store.keyboardLog)")
+        model.confirmInsert()
+        XCTAssertEqual(second.inserted, ["Cold start."])
+        XCTAssertTrue(first.inserted.isEmpty)
+        h.session.stop()
+    }
+
+    /// A fieldless request that is present and not adopted now always says why in the keyboard trace: flag off,
+    /// stale heartbeat, or a keyboard busy with another request.
+    func testKeyboardLogsWhyAFieldlessRecordingWasNotAdopted() async throws {
+        do {
+            let h = makeSession(root: tempDir(), pipeline: { ColdSlowPipeline(delay: 300_000_000) })
+            let (controller, _) = makeController(h)
+            try await controller.start()
+            h.audio.samples = speech
+            h.session.finishDictation()
+            XCTAssertEqual(h.session.state, .processing)
+            let model = KeyboardModel(coldStartEnabled: { false })
+            model.attach(host: FakeKeyboardHost(documentIdentifier: UUID()), store: h.store)
+            XCTAssertEqual(model.phase, .keys)
+            XCTAssertTrue(h.store.keyboardLog.contains("not adopted "), h.store.keyboardLog)
+            XCTAssertTrue(h.store.keyboardLog.contains("Control Center recording is off"), h.store.keyboardLog)
+            h.session.stop()
+        }
+        do {
+            let h = makeSession(root: tempDir(), pipeline: { ColdSlowPipeline(delay: 300_000_000) })
+            let (controller, _) = makeController(h)
+            try await controller.start()
+            let req = try XCTUnwrap(h.store.request)
+            h.audio.samples = speech
+            h.session.finishDictation()
+            var s = h.store.session
+            s.updatedAt = Date().addingTimeInterval(-30)
+            h.store.session = s
+            let model = KeyboardModel(coldStartEnabled: { true })
+            model.attach(host: FakeKeyboardHost(documentIdentifier: UUID()), store: h.store)
+            XCTAssertEqual(model.phase, .keys)
+            XCTAssertTrue(h.store.keyboardLog.contains("not adopted \(KeyboardModel.short(req.id)): session heartbeat stale"), h.store.keyboardLog)
+            h.session.stop()
+        }
+    }
+
+    /// A Control recording that starts while the keyboard is still showing an earlier dictation's confirm panel is
+    /// adopted the moment Insert returns the keyboard to idle.
+    func testKeyboardAdoptsANewControlRecordingAfterFinishingAnEarlierOne() async throws {
+        let h = makeSession(root: tempDir())
+        let (controller, _) = makeController(h)
+        try await controller.start()
+        let first = try XCTUnwrap(h.store.request)
+        let model = KeyboardModel(coldStartEnabled: { true })
+        let host = FakeKeyboardHost(documentIdentifier: UUID())
+        model.attach(host: host, store: h.store)
+        XCTAssertEqual(model.phase, .talking)
+        h.audio.samples = speech
+        h.session.finishDictation()
+        await waitUntil { h.store.pending?.request == first.id }
+        model.resultReady()
+        XCTAssertEqual(model.phase, .confirm)
+        try await controller.start()   // a second Control recording while the confirm panel is up
+        let second = try XCTUnwrap(h.store.request)
+        XCTAssertNotEqual(second.id, first.id)
+        model.confirmInsert()
+        XCTAssertEqual(host.inserted, ["Cold start."])
+        XCTAssertEqual(model.phase, .talking, "\(h.store.keyboardLog)")
+        XCTAssertEqual(h.store.request?.id, second.id)
+        XCTAssertEqual(h.store.request?.adopted, true)
+        h.session.stop()
+    }
+
+    private func waitUntilDelivery(_ h: Harness, _ req: KeyboardRequest, file: StaticString = #filePath, line: UInt = #line) async {
+        await waitUntil { h.session.state != .processing }
+        XCTAssertEqual(h.store.pending?.request, req.id, file: file, line: line)
     }
 }

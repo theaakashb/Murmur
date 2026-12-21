@@ -3,7 +3,7 @@ import SwiftUI
 struct RootView: View {
     @ObservedObject private var session = ListeningSession.shared
     var body: some View {
-        if AppEnv.uitest, let state = UserDefaults.standard.string(forKey: "kbstate") { KeyboardShot(state: state) } else {
+        if AppEnv.uitest, let state = UserDefaults.standard.string(forKey: "kbstate") { KeyboardShot(state: state) } else if AppEnv.uitest, ProcessInfo.processInfo.arguments.contains("-activitystate") { ActivityShot() } else {
         TabView {
             Tab("Home", systemImage: "house") { HomeView() }
             Tab("History", systemImage: "clock") { HistoryView() }
@@ -57,7 +57,7 @@ enum ReadyWording {
             case .failed: return "The speech model couldn't load. Record again to retry."
             case .notDownloaded: return "Download the speech model in the guide to dictate."
             }
-        case .dictating: return speech.readiness == .loading ? "The speech model is loading, so the text will take longer. Finish in the keyboard or here." : "Finish in the keyboard or here."
+        case .dictating: return speech.readiness == .loading ? "The speech model is loading, so the text will take longer. Tap Finish here, in the keyboard or in the Live Activity." : "Tap Finish here, in the keyboard or in the Live Activity."
         case .processing: return speech.readiness == .loading ? "The speech model is loading, so the text will take longer." : "Your text is on its way."
         }
     }
@@ -164,23 +164,46 @@ private struct ListeningCard: View {
     @ObservedObject var session: ListeningSession
     @ObservedObject private var speech = SpeechModel.shared
     var body: some View {
-        HStack(spacing: 12) {
-            Circle().fill(session.state == .off ? Palette.muted : Palette.blue).frame(width: 10, height: 10).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(Fonts.body(16, .semibold)).foregroundStyle(Palette.ink)
-                Text(detail).font(Fonts.body(13)).foregroundStyle(Palette.muted).monospacedDigit()
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Circle().fill(session.state == .off ? Palette.muted : Palette.blue).frame(width: 10, height: 10).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(Fonts.body(16, .semibold)).foregroundStyle(Palette.ink)
+                    Text(detail).font(Fonts.body(13)).foregroundStyle(Palette.muted).monospacedDigit()
+                }
+                .accessibilityElement(children: .combine).accessibilityIdentifier("listeningState")
+                Spacer(minLength: 8)
+                switch session.state {
+                case .off:
+                    Button("Turn on") { AudioLog.add("home: turn on tapped"); Task { await session.startListening() } }
+                        .font(Fonts.body(15, .semibold)).foregroundStyle(Palette.blue).frame(minHeight: 44).accessibilityLabel("Turn on, stay ready in the background").accessibilityIdentifier("startListening")
+                case .listening:
+                    Button("Stop") { AudioLog.add("home: stop tapped"); session.stop() }
+                        .font(Fonts.body(15, .semibold)).foregroundStyle(Palette.blue).frame(minWidth: 44, minHeight: 44)
+                        .accessibilityLabel("Stop staying ready").accessibilityIdentifier("stopListening")
+                case .dictating, .processing: EmptyView()
+                }
             }
-            .accessibilityElement(children: .combine).accessibilityIdentifier("listeningState")
-            Spacer(minLength: 8)
-            switch session.state {
-            case .off:
-                Button("Turn on") { Task { await session.startListening() } }
-                    .font(Fonts.body(15, .semibold)).foregroundStyle(Palette.blue).frame(minHeight: 44).accessibilityLabel("Turn on, stay ready in the background").accessibilityIdentifier("startListening")
-            case .listening:
-                Button("Stop") { session.stop() }
-                    .font(Fonts.body(15, .semibold)).foregroundStyle(Palette.blue).frame(minWidth: 44, minHeight: 44)
-                    .accessibilityLabel("Stop staying ready").accessibilityIdentifier("stopListening")
-            case .dictating, .processing: EmptyView()
+            // A recording is shown and controlled here whoever started it: the Control Center control, the Live
+            // Activity, the keyboard or "Tap to talk".
+            if session.state == .dictating {
+                HStack(spacing: 12) {
+                    Button("Cancel") {
+                        AudioLog.add("home: cancel tapped (session \(session.state))")
+                        session.cancelDictation()
+                    }
+                    .font(Fonts.body(15, .semibold)).foregroundStyle(Palette.muted).frame(minWidth: 64, minHeight: 44)
+                    .accessibilityLabel("Cancel recording").accessibilityIdentifier("cancelRecording")
+                    Spacer(minLength: 8)
+                    Button("Finish") {
+                        AudioLog.add("home: finish tapped (session \(session.state))")
+                        session.finishDictation()
+                    }
+                    .font(Fonts.body(15, .semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 18).frame(minHeight: 44)
+                    .background(Palette.blue, in: Capsule())
+                    .accessibilityLabel("Finish recording").accessibilityIdentifier("finishRecording")
+                }
             }
         }.row()
     }
@@ -363,7 +386,7 @@ struct SettingsView: View {
                 }.ruledRow()
                 HStack(spacing: 0) {
                     Toggle("Control Center recording", isOn: $coldStartControl).font(Fonts.body(16)).foregroundStyle(Palette.ink).tint(Palette.blue)
-                    InfoButton(text: "Prototype, off by default. Adds a Murmur Recording control that starts recording without opening the app. Turn this on first, then add Murmur Recording in Control Center, or set Action Button to Controls, then Murmur Recording. The keyboard asks before inserting.")
+                    InfoButton(text: "Prototype, off by default. Adds a Murmur Recording toggle that starts recording without opening the app and stays on while recording; tap it again to finish and deliver the text. Turn this on first, then add Murmur Recording in Control Center, or set Action Button to Controls, then Murmur Recording. The keyboard asks before inserting.")
                 }.ruledRow()
                     .onChange(of: coldStartControl) { _, on in
                         ColdStartFeature.setEnabled(on)

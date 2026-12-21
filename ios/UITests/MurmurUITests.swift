@@ -164,6 +164,58 @@ final class MurmurUITests: XCTestCase {
         expectStyle(app, "Tidy")
     }
 
+    /// Home shows a recording with Finish and Cancel whoever started it, and keeps showing it across a trip to the
+    /// background and back. Cancel returns to ready; Finish settles back to ready with the result.
+    func testHomeShowsARecordingWithFinishAndCancel() {
+        let app = launch(onboarded: true, extra: ["-homestate", "recording"])
+        XCTAssertTrue(app.buttons["talk"].waitForExistence(timeout: 10))
+        let state = app.descendants(matching: .any)["listeningState"]
+        XCTAssertTrue(state.waitForExistence(timeout: 10))
+        XCTAssertTrue(state.label.hasPrefix("Recording"), "Home says Recording: \(state.label)")
+        XCTAssertTrue(app.buttons["finishRecording"].exists, "Finish is offered on Home while recording")
+        XCTAssertTrue(app.buttons["cancelRecording"].exists, "Cancel is offered on Home while recording")
+        shot("home-recording")
+        // Background and back: the recording is still shown, with its controls.
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(state.waitForExistence(timeout: 10), "a foreground return still shows the recording")
+        XCTAssertTrue(state.label.hasPrefix("Recording"), "after a foreground return: \(state.label)")
+        XCTAssertTrue(app.buttons["finishRecording"].exists)
+        app.buttons["cancelRecording"].tap()
+        XCTAssertTrue(app.buttons["stopListening"].waitForExistence(timeout: 5), "Cancel returns to the ready state")
+        XCTAssertFalse(state.label.hasPrefix("Recording"))
+        shot("home-after-cancel")
+
+        // Finish: with no audio captured in this harness the dictation fails cleanly and the session returns to ready.
+        let second = launch(onboarded: true, extra: ["-homestate", "recording"])
+        XCTAssertTrue(second.buttons["finishRecording"].waitForExistence(timeout: 10))
+        second.buttons["finishRecording"].tap()
+        XCTAssertTrue(second.buttons["stopListening"].waitForExistence(timeout: 10), "Finish settles back to ready")
+        XCTAssertTrue(second.staticTexts["Nothing heard. Try again."].waitForExistence(timeout: 5))
+        shot("home-after-finish")
+    }
+
+    /// The Live Activity's content in each state: Finish while recording, nothing while processing (so a second tap
+    /// can never reach Stop), Stop for "Stop staying ready", and none on a failure notice.
+    func testLiveActivityStates() {
+        let expected: [(state: String, title: String, action: String?)] = [
+            ("recording", "Murmur is recording", "Finish recording"),
+            ("loading", "Murmur is recording", "Finish recording"),
+            ("processing", "Murmur is writing it down", nil),
+            ("ready", "Murmur is ready", "Stop staying ready"),
+            ("paused", "Murmur is paused", "Stop staying ready"),
+            ("failure", "Murmur couldn't record", nil),
+        ]
+        for entry in expected {
+            let app = launch(onboarded: true, extra: ["-activitystate", entry.state])
+            XCTAssertTrue(app.staticTexts[entry.title].waitForExistence(timeout: 10), "\(entry.state) title")
+            XCTAssertEqual(app.buttons["Finish recording"].exists, entry.action == "Finish recording", "\(entry.state) Finish")
+            XCTAssertEqual(app.buttons["Stop staying ready"].exists, entry.action == "Stop staying ready", "\(entry.state) Stop")
+            shot("live-activity-" + entry.state)
+            app.terminate()
+        }
+    }
+
     func testLargerText() {
         let app = launch(onboarded: true, extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXL"])
         XCTAssertTrue(app.buttons["talk"].waitForExistence(timeout: 10)); shot("home-large")

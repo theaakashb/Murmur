@@ -50,3 +50,35 @@ struct KeyboardShot: View {
         }
     }
 }
+
+/// UI-test only: the Live Activity's content in one state on the app's background, for screenshots
+/// (`-uitest -activitystate recording|processing|loading|ready|paused|failure`).
+struct ActivityShot: View {
+    private var state: String {
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-activitystate"), args.indices.contains(i + 1) { return args[i + 1] }
+        return "recording"
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Live Activity: \(state)").font(Fonts.body(13)).foregroundStyle(Palette.muted)
+            ListeningActivityContent(state: content)
+                .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22))
+                .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(Palette.line))
+            Spacer()
+        }
+        .padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Palette.ground.ignoresSafeArea())
+        .accessibilityElement(children: .contain).accessibilityIdentifier("activityShot")
+    }
+    private var content: ListeningActivityAttributes.ContentState {
+        switch state {
+        case "processing": return .init(expiresAt: nil, dictating: false, processing: true, speechReadiness: .ready)
+        case "loading": return .init(expiresAt: nil, dictating: true, processing: false, speechReadiness: .loading)
+        case "paused": return .init(expiresAt: nil, dictating: true, paused: true, speechReadiness: .ready)
+        case "failure": return .init(expiresAt: nil, dictating: false, failure: "Open Murmur to finish downloading the speech model.", speechReadiness: .unavailable)
+        case "ready": return .init(expiresAt: Date().addingTimeInterval(900), dictating: false, speechReadiness: .ready)
+        default: return .init(expiresAt: nil, dictating: true, processing: false, speechReadiness: .ready)
+        }
+    }
+}
