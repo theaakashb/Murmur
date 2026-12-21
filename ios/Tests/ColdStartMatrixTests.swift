@@ -37,7 +37,8 @@ final class ColdStartMatrixTests: XCTestCase {
         let controller = ColdStartController(dependencies: .init(
             enabled: { true }, micPermission: { .granted }, speechModelState: { .ready }, liveActivitiesEnabled: { true },
             begin: { try await session.beginColdStart() }, showFailure: { await session.showFailureNotice($0) },
-            noteError: { session.noteError($0) }))
+            noteError: { session.noteError($0) }, state: { session.state },
+            finishRecording: { try await session.finishControlRecording() }, keepRecording: { try await session.keepControlRecording() }))
         return Rig(store: store, audio: audio, session: session, controller: controller)
     }
 
@@ -142,6 +143,31 @@ final class ColdStartMatrixTests: XCTestCase {
         model.confirmInsert()
         XCTAssertEqual(host.inserted, ["Matrix."])
         XCTAssertTrue(r.store.keyboardLog.contains("inserted \(KeyboardModel.short(req))"))
+    }
+
+    /// The control toggle end to end: on starts, the keyboard adopts, off finishes and delivers once, and repeated
+    /// off taps while processing change nothing.
+    func testControlToggleOnThenOffDeliversOnceToTheAdoptingKeyboard() async throws {
+        let r = rig(keep: .fifteen)
+        let model = KeyboardModel(coldStartEnabled: { true })
+        let host = FakeKeyboardHost(documentIdentifier: UUID())
+        model.attach(host: host, store: r.store)
+        try await r.controller.setRecording(true)
+        let id = try XCTUnwrap(r.store.request?.id)
+        model.sessionChanged()
+        XCTAssertEqual(model.phase, .talking)
+        r.audio.samples = speech
+        try await r.controller.setRecording(false)
+        try await r.controller.setRecording(false)   // a repeated tap while processing
+        model.sessionChanged()
+        XCTAssertEqual(model.phase, .processing)
+        await waitForOffer(r, model)
+        XCTAssertEqual(model.phase, .confirm, r.store.keyboardLog)
+        model.confirmInsert()
+        XCTAssertEqual(host.inserted, ["Matrix."])
+        XCTAssertNil(r.store.request)
+        XCTAssertTrue(r.store.keyboardLog.contains("inserted \(KeyboardModel.short(id))"), r.store.keyboardLog)
+        XCTAssertEqual(r.store.history.filter { $0.cleaned == "Matrix." }.count, 1, "delivered exactly once")
     }
 
     /// The previous Control recording ended in a failure panel ("Nothing heard"). The next Control tap must be taken

@@ -72,6 +72,8 @@ final class KeyboardModel: ObservableObject {
     /// The real controller, for the globe key's `handleInputModeList(from:with:)`; nil under a test host.
     private(set) weak var inputController: UIInputViewController?
     private var store: SharedStore?
+    /// The last "not adopted" reason written to the keyboard trace, so a repeated state note does not repeat it.
+    private var lastAdoptionBlock: String?
     private var awaiting = false
     private var confirmed = false              // the user confirmed inserting into a field the keyboard adopted
     private var request: KeyboardRequest?   // survives detach: the text goes in only if the user comes back to the same field
@@ -244,6 +246,12 @@ final class KeyboardModel: ObservableObject {
         pingTimeoutWork?.cancel(); pingTimeoutWork = nil; pingID = nil
         alive = true
         readListening(store.session)
+        // The answer is the app's sign of life; if the state note that started a recording was lost while this
+        // keyboard was suspended, the session file read now still brings the recording in.
+        switch phase {
+        case .keys, .off, .failed: adopt(); recoverPending()
+        default: break
+        }
     }
 
     /// No answer in time: the app is gone or slow, so nothing says Ready. Only the chip follows this: a tap still asks
@@ -323,7 +331,8 @@ final class KeyboardModel: ObservableObject {
             let lastSeen = s.updatedAt ?? store.request?.at
             if let lastSeen, Date().timeIntervalSince(lastSeen) < Self.sessionFreshness {
                 // This keyboard's own dictation that it lost track of (the phone was locked mid-dictation): show it here.
-                reclaimInterrupted()
+                // Nor is a Control recording refused here because its start note was missed.
+                adopt(); reclaimInterrupted()
                 if awaiting { return }
                 Haptics.warn(); phase = .failed("Murmur is already recording."); return
             }
@@ -352,15 +361,23 @@ final class KeyboardModel: ObservableObject {
 
     func finishTapped() {
         guard let store, let req = request else { return }
-        if phase == .starting { finishQueued = true; Haptics.medium(); return }   // sent once the app confirms capture
+        if phase == .starting {
+            finishQueued = true; Haptics.medium()
+            store.appendKeyboardLog("finish tapped \(Self.short(req.id)): queued until the app confirms capture")
+            return   // sent once the app confirms capture
+        }
+        store.appendKeyboardLog("finish tapped \(Self.short(req.id)) (\(phase == .talking ? "recording" : "\(phase)"))")
         store.command = KeyboardCommand(request: req.id, finish: true)
         Haptics.medium(); Darwin.post(Murmur.Note.finishDictation); phase = .processing; armTimeout()
     }
     func cancelTapped() {
-        if let store, let req = request { store.command = KeyboardCommand(request: req.id, finish: false) }
-        Haptics.light(); Darwin.post(Murmur.Note.cancelDictation); forget()
+        if let store, let req = request {
+            store.appendKeyboardLog("cancel tapped \(Self.short(req.id)) (\(phase))")
+            store.command = KeyboardCommand(request: req.id, finish: false)
+        }
+        Haptics.light(); Darwin.post(Murmur.Note.cancelDictation); forget(); adopt()
     }
-    func dismissPanel() { Haptics.light(); forget() }
+    func dismissPanel() { Haptics.light(); forget(); adopt() }
 
     /// The top bar's time-left chip: show the listening panel with Stop listening.
     func statusTapped() { guard listening, !awaiting else { return }; phase = .status }
@@ -411,7 +428,10 @@ final class KeyboardModel: ObservableObject {
     /// Waveform samples arrive on their own note and file, apart from control state changes.
     /// A missing file, or a level older than a few seconds (its write was lost), leaves the waveform as it was.
     /// The file's time is ISO 8601 to the whole second, so the window allows for that truncation.
+    /// They come ten times a second while recording, so they also bring in a Control recording whose one state note was
+    /// lost: a keyboard left on screen under Control Center does not reappear, and would never look again.
     func levelChanged(now: Date = Date()) {
+        switch phase { case .keys, .off, .failed: adopt(); default: break }
         guard phase == .talking, let store, let w = store.waveform, now.timeIntervalSince(w.at) < 3 else { return }
         levels.removeFirst(); levels.append(w.level)
     }
@@ -419,18 +439,23 @@ final class KeyboardModel: ObservableObject {
     /// A recording the user started in the app, or from a system Control, with no field known yet:
     /// show it here and put its text in this field.
     private func adopt() {
-        guard !awaiting, let store, let host, let field = host.documentIdentifier else { return }
-        // Over a failure panel too: an earlier dictation's failure must not keep this keyboard from the next recording.
-        switch phase { case .keys, .off, .failed: break; default: return }
+        guard let store else { return }   // no Full Access: the store, and so the trace, is unavailable
         let s = store.session
-        guard var r = store.request, r.field == nil, s.request == r.id else { return }
-        if !s.dictating {
-            // A Control-started recording that already finished and is processing: wait for its result like a
-            // request the keyboard started. With the prototype off, only a recording in flight is adopted,
-            // unless the go-back screen started it for the keyboard the user is returning to.
-            guard coldStartEnabled() || r.goBack == true else { return }
-            guard let seen = s.updatedAt, Date().timeIntervalSince(seen) < Self.sessionFreshness else { return }
+        guard var r = store.request, r.field == nil else { clearAdoptionBlock(); return }
+        guard s.request == r.id else {
+            // The session is not working on this fieldless request (yet). If an answer is waiting, recoverPending
+            // offers it; anything else is a stale file, not something to adopt.
+            if Self.answer(store, for: r.id) == nil {
+                noteAdoptionBlock("session is not on this request (listening=\(s.listening) dictating=\(s.dictating) request=\(s.request.map(Self.short) ?? "none"))", id: r.id, store: store)
+            }
+            return
         }
+        if let reason = adoptionBlock(store: store, s: s, r: r) {
+            noteAdoptionBlock(reason, id: r.id, store: store)
+            return
+        }
+        clearAdoptionBlock()
+        guard let field = host?.documentIdentifier else { return }
         r.field = field
         r.adopted = true   // the target field was not known when recording started: ask before inserting
         request = r; store.request = r
@@ -440,6 +465,39 @@ final class KeyboardModel: ObservableObject {
         if s.dictating { phase = .talking } else { phase = .processing; armTimeout() }
         store.appendKeyboardLog("adopted \(Self.short(r.id)) while \(s.dictating ? "recording" : "processing")\(r.goBack == true ? " (go-back)" : "")")
     }
+
+    /// Why the fieldless request the session is working on is not being adopted right now, or nil when it can be.
+    /// Every reason goes into the keyboard trace, so a phone log says which check held the recording back.
+    private func adoptionBlock(store: SharedStore, s: SessionState, r: KeyboardRequest) -> String? {
+        if awaiting { return "busy with \(request.map { Self.short($0.id) } ?? "another request")" }
+        // Over a failure panel too: an earlier dictation's failure must not keep this keyboard from the next recording.
+        switch phase {
+        case .keys, .off, .failed: break
+        default: return "keyboard showing \(phase)"
+        }
+        guard let host else { return "keyboard closed" }
+        if host.documentIdentifier == nil { return "no field" }
+        if !s.dictating {
+            // A Control-started recording that already finished and is processing: wait for its result like a
+            // request the keyboard started. With the prototype off, only a recording in flight is adopted,
+            // unless the go-back screen started it for the keyboard the user is returning to.
+            guard coldStartEnabled() || r.goBack == true else { return "Control Center recording is off" }
+            guard let seen = s.updatedAt else { return "no session heartbeat" }
+            let age = Date().timeIntervalSince(seen)
+            guard age < Self.sessionFreshness else { return String(format: "session heartbeat stale %.1fs", age) }
+        }
+        return nil
+    }
+
+    /// Writes a "not adopted" line once per distinct reason and request: state notes repeat while the reason stays.
+    private func noteAdoptionBlock(_ reason: String, id: UUID, store: SharedStore) {
+        let key = "\(reason)|\(id.uuidString)"
+        guard lastAdoptionBlock != key else { return }
+        lastAdoptionBlock = key
+        store.appendKeyboardLog("not adopted \(Self.short(id)): \(reason)")
+    }
+
+    private func clearAdoptionBlock() { lastAdoptionBlock = nil }
 
     /// A result that arrived while this extension was not alive (or for a field the user has come back to):
     /// insert it only into the document that asked, while it is still fresh. Also runs over a failure panel: when the
@@ -475,7 +533,10 @@ final class KeyboardModel: ObservableObject {
         if req.field == nil {
             // Adopting a fieldless result after the fact belongs to the Control Center prototype; with the flag
             // off a fieldless request is left alone, as before, unless the go-back screen started it.
-            guard coldStartEnabled() || req.goBack == true else { return }
+            guard coldStartEnabled() || req.goBack == true else {
+                noteAdoptionBlock("Control Center recording is off", id: req.id, store: store)
+                return
+            }
             if r.failure != nil {
                 // A recording started from a system Control or the go-back screen that produced no text: show why, then forget its request.
                 request = req; awaiting = true; confirmed = false; phase = .processing
@@ -485,7 +546,9 @@ final class KeyboardModel: ObservableObject {
             }
             // A recording started from a system Control or the go-back screen while no field was known: adopt this field and ask before inserting.
             guard let field = host.documentIdentifier else { return }
-            req.field = field; req.adopted = true
+            clearAdoptionBlock()
+            req.field = field
+            req.adopted = true
             store.request = req
             store.appendKeyboardLog("adopted \(Self.short(req.id)) after it finished\(req.goBack == true ? " (go-back)" : "")")
         }
@@ -510,6 +573,7 @@ final class KeyboardModel: ObservableObject {
         if store.failure?.id == r.id { store.failure = nil }
         store.appendKeyboardLog("failure for \(r.request.map(Self.short) ?? "none") shown: \(why)")
         forget(); phase = .failed(why)
+        adopt()   // a Control recording that started meanwhile is shown over the failure, as on a state note
     }
 
     func resultReady() {
@@ -522,6 +586,7 @@ final class KeyboardModel: ObservableObject {
             // The field changed: never insert into a different document. The text stays in History and the pending result until it expires.
             store.appendKeyboardLog("answer for \((request?.id).map(Self.short) ?? "none") not shown: \(host == nil ? "keyboard closed" : "field changed")")
             forget()
+            adopt()   // a Control recording running now can still be shown and controlled here
             return
         }
         if req.adopted == true, !confirmed { confirmationText = r.cleaned; phase = .confirm; return }
@@ -531,7 +596,9 @@ final class KeyboardModel: ObservableObject {
     /// Confirms insertion of a result whose target field the keyboard adopted without knowing it at the start.
     func confirmInsert() {
         guard let store, let r = Self.answer(store, for: request?.id), let req = request, let host, req.field == host.documentIdentifier else {
-            forget(); return
+            forget()
+            adopt(); recoverPending()   // a newer Control recording replaced this answer: offer that one
+            return
         }
         if let f = r.failure { showFailure(r, f, store: store); return }
         confirmed = true
@@ -541,6 +608,7 @@ final class KeyboardModel: ObservableObject {
     func confirmDiscard() {
         guard let store else { forget(); return }
         if let req = request {
+            store.appendKeyboardLog("discarded \(Self.short(req.id))")
             if let p = store.pending, p.request == req.id {
                 // Discard is a release too: tell the app the retained recording can go.
                 store.writeAck(DeliveryAck(request: req.id, result: p.id))
@@ -550,6 +618,7 @@ final class KeyboardModel: ObservableObject {
             if store.request?.id == req.id { store.request = nil }
         }
         forget()
+        adopt()   // the next Control recording, if one started meanwhile
     }
 
     private func insert(_ r: DictationResult, request req: KeyboardRequest, store: SharedStore) {
@@ -565,6 +634,7 @@ final class KeyboardModel: ObservableObject {
         forget()
         Darwin.post(Murmur.Note.resultDelivered)
         Haptics.success()
+        adopt()   // a Control recording that started while this one was being delivered is shown now
     }
 
     // MARK: Keys
