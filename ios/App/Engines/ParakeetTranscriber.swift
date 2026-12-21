@@ -4,7 +4,7 @@ import Foundation
 import UIKit
 
 /// Which processors the speech model runs on. iOS 27 says a backgrounded app needs the Background Inference
-/// entitlement, which the app does not have, for the Neural Engine; the CPU needs none. The GPU is no fallback:
+/// entitlement, which the app has, for the Neural Engine; the CPU needs none. The GPU is no fallback:
 /// background GPU needs its own entitlement and a continued-processing task, and Metal already fails here in the
 /// background (see the CPU-only cleanup).
 enum SpeechCompute: String, Equatable {
