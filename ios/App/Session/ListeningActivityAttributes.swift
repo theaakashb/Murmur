@@ -12,8 +12,9 @@ struct ListeningActivityAttributes: ActivityAttributes {
     }
 }
 
-/// What the Live Activity shows for a state. The Control Center prototype's Finish button and processing/failure
-/// copy appear only while `coldStart` (the feature flag) is on; with it off the activity matches the original design.
+/// What the Live Activity shows for a state. The Control Center prototype's Finish button and processing copy appear
+/// only while `coldStart` (the feature flag) is on; with it off the activity matches the original design. A failure
+/// notice comes only from a Control tap, and also explains a tap while the switch is off, so it shows either way.
 struct ListeningActivityPresentation: Equatable {
     enum Action: Equatable { case stop, finish, none }
     enum Detail: Equatable { case failure(String), paused, recording, processing, listening }
@@ -33,18 +34,18 @@ struct ListeningActivityPresentation: Equatable {
             compactSymbol = "pause.fill"
             detail = .paused
             action = .stop
-        } else if !coldStart {
-            title = "Murmur is ready"
-            symbol = "waveform"
-            compactSymbol = state.dictating ? "mic.fill" : "waveform"
-            detail = state.dictating ? .recording : .listening   // no countdown: a ticking timer read as recording
-            action = .stop
         } else if let failure = state.failure {
             title = "Murmur couldn't record"
             symbol = "exclamationmark.triangle"
             compactSymbol = "exclamationmark.triangle"
             detail = .failure(failure)
             action = .none
+        } else if !coldStart {
+            title = "Murmur is ready"
+            symbol = "waveform"
+            compactSymbol = state.dictating ? "mic.fill" : "waveform"
+            detail = state.dictating ? .recording : .listening   // no countdown: a ticking timer read as recording
+            action = .stop
         } else if state.dictating {
             title = "Murmur is recording"
             symbol = "mic.fill"
