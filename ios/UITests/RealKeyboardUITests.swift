@@ -47,14 +47,15 @@ final class RealKeyboardUITests: XCTestCase {
     }
 
     /// Writes one keyboard state into the App Group through the app's test seam, then quits the app so only the
-    /// extension reads it.
+    /// extension reads it. For `ready` the app stays running behind the host: the keyboard's Ready chip waits for the
+    /// app to answer its ping, so this also covers that round trip between the two real processes.
     private func seed(_ state: String) {
         let app = XCUIApplication()
         app.launchArguments = ["-uitest", "-onboarded", "-kbseed", state]
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
         sleep(1)
-        app.terminate()
+        if state != "ready" { app.terminate() }
     }
 
     /// Opens a Messages conversation, focuses its message field and switches to the Murmur keyboard until `marker`

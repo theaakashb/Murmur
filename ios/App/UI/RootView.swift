@@ -28,6 +28,63 @@ enum Fixtures {
 
 private func copy(_ text: String) { UIPasteboard.general.string = text }
 
+/// What Home and the go-back screen say about readiness: "Ready" only when the session is alive and the speech
+/// model is loaded. While it loads, recording stays allowed and the copy says the text will take longer.
+enum ReadyWording {
+    static func homeTitle(state: ListeningSession.State, interrupted: Bool, speech: SpeechModelState) -> String {
+        if interrupted { return "Paused" }
+        switch state {
+        case .off: return "Not ready in the background"
+        case .listening:
+            switch speech.readiness {
+            case .ready: return "Ready in the background"
+            case .loading: return "Getting ready…"
+            case .unavailable: return "Not ready yet"
+            }
+        case .dictating: return "Recording"
+        case .processing: return "Writing it down"
+        }
+    }
+    static func homeDetail(state: ListeningSession.State, interrupted: Bool, speech: SpeechModelState) -> String {
+        if interrupted { return "Another app is using the microphone. Murmur is ready again when it is free." }
+        switch state {
+        case .off: return "Turn on to dictate from the Murmur keyboard without opening Murmur."
+        case .listening:
+            switch speech {
+            case .ready: return "Nothing is recorded until you tap the record button."
+            case .preparing, .downloading: return "The speech model is loading. You can record now, but the text will take longer."
+            case .unloaded: return "The speech model reloads when you dictate."
+            case .failed: return "The speech model couldn't load. Record again to retry."
+            case .notDownloaded: return "Download the speech model in the guide to dictate."
+            }
+        case .dictating: return speech.readiness == .loading ? "The speech model is loading, so the text will take longer. Finish in the keyboard or here." : "Finish in the keyboard or here."
+        case .processing: return speech.readiness == .loading ? "The speech model is loading, so the text will take longer." : "Your text is on its way."
+        }
+    }
+    static func goBackTitle(recording: Bool, speech: SpeechModelState) -> String {
+        if recording { return "Recording." }
+        switch speech.readiness {
+        case .ready: return "Ready in the background."
+        case .loading: return "Getting ready…"
+        case .unavailable: return "Not ready yet."
+        }
+    }
+    static func goBackBody(recording: Bool, speech: SpeechModelState) -> String {
+        if recording {
+            return "Keep talking. Tap Stop, then go back to where you were typing: the keyboard asks before it adds your text. Or tap the back control at the top left to finish in the keyboard."
+                + (speech.readiness == .loading ? " The speech model is loading, so the text will take longer." : "")
+        }
+        switch speech.readiness {
+        case .ready:
+            return "Tap the back control at the top left to go back, then tap the record button."
+        case .loading:
+            return "Tap the back control at the top left to go back, then tap the record button. The speech model is loading, so the text will take longer."
+        case .unavailable:
+            return "Tap the back control at the top left to go back, then tap the record button. The speech model isn't loaded; Murmur tries to load it while you talk."
+        }
+    }
+}
+
 struct HomeView: View {
     @State private var dictating = false
     @AppStorage("historyEnabled") private var historyEnabled = true
@@ -127,30 +184,8 @@ private struct ListeningCard: View {
             }
         }.row()
     }
-    private var title: String {
-        if session.interrupted {
-            "Paused"
-        } else {
-            switch session.state {
-            case .off: "Not ready in the background"
-            case .listening: "Ready in the background"
-            case .dictating: "Recording"
-            case .processing: "Writing it down"
-            }
-        }
-    }
-    private var detail: String {
-        if session.interrupted {
-            "Another app is using the microphone. Murmur is ready again when it is free."
-        } else {
-            switch session.state {
-            case .off: "Turn on to dictate from the Murmur keyboard without opening Murmur."
-            case .listening: speech.state == .preparing ? "Preparing the speech model…" : speech.state == .unloaded ? "The speech model reloads when you dictate." : "Nothing is recorded until you tap the record button."
-            case .dictating: "Finish in the keyboard or here."
-            case .processing: "Your text is on its way."
-            }
-        }
-    }
+    private var title: String { ReadyWording.homeTitle(state: session.state, interrupted: session.interrupted, speech: speech.state) }
+    private var detail: String { ReadyWording.homeDetail(state: session.state, interrupted: session.interrupted, speech: speech.state) }
 }
 
 struct HistoryView: View {
@@ -392,6 +427,7 @@ struct SettingsView: View {
 /// the top-left back control (the "◀ <app>" breadcrumb), or a swipe from the bottom edge.
 private struct GoBackView: View {
     @ObservedObject private var session = ListeningSession.shared
+    @ObservedObject private var speech = SpeechModel.shared
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var slide = false
@@ -408,8 +444,8 @@ private struct GoBackView: View {
                         .opacity(reduceMotion ? 1 : (slide ? 1 : 0.35))
                         .frame(height: 44)
                         .accessibilityHidden(true)
-                    Text(recording ? "Recording." : "Ready in the background.").font(Fonts.title(34)).foregroundStyle(Palette.ink).accessibilityAddTraits(.isHeader)
-                    Text(recording ? "Keep talking. Tap Stop, then go back to where you were typing: the keyboard asks before it adds your text. Or tap the back control at the top left to finish in the keyboard." : "Tap the back control at the top left to go back, then tap the record button.").font(Fonts.body(17)).foregroundStyle(Palette.muted)
+                    Text(ReadyWording.goBackTitle(recording: recording, speech: speech.state)).font(Fonts.title(34)).foregroundStyle(Palette.ink).accessibilityAddTraits(.isHeader)
+                    Text(ReadyWording.goBackBody(recording: recording, speech: speech.state)).font(Fonts.body(17)).foregroundStyle(Palette.muted)
                     Text("You can also swipe right along the bottom edge.").font(Fonts.body(15)).foregroundStyle(Palette.muted)
                     if let error = session.lastError { Text(error).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
                 }

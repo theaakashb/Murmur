@@ -1,5 +1,5 @@
 #if DEBUG
-import Foundation
+import UIKit
 
 /// UI-test only (`-uitest -kbseed <state>`): writes the App Group files the real keyboard extension reads, so a UI test
 /// can open the extension in a host app in a known state. States: `clear` (idle, Murmur off), `ready` (idle, ready in
@@ -18,6 +18,8 @@ enum KeyboardSeed {
         // The session writes its own (off) state when it is created: create it first so the seed is what stays.
         _ = ListeningSession.shared
         apply(args[i + 1], store: SharedStore())
+        // The keyboard shows Ready only while the app answers its ping: hold background time so it still can from there.
+        if args[i + 1] == "ready" { DispatchQueue.main.async { _ = UIApplication.shared.beginBackgroundTask(expirationHandler: nil) } }
     }
 
     static func apply(_ state: String, store: SharedStore, now: Date = Date()) {
@@ -26,11 +28,11 @@ enum KeyboardSeed {
         session.style = store.session.style
         switch state {
         case "ready":
-            session.listening = true; session.updatedAt = now
+            session.listening = true; session.speechReadiness = .ready; session.updatedAt = now
         case "recording":
             let id = UUID()
             store.request = KeyboardRequest(id: id, field: nil)
-            session.listening = true; session.dictating = true; session.request = id; session.updatedAt = now
+            session.listening = true; session.dictating = true; session.request = id; session.speechReadiness = .ready; session.updatedAt = now
         case "confirm-short", "confirm-long":
             let id = UUID()
             store.request = KeyboardRequest(id: id, field: nil, goBack: true)

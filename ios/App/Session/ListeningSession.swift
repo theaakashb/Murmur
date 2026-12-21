@@ -40,7 +40,7 @@ final class BackgroundHold {
 final class ListeningSession: ObservableObject {
     enum State: Equatable { case off, listening, dictating, processing }
 
-    static let shared = ListeningSession(store: SharedStore(), history: HistoryManager.shared)
+    static let shared = ListeningSession(store: SharedStore(), history: HistoryManager.shared, speech: .shared)
 
     @Published private(set) var state: State = .off
     @Published private(set) var level: Float = 0
@@ -93,6 +93,10 @@ final class ListeningSession: ObservableObject {
     private var recoveryGeneration = 0
     private let background: BackgroundActivity
     private var lastTick: Date?                  // spots a heartbeat gap (suspended or blocked) for the phone trace
+    /// The speech model's readiness as last written to the shared session and Live Activity: only a loaded model is "ready".
+    private var speechReadiness: SpeechReadiness = .unavailable
+    private var speechCancellable: AnyCancellable?
+    private let speech: SpeechModel?
 
     init(store: SharedStore,
          archive: RecordingArchive = RecordingArchive(),
@@ -105,12 +109,15 @@ final class ListeningSession: ObservableObject {
          live: (any LiveActivityDriving)? = nil,
          coldStartEnabled: @escaping () -> Bool = { ColdStartFeature.isEnabled() },
          postNote: @escaping (String) -> Void = Darwin.post,
-         background: BackgroundActivity = .app) {
+         background: BackgroundActivity = .app,
+         speech: SpeechModel? = nil) {
         self.store = store
         self.background = background
         self.coldStartEnabled = coldStartEnabled
         self.archive = archive
         self.live = live ?? LiveActivityController()
+        self.speech = speech
+        self.speechReadiness = speech?.state.readiness ?? .unavailable
         self.defaults = defaults
         self.deliveryLifetime = deliveryLifetime
         self.history = history ?? HistoryManager(store: store, defaults: defaults)
@@ -126,6 +133,11 @@ final class ListeningSession: ObservableObject {
         Darwin.observe(Murmur.Note.cancelDictation) { [weak self] in Task { @MainActor in self?.keyboardCommand(finish: false) } }
         Darwin.observe(Murmur.Note.resultDelivered) { [weak self] in Task { @MainActor in self?.acknowledgeDeliveries() } }
         Darwin.observe(Murmur.Note.stopListening) { [weak self] in Task { @MainActor in self?.keyboardStopListening() } }
+        Darwin.observe(Murmur.Note.ping) { [weak self] in Task { @MainActor in self?.answerPing() } }
+        observers.append(NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            // Synchronous: a Task may not run before the process exits, and a stale "Ready" must not outlive the app.
+            MainActor.assumeIsolated { self?.terminate() }
+        })
         self.audio.onWriteFailure = { [weak self] in Task { @MainActor in self?.recordingWriteFailed() } }
         self.audio.onLevel = { [weak self] v in Task { @MainActor in self?.micLevel(v) } }
         self.audio.onLimit = { [weak self] in Task { @MainActor in self?.finishDictation() } }
@@ -143,6 +155,11 @@ final class ListeningSession: ObservableObject {
                 }
             }
         })
+        if let speech {
+            speechCancellable = speech.$state.sink { [weak self] state in
+                MainActor.assumeIsolated { self?.speechModelChanged(state) }
+            }
+        }
         observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] n in
             let rawReason = n.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
             let reason = rawReason.flatMap { AVAudioSession.RouteChangeReason(rawValue: $0) }
@@ -261,7 +278,7 @@ final class ListeningSession: ObservableObject {
         guard volatileRecording == nil else { throw ColdStartError.startFailed("Recover or discard the unsaved recording first.") }
         // A previous dictation ends the activity when it settles, even while listening stays on, so this usually
         // starts a new one; an activity still on screen is switched to Recording.
-        let recording = ListeningActivityAttributes.ContentState(expiresAt: nil, dictating: true, processing: false, paused: interrupted)
+        let recording = ListeningActivityAttributes.ContentState(expiresAt: nil, dictating: true, processing: false, paused: interrupted, speechReadiness: speechReadiness)
         let mine = epoch
         guard await live.ensureActive(recording) else {
             AudioLog.add("cold start: no Live Activity, not recording")
@@ -576,7 +593,46 @@ final class ListeningSession: ObservableObject {
     // MARK: Internals
 
     private var liveState: ListeningActivityAttributes.ContentState {
-        .init(expiresAt: expiresAt, dictating: state == .dictating, processing: state == .processing, paused: interrupted)
+        .init(expiresAt: expiresAt, dictating: state == .dictating, processing: state == .processing, paused: interrupted,
+              speechReadiness: speechReadiness)
+    }
+
+    /// The shared speech model changed (loaded, started loading, unloaded under memory pressure, or failed): the
+    /// keyboard and Live Activity must stop saying "Ready" (or start) now, not on the next tick. One write per change.
+    private func speechModelChanged(_ modelState: SpeechModelState) {
+        let readiness = modelState.readiness
+        guard readiness != speechReadiness else { return }
+        speechReadiness = readiness
+        guard state != .off else { return }
+        persist()
+        live.update(liveState)
+    }
+
+    /// Answers the keyboard's liveness ping while this process is running, even with the session off. The Murmur keyboard
+    /// only records, so its appearance is also the moment to reload a model that memory pressure freed or that failed to
+    /// load: "Not ready" clears by itself instead of lasting until the next dictation. One attempt per appearance.
+    func answerPing(now: Date = Date()) {
+        guard let ping = store.ping, now.timeIntervalSince(ping.at) < 5 else { return }
+        store.pong = AppPong(id: ping.id, at: now)
+        postNote(Murmur.Note.pong)
+        if state != .off { speech?.startPreparing() }
+    }
+
+    /// The app is terminating: persist the session off (never "ready") and end the Live Activity so a stale file
+    /// cannot keep "Ready" showing after the process is gone. A kill that skips this is caught by the keyboard's ping.
+    func terminate() {
+        speechReadiness = .unavailable
+        let wasOn = state != .off
+        if wasOn { stop() }
+        var s = store.session
+        if s.listening || s.dictating || s.request != nil || s.expiresAt != nil || s.speechReadiness != .unavailable {
+            s.listening = false; s.dictating = false; s.request = nil; s.expiresAt = nil
+            s.speechReadiness = .unavailable; s.updatedAt = Date()
+            store.session = s
+            postNote(Murmur.Note.stateChanged)
+        }
+        live.endBeforeExit()
+        AudioLog.add("terminate: session off")
     }
 
     private func rearm() {
@@ -797,6 +853,7 @@ final class ListeningSession: ObservableObject {
         s.expiresAt = expiresAt
         s.level = level
         s.updatedAt = Date()
+        s.speechReadiness = speechReadiness
         store.session = s
         postNote(Murmur.Note.stateChanged)
     }

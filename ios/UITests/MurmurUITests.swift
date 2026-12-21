@@ -202,11 +202,14 @@ final class MurmurUITests: XCTestCase {
     private static let keyboardStates: [(state: String, buttons: [String])] = [
         ("idle", ["Dictate", "Style, Polish", "Space", "Delete", "Return"]),
         ("idle-off", ["Dictate", "Space", "Delete", "Return"]),
+        ("loading", ["Dictate", "Getting ready", "Style, Polish", "Space", "Delete", "Return"]),
+        ("notready", ["Dictate", "Not ready", "Style, Polish", "Space", "Delete", "Return"]),
         ("noaccess", ["Finish setup, turn on Full Access"]),
         ("talking", ["Cancel dictation", "Finish dictation"]),
         ("starting", ["Cancel dictation", "Finish dictation"]),
         ("processing", ["Stop waiting"]),
         ("status", ["Stay ready", "Stop"]),
+        ("status-loading", ["Stay ready", "Stop"]),
         ("confirm", ["Discard", "Insert"]),
         ("confirm-short", ["Discard", "Insert"]),
         ("off", ["Cancel"]),
@@ -223,6 +226,38 @@ final class MurmurUITests: XCTestCase {
             shot("keyboard-" + entry.state)
             app.terminate()
         }
+    }
+
+    /// The keyboard's chip and status panel say "Ready" only when the app says the speech model is loaded; while
+    /// it loads (or is not loaded) they say so instead, and the recording action stays available.
+    func testKeyboardSaysGettingReadyUntilTheModelIsLoaded() {
+        let loading = launch(onboarded: true, extra: ["-kbstate", "loading"])
+        XCTAssertTrue(loading.staticTexts["Sam"].waitForExistence(timeout: 10))
+        XCTAssertTrue(loading.buttons["Getting ready"].waitForExistence(timeout: 5))
+        XCTAssertFalse(loading.buttons["Ready in the background"].exists)
+        XCTAssertTrue(loading.buttons["Dictate"].isHittable, "recording stays available while the model loads")
+        shot("keyboard-loading")
+        loading.terminate()
+
+        let notReady = launch(onboarded: true, extra: ["-kbstate", "notready"])
+        XCTAssertTrue(notReady.staticTexts["Sam"].waitForExistence(timeout: 10))
+        XCTAssertTrue(notReady.buttons["Not ready"].waitForExistence(timeout: 5))
+        XCTAssertFalse(notReady.buttons["Ready in the background"].exists)
+        shot("keyboard-notready")
+        notReady.terminate()
+
+        let status = launch(onboarded: true, extra: ["-kbstate", "status-loading"])
+        XCTAssertTrue(status.staticTexts["Sam"].waitForExistence(timeout: 10))
+        XCTAssertTrue(status.staticTexts["Getting ready…"].waitForExistence(timeout: 5))
+        XCTAssertFalse(status.staticTexts["Ready in the background"].exists)
+        XCTAssertTrue(status.buttons["Stay ready"].exists && status.buttons["Stop"].exists)
+        shot("keyboard-status-loading")
+        status.terminate()
+
+        let ready = launch(onboarded: true, extra: ["-kbstate", "status"])
+        XCTAssertTrue(ready.staticTexts["Sam"].waitForExistence(timeout: 10))
+        XCTAssertTrue(ready.staticTexts["Ready in the background"].waitForExistence(timeout: 5))
+        ready.terminate()
     }
 
     /// Idle, the keyboard has the record action, the style picker and one row of space, delete and return: no number
@@ -264,6 +299,26 @@ final class MurmurUITests: XCTestCase {
         shot("keyboard-style-menu")
         app.buttons["Professional"].tap()
         XCTAssertTrue(app.buttons["Style, Professional"].waitForExistence(timeout: 5), "the chip shows the pick")
+    }
+
+    /// The longest style name beside the longest readiness chip at the largest text size: one row, nothing overlapping.
+    func testKeyboardTopRowFitsItsLongestChips() {
+        let app = launch(onboarded: true, extra: ["-kbstate", "loading", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        XCTAssertTrue(app.staticTexts["Sam"].waitForExistence(timeout: 10))
+        app.buttons["Style, Polish"].tap()
+        let professional = app.buttons["Professional"]
+        XCTAssertTrue(professional.waitForExistence(timeout: 5))
+        professional.tap()
+        let style = app.buttons["Style, Professional"], ready = app.buttons["Getting ready"]
+        XCTAssertTrue(style.waitForExistence(timeout: 5))
+        sleep(1)
+        shot("keyboard-longest-chips")
+        let cancel = app.buttons["Cancel dictation"].frame, finish = app.buttons["Finish dictation"].frame
+        XCTAssertLessThanOrEqual(cancel.maxX, style.frame.minX + 1)
+        XCTAssertLessThanOrEqual(style.frame.maxX, ready.frame.minX + 1)
+        XCTAssertLessThanOrEqual(ready.frame.maxX, finish.minX + 1)
+        XCTAssertEqual(style.frame.midY, ready.frame.midY, accuracy: 2)
+        XCTAssertTrue(style.isHittable && ready.isHittable)
     }
 
     /// A one-line dictation sits centred between the offer's title and its buttons, not at the top of the scroll area.
@@ -378,7 +433,8 @@ final class MurmurUITests: XCTestCase {
     func testGoBackScreenArrowRow() {
         for (label, extra) in [("default", [] as [String]), ("accessibility-xxxl", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])] {
             let app = launch(onboarded: true, extra: ["-goback"] + extra)
-            let title = app.staticTexts["Ready in the background."]
+            // The title says how ready the speech model is, which depends on the simulator's downloads.
+            let title = app.staticTexts.matching(NSPredicate(format: "label IN %@", ["Ready in the background.", "Getting ready…", "Not ready yet."])).firstMatch
             XCTAssertTrue(title.waitForExistence(timeout: 10), "go-back screen (\(label))")
             let window = app.windows.firstMatch.frame
             // Safe area (at most 62 pt) + 20 pt padding + the 44 pt arrow row + 10 pt spacing.
@@ -388,7 +444,7 @@ final class MurmurUITests: XCTestCase {
             XCTAssertTrue(stay.exists && start.exists, "go-back buttons (\(label))")
             XCTAssertLessThanOrEqual(start.frame.maxY, stay.frame.minY + 1, "buttons do not overlap (\(label))")
             XCTAssertTrue(start.isHittable && stay.isHittable, "buttons stay on screen (\(label))")
-            let body = app.staticTexts["Tap the back control at the top left to go back, then tap the record button."]
+            let body = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Tap the back control at the top left to go back, then tap the record button.'")).firstMatch
             XCTAssertTrue(body.exists, "the full instruction is shown, not cut short (\(label))")
             XCTAssertLessThanOrEqual(title.frame.maxY, start.frame.minY, "the text sits above the buttons (\(label))")
             shot("goback-" + label)

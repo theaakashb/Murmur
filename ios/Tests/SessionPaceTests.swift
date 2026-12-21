@@ -58,7 +58,7 @@ final class SessionPaceTests: XCTestCase {
     /// Idle-ready Live Activity says "ready", never "listening", and shows no countdown even with a deadline;
     /// recording is only claimed while dictating.
     func testLiveActivityCallsIdleReady() {
-        var s = ListeningActivityAttributes.ContentState(expiresAt: Date().addingTimeInterval(300), dictating: false)
+        var s = ListeningActivityAttributes.ContentState(expiresAt: Date().addingTimeInterval(300), dictating: false, speechReadiness: .ready)
         for coldStart in [false, true] {
             let p = ListeningActivityPresentation(state: s, coldStart: coldStart)
             XCTAssertEqual(p.title, "Murmur is ready")

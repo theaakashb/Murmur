@@ -1250,6 +1250,7 @@ final class ListeningStateTests: XCTestCase {
         try await r.session.start()
         let model = KeyboardModel()
         model.attach(host: FakeKeyboardHost(documentIdentifier: UUID()), store: r.store)
+        await waitUntil { model.listening }   // the app answers the liveness ping the keyboard sends on appearing
         XCTAssertTrue(model.listening)
         XCTAssertEqual(try XCTUnwrap(model.listeningUntil).timeIntervalSinceNow, 900, accuracy: 2)
 
