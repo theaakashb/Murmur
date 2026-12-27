@@ -298,6 +298,7 @@ private struct EchoPipeline: DictationPipeline {
         while session.state == .processing, Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertEqual(try store.readHistoryChecked().map(\.id), [recording], "Recover added a second History entry")
         XCTAssertEqual(try archive.recordings(), [])
+        await session.recoveryScanned()
         XCTAssertEqual(session.recoverable, [])
     }
 
