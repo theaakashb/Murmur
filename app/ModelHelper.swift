@@ -64,6 +64,10 @@ final class WarmRunner: @unchecked Sendable {
     private let queue = DispatchQueue(label: "murmur.warm-runner", qos: .userInitiated)
     private var task: Process?, input: FileHandle?, output: FileHandle?, key: String?
     private var buffered = Data()
+    /// A dictation is at most 5 minutes, which Parakeet answers in seconds; a helper silent for this long is stuck,
+    /// and callers with an audio file transcribe it again. The multilingual models are slower and keep 300 s.
+    private let answerTimeout: TimeInterval
+    init(answerTimeout: TimeInterval = 60) { self.answerTimeout = answerTimeout }
     /// Called on the runner's queue after each start with dictionary arguments: true when the
     /// helper could not load dictionary support (it then transcribes without it).
     var onDictionaryStatus: ((Bool) -> Void)?
@@ -86,7 +90,7 @@ final class WarmRunner: @unchecked Sendable {
         queue.async { [self] in
             guard let line = request.line, !line.contains("\n"), start(helper, launch), let input,
                   (try? input.write(contentsOf: Data((line + "\n").utf8))) != nil,
-                  let line = readLine(timeout: 300) else { stopLocked(); completion(nil); return }
+                  let line = readLine(timeout: launch.runnerFlag == nil ? answerTimeout : 300) else { stopLocked(); completion(nil); return }
             completion(line)
         }
     }
