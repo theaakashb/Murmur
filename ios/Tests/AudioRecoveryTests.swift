@@ -304,6 +304,7 @@ final class AudioRecoveryTests: XCTestCase {
         interrupt(.ended)   // no resume: listening ends and the undelivered audio stays recoverable
         await waitUntil { r.session.state == .off }
         XCTAssertEqual(try r.archive.recordings(), [recording])
+        await r.session.recoveryScanned()
         XCTAssertEqual(r.session.recoverable, [recording])
     }
 
