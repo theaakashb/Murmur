@@ -182,10 +182,11 @@ extension AppController {
 func editSelectionReadable() -> Bool {
     if IsSecureEventInputEnabled() { return false }
     let system = AXUIElementCreateSystemWide()
-    // The key waits for this answer. A timeout on the system-wide element applies to the whole app, so it is put back.
+    // The key waits for this answer. A timeout on the system-wide element applies to every call the app makes, so it goes back
+    // to the default (0) at once: a slow app needs longer than this to answer a paste.
     AXUIElementSetMessagingTimeout(system, 0.15)
     let field = axElement(system, kAXFocusedUIElementAttribute)
-    limitAccessibilityWaits()
+    AXUIElementSetMessagingTimeout(system, 0)
     guard let focused = field else { return false }
     AXUIElementSetMessagingTimeout(focused, 0.15)
     return EditTrigger.capturesKey(secureInput: false, selection: focusedSelectedText(focused))

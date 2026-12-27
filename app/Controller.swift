@@ -378,7 +378,6 @@ enum ScreenRequest: Equatable {
     func start() {
         // Writing to a warm helper that died must fail with EPIPE, not kill Murmur.
         signal(SIGPIPE, SIG_IGN)
-        limitAccessibilityWaits()
         // App Nap would delay the shortcut; idle system sleep stays allowed.
         // Verify the model now so the first dictation does not hash 1.8 GB.
         started = true; prewarm(); if liveWords { prepareLiveWords() }
