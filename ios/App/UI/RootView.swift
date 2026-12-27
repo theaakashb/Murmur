@@ -86,6 +86,7 @@ enum ReadyWording {
 }
 
 struct HomeView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dictating = false
     @AppStorage("historyEnabled") private var historyEnabled = true
     @ObservedObject private var session = ListeningSession.shared
@@ -96,6 +97,7 @@ struct HomeView: View {
         let stats: Insights.Stats? = { if case .stats(let value)? = insight { return value }; return nil }()
         let words = stats?.words ?? 0
         let days = stats?.currentStreak ?? 0
+        let busy = session.state == .dictating || session.state == .processing
         ScrollView {
             VStack(spacing: 18) {
                 if let error = historyManager.error { Text(error).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
@@ -107,16 +109,18 @@ struct HomeView: View {
                         Spacer()
                         Button("Recover") { session.retryRecording(id) }
                         Button("Discard", role: .destructive) { session.discardRecording(id) }
-                    }.row().disabled(session.state == .dictating || session.state == .processing)
+                    }.row().disabled(busy)
                 }
-                Button { dictating = true } label: {
-                    VStack(spacing: 6) {
-                        MicIllustration().padding(18).frame(width: 150, height: 150)
-                            .background(Palette.card, in: Circle()).overlay(Circle().strokeBorder(Palette.line))
-                            .shadow(color: Palette.blue.opacity(0.2), radius: 12, y: 6)
-                        Text("Tap to talk").font(Fonts.body(14)).foregroundStyle(Palette.muted)
-                    }
-                }.buttonStyle(.plain).accessibilityLabel("Tap to talk").accessibilityIdentifier("talk")
+                if !busy {   // one recording at a time, whoever started it: its controls are in the card above
+                    Button { dictating = true } label: {
+                        VStack(spacing: 6) {
+                            MicIllustration().padding(18).frame(width: 150, height: 150)
+                                .background(Palette.card, in: Circle()).overlay(Circle().strokeBorder(Palette.line))
+                                .shadow(color: Palette.blue.opacity(0.2), radius: 12, y: 6)
+                            Text("Tap to talk").font(Fonts.body(14)).foregroundStyle(Palette.muted)
+                        }
+                    }.buttonStyle(.plain).accessibilityLabel("Tap to talk").accessibilityIdentifier("talk")
+                }
                 if insight == nil {
                     EmptyView()   // the first read is still running off the main thread
                 } else if let stats {
@@ -134,6 +138,7 @@ struct HomeView: View {
                     ForEach(history.prefix(3)) { r in entry(r) }
                 }
             }.padding(20)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: session.state)
         }
         .background(Palette.ground.ignoresSafeArea())
         .onAppear { if !AppEnv.uitest { historyManager.refresh() } }
