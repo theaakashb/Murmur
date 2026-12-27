@@ -176,7 +176,10 @@ final class MurmurUITests: XCTestCase {
         XCTAssertFalse(app.buttons["talk"].exists, "no second way to start while recording")
         shot("home-recording")
         // Background and back: the recording is still shown, with its controls.
+        // Activating before iOS has moved the app out leaves it suspended behind the Home Screen, so wait for that first.
         XCUIDevice.shared.press(.home)
+        let left = expectation(for: NSPredicate { _, _ in [.runningBackground, .runningBackgroundSuspended].contains(app.state) }, evaluatedWith: nil)
+        wait(for: [left], timeout: 10)
         app.activate()
         XCTAssertTrue(state.waitForExistence(timeout: 10), "a foreground return still shows the recording")
         XCTAssertTrue(state.label.hasPrefix("Recording"), "after a foreground return: \(state.label)")
