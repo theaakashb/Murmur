@@ -168,22 +168,27 @@ final class MurmurUITests: XCTestCase {
     /// background and back. Cancel returns to ready; Finish settles back to ready with the result.
     func testHomeShowsARecordingWithFinishAndCancel() {
         let app = launch(onboarded: true, extra: ["-homestate", "recording"])
-        XCTAssertTrue(app.buttons["talk"].waitForExistence(timeout: 10))
         let state = app.descendants(matching: .any)["listeningState"]
         XCTAssertTrue(state.waitForExistence(timeout: 10))
         XCTAssertTrue(state.label.hasPrefix("Recording"), "Home says Recording: \(state.label)")
         XCTAssertTrue(app.buttons["finishRecording"].exists, "Finish is offered on Home while recording")
         XCTAssertTrue(app.buttons["cancelRecording"].exists, "Cancel is offered on Home while recording")
+        XCTAssertFalse(app.buttons["talk"].exists, "no second way to start while recording")
         shot("home-recording")
         // Background and back: the recording is still shown, with its controls.
+        // Activating before iOS has moved the app out leaves it suspended behind the Home Screen, so wait for that first.
         XCUIDevice.shared.press(.home)
+        let left = expectation(for: NSPredicate { _, _ in [.runningBackground, .runningBackgroundSuspended].contains(app.state) }, evaluatedWith: nil)
+        wait(for: [left], timeout: 10)
         app.activate()
         XCTAssertTrue(state.waitForExistence(timeout: 10), "a foreground return still shows the recording")
         XCTAssertTrue(state.label.hasPrefix("Recording"), "after a foreground return: \(state.label)")
         XCTAssertTrue(app.buttons["finishRecording"].exists)
+        XCTAssertFalse(app.buttons["talk"].exists, "still none after a foreground return")
         app.buttons["cancelRecording"].tap()
         XCTAssertTrue(app.buttons["stopListening"].waitForExistence(timeout: 5), "Cancel returns to the ready state")
         XCTAssertFalse(state.label.hasPrefix("Recording"))
+        XCTAssertTrue(app.buttons["talk"].waitForExistence(timeout: 5), "Tap to talk is back after Cancel")
         shot("home-after-cancel")
 
         // Finish: with no audio captured in this harness the dictation fails cleanly and the session returns to ready.
@@ -192,7 +197,18 @@ final class MurmurUITests: XCTestCase {
         second.buttons["finishRecording"].tap()
         XCTAssertTrue(second.buttons["stopListening"].waitForExistence(timeout: 10), "Finish settles back to ready")
         XCTAssertTrue(second.staticTexts["Nothing heard. Try again."].waitForExistence(timeout: 5))
+        XCTAssertTrue(second.buttons["talk"].waitForExistence(timeout: 5), "Tap to talk is back after Finish")
         shot("home-after-finish")
+    }
+
+    /// While the text is being written Home only says so: nothing to start, finish or cancel.
+    func testHomeOffersNothingToTapWhileProcessing() {
+        let app = launch(onboarded: true, extra: ["-homestate", "processing"])
+        let state = app.descendants(matching: .any)["listeningState"]
+        XCTAssertTrue(state.waitForExistence(timeout: 10))
+        XCTAssertTrue(state.label.hasPrefix("Writing it down"), state.label)
+        for id in ["talk", "finishRecording", "cancelRecording"] { XCTAssertFalse(app.buttons[id].exists, id) }
+        shot("home-processing")
     }
 
     /// At the largest text sizes Finish and Cancel stay on screen, tappable and apart.
