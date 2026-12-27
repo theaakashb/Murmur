@@ -64,6 +64,11 @@ enum InsertionError: Error, CustomStringConvertible {
 /// Browsers whose web fields have unknown input types; the app also reads their page URL for writing modes.
 let browserBundleIDs: Set<String> = ["com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome", "com.google.Chrome.canary", "org.mozilla.firefox", "com.microsoft.edgemac", "company.thebrowser.Browser", "com.brave.Browser"]
 
+/// The longest any Accessibility call may wait for another app. The system default is several seconds for each call,
+/// and most run on the main thread, so one hung app would freeze Murmur. Set on the system-wide element, it covers
+/// every call this process makes, except on an element given its own timeout.
+func limitAccessibilityWaits() { AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1) }
+
 func axAttribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
     var value: CFTypeRef?
     guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
