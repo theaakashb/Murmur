@@ -148,18 +148,20 @@ struct StageTiming: Codable, Equatable {
     var capture: Double? = nil, handoff: Double? = nil, insertionDone: Double? = nil
 }
 
-/// Decoded entries by file name, reused while the file keeps the same size, modification time and inode (as `ModelVerificationCache`
-/// does for models). Every save renames a new file into place, so a changed entry is always decoded again, whoever wrote it.
+/// The entries as last read, with a stamp for each file name. One is reused while its file keeps the same size, modification time and inode (as
+/// `ModelVerificationCache` does for models). Every save renames a new file into place, so a changed entry is always decoded
+/// again, whoever wrote it.
 private final class DecodedEntries: @unchecked Sendable {
     struct Stamp: Equatable {
         let size: Int64, seconds: Int, nanoseconds: Int, inode: UInt64
         init(_ info: stat) { size = Int64(info.st_size); seconds = info.st_mtimespec.tv_sec; nanoseconds = info.st_mtimespec.tv_nsec; inode = UInt64(info.st_ino) }
     }
+    struct Contents { var stamps: [String: Stamp] = [:], newestFirst: [HistoryEntry] = [] }
     private let lock = NSLock()
-    private var files: [String: (stamp: Stamp, entry: HistoryEntry)] = [:]
-    var current: [String: (stamp: Stamp, entry: HistoryEntry)] {
-        get { lock.withLock { files } }
-        set { lock.withLock { files = newValue } }
+    private var contents = Contents()
+    var current: Contents {
+        get { lock.withLock { contents } }
+        set { lock.withLock { contents = newValue } }
     }
 }
 
@@ -228,20 +230,25 @@ struct HistoryStore {
     /// The main thread calls this after every dictation and every minute, so only new and changed files are decoded.
     func entries() throws -> [HistoryEntry] {
         let known = decoded.current, folder = directory.path + "/" // `appendingPathComponent` checks the disk on every call.
-        var files: [String: (stamp: DecodedEntries.Stamp, entry: HistoryEntry)] = [:], readable: [HistoryEntry] = [], moved = 0
+        var read = DecodedEntries.Contents(), moved = 0
         for name in try FileManager.default.contentsOfDirectory(atPath: directory.path) {
             // The entry files: `.json`, not symbolic links. The stamp is read before the file, so a save in between is decoded next time.
             var info = stat()
             guard name.hasSuffix(".json"), lstat(folder + name, &info) == 0, info.st_mode & S_IFMT != S_IFLNK else { continue }
-            let stamp = DecodedEntries.Stamp(info)
-            if let hit = known[name], hit.stamp == stamp { files[name] = hit; readable.append(hit.entry); continue }
-            let file = directory.appendingPathComponent(name)
-            if let entry = try? readEntry(file) { files[name] = (stamp, entry); readable.append(entry) }
-            else if try quarantine(file) { moved += 1 }
+            read.stamps[name] = DecodedEntries.Stamp(info)
         }
-        decoded.current = files
+        if read.stamps == known.stamps { return known.newestFirst }
+        read.newestFirst = known.newestFirst.filter { entry in let name = entry.id + ".json"; return read.stamps[name] == known.stamps[name] }
+        for (name, stamp) in read.stamps where stamp != known.stamps[name] {
+            let file = directory.appendingPathComponent(name)
+            if let entry = try? readEntry(file) { read.newestFirst.append(entry); continue }
+            read.stamps[name] = nil
+            if try quarantine(file) { moved += 1 }
+        }
+        read.newestFirst.sort { $0.recordedAt > $1.recordedAt }
+        decoded.current = read
         if moved > 0 { onQuarantine(moved) }
-        return readable.sorted { $0.recordedAt > $1.recordedAt }
+        return read.newestFirst
     }
     func delete(_ entry: HistoryEntry) throws {
         guard UUID(uuidString: entry.id) != nil else { throw RetentionError("Invalid history identifier") }

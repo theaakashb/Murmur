@@ -13,14 +13,13 @@ enum MeetingCap {
     static func enforce(entries: [(id: String, recordedAt: Date)], meetings: [Meeting], historyDirectory: URL, meetingStore: MeetingStore,
                         retention: HistoryRetention, capBytes: Int64 = HistoryCap.defaultCapBytes,
                         deleteEntry: (String) throws -> Void) throws -> HistoryCapResult<CappedHistoryItem> {
+        let disk = try HistoryCap.sizes(directory: historyDirectory)
         var sizes: [String: Int64] = [:]
-        for entry in entries {
-            sizes[entry.id] = HistoryCap.fileSize(historyDirectory.path + "/" + entry.id + ".json") ?? 0
-        }
+        for entry in entries { sizes[entry.id] = disk.files[entry.id + ".json"] ?? 0 }
         for meeting in meetings { sizes[meeting.id] = meetingStore.size(meeting.id) }
         let items = entries.map { CappedHistoryItem(id: $0.id, recordedAt: $0.recordedAt, isMeeting: false) }
             + meetings.map { CappedHistoryItem(id: $0.id, recordedAt: $0.recordedAt, isMeeting: true) }
-        let other = max(0, try HistoryCap.usage(directory: historyDirectory) - sizes.values.reduce(0, +))
+        let other = max(0, disk.total - sizes.values.reduce(0, +))
         let result = HistoryCap.plan(entries: items, sizes: sizes, otherBytes: other, retention: retention, capBytes: capBytes)
         for item in result.dropped { if item.isMeeting { try meetingStore.delete(item.id) } else { try deleteEntry(item.id) } }
         return result
