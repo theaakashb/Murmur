@@ -8,7 +8,7 @@ extension AppController {
         // Once per change, not per render: computing it walks all of History.
         insights = Insights.compute(history.filter { !sessionOnlyIDs.contains($0.id) && $0.editOriginal == nil }.map {
             InsightsItem(recordedAt: $0.recordedAt, rawText: $0.rawText, finalText: $0.finalText, seconds: $0.seconds, app: $0.app, expanded: $0.cues != nil)
-        }, historyOn: appliedHistoryMode == .on, now: Date(), calendar: .current)
+        }, historyOn: appliedHistoryMode == .on, now: Date(), calendar: .current, memo: insightsMemo)
         tips.changed() // dictations and apps earn the Modes dot
     }
     func copyEntry(_ entry: HistoryEntry) { copyToPasteboard(entry.finalText) }

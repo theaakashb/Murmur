@@ -15,7 +15,7 @@ enum MeetingCap {
                         deleteEntry: (String) throws -> Void) throws -> HistoryCapResult<CappedHistoryItem> {
         var sizes: [String: Int64] = [:]
         for entry in entries {
-            sizes[entry.id] = ((try? FileManager.default.attributesOfItem(atPath: historyDirectory.appendingPathComponent(entry.id + ".json").path))?[.size] as? NSNumber)?.int64Value ?? 0
+            sizes[entry.id] = HistoryCap.fileSize(historyDirectory.path + "/" + entry.id + ".json") ?? 0
         }
         for meeting in meetings { sizes[meeting.id] = meetingStore.size(meeting.id) }
         let items = entries.map { CappedHistoryItem(id: $0.id, recordedAt: $0.recordedAt, isMeeting: false) }

@@ -79,6 +79,14 @@ enum HistoryCap {
         String(format: "%.1f MB", Double(bytes) / 1_048_576)
     }
 
+    /// Bytes of a regular file, or nil for anything else, a link included. `lstat` alone: the cap sizes every entry after each
+    /// dictation, and `attributesOfItem` also looks up owner names and extended attributes.
+    private static func regularSize(_ info: stat) -> Int64? { info.st_mode & S_IFMT == S_IFREG ? Int64(info.st_size) : nil }
+    static func fileSize(_ path: String) -> Int64? {
+        var info = stat()
+        return lstat(path, &info) == 0 ? regularSize(info) : nil
+    }
+
     /// Bytes of history files, including quarantined data; symbolic links are not followed.
     static func usage(directory: URL) throws -> Int64 {
         let fm = FileManager.default
@@ -87,11 +95,10 @@ enum HistoryCap {
             // Diagnostic recordings are not transcripts: they expire after 7 days on their own, and counting
             // them would make the cap delete transcript History to make room for audio it cannot remove.
             if name == DiagnosticRecordings.folderName { continue }
-            let file = directory.appendingPathComponent(name)
-            let attrs = try fm.attributesOfItem(atPath: file.path)
-            if attrs[.type] as? FileAttributeType == .typeDirectory { total += try usage(directory: file); continue }
-            guard attrs[.type] as? FileAttributeType == .typeRegular else { continue }
-            total += (attrs[.size] as? NSNumber)?.int64Value ?? 0
+            var info = stat()
+            guard lstat(directory.path + "/" + name, &info) == 0 else { throw RetentionError("Cannot read history size") }
+            if info.st_mode & S_IFMT == S_IFDIR { total += try usage(directory: directory.appendingPathComponent(name)); continue }
+            total += regularSize(info) ?? 0
         }
         return total
     }
@@ -137,11 +144,7 @@ enum HistoryCap {
         var sizes: [String: Int64] = [:]
         for item in entries {
             guard UUID(uuidString: item.id) != nil else { throw RetentionError("Invalid history identifier") }
-            let path = directory.appendingPathComponent(item.id + ".json").path
-            if let attrs = try? FileManager.default.attributesOfItem(atPath: path),
-               attrs[.type] as? FileAttributeType == .typeRegular {
-                sizes[item.id] = (attrs[.size] as? NSNumber)?.int64Value ?? 0
-            }
+            sizes[item.id] = fileSize(directory.path + "/" + item.id + ".json")
         }
         return sizes
     }
