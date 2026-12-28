@@ -98,7 +98,7 @@ struct MeetingTranscriber {
     private var compressing: Set<String> = []
     /// Whether a meeting started now keeps its audio. Never with History off: its meetings are not saved either.
     var keepsAudio: Bool { persists && store != nil && keptAudio?.on() == true }
-    var liveKeepsAudio: Bool { keptWriter != nil }
+    var liveKeepsAudio: Bool { persists && keptWriter != nil }
     var persists = true
     private let defaults: UserDefaults
     let meter = LiveMeter()
@@ -228,7 +228,7 @@ struct MeetingTranscriber {
         meWatch = StreamWatch(now: started); themWatch = StreamWatch(now: started)
         meScale = MeterScale(); themScale = MeterScale(); themPlaying = true; lastPlayingCheck = 0
         self.folder = folder; livePump = pump
-        keptWriter = keepsAudio ? keptAudio.map { KeptAudioWriter(KeptAudio.wav($0.root, meeting: meeting.id)) } : nil
+        openKeptAudio(meeting.id)
         live = meeting
         player.stop()
         if let error = startMe() {
@@ -246,8 +246,13 @@ struct MeetingTranscriber {
         return .started
     }
 
+    /// Whether the meeting keeps its audio is decided once, as it starts. Internal, like `enqueue(to:)`, so a check can run both without a microphone.
+    func openKeptAudio(_ id: String) {
+        keptWriter = keepsAudio ? keptAudio.map { KeptAudioWriter(KeptAudio.wav($0.root, meeting: id)) } : nil
+    }
+
     /// Where a live chunk goes: into the kept audio, if this meeting has it, then to transcription, which deletes the chunk.
-    private func enqueue(to pump: MeetingPump) -> (MeetingPump.Job) -> Void {
+    func enqueue(to pump: MeetingPump) -> (MeetingPump.Job) -> Void {
         guard let keptWriter else { return pump.enqueue }
         return { job in keptWriter.add(job); pump.enqueue(job) }
     }
@@ -309,7 +314,9 @@ struct MeetingTranscriber {
         live = nil
         meetings.insert(meeting, at: 0)
         write(meeting)
-        if keptWriter?.incomplete == true { message = "Part of this meeting's audio could not be kept. The transcript is not affected." }
+        // History turned off while it recorded: this meeting is gone when Murmur quits, and so is its audio.
+        if !persists { try? removeKept(meeting.id) }
+        else if keptWriter?.incomplete == true { message = "Part of this meeting's audio could not be kept. The transcript is not affected." }
         keptWriter = nil; refreshKept(); compressKept()
         if manual { askOnDone.insert(meeting.id) }
         if pumps[meeting.id]?.isIdle == false { finishing.insert(meeting.id) } else { pumps[meeting.id] = nil; separate(meeting.id) }
@@ -682,9 +689,9 @@ struct MeetingTranscriber {
                 let ok = (try? KeptAudioWriter.compress(root, meeting: id)) != nil
                 DispatchQueue.main.async {
                     guard let self else { return }
-                    // Deleted meanwhile: a file completed in that moment goes too.
+                    // Deleted meanwhile: what the compression still wrote goes too. The files are swapped only here, on the main thread, so a deletion cannot fall in between.
                     if self.compressing.remove(id) == nil { try? KeptAudio.delete(root, meeting: id) }
-                    else if !ok { meetingLog.notice("meeting-kept-audio-compress-failed") }
+                    else if !ok || (try? KeptAudio.replaceWAV(root, meeting: id)) == nil { meetingLog.notice("meeting-kept-audio-compress-failed") }
                     self.refreshKept()
                 }
             }

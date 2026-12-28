@@ -282,18 +282,14 @@ final class KeptAudioWriter: @unchecked Sendable {
         }
     }
 
-    /// Replaces a finished meeting's WAV with AAC at 32 kbit/s. The WAV goes only once the new file reads back at full length.
+    /// Writes a finished meeting's WAV as AAC at 32 kbit/s beside it, and throws unless the new file reads back at full length.
+    /// `KeptAudio.replaceWAV` then swaps them.
     static func compress(_ root: URL, meeting id: String) throws {
-        let fm = FileManager.default
-        let wav = KeptAudio.wav(root, meeting: id), partial = KeptAudio.partial(root, meeting: id), done = KeptAudio.compressed(root, meeting: id)
+        let wav = KeptAudio.wav(root, meeting: id), partial = KeptAudio.partial(root, meeting: id)
         try SpeakerAudio.finish(wav)
-        try? fm.removeItem(at: partial)
+        try? FileManager.default.removeItem(at: partial)
         let seconds = try autoreleasepool { try encode(wav, to: partial) }
         guard let written = MeetingStreamFeed.seconds(partial), abs(written - seconds) < 1 else { throw CaptureError("Compressed audio is incomplete") }
-        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: partial.path)
-        try? fm.removeItem(at: done)
-        try fm.moveItem(at: partial, to: done)
-        try fm.removeItem(at: wav)
     }
 
     /// The source's length in seconds. The new file is complete once this returns and its writer is released.

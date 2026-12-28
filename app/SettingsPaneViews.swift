@@ -819,7 +819,7 @@ struct SpeakerSettingsSection: View {
             Toggle(isOn: $settings.enabled) {
                 HStack(spacing: 4) {
                     Text(SpeakerFacts.displayName).font(.system(size: 16, weight: .semibold))
-                    SettingInfoButton(text: SpeakerFacts.explanation(room: settings.separateRoom) + (settings.row.isReady ? "" : "\n\nUntil it is downloaded, the call’s side is labelled Them and no audio is kept."))
+                    SettingInfoButton(text: SpeakerFacts.explanation(room: settings.separateRoom) + (settings.row.isReady ? "" : "\n\nUntil it is downloaded, the call’s side is labelled Them and no audio is kept for this."))
                 }
             }
             .toggleStyle(MurmurToggleStyle())
