@@ -826,7 +826,7 @@ struct SpeakerSettingsSection: View {
             if settings.enabled {
                 Toggle("Separate speakers in microphone-only recordings", isOn: $settings.separateRoom)
                     .toggleStyle(MurmurToggleStyle())
-                lede("For microphone-only recordings, microphone audio is kept on this Mac until speaker separation finishes, up to \(RetryWindow.text), then deleted.")
+                lede("For microphone-only recordings, a copy of the microphone audio is kept on this Mac until speaker separation finishes, up to \(RetryWindow.text), then deleted.")
                 ModelRowView(
                     slot: settings.slot,
                     title: AnyView(Text(settings.slot.facts.title).font(WindowType.body(14, weight: .medium)).fixedSize(horizontal: false, vertical: true)),
