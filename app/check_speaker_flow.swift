@@ -271,7 +271,8 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
         let raced = try finished()
         audioCheck.wire(wiring(store: keptStore, audioRoot: base.appendingPathComponent("kept-chunks", isDirectory: true), keptAudio: (keptRoot, { true })))
         // The main thread is held here, so the compressed file is complete but not yet in place when the audio is deleted.
-        Thread.sleep(forTimeInterval: 1)
+        let unswapped = KeptAudio.partial(keptRoot, meeting: raced.id)
+        for _ in 0..<100 where (MeetingStreamFeed.seconds(unswapped) ?? 0) < 39 { Thread.sleep(forTimeInterval: 0.1) }
         check(keptFiles(raced).contains(raced.id + ".partial.m4a"), "the compressed file waits for the main thread")
         audioCheck.deleteAudio(raced.id)
         spin(until: { false }, seconds: 0.5)

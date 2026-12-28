@@ -29,7 +29,7 @@ enum KeptAudio {
     static func uncompressed(_ root: URL) -> Set<String> { Set(files(root).filter { $0.pathExtension == "wav" }.map(meeting)) }
 
     static func replaceWAV(_ root: URL, meeting id: String) throws {
-        let fm = FileManager.default, partial = partial(root, meeting: id), done = compressed(root, meeting: id)
+        let fm = FileManager.default, partial = Self.partial(root, meeting: id), done = compressed(root, meeting: id)
         try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: partial.path)
         try? fm.removeItem(at: done)
         try fm.moveItem(at: partial, to: done)
