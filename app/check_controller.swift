@@ -765,7 +765,7 @@ import Carbon.HIToolbox
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let helper = dir.appendingPathComponent("helper"), starts = dir.appendingPathComponent("starts")
-        try "#!/bin/sh\necho \"start $*\" >> '\(starts.path)'\ncase \"$*\" in *--ctc*) echo '{\"ready\":true,\"vocabulary_error\":true}';; *) echo '{\"ready\":true}';; esac\nwhile read p; do [ \"$p\" = \"$(dirname \"$p\")/die\" ] && exit 1; echo \"{\\\"text\\\":\\\"$(basename \"$p\")\\\"}\"; done\n"
+        try "#!/bin/sh\necho \"start $*\" >> '\(starts.path)'\ncase \"$*\" in *--ctc*) echo '{\"ready\":true,\"vocabulary_error\":true}';; *) echo '{\"ready\":true}';; esac\nwhile read p; do [ \"$p\" = \"$(dirname \"$p\")/die\" ] && exit 1; [ \"$p\" = \"$(dirname \"$p\")/hang\" ] && exec sleep 30; echo \"{\\\"text\\\":\\\"$(basename \"$p\")\\\"}\"; done\n"
             .write(to: helper, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
         let runner = WarmRunner(), models = dir
@@ -789,8 +789,12 @@ import Carbon.HIToolbox
         precondition(lastStart == "start \(models.path) --serve --ctc /c --vocabulary /v", "helper receives the dictionary arguments")
         precondition(dictionaryStatus == true, "a helper that could not load dictionary support is reported")
         runner.stopNow()
+        let stuck = WarmRunner(answerTimeout: 1), asked = Date(), gaveUp = DispatchSemaphore(value: 0); var late: Data?
+        stuck.transcribe(dir.appendingPathComponent("hang"), helper: helper, launch: HelperLaunch(models: models, dictionaryArguments: [], key: "k1")) { late = $0; gaveUp.signal() }
+        precondition(gaveUp.wait(timeout: .now() + 20) == .success && late == nil && Date().timeIntervalSince(asked) < 15, "a helper that stops answering is given up after the answer timeout")
+        stuck.stopNow()
         try helperLaunchChecks(dir)
-        print("Warm runner checks passed (one launch, fallback on death, restart, model change).")
+        print("Warm runner checks passed (one launch, fallback on death or hang, restart, model change).")
     }
 
     /// HelperLaunch.make: dictionary arguments only with a verified dictionary model and a vocabulary.
