@@ -641,15 +641,19 @@ struct MeetingTranscriber {
         if notesChoicePending == id { notesChoicePending = nil }
         deleteSpeakerAudio(id)
         if let audioRoot { try? FileManager.default.removeItem(at: MeetingAudio.folder(audioRoot, meeting: id)) }
-        if let root = keptAudio?.root { try? KeptAudio.delete(root, meeting: id) }
+        try? removeKept(id)
         meetings.removeAll { $0.id == id }; refreshLeftovers(); refreshKept()
     }
 
     /// Deletes only the kept audio; the transcript and notes stay.
     func deleteAudio(_ id: String) {
-        guard let root = keptAudio?.root else { return }
-        do { try KeptAudio.delete(root, meeting: id) } catch { message = "Could not delete this meeting's audio." }
+        do { try removeKept(id) } catch { message = "Could not delete this meeting's audio." }
         refreshKept()
+    }
+
+    private func removeKept(_ id: String) throws {
+        compressing.remove(id)
+        if let root = keptAudio?.root { try KeptAudio.delete(root, meeting: id) }
     }
 
     private func refreshKept() {
@@ -666,8 +670,11 @@ struct MeetingTranscriber {
             DispatchQueue.global(qos: .utility).async { [weak self] in
                 let ok = (try? KeptAudioWriter.compress(root, meeting: id)) != nil
                 DispatchQueue.main.async {
-                    self?.compressing.remove(id); self?.refreshKept()
-                    if !ok { meetingLog.notice("meeting-kept-audio-compress-failed") }
+                    guard let self else { return }
+                    // Deleted meanwhile: a file completed in that moment goes too.
+                    if self.compressing.remove(id) == nil { try? KeptAudio.delete(root, meeting: id) }
+                    else if !ok { meetingLog.notice("meeting-kept-audio-compress-failed") }
+                    self.refreshKept()
                 }
             }
         }
