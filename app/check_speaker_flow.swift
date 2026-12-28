@@ -262,7 +262,24 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
         print("kept audio: \(audioCheck.kept[talk.id] ?? 0) bytes for \(Double(played.length) / 16_000) s")
         check(abs(Double(played.length) / 16_000 - 40) < 0.2 && loudness(20.1, 20.9) > 0.2 && loudness(0, 19.8) < 0.02 && loudness(21.2, 39.5) < 0.02, "a line's words are at the line's time in the compressed file")
         check((try fm.attributesOfItem(atPath: KeptAudio.compressed(keptRoot, meeting: talk.id).path)[.posixPermissions] as? Int) == 0o600, "kept audio is owner-only")
+        // Playback, only over the silent parts of the file, so a check run makes no sound.
+        let player = MeetingPlayer(), file = KeptAudio.compressed(keptRoot, meeting: talk.id)
+        if player.play(talk.id, file: file, from: 5) {
+            check(player.isPlaying && player.meeting == talk.id && abs(player.time - 5) < 0.3 && abs(player.seconds - 40) < 0.2, "a line plays from its own time")
+            spin(until: { player.time > 5.3 }, seconds: 3)
+            player.pause()
+            let paused = player.time
+            check(!player.isPlaying && paused > 5.3 && paused < 8, "the clock follows the audio, and pause holds the place")
+            check(player.play(talk.id, file: file) && player.time >= paused - 0.1, "play goes on from the pause")
+            player.seek(to: 39.8)
+            spin(until: { !player.isPlaying }, seconds: 5)
+            check(!player.isPlaying && player.time == 0, "at the end it stops and is back at the start")
+            audioCheck.play(talk.id, from: 1)
+            check(audioCheck.player.isPlaying && audioCheck.message == nil, "the recorder plays a kept meeting")
+        } else { print("note: no audio output here, playback not checked") }
+        check(!player.play("none", file: base.appendingPathComponent("missing.m4a")) && player.meeting == nil, "a missing file does not play")
         audioCheck.deleteAudio(talk.id)
+        check(!audioCheck.player.isPlaying && audioCheck.player.meeting == nil, "deleting the audio stops it")
         check(keptFiles(talk).isEmpty && audioCheck.kept[talk.id] == nil && audioCheck.meetings.first { $0.id == talk.id }?.lines.count == 1, "Delete Audio removes the audio and keeps the transcript")
         audioCheck.delete(dropped.id)
         check(keptFiles(dropped).isEmpty && !keptFiles(old).isEmpty, "deleting a meeting deletes its kept audio, and no other")

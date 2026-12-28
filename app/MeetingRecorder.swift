@@ -29,6 +29,8 @@ struct MeetingTranscriber {
     @Published var leftovers: [String: Int] = [:]
     /// Bytes of kept audio per finished meeting; a meeting without any is absent.
     @Published var kept: [String: Int64] = [:]
+    /// Plays kept audio; it stops when that audio goes or a meeting starts.
+    let player = MeetingPlayer()
     @Published var consentPending: MeetingSource?
     /// Why the call's audio could not be recorded; the view offers "Record only my microphone".
     @Published var systemAudioProblem: String?
@@ -228,6 +230,7 @@ struct MeetingTranscriber {
         self.folder = folder; livePump = pump
         keptWriter = keepsAudio ? keptAudio.map { KeptAudioWriter(KeptAudio.wav($0.root, meeting: meeting.id)) } : nil
         live = meeting
+        player.stop()
         if let error = startMe() {
             live = nil; self.folder = nil; livePump = nil; keptWriter = nil; pumps[meeting.id] = nil; try? FileManager.default.removeItem(at: folder)
             meetingLog.notice("meeting-mic-start-failed error=\(String(describing: error), privacy: .public)")
@@ -334,7 +337,7 @@ struct MeetingTranscriber {
         cancel()
         pumps.values.forEach { $0.stop() }; pumps = [:]
         speakerRunner.cancelAll(); separating = []
-        meetings = []; finishing = []; leftovers = [:]; unsaved = []; store = nil; audioRoot = nil; keptAudio = nil; kept = [:]; loadFailed = false
+        meetings = []; finishing = []; leftovers = [:]; unsaved = []; store = nil; audioRoot = nil; keptAudio = nil; kept = [:]; player.stop(); loadFailed = false
         notesProblem = [:]; notesChoicePending = nil; askOnDone = []
     }
 
@@ -660,6 +663,14 @@ struct MeetingTranscriber {
         let ids = Set(meetings.map(\.id))
         let found = keptAudio.map { KeptAudio.sizes($0.root).filter { ids.contains($0.key) } } ?? [:]
         if kept != found { kept = found }
+        if let playing = player.meeting, found[playing] == nil { player.stop() }
+    }
+
+    /// Plays a finished meeting's kept audio from `start`, or from where it was paused.
+    func play(_ id: String, from start: Double? = nil) {
+        guard live == nil else { message = "Stop the recording before you play a meeting, or your microphone may record it."; return }
+        guard let root = keptAudio?.root, let file = KeptAudio.file(root, meeting: id), player.play(id, file: file, from: start)
+        else { message = "This meeting's audio could not be played."; return }
     }
 
     /// Compresses the kept audio of finished meetings: the one just stopped, or one a quit left uncompressed.

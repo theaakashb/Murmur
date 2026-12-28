@@ -203,7 +203,10 @@ import Combine
 
 extension AppDelegate: NSWindowDelegate {
     /// Closing or minimizing the main window takes the guide off screen; a notice it held back posts now.
-    func windowWillClose(_ notification: Notification) { if controller.guideShowing { controller.readyNotifier.guideClosed() } }
+    func windowWillClose(_ notification: Notification) {
+        if controller.guideShowing { controller.readyNotifier.guideClosed() }
+        controller.meetingRecorder.player.stop()
+    }
     func windowDidMiniaturize(_ notification: Notification) { if controller.guideShowing { controller.readyNotifier.guideClosed() } }
 }
 MainActor.assumeIsolated {
