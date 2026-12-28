@@ -35,7 +35,7 @@ import Combine
     private func tick() {
         guard let audio else { return }
         // At its end the audio stops itself and goes back to the start.
-        if audio.isPlaying { time = audio.currentTime } else { pause() }
+        if audio.isPlaying { time = audio.currentTime } else { pause(); start = nil }
     }
 
     func pause() {

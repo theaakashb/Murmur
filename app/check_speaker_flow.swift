@@ -272,10 +272,11 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             check(!player.isPlaying && paused > 5.3 && paused < 8, "the clock follows the audio, and pause holds the place")
             check(player.play(talk.id, file: file) && player.time >= paused - 0.1, "play goes on from the pause")
             check(player.start == 5, "resuming still belongs to that line")
-            player.seek(to: 39.8)
+            player.seek(to: 20)
             check(player.start == nil, "after the slider moved, no line's button shows pause")
+            check(player.play(talk.id, file: file, from: 39.8), "a line near the end plays")
             spin(until: { !player.isPlaying }, seconds: 5)
-            check(!player.isPlaying && player.time == 0, "at the end it stops and is back at the start")
+            check(!player.isPlaying && player.time == 0 && player.start == nil, "at the end it stops, is back at the start and belongs to no line")
             audioCheck.play(talk.id, from: 1)
             check(audioCheck.player.isPlaying && audioCheck.message == nil, "the recorder plays a kept meeting")
         } else { print("note: no audio output here, playback not checked") }
