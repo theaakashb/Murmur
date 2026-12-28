@@ -182,7 +182,7 @@ func checkWipe() throws {
     let base = FileManager.default.temporaryDirectory.appendingPathComponent("murmur-wipe-" + UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: base) }
     let locations = MurmurDataLocations.standard(base: base)
-    for dir in [locations.history, locations.dictionary, locations.retryAudio] {
+    for dir in [locations.history, locations.dictionary, locations.retryAudio, locations.keptAudio] {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try Data("x".utf8).write(to: dir.appendingPathComponent("f.json"))
     }
@@ -190,6 +190,7 @@ func checkWipe() throws {
     var keychainCalls = 0
     let report = DataWipe.deleteAllData(locations) { keychainCalls += 1; return ["openrouter"] }
     check(report.succeeded && keychainCalls == 1, "wipe succeeds and removes Keychain items once")
+    check(!FileManager.default.fileExists(atPath: locations.keptAudio.path) && !locations.backedUp.contains(locations.keptAudio) && DeleteAllDataText.body.contains("kept meeting audio"), "wipe removes kept meeting audio and says so; a backup leaves it out")
     check(!FileManager.default.fileExists(atPath: locations.dictionary.appendingPathComponent("cues.json").path), "wipe removes cues.json with the dictionary folder")
 }
 

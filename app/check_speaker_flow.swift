@@ -1,6 +1,7 @@
 // Speaker separation through the real MeetingRecorder: a stand-in helper
 // script answers like `ModelBench --diarize`. No capture, no models, no network.
 import AppKit
+import AVFoundation
 import Foundation
 
 nonisolated(unsafe) var failures = 0
@@ -29,11 +30,11 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
         let speakerRoot = base.appendingPathComponent("retry-audio/speakers", isDirectory: true)
 
         /// A recorder's one wiring; each check passes only what it exercises.
-        func wiring(store: MeetingStore? = nil, audioRoot: URL? = nil, transcribe: @escaping (URL, @escaping (String?) -> Void) -> Void = { _, done in done(nil) },
+        func wiring(store: MeetingStore? = nil, audioRoot: URL? = nil, keptAudio: (root: URL, on: () -> Bool)? = nil, transcribe: @escaping (URL, @escaping (String?) -> Void) -> Void = { _, done in done(nil) },
                     notesRoute: @escaping () -> MeetingNotesRoute? = { nil },
                     notesWriter: @escaping (Meeting, NotesKind) async throws -> MeetingNotesWriter.Outcome = { _, _ in throw NotesFailure.failed("unused") },
                     verify: @escaping () -> Bool = { false }) -> MeetingRecorder.Wiring {
-            .init(store: store, audioRoot: audioRoot, persists: true, applyDictionary: { $0 }, notesRoute: notesRoute, notesWriter: notesWriter, verifySpeakerModel: verify,
+            .init(store: store, audioRoot: audioRoot, keptAudio: keptAudio, persists: true, applyDictionary: { $0 }, notesRoute: notesRoute, notesWriter: notesWriter, verifySpeakerModel: verify,
                   local: .init(transcribe: transcribe, transcribeTimed: { _, done in done(nil) }, helper: helper))
         }
 
@@ -227,6 +228,90 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
         unsavedCheck.persists = false
         unsavedCheck.setNotes("History off", for: lost.id)
         check(unsavedCheck.unsaved.isEmpty, "History off is not a save failure")
+
+        // Keep meeting audio: both streams in one file at their own times, compressed after Stop, gone with its meeting.
+        let keptRoot = base.appendingPathComponent("meeting-audio", isDirectory: true)
+        let keptStore = try MeetingStore(directory: base.appendingPathComponent("kept/meetings"))
+        func job(_ stream: MeetingStream, start: Double, seconds: Double, tone: Double) throws -> MeetingPump.Job {
+            let url = base.appendingPathComponent(MeetingAudio.name(stream, start: start))
+            try SpeakerAudio.write((0..<Int(seconds * 16_000)).map { Int16(tone * sin(Double($0) * 2 * .pi * 440 / 16_000)) }, at: 0, to: url)
+            try SpeakerAudio.finish(url)
+            return .init(stream: stream, url: url, start: start, duration: seconds)
+        }
+        func finished() throws -> Meeting {
+            var meeting = Meeting(id: UUID().uuidString, recordedAt: Date(), source: MeetingSource(name: "Zoom", bundleID: "us.zoom.xos"))
+            meeting.insert(stream: .them, start: 20, end: 21, text: "Synthetic words.")
+            meeting.finished = true
+            try keptStore.save(meeting)
+            let writer = KeptAudioWriter(KeptAudio.wav(keptRoot, meeting: meeting.id))
+            writer.add(try job(.them, start: 20, seconds: 1, tone: 12_000))
+            writer.add(try job(.me, start: 0, seconds: 40, tone: 0))
+            check(!writer.incomplete, "both streams' chunks are written")
+            return meeting
+        }
+        func keptFiles(_ m: Meeting) -> [String] { ((try? fm.contentsOfDirectory(atPath: keptRoot.path)) ?? []).filter { $0.hasPrefix(m.id) } }
+        let talk = try finished(), dropped = try finished(), old = try finished()
+        let audioCheck = MeetingRecorder()
+        audioCheck.wire(wiring(store: keptStore, audioRoot: base.appendingPathComponent("kept-chunks", isDirectory: true), keptAudio: (keptRoot, { true })))
+        spin { KeptAudio.uncompressed(keptRoot).isEmpty && audioCheck.kept == KeptAudio.sizes(keptRoot) }
+        check(keptFiles(talk) == [talk.id + ".m4a"] && (audioCheck.kept[talk.id] ?? 0) > 0, "a WAV left by a quit is compressed at launch and only the small file stays")
+        let played = try AVAudioFile(forReading: KeptAudio.compressed(keptRoot, meeting: talk.id))
+        let sound = AVAudioPCMBuffer(pcmFormat: played.processingFormat, frameCapacity: AVAudioFrameCount(played.length))!
+        try played.read(into: sound)
+        func loudness(_ from: Double, _ to: Double) -> Float { (Int(from * 16_000)..<Int(to * 16_000)).reduce(0) { max($0, abs(sound.floatChannelData![0][$1])) } }
+        print("kept audio: \(audioCheck.kept[talk.id] ?? 0) bytes for \(Double(played.length) / 16_000) s")
+        check(abs(Double(played.length) / 16_000 - 40) < 0.2 && loudness(20.1, 20.9) > 0.2 && loudness(0, 19.8) < 0.02 && loudness(21.2, 39.5) < 0.02, "a line's words are at the line's time in the compressed file")
+        check((try fm.attributesOfItem(atPath: KeptAudio.compressed(keptRoot, meeting: talk.id).path)[.posixPermissions] as? Int) == 0o600, "kept audio is owner-only")
+        audioCheck.deleteAudio(talk.id)
+        check(keptFiles(talk).isEmpty && audioCheck.kept[talk.id] == nil && audioCheck.meetings.first { $0.id == talk.id }?.lines.count == 1, "Delete Audio removes the audio and keeps the transcript")
+        audioCheck.delete(dropped.id)
+        check(keptFiles(dropped).isEmpty && !keptFiles(old).isEmpty, "deleting a meeting deletes its kept audio, and no other")
+        audioCheck.purge(cutoff: Date())
+        check(keptFiles(old).isEmpty && audioCheck.kept.isEmpty, "retention deletes kept audio with its meeting")
+        let raced = try finished()
+        audioCheck.wire(wiring(store: keptStore, audioRoot: base.appendingPathComponent("kept-chunks", isDirectory: true), keptAudio: (keptRoot, { true })))
+        // The main thread is held here, so the compressed file is complete but not yet in place when the audio is deleted.
+        let unswapped = KeptAudio.partial(keptRoot, meeting: raced.id)
+        for _ in 0..<100 where (MeetingStreamFeed.seconds(unswapped) ?? 0) < 39 { Thread.sleep(forTimeInterval: 0.1) }
+        check(keptFiles(raced).contains(raced.id + ".partial.m4a"), "the compressed file waits for the main thread")
+        audioCheck.deleteAudio(raced.id)
+        spin(until: { false }, seconds: 0.5)
+        check(keptFiles(raced).isEmpty && audioCheck.kept[raced.id] == nil, "audio deleted while it is compressed does not come back")
+
+        // A whole meeting without a microphone: the chunks take the way the capture queues use, then Stop.
+        func record(on: Bool, historyOffBeforeStop: Bool = false) throws -> (Meeting, MeetingRecorder) {
+            let recorder = MeetingRecorder()
+            recorder.wire(wiring(store: keptStore, audioRoot: base.appendingPathComponent("kept-chunks", isDirectory: true), keptAudio: (keptRoot, { on })))
+            let live = Meeting(id: UUID().uuidString, recordedAt: Date(), source: .microphoneOnly)
+            recorder.showFixture([], live: live)
+            recorder.openKeptAudio(live.id)
+            let pump = MeetingPump(transcribe: { url, done in try? fm.removeItem(at: url); done(ChunkText(text: "")) }, deliver: { _, _ in })
+            recorder.enqueue(to: pump)(try job(.me, start: 0, seconds: 1, tone: 0))
+            check(recorder.liveKeepsAudio == on, on ? "the live panel says the audio is kept" : "the live panel says nothing with the switch off")
+            if historyOffBeforeStop { recorder.persists = false; check(!recorder.liveKeepsAudio, "with History off the live panel no longer says the audio is kept") }
+            recorder.stop()
+            spin { KeptAudio.uncompressed(keptRoot).isEmpty }
+            return (live, recorder)
+        }
+        let (withAudio, onRecorder) = try record(on: true)
+        check(keptFiles(withAudio) == [withAudio.id + ".m4a"] && onRecorder.kept[withAudio.id] != nil, "with the switch on, a stopped meeting has its audio")
+        let (without, offRecorder) = try record(on: false)
+        check(keptFiles(without).isEmpty && offRecorder.kept[without.id] == nil, "with the switch off, a stopped meeting leaves no audio")
+        let (session, sessionRecorder) = try record(on: true, historyOffBeforeStop: true)
+        check(keptFiles(session).isEmpty && sessionRecorder.kept[session.id] == nil && sessionRecorder.meetings.contains { $0.id == session.id }, "History turned off during a meeting: its audio is not kept")
+        let broken = KeptAudioWriter(KeptAudio.wav(keptRoot, meeting: talk.id))
+        broken.add(.init(stream: .me, url: base.appendingPathComponent("missing.wav"), start: 0, duration: 1))
+        check(broken.incomplete, "a chunk that cannot be kept is remembered")
+
+        // Without an audio root `start` would refuse, so this asks for nothing but the consent.
+        let audioDefaults = UserDefaults(suiteName: "murmur-kept-audio-\(UUID().uuidString)")!
+        MeetingConsent.acknowledge(audioDefaults)
+        var keeps = true
+        let consentCheck = MeetingRecorder(defaults: audioDefaults)
+        consentCheck.wire(wiring(store: keptStore, keptAudio: (keptRoot, { keeps })))
+        check(consentCheck.start(.microphoneOnly) == .needsConsent(.microphoneOnly), "the first meeting that keeps its audio asks for consent again")
+        keeps = false
+        check(consentCheck.start(.microphoneOnly) == .failed, "with the switch off the earlier consent is enough")
 
         print(failures == 0 ? "All speaker flow checks passed." : "\(failures) speaker flow check(s) failed.")
         exit(failures == 0 ? 0 : 1)

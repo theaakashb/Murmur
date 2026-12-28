@@ -8,7 +8,7 @@ wire="../module-one/models/Runner/Sources/ModelBench/HelperWire"
 text="CleanupTypes CleanupText CleanupLexicon CleanupGuard RuleCleaner PrivateFiles Dictionary Learning HistoryCap DataLocations"
 providers="AudioFormat Log CleanupTypes CleanupText ProviderTypes ProviderHTTP OpenAICompatible Credentials"
 pipeline="AudioFormat Log $text Cleanup Settings CleanupPrompt ProviderTypes ProviderHTTP OpenAICompatible Credentials VoiceCues Processing WritingModes EditPrompt"
-meetings="AudioFormat HistoryCap CleanupText CallApps MeetingSource Meetings MeetingStore MeetingCap MeetingAudio MeetingExport MeetingNotes MeetingSpeakers $wire"
+meetings="AudioFormat HistoryCap CleanupText CallApps MeetingSource Meetings MeetingStore MeetingCap MeetingAudio KeptAudio MeetingExport MeetingNotes MeetingSpeakers $wire"
 models="Digests ModelManifest ModelDownload"
 table="launch|LaunchOptions
 history|CleanupTypes CleanupText PrivateFiles HistoryCap History ModelFiles ModelText DictationLanguages $wire $models

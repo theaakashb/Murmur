@@ -31,6 +31,10 @@ extension SettingsView {
             } else {
                 MeetingNotesRoutePicker(controller: controller, tooltipDetails: true, selection: Binding(get: { controller.meetingNotesRoute ?? .none }, set: controller.chooseNotesRoute))
             }
+            toggleRow("Keep meeting audio", KeptAudio.explanation, isOn: $controller.keepMeetingAudio).disabled(controller.historyMode == .off)
+            if controller.historyMode == .off { help("History is off, so meetings and their audio are not saved.") }
+            let keptBytes = controller.meetingRecorder.kept.values.reduce(0, +)
+            if keptBytes > 0 { help("Kept audio uses \(HistoryCap.megabytes(keptBytes)) on this Mac.") }
             HStack(spacing: 4) {
                 eyebrow("Minimized meeting indicator")
                 SettingInfoButton(text: "Where the recording timer sits when you minimize the meeting panel. Click it to bring the panel back. A display without a notch always uses the menu bar, and the menu bar item appears for the recording even if the menu bar icon is turned off.")
@@ -815,14 +819,14 @@ struct SpeakerSettingsSection: View {
             Toggle(isOn: $settings.enabled) {
                 HStack(spacing: 4) {
                     Text(SpeakerFacts.displayName).font(.system(size: 16, weight: .semibold))
-                    SettingInfoButton(text: SpeakerFacts.explanation(room: settings.separateRoom) + (settings.row.isReady ? "" : "\n\nUntil it is downloaded, the call’s side is labelled Them and no audio is kept."))
+                    SettingInfoButton(text: SpeakerFacts.explanation(room: settings.separateRoom) + (settings.row.isReady ? "" : "\n\nUntil it is downloaded, the call’s side is labelled Them and no audio is kept for this."))
                 }
             }
             .toggleStyle(MurmurToggleStyle())
             if settings.enabled {
                 Toggle("Separate speakers in microphone-only recordings", isOn: $settings.separateRoom)
                     .toggleStyle(MurmurToggleStyle())
-                lede("For microphone-only recordings, microphone audio is kept on this Mac until speaker separation finishes, up to \(RetryWindow.text), then deleted.")
+                lede("For microphone-only recordings, a copy of the microphone audio is kept on this Mac until speaker separation finishes, up to \(RetryWindow.text), then deleted.")
                 ModelRowView(
                     slot: settings.slot,
                     title: AnyView(Text(settings.slot.facts.title).font(WindowType.body(14, weight: .medium)).fixedSize(horizontal: false, vertical: true)),

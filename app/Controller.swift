@@ -40,6 +40,8 @@ enum ScreenRequest: Equatable {
     @Published var showInDock = Prefs.showInDock.fallback
     @Published var dictationIndicator = Prefs.dictationIndicator.fallback
     @Published var meetingIndicator = Prefs.meetingIndicator.fallback
+    /// Applies to meetings started after it changes.
+    @Published var keepMeetingAudio = Prefs.keepMeetingAudio.fallback
     /// A screen the window should switch to, set from a menu item or the UI fixture. The window clears it once shown.
     @Published var screenRequest: ScreenRequest?
     /// CoreAudio UID of the chosen microphone; empty means the system default.

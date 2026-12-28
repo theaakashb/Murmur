@@ -340,6 +340,7 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             if let start = recorder.range(of: "private func streamFailed("), let end = recorder.range(of: "private func gap(") {
                 check(String(recorder[start.lowerBound..<end.lowerBound]).contains("micOnly"), "a failed write on a microphone-only meeting does not restart the call stream")
             } else { check(false, "streamFailed is readable") }
+            check(recorder.components(separatedBy: "enqueue: enqueue(to: pump)").count == 3 && !recorder.contains("enqueue: pump.enqueue"), "both streams' chunks go to the kept audio before transcription")
         }
 
         // Consent is versioned.
@@ -356,6 +357,11 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             check(!MeetingConsent.needed(defaults, custom: false) && MeetingConsent.needed(defaults, custom: true), "a local acknowledgement does not cover the Custom Provider")
             MeetingConsent.acknowledge(defaults, custom: true)
             check(!MeetingConsent.needed(defaults, custom: true) && !MeetingConsent.needed(defaults), "acknowledging the Custom Provider covers both")
+            check(MeetingConsent.needed(defaults, keepsAudio: true), "an acknowledgement without kept audio does not cover keeping it")
+            MeetingConsent.acknowledge(defaults, keepsAudio: true)
+            check(!MeetingConsent.needed(defaults, custom: true, keepsAudio: true), "acknowledging kept audio asks once")
+            check(MeetingConsent.body(transcription: .local, notes: nil, keepsAudio: true).contains("The audio is kept on this Mac") && !MeetingConsent.body(transcription: .local, notes: nil).contains("kept"), "the sheet says when audio is kept")
+            check(MeetingConsent.notice(transcription: .local, notes: nil, keepsAudio: true).contains("recording of the audio is kept") && !MeetingConsent.notice(transcription: .local, notes: nil).contains("kept"), "the pasted notice says when audio is kept")
             check(MeetingConsent.sendsToCustom(transcription: .custom, notes: nil) && MeetingConsent.sendsToCustom(transcription: .local, notes: .customAPI) && !MeetingConsent.sendsToCustom(transcription: .local, notes: .appleIntelligence), "which routes send to the Custom Provider")
             let local = MeetingConsent.body(transcription: .local, notes: .appleIntelligence), plain = MeetingConsent.body(transcription: .local, notes: nil)
             check(local == plain && local.contains("transcribes both on this Mac") && !local.contains("custom API"), "local routes say the audio stays on this Mac")

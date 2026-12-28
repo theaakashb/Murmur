@@ -98,6 +98,7 @@ enum SettingsSearch {
         .init("Meeting transcription", .meetings, "call audio local on device model languages multilingual whisper parakeet"),
         .init("Custom provider for meetings", .meetings, "advanced custom provider cloud meeting transcription notes api", target: SettingsAnchor.meetingAdvanced),
         .init("Meeting notes", .meetings, "summary transcript only none apple intelligence custom provider"),
+        .init("Keep meeting audio", .meetings, "save recording sound retention privacy storage"),
         .init("Dictation indicator", .general, "notch bottom screen pill bubble position recording overlay", target: SettingsAnchor.dictationIndicator),
         .init("Minimized meeting indicator", .meetings, "recording timer pill notch menu bar minimize panel floating", target: SettingsAnchor.meetingIndicator),
         .init("Call detection", .meetings, "automatic meeting prompt offer take notes zoom teams browser", target: SettingsAnchor.callDetection),

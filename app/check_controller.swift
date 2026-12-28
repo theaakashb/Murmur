@@ -621,7 +621,7 @@ import Carbon.HIToolbox
         try Data([4, 5, 6]).write(to: chunk)
         let dismissedKey = Prefs.dismissedSuggestions.key, keptDismissed = UserDefaults.standard.object(forKey: dismissedKey)
         UserDefaults.standard[Prefs.dismissedSuggestions] = ["synthetic"]
-        let leftoverKeys = [ProfessionalHint.stateKey, CallDetectionSettings.neverKey, MeetingConsent.key, MeetingConsent.customKey], keptLeftovers = leftoverKeys.map { UserDefaults.standard.object(forKey: $0) }
+        let leftoverKeys = [ProfessionalHint.stateKey, CallDetectionSettings.neverKey, MeetingConsent.key, MeetingConsent.customKey, MeetingConsent.audioKey], keptLeftovers = leftoverKeys.map { UserDefaults.standard.object(forKey: $0) }
         leftoverKeys.forEach { UserDefaults.standard.set("synthetic", forKey: $0) }
         CallDetectionSettings.addNever("synthetic.app", .standard); controller.callOffers.reloadNever()
         precondition(controller.callOffers.never.contains("synthetic.app"), "the never list is loaded")

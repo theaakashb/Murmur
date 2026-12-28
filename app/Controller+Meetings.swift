@@ -4,8 +4,8 @@ import AppKit
 extension AppController {
     // MARK: Meeting notes
 
-    /// Meetings are stored in `history/meetings` and their chunk audio in `retry-audio/meetings`, so
-    /// History's retention and Delete All Data cover them. They transcribe on this Mac only.
+    /// Meetings are stored in `history/meetings`, their chunk audio in `retry-audio/meetings` and kept audio in
+    /// `meeting-audio`, so History's retention and Delete All Data cover them. They transcribe on this Mac only.
     func configureMeetings(_ locations: MurmurDataLocations) {
         let recorder = meetingRecorder
         // Without the helper and manifest (the UI fixture, or a build without them) the recorder cannot transcribe.
@@ -52,6 +52,7 @@ extension AppController {
         recorder.wire(.init(
             store: try? MeetingStore(directory: locations.meetings),
             audioRoot: locations.meetingAudio,
+            keptAudio: (locations.keptAudio, { [weak self] in self?.keepMeetingAudio ?? false }),
             persists: appliedHistoryMode.persistsTranscripts,
             applyDictionary: { [weak self] text in self?.processing?.dictionary.apply(to: text) ?? text },
             notesRoute: { [weak self] in self?.meetingNotesRoute },
@@ -188,11 +189,11 @@ extension AppController {
         switch meetingRecorder.start(source, custom: custom) {
         case .started: break
         case .needsConsent(let pending):
-            let sends = MeetingConsent.sendsToCustom(transcription: meetingTranscription, notes: meetingNotesRoute)
-            meetingConsent.show(source: pending, body: MeetingConsent.body(transcription: meetingTranscription, notes: meetingNotesRoute)) { [weak self] acknowledged in
+            let sends = MeetingConsent.sendsToCustom(transcription: meetingTranscription, notes: meetingNotesRoute), keeps = meetingRecorder.keepsAudio
+            meetingConsent.show(source: pending, body: MeetingConsent.body(transcription: meetingTranscription, notes: meetingNotesRoute, keepsAudio: keeps)) { [weak self] acknowledged in
                 guard let self else { return }
                 self.meetingRecorder.consentPending = nil
-                if acknowledged { MeetingConsent.acknowledge(.standard, custom: sends); self.startMeeting(pending) }
+                if acknowledged { MeetingConsent.acknowledge(.standard, custom: sends, keepsAudio: keeps); self.startMeeting(pending) }
             }
         case .alreadyRecording, .failed:
             screenRequest = .meetings; openSettings?()

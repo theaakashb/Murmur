@@ -47,6 +47,7 @@ struct MeetingsPage: View {
     @State private var throughDate = Date()
     @State private var notesDraft = ""
     @State private var confirmDelete: [Meeting] = []
+    @State private var confirmDeleteAudio = false
     @State private var selecting = false
     @State private var deletionIDs: Set<String> = []
     @State private var tab: DetailTab
@@ -90,7 +91,9 @@ struct MeetingsPage: View {
                     Text("Find transcripts and notes from your calls.")
                         .font(WindowType.body(14)).foregroundStyle(Palette.ink70)
                     DisclosureGroup("Audio and privacy") {
-                        lede(controller.speakerSettings.enabled
+                        lede(recorder.keepsAudio
+                         ? "Your microphone as Me and the call’s audio as Them, \(MeetingConsent.transcribedWhere(controller.meetingTranscription)). New meetings keep their audio on this Mac until you delete it, or until the meeting is deleted or expires. You can turn this off in Settings → Meetings."
+                         : controller.speakerSettings.enabled
                          ? (controller.speakerSettings.separateRoom ? "For calls, the call’s audio is kept until speakers are separated. For microphone-only recordings, microphone audio is kept instead. Both are deleted after separation, at most \(RetryWindow.text)." : "Your microphone as Me and the call’s audio as Them, \(MeetingConsent.transcribedWhere(controller.meetingTranscription)). Your audio is deleted as soon as it is transcribed; the call’s is kept until its speakers are separated, at most \(RetryWindow.text).")
                          : "Your microphone as Me and the call’s audio as Them, \(MeetingConsent.transcribedWhere(controller.meetingTranscription)). Audio is deleted as soon as it is transcribed.")
                     }
@@ -326,6 +329,12 @@ struct MeetingsPage: View {
                         HStack(spacing: 12) { actions }.fixedSize(horizontal: true, vertical: false)
                         VStack(alignment: .leading, spacing: 8) { actions }
                     }
+                    if let bytes = recorder.kept[meeting.id] {
+                        HStack(spacing: 12) {
+                            lede("Audio kept on this Mac · \(HistoryCap.megabytes(bytes))")
+                            Button("Delete Audio…") { confirmDeleteAudio = true }.buttonStyle(InkButtonStyle(kind: .plain))
+                        }
+                    }
                     if recorder.finishing.contains(meeting.id) { lede("Finishing the transcript…", color: Palette.accentInk) }
                     else if let left = recorder.leftovers[meeting.id] {
                         HStack {
@@ -378,6 +387,10 @@ struct MeetingsPage: View {
             .onChange(of: jump) { if let jump { withAnimation(nil) { proxy.scrollTo(jump, anchor: .center) } } }
             .onChange(of: meeting.id) { notesDraft = meeting.myNotes; jump = nil }
         }
+        .alert("Delete this meeting’s audio?", isPresented: $confirmDeleteAudio) {
+            Button("Delete Audio", role: .destructive) { recorder.deleteAudio(meeting.id) }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("The transcript and notes stay. This cannot be undone.") }
         .alert("Rename speaker", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $nameDraft)
             Button("Rename") { if let number = renaming { recorder.renameSpeaker(number, to: nameDraft, in: meeting.id) }; renaming = nil }
