@@ -58,6 +58,7 @@ final class HistoryRouter<Entry: RetainedHistoryItem>: @unchecked Sendable {
     func entries() throws -> [Entry] {
         let stored = try disk.entries()
         lock.lock(); let held = memory; lock.unlock()
+        if held.isEmpty { return stored } // Already newest first.
         return (stored.filter { held[$0.id] == nil } + Array(held.values)).sorted { $0.recordedAt > $1.recordedAt }
     }
 

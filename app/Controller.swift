@@ -124,6 +124,7 @@ enum ScreenRequest: Equatable {
     @Published var sessionOnlyIDs: Set<String> = []
     /// Home and Insights, from the History kept on disk only.
     @Published var insights: Insights = .empty
+    let insightsMemo = Insights.Memo()
     var historySummary: String { HistoryText.summary(mode: appliedHistoryMode, count: history.count, sessionOnly: sessionOnlyIDs.count) }
     // Sparkle owns update dialogs, installation and the automatic schedule.
     @Published var updateChecksEnabled = Prefs.updateChecks.fallback

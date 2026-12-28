@@ -56,6 +56,14 @@ func stats(_ items: [InsightsItem], calendar: Calendar = utc, at: Date = now) ->
         let apps = stats([item(0, app: "com.apple.TextEdit"), item(0, app: "com.apple.mail"), item(1, app: "com.apple.mail"), item(1)])
         check(apps?.apps == [.init(app: "com.apple.mail", count: 2, words: 4), .init(app: "com.apple.TextEdit", count: 1, words: 2)] && apps?.withoutApp == 1, "apps ranked, unknown counted apart")
 
+        // A memo changes the cost, never the answer: across an added, an edited, a held and a removed entry.
+        let memo = Insights.Memo(), kept = item(0, raw: "um hello there", final: "Hello there.", seconds: 3, app: "a")
+        for items in [[kept], [kept, item(1, raw: "two words")], [item(0, raw: "um hello there", final: "Hi.", seconds: 3, app: "a"), item(1, final: " ")], [item(1, final: "")], [], [kept]] {
+            for _ in 0..<2 {
+                check(Insights.compute(items, historyOn: true, now: now, calendar: utc, memo: memo) == Insights.compute(items, historyOn: true, now: now, calendar: utc), "a memo gives the same Insights")
+            }
+        }
+
         check(near(mixed?.recordingSeconds, 24), "recording time pools valid durations")
         check(untimed?.recordingSeconds == nil, "missing duration stays unknown")
         let activity = stats([item(0, raw: "one two three", seconds: 8, app: "a"), item(0, raw: "one", seconds: .infinity, app: "b"), item(1, raw: "one two", seconds: -1, app: "b")])!

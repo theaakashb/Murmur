@@ -80,20 +80,21 @@ enum HistoryCap {
     }
 
     /// Bytes of history files, including quarantined data; symbolic links are not followed.
-    static func usage(directory: URL) throws -> Int64 {
-        let fm = FileManager.default
-        var total: Int64 = 0
-        for name in try fm.contentsOfDirectory(atPath: directory.path) {
+    static func usage(directory: URL) throws -> Int64 { try sizes(directory: directory).total }
+    /// `usage`, and the bytes of each file directly in `directory` by name. `lstat` alone: this runs after each dictation, and
+    /// `attributesOfItem` also looks up owner names and extended attributes.
+    static func sizes(directory: URL) throws -> (total: Int64, files: [String: Int64]) {
+        var total: Int64 = 0, files: [String: Int64] = [:]
+        for name in try FileManager.default.contentsOfDirectory(atPath: directory.path) {
             // Diagnostic recordings are not transcripts: they expire after 7 days on their own, and counting
             // them would make the cap delete transcript History to make room for audio it cannot remove.
             if name == DiagnosticRecordings.folderName { continue }
-            let file = directory.appendingPathComponent(name)
-            let attrs = try fm.attributesOfItem(atPath: file.path)
-            if attrs[.type] as? FileAttributeType == .typeDirectory { total += try usage(directory: file); continue }
-            guard attrs[.type] as? FileAttributeType == .typeRegular else { continue }
-            total += (attrs[.size] as? NSNumber)?.int64Value ?? 0
+            var info = stat()
+            guard lstat(directory.path + "/" + name, &info) == 0 else { throw RetentionError("Cannot read history size") }
+            if info.st_mode & S_IFMT == S_IFDIR { total += try usage(directory: directory.appendingPathComponent(name)) }
+            else if info.st_mode & S_IFMT == S_IFREG { total += Int64(info.st_size); files[name] = Int64(info.st_size) }
         }
-        return total
+        return (total, files)
     }
 
     /// Pure plan. Finite retention drops oldest entries until usage fits, always keeping the newest
@@ -109,7 +110,7 @@ enum HistoryCap {
             else { status = .withinCap(usedBytes: used, capBytes: capBytes) }
             return HistoryCapResult(status: status, dropped: [])
         }
-        let oldestFirst = entries.sorted { $0.recordedAt < $1.recordedAt }
+        let oldestFirst = used > capBytes ? entries.sorted { $0.recordedAt < $1.recordedAt } : []
         var dropped: [Item] = []
         for item in oldestFirst.dropLast() where used > capBytes {
             used -= sizes[item.id] ?? 0
@@ -126,24 +127,16 @@ enum HistoryCap {
     static func enforce<Item: RetainedHistoryItem>(entries: [Item], directory: URL, retention: HistoryRetention,
                                                    capBytes: Int64 = defaultCapBytes,
                                                    delete: (Item) throws -> Void) throws -> HistoryCapResult<Item> {
-        let sizes = try entrySizes(entries, directory: directory)
-        let other = max(0, try usage(directory: directory) - sizes.values.reduce(0, +))
-        let result = plan(entries: entries, sizes: sizes, otherBytes: other, retention: retention, capBytes: capBytes)
-        for item in result.dropped { try delete(item) }
-        return result
-    }
-
-    private static func entrySizes<Item: RetainedHistoryItem>(_ entries: [Item], directory: URL) throws -> [String: Int64] {
+        let disk = try self.sizes(directory: directory)
         var sizes: [String: Int64] = [:]
         for item in entries {
             guard UUID(uuidString: item.id) != nil else { throw RetentionError("Invalid history identifier") }
-            let path = directory.appendingPathComponent(item.id + ".json").path
-            if let attrs = try? FileManager.default.attributesOfItem(atPath: path),
-               attrs[.type] as? FileAttributeType == .typeRegular {
-                sizes[item.id] = (attrs[.size] as? NSNumber)?.int64Value ?? 0
-            }
+            sizes[item.id] = disk.files[item.id + ".json"]
         }
-        return sizes
+        let other = max(0, disk.total - sizes.values.reduce(0, +))
+        let result = plan(entries: entries, sizes: sizes, otherBytes: other, retention: retention, capBytes: capBytes)
+        for item in result.dropped { try delete(item) }
+        return result
     }
 }
 

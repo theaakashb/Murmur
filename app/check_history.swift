@@ -131,6 +131,27 @@ import Darwin
         let afterSave = try live.entries().count
         precondition(afterSave == survivors.count + 1, "saving still works")
         for other in others { try live.delete(other) }
+        // Unchanged files are not decoded again; a save through any store, a rewrite and a delete are all seen.
+        let kept = HistoryEntry(id: UUID().uuidString, recordedAt: now, rawText: "aaaa", finalText: "aaaa", insertionStatus: "verified")
+        func text(_ store: HistoryStore) throws -> String? { try store.entries().first { $0.id == kept.id }?.finalText }
+        try live.save(kept)
+        let firstRead = try text(live)
+        let keptFile = root.appendingPathComponent(kept.id + ".json"), sameSize = try JSONEncoder().encode(kept.with(finalText: "bbbb"))
+        var before = stat(); precondition(stat(keptFile.path, &before) == 0)
+        let inPlace = try FileHandle(forWritingTo: keptFile)
+        try inPlace.write(contentsOf: sameSize); try inPlace.close()
+        var times = [before.st_atimespec, before.st_mtimespec]
+        precondition(utimensat(AT_FDCWD, keptFile.path, &times, 0) == 0)
+        let reused = try text(live), fresh = try text(HistoryStore(directory: root))
+        precondition(firstRead == "aaaa" && reused == "aaaa" && fresh == "bbbb", "a file with the same size, time and inode is not decoded again")
+        try HistoryStore(directory: root).save(kept.with(finalText: "cccc"))
+        let otherWriter = try text(live)
+        try live.save(kept.with(finalText: "dddd"))
+        let ownWriter = try text(live)
+        precondition(otherWriter == "cccc" && ownWriter == "dddd", "a save of the same size through this or another store is seen")
+        try live.delete(kept)
+        let deleted = try text(live)
+        precondition(deleted == nil, "a deleted entry is gone from the next read")
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 0)!
         let sixMonths = calendar.date(from: DateComponents(year: 2026, month: 8, day: 31))!
         let cutoff = calendar.date(byAdding: .month, value: -6, to: sixMonths)!
@@ -158,6 +179,6 @@ import Darwin
         try cache.verify(modelRoot, manifest: manifest)   // hit
         try Data(repeating: 0, count: bytes.count).write(to: weight)
         do { try cache.verify(modelRoot, manifest: manifest); fatalError("Cache accepted rewritten weights") } catch {}
-        print("Native history and verifier checks passed (atomic roundtrip, provenance, permissions, calendar expiry, invalid policy, mismatched/corrupt history, quarantine and expiry of unreadable files, deletion, absent/corrupt weights).")
+        print("Native history and verifier checks passed (atomic roundtrip, provenance, permissions, calendar expiry, invalid policy, mismatched/corrupt history, quarantine and expiry of unreadable files, deletion, unchanged files not decoded again, absent/corrupt weights).")
     }
 }

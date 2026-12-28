@@ -4,7 +4,7 @@ import Foundation
 // Nothing here is stored or sent anywhere. Foundation only, so app/check_insights.swift runs alone.
 
 /// What Insights needs from one History entry.
-struct InsightsItem: Equatable {
+struct InsightsItem: Hashable {
     let recordedAt: Date
     let rawText: String
     let finalText: String
@@ -56,31 +56,48 @@ enum Insights: Equatable {
     /// Copying is faster than composing, so time saved against it is conservative.
     static let typingWPM = 51.56
 
+    /// What one entry's text adds to the totals; nil when it has no final text. Counting and diffing words is the slow part of `compute`.
+    fileprivate struct TextFacts {
+        let words: Int, changed: Int, spoken: Double, saved: Double
+        init?(_ item: InsightsItem) {
+            let final = item.finalText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !final.isEmpty else { return nil }
+            words = Insights.words(final).count
+            changed = item.expanded ? 0 : wordsChanged(raw: item.rawText, final: final)
+            spoken = standardWords(item.rawText); saved = secondsSaved(final: final, seconds: item.seconds)
+        }
+    }
+    /// Facts by the item they came from, for the items of the last compute only: one new dictation costs one entry, not all of History.
+    final class Memo { fileprivate var facts: [InsightsItem: TextFacts?] = [:] }
+
     /// `historyOn` is the applied History mode. With History off, session-only entries are not counted:
     /// they vanish at quit, so a streak or total from them would mislead.
-    static func compute(_ items: [InsightsItem], historyOn: Bool, now: Date, calendar: Calendar) -> Insights {
+    static func compute(_ items: [InsightsItem], historyOn: Bool, now: Date, calendar: Calendar, memo: Memo = Memo()) -> Insights {
+        var facts: [InsightsItem: TextFacts?] = [:]
+        defer { memo.facts = facts }
         guard historyOn else { return .historyOff }
-        let used = items.filter { !$0.finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        guard !used.isEmpty else { return .empty }
         var stats = Stats()
         var spoken = 0.0, seconds = 0.0, saved = 0.0
         var apps: [String: Int] = [:], appWords: [String: Int] = [:]
-        for item in used {
-            let final = item.finalText.trimmingCharacters(in: .whitespacesAndNewlines)
+        for item in items {
+            let known = memo.facts[item] ?? TextFacts(item)
+            facts[item] = .some(known)
+            guard let text = known else { continue }
             stats.dictations += 1
-            let count = words(final).count
+            let count = text.words, day = calendar.startOfDay(for: item.recordedAt)
             stats.words += count
-            stats.dailyWords[calendar.startOfDay(for: item.recordedAt), default: 0] += count
+            stats.dailyWords[day, default: 0] += count
             stats.hourlyDictations[calendar.component(.hour, from: item.recordedAt)] += 1
-            if !item.expanded { stats.wordsChanged += wordsChanged(raw: item.rawText, final: final) }
+            stats.wordsChanged += text.changed
             if let length = item.seconds, length.isFinite, length > 0 {
                 stats.timedDictations += 1
-                spoken += standardWords(item.rawText); seconds += length
-                saved += secondsSaved(final: final, seconds: length)
+                spoken += text.spoken; seconds += length
+                saved += text.saved
             }
             if let app = item.app, !app.isEmpty { apps[app, default: 0] += 1; appWords[app, default: 0] += count } else { stats.withoutApp += 1 }
-            stats.days.insert(calendar.startOfDay(for: item.recordedAt))
+            stats.days.insert(day)
         }
+        guard stats.dictations > 0 else { return .empty }
         if seconds > 0 { stats.recordingSeconds = seconds; stats.wordsPerMinute = spoken / (seconds / 60); stats.secondsSaved = max(0, saved) }
         stats.apps = apps.map { AppCount(app: $0.key, count: $0.value, words: appWords[$0.key, default: 0]) }
             .sorted { $0.words != $1.words ? $0.words > $1.words : $0.app < $1.app }
