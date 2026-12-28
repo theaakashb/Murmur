@@ -330,6 +330,7 @@ struct MeetingsPage: View {
                         VStack(alignment: .leading, spacing: 8) { actions }
                     }
                     if let bytes = recorder.kept[meeting.id] {
+                        MeetingPlayerBar(player: recorder.player, recorder: recorder, meeting: meeting)
                         HStack(spacing: 12) {
                             lede("Audio kept on this Mac · \(HistoryCap.megabytes(bytes))")
                             Button("Delete Audio…") { confirmDeleteAudio = true }.buttonStyle(InkButtonStyle(kind: .plain))
@@ -374,9 +375,12 @@ struct MeetingsPage: View {
                         if meeting.lines.isEmpty { lede("No words were transcribed.") }
                         LazyVStack(alignment: .leading, spacing: 8) {
                             ForEach(meeting.lines.filter { showEcho || !$0.isHidden }) { line in
-                                MeetingLineRow(line: line, showEcho: showEcho, label: MeetingSpeakers.label(line, in: meeting),
-                                               moveTo: meeting.speakers?.state == .done && line.stream == meeting.source.speakerStream ? { recorder.reassignLine(line.id, to: $0, in: meeting.id) } : nil,
-                                               speakers: MeetingSpeakers.numbers(meeting).map { ($0, MeetingSpeakers.label($0, in: meeting)) }).id(line.id)
+                                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                    if recorder.kept[meeting.id] != nil { LinePlayButton(player: recorder.player, recorder: recorder, meeting: meeting.id, line: line) }
+                                    MeetingLineRow(line: line, showEcho: showEcho, label: MeetingSpeakers.label(line, in: meeting),
+                                                   moveTo: meeting.speakers?.state == .done && line.stream == meeting.source.speakerStream ? { recorder.reassignLine(line.id, to: $0, in: meeting.id) } : nil,
+                                                   speakers: MeetingSpeakers.numbers(meeting).map { ($0, MeetingSpeakers.label($0, in: meeting)) })
+                                }.id(line.id)
                                     .padding(.vertical, 2).background(jump == line.id ? Palette.accent16 : Color.clear)
                             }
                         }
@@ -385,8 +389,9 @@ struct MeetingsPage: View {
                 .padding(24).frame(maxWidth: .infinity, alignment: .leading)
             }
             .onChange(of: jump) { if let jump { withAnimation(nil) { proxy.scrollTo(jump, anchor: .center) } } }
-            .onChange(of: meeting.id) { notesDraft = meeting.myNotes; jump = nil }
+            .onChange(of: meeting.id) { notesDraft = meeting.myNotes; jump = nil; recorder.player.stop() }
         }
+        .onDisappear { recorder.player.stop() }
         .alert("Delete this meeting’s audio?", isPresented: $confirmDeleteAudio) {
             Button("Delete Audio", role: .destructive) { recorder.deleteAudio(meeting.id) }
             Button("Cancel", role: .cancel) {}
@@ -528,6 +533,7 @@ struct MeetingsPage: View {
                                 if let due = item.due { monoLabel("Due \(due)", size: 11, color: Palette.ink70) }
                                 ForEach(item.lines, id: \.self) { id in
                                     if let line = meeting.lines.first(where: { $0.id == id }) {
+                                        if recorder.kept[meeting.id] != nil { LinePlayButton(player: recorder.player, recorder: recorder, meeting: meeting.id, line: line) }
                                         Button { tab = .transcript; jump = id } label: { monoLabel(MeetingExport.clock(line.start), size: 11, color: Palette.accentInk).underline() }
                                             .buttonStyle(.plain).help("Show this line in the transcript")
                                             .accessibilityLabel("Cited line at \(MeetingExport.clock(line.start))")
@@ -539,6 +545,45 @@ struct MeetingsPage: View {
                 }
             }
         }
+    }
+}
+
+/// Play, pause and a slider for a meeting's kept audio.
+private struct MeetingPlayerBar: View {
+    @ObservedObject var player: MeetingPlayer
+    let recorder: MeetingRecorder
+    let meeting: Meeting
+    var body: some View {
+        let loaded = player.meeting == meeting.id, playing = loaded && player.isPlaying
+        let time = loaded ? player.time : 0, length = loaded ? player.seconds : meeting.seconds
+        HStack(spacing: 12) {
+            Button { if playing { player.pause() } else { recorder.play(meeting.id) } } label: {
+                Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 16)).foregroundStyle(Palette.accentInk)
+                    .frame(width: 32, height: 32).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).help(playing ? "Pause" : "Play").accessibilityLabel(playing ? "Pause the meeting’s audio" : "Play the meeting’s audio")
+            Slider(value: Binding(get: { time }, set: player.seek), in: 0...max(length, time, 1))
+                .tint(Palette.accent).disabled(!loaded).frame(maxWidth: 360)
+                .accessibilityLabel("Position in the meeting’s audio").accessibilityValue(MeetingExport.clock(time))
+            monoLabel("\(MeetingExport.clock(time)) / \(MeetingExport.clock(length))", size: 11, color: Palette.ink70).fixedSize()
+        }
+    }
+}
+
+/// Plays a meeting's kept audio from one transcript line; shows pause until that line ends.
+private struct LinePlayButton: View {
+    @ObservedObject var player: MeetingPlayer
+    let recorder: MeetingRecorder
+    let meeting: String
+    let line: MeetingLine
+    var body: some View {
+        let heard = player.isPlaying && player.meeting == meeting && player.start == line.start && player.time < line.end
+        Button { if heard { player.pause() } else { recorder.play(meeting, from: line.start) } } label: {
+            Image(systemName: heard ? "pause.fill" : "play.fill").font(.system(size: 10)).foregroundStyle(Palette.accentInk)
+                .frame(width: 24, height: 20).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(heard ? "Pause" : "Play from here")
+        .accessibilityLabel(heard ? "Pause" : "Play from \(MeetingExport.clock(line.start))")
     }
 }
 
