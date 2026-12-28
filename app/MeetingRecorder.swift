@@ -747,8 +747,8 @@ struct MeetingTranscriber {
             // Resumes a separation that quitting interrupted, and fails one whose audio expired.
             for id in pending where !active.contains(id) { separate(id) }
         }
-        // Kept audio goes with its meeting. With History off, or without a store, `meetings` is not every meeting on record.
-        if persists, store != nil, let root = keptAudio?.root { undeleted += KeptAudio.purge(root, keep: Set(meetings.map(\.id)).union(live.map { [$0.id] } ?? [])) }
+        // Kept audio goes with its meeting. With History off `meetings` leaves out the saved ones, so the files on disk count too; if they cannot be read, nothing is deleted.
+        if let root = keptAudio?.root, let saved = try? store?.ids() { undeleted += KeptAudio.purge(root, keep: saved.union(meetings.map(\.id)).union(live.map { [$0.id] } ?? [])) }
         refreshKept()
         // Audio past its limit that is still on disk is a privacy fact the user should see, not a log line.
         if undeleted > 0 { message = "Murmur could not delete \(undeleted) expired meeting audio \(undeleted == 1 ? "file" : "files"). It will try again; you can also remove everything with Delete All Data." }

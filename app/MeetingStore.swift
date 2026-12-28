@@ -42,6 +42,10 @@ struct MeetingStore {
         return found.sorted { $0.recordedAt > $1.recordedAt }
     }
     var unreadable: URL { directory.appendingPathComponent("unreadable", isDirectory: true) }
+    /// Every meeting on disk, without reading the files.
+    func ids() throws -> Set<String> {
+        Set(try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).filter { $0.pathExtension == "json" }.map { $0.deletingPathExtension().lastPathComponent })
+    }
     func exists(_ id: String) -> Bool { FileManager.default.fileExists(atPath: directory.appendingPathComponent(id + ".json").path) }
     func delete(_ id: String) throws { try FileManager.default.removeItem(at: try file(id)) }
     func size(_ id: String) -> Int64 {
