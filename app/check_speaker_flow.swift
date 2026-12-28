@@ -270,9 +270,34 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
         check(keptFiles(old).isEmpty && audioCheck.kept.isEmpty, "retention deletes kept audio with its meeting")
         let raced = try finished()
         audioCheck.wire(wiring(store: keptStore, audioRoot: base.appendingPathComponent("kept-chunks", isDirectory: true), keptAudio: (keptRoot, { true })))
+        // The main thread is held here, so the compressed file is complete but not yet in place when the audio is deleted.
+        Thread.sleep(forTimeInterval: 1)
+        check(keptFiles(raced).contains(raced.id + ".partial.m4a"), "the compressed file waits for the main thread")
         audioCheck.deleteAudio(raced.id)
-        spin(until: { false }, seconds: 1.5)
+        spin(until: { false }, seconds: 0.5)
         check(keptFiles(raced).isEmpty && audioCheck.kept[raced.id] == nil, "audio deleted while it is compressed does not come back")
+
+        // A whole meeting without a microphone: the chunks take the way the capture queues use, then Stop.
+        func record(on: Bool, historyOffBeforeStop: Bool = false) throws -> (Meeting, MeetingRecorder) {
+            let recorder = MeetingRecorder()
+            recorder.wire(wiring(store: keptStore, audioRoot: base.appendingPathComponent("kept-chunks", isDirectory: true), keptAudio: (keptRoot, { on })))
+            let live = Meeting(id: UUID().uuidString, recordedAt: Date(), source: .microphoneOnly)
+            recorder.showFixture([], live: live)
+            recorder.openKeptAudio(live.id)
+            let pump = MeetingPump(transcribe: { url, done in try? fm.removeItem(at: url); done(ChunkText(text: "")) }, deliver: { _, _ in })
+            recorder.enqueue(to: pump)(try job(.me, start: 0, seconds: 1, tone: 0))
+            check(recorder.liveKeepsAudio == on, on ? "the live panel says the audio is kept" : "the live panel says nothing with the switch off")
+            if historyOffBeforeStop { recorder.persists = false; check(!recorder.liveKeepsAudio, "with History off the live panel no longer says the audio is kept") }
+            recorder.stop()
+            spin { KeptAudio.uncompressed(keptRoot).isEmpty }
+            return (live, recorder)
+        }
+        let (withAudio, onRecorder) = try record(on: true)
+        check(keptFiles(withAudio) == [withAudio.id + ".m4a"] && onRecorder.kept[withAudio.id] != nil, "with the switch on, a stopped meeting has its audio")
+        let (without, offRecorder) = try record(on: false)
+        check(keptFiles(without).isEmpty && offRecorder.kept[without.id] == nil, "with the switch off, a stopped meeting leaves no audio")
+        let (session, sessionRecorder) = try record(on: true, historyOffBeforeStop: true)
+        check(keptFiles(session).isEmpty && sessionRecorder.kept[session.id] == nil && sessionRecorder.meetings.contains { $0.id == session.id }, "History turned off during a meeting: its audio is not kept")
         let broken = KeptAudioWriter(KeptAudio.wav(keptRoot, meeting: talk.id))
         broken.add(.init(stream: .me, url: base.appendingPathComponent("missing.wav"), start: 0, duration: 1))
         check(broken.incomplete, "a chunk that cannot be kept is remembered")

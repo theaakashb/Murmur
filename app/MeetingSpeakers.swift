@@ -300,14 +300,14 @@ enum SpeakerFacts {
     static let displayName = "Separate speakers after a meeting"
     /// `room`: microphone-only recordings can be separated too (the "Separate speakers in microphone-only recordings" switch).
     static func explanation(room: Bool) -> String {
-        "After Stop, the call’s audio is split into Speaker 1, Speaker 2… on this Mac. To do that, Murmur keeps the call’s audio (\(room ? "or your microphone for microphone-only recordings" : "never your microphone")) until separation finishes, at most \(RetryWindow.text), then deletes it. Voice prints are discarded after each meeting, and nobody is recognised across meetings."
+        "After Stop, the call’s audio is split into Speaker 1, Speaker 2… on this Mac. To do that, Murmur keeps the call’s audio (\(room ? "or your microphone for microphone-only recordings" : "never your microphone")) until separation finishes, at most \(RetryWindow.text), then deletes it. Voice prints are discarded after each meeting, and nobody is recognised across meetings. This copy is separate from Keep meeting audio."
     }
     /// Credits required by the repository's NOTICE.md (CC-BY-4.0 attribution).
     static let credits = "Speaker separation uses modified Core ML conversions by Fluid Inference of the pyannote speaker-diarization-community-1 pipeline (pyannote segmentation, WeSpeaker embeddings) with PLDA parameters from BUT Speech@FIT, licensed under CC-BY-4.0: https://creativecommons.org/licenses/by/4.0/"
     static func status(_ separation: SpeakerSeparation?, running: Bool, room: Bool = false) -> String? {
         switch separation?.state {
-        case .pending?: return running ? "Separating speakers…" : "Waiting to separate speakers. \(room ? "Microphone audio" : "The call’s audio") is kept for up to \(RetryWindow.text)."
-        case .failed?: return "Speakers could not be separated, so \(room ? "the microphone is labelled Room" : "the call’s side is labelled Them"). Its audio was deleted."
+        case .pending?: return running ? "Separating speakers…" : "Waiting to separate speakers. \(room ? "Microphone audio" : "The call’s audio") is kept for this for up to \(RetryWindow.text)."
+        case .failed?: return "Speakers could not be separated, so \(room ? "the microphone is labelled Room" : "the call’s side is labelled Them"). The audio kept for this was deleted."
         default: return nil
         }
     }
