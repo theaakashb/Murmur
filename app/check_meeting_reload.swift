@@ -72,15 +72,26 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
         launch.reload()
         check(!launch.loadFailed && !fm.fileExists(atPath: chunk2.path), "the next successful read clears the failure and purges again")
 
-        // With History off, or without a store, the meetings in memory are not all there are: kept audio stays.
-        let saved = try keep(UUID().uuidString)
+        // With History off the saved meetings are not in memory: their kept audio stays, and only audio without a meeting on disk goes
+        // (a restored backup with History off leaves such audio). Without a readable store nothing is deleted.
+        try store.save(kept)
+        let saved = try keep(kept.id)
         for (store, persists) in [(store, false), (nil, true)] as [(MeetingStore?, Bool)] {
             let off = MeetingRecorder(defaults: UserDefaults(suiteName: "murmur-meeting-reload-\(UUID().uuidString)")!)
             off.wire(.init(store: store, audioRoot: audioRoot, keptAudio: (keptRoot, { true }), persists: persists, applyDictionary: { $0 }, notesRoute: { nil },
                            notesWriter: { _, _ in throw NotesFailure.failed("unused") }, verifySpeakerModel: { false }, local: nil))
+            let orphan = try keep(UUID().uuidString)
             off.purge(cutoff: Date())
-            check(fm.fileExists(atPath: saved.path) && !off.keepsAudio, persists ? "without a store no kept audio is deleted or added" : "with History off no kept audio is deleted or added")
+            check(fm.fileExists(atPath: saved.path) && !off.keepsAudio, persists ? "without a store no kept audio is deleted or added" : "with History off a saved meeting's audio stays and none is added")
+            check(fm.fileExists(atPath: orphan.path) == persists, persists ? "without a store audio without a meeting stays too" : "with History off audio without a meeting on disk is deleted")
+            if !persists {
+                try fm.removeItem(at: dir); try Data().write(to: dir)
+                off.purge(cutoff: Date())
+                check(fm.fileExists(atPath: saved.path), "with History off and an unreadable store no kept audio is deleted")
+                try fm.removeItem(at: dir); try fm.createDirectory(at: dir, withIntermediateDirectories: true); try store?.save(kept)
+            }
         }
+        try store.delete(kept.id)
 
         // Custom notes chosen after the meeting's start consent (at the first Stop, or in Settings mid-meeting) send nothing until consent.
         var spoken = Meeting(id: UUID().uuidString, recordedAt: Date(), source: MeetingSource(name: "Zoom", bundleID: "us.zoom.xos"))
