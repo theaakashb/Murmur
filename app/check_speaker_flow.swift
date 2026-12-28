@@ -265,13 +265,15 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
         // Playback, only over the silent parts of the file, so a check run makes no sound.
         let player = MeetingPlayer(), file = KeptAudio.compressed(keptRoot, meeting: talk.id)
         if player.play(talk.id, file: file, from: 5) {
-            check(player.isPlaying && player.meeting == talk.id && abs(player.time - 5) < 0.3 && abs(player.seconds - 40) < 0.2, "a line plays from its own time")
+            check(player.isPlaying && player.meeting == talk.id && abs(player.time - 5) < 0.3 && abs(player.seconds - 40) < 0.2 && player.start == 5, "a line plays from its own time")
             spin(until: { player.time > 5.3 }, seconds: 3)
             player.pause()
             let paused = player.time
             check(!player.isPlaying && paused > 5.3 && paused < 8, "the clock follows the audio, and pause holds the place")
             check(player.play(talk.id, file: file) && player.time >= paused - 0.1, "play goes on from the pause")
+            check(player.start == 5, "resuming still belongs to that line")
             player.seek(to: 39.8)
+            check(player.start == nil, "after the slider moved, no line's button shows pause")
             spin(until: { !player.isPlaying }, seconds: 5)
             check(!player.isPlaying && player.time == 0, "at the end it stops and is back at the start")
             audioCheck.play(talk.id, from: 1)

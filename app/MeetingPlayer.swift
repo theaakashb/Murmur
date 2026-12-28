@@ -9,6 +9,8 @@ import Combine
     @Published private(set) var isPlaying = false
     /// Seconds from the meeting's start, like a transcript line's time.
     @Published private(set) var time = 0.0
+    /// Where the last play button started; nil once the slider moved. Lines overlap, so the time alone does not say which button is playing.
+    private(set) var start: Double?
     private var audio: AVAudioPlayer?
     private var clock: Timer?
 
@@ -19,7 +21,7 @@ import Combine
         if meeting != id { stop() }
         if audio == nil { audio = try? AVAudioPlayer(contentsOf: file) }
         guard let audio else { return false }
-        if let start { audio.currentTime = min(start, audio.duration) }
+        if let start { self.start = start; audio.currentTime = min(start, audio.duration) }
         guard audio.play() else { stop(); return false }
         meeting = id; isPlaying = true; time = audio.currentTime
         if clock == nil {
@@ -42,11 +44,11 @@ import Combine
         isPlaying = false; time = audio?.currentTime ?? 0
     }
 
-    func seek(to seconds: Double) { audio?.currentTime = seconds; time = seconds }
+    func seek(to seconds: Double) { audio?.currentTime = seconds; start = nil; time = seconds }
 
     func stop() {
         audio?.stop(); audio = nil
         pause()
-        meeting = nil
+        meeting = nil; start = nil
     }
 }

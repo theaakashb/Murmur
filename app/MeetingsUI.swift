@@ -570,14 +570,14 @@ private struct MeetingPlayerBar: View {
     }
 }
 
-/// Plays a meeting's kept audio from one transcript line; shows pause while that line is heard.
+/// Plays a meeting's kept audio from one transcript line; shows pause until that line ends.
 private struct LinePlayButton: View {
     @ObservedObject var player: MeetingPlayer
     let recorder: MeetingRecorder
     let meeting: String
     let line: MeetingLine
     var body: some View {
-        let heard = player.isPlaying && player.meeting == meeting && player.time >= line.start && player.time < line.end
+        let heard = player.isPlaying && player.meeting == meeting && player.start == line.start && player.time < line.end
         Button { if heard { player.pause() } else { recorder.play(meeting, from: line.start) } } label: {
             Image(systemName: heard ? "pause.fill" : "play.fill").font(.system(size: 10)).foregroundStyle(Palette.accentInk)
                 .frame(width: 24, height: 20).contentShape(Rectangle())
