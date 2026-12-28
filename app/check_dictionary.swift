@@ -697,11 +697,13 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
         try Data([1, 2, 3]).write(to: locations.retryAudio.appendingPathComponent("retry.wav"))
         try FileManager.default.createDirectory(at: locations.chunks, withIntermediateDirectories: true)
         try Data([4, 5, 6]).write(to: locations.chunks.appendingPathComponent("chunk.wav"))
+        try FileManager.default.createDirectory(at: locations.keptAudio, withIntermediateDirectories: true)
+        try Data([7, 8, 9]).write(to: locations.keptAudio.appendingPathComponent("meeting.m4a"))
         var keychainCalled = false
         let report = DataWipe.deleteAllData(locations) { keychainCalled = true; return ["custom-api-key"] }
         check(report.succeeded && keychainCalled && report.keychainItems == ["custom-api-key"], "deleteAll reports keychain removal")
-        check(report.removed.count == 4, "history, dictionary+ledger, retry audio and abandoned chunks removed")
-        for url in [locations.history, locations.dictionary, locations.retryAudio, locations.chunks] {
+        check(report.removed.count == 5, "history, dictionary+ledger, retry audio, abandoned chunks and kept meeting audio removed")
+        for url in [locations.history, locations.dictionary, locations.retryAudio, locations.chunks, locations.keptAudio] {
             check(!FileManager.default.fileExists(atPath: url.path), "\(url.lastPathComponent) gone")
         }
         try dict.reload(); try ledger.reload()
@@ -709,6 +711,6 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
         struct KeychainFailure: Error {}
         let second = DataWipe.deleteAllData(locations) { throw KeychainFailure() }
         // reload() recreated the empty dictionary directory; the other locations are absent.
-        check(second.absent.count == 3 && second.removed.count == 1 && !second.succeeded && second.failures.count == 1, "absent data and keychain failure reported")
+        check(second.absent.count == 4 && second.removed.count == 1 && !second.succeeded && second.failures.count == 1, "absent data and keychain failure reported")
     }
 }
