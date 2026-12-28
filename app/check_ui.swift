@@ -404,6 +404,7 @@ let fixtureNow = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, 
                 let panel = MeetingPanelPresenter(recorder: recorder) { fixtureGeometry(notch: args.contains("--fake-notch")) }
                 recorder.onLiveChange = { panel.update() }
                 recorder.showFixture([call, solo], live: args.contains("--meeting-live") ? live : nil, leftovers: [solo.id: 2], separating: args.contains("--separating") ? [call.id] : [], unsaved: args.contains("--unsaved") ? [solo.id] : [])
+                if args.contains("--kept-audio") { recorder.kept = [call.id: 7_340_032] }
                 if args.contains("--consent") { recorder.consentPending = .everything }
                 if args.contains("--notes-choice") { recorder.notesChoicePending = call.id }
                 controller.screenRequest = .meetings
@@ -537,6 +538,7 @@ let fixtureFlags: [(flag: String, meaning: String)] = [
     ("--lecture-notes", "open the Meetings lecture-notes tab"),
     ("--outdated", "mark the notes out of date"),
     ("--transcript", "open the Transcript tab"),
+    ("--kept-audio", "first meeting with its audio kept"),
     ("--unsaved", "mark the second meeting not saved to disk"),
     ("--speakers", "first meeting with three separated speakers, one renamed"),
     ("--separating", "first meeting with speaker separation pending"),

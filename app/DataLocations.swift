@@ -9,13 +9,15 @@ struct MurmurDataLocations {
     var dictionary: URL
     var retryAudio: URL
     var chunks: URL
+    /// Audio of meetings recorded with "Keep meeting audio" on (KeptAudio.swift).
+    var keptAudio: URL
     /// Meetings live inside the history and retry-audio folders, so retention and Delete All Data cover them.
     var meetings: URL { history.appendingPathComponent("meetings") }
     var meetingAudio: URL { retryAudio.appendingPathComponent("meetings") }
 
     /// Every directory Delete All Data removes.
-    var all: [URL] { [history, dictionary, retryAudio, chunks] }
-    /// The directories Backup & Restore copies; audio and chunks are short-lived and stay out.
+    var all: [URL] { [history, dictionary, retryAudio, chunks, keptAudio] }
+    /// The directories Backup & Restore copies; audio stays out: retry audio and chunks are short-lived, kept meeting audio is large.
     var backedUp: [URL] { [history, dictionary] }
 
     /// Application Support/Dictation, the base of every location below.
@@ -24,7 +26,8 @@ struct MurmurDataLocations {
     /// The layout under `base`; the controller and Delete All Data both use it.
     static func standard(base: URL) -> MurmurDataLocations {
         MurmurDataLocations(history: base.appendingPathComponent("history"), dictionary: base.appendingPathComponent("dictionary"),
-                            retryAudio: base.appendingPathComponent("retry-audio"), chunks: base.appendingPathComponent("chunks"))
+                            retryAudio: base.appendingPathComponent("retry-audio"), chunks: base.appendingPathComponent("chunks"),
+                            keptAudio: base.appendingPathComponent("meeting-audio"))
     }
 }
 
@@ -38,7 +41,7 @@ struct DeleteAllReport {
 }
 
 enum DataWipe {
-    /// Removes history, dictionary, ledger, cues, retry audio and chunk directories, then calls
+    /// Removes history, dictionary, ledger, cues, retry audio, chunk and kept meeting audio directories, then calls
     /// `removeKeychainItems` (which returns the item names it removed). Continues past failures
     /// and reports them. In-memory stores must be reloaded or discarded afterwards
     /// (`DictionaryStore.reload()`, `CorrectionLedger.reload()`, a new `HistoryStore`).
@@ -63,8 +66,8 @@ enum DataWipe {
 
 enum DeleteAllDataText {
     static let title = "Delete all Murmur data?"
-    static let body = "This permanently deletes transcript history and meeting notes, your dictionary, learned entries and cues, retry audio, and API keys Murmur saved in the Keychain. A meeting being recorded is stopped and discarded. Settings and the downloaded model are kept. Backups or snapshots may still hold copies. This cannot be undone."
-    static let explanation = "Deletes history and meetings, dictionary, learned entries, cues, retry audio and saved API keys. Settings and the downloaded model stay."
+    static let body = "This permanently deletes transcript history and meeting notes, your dictionary, learned entries and cues, retry audio, kept meeting audio, and API keys Murmur saved in the Keychain. A meeting being recorded is stopped and discarded. Settings and the downloaded model are kept. Backups or snapshots may still hold copies. This cannot be undone."
+    static let explanation = "Deletes history and meetings, dictionary, learned entries, cues, retry audio, kept meeting audio and saved API keys. Settings and the downloaded model stay."
 }
 
 /// What happens after DataWipe: every in-memory store pointing at a deleted directory is discarded
@@ -110,7 +113,7 @@ enum PostWipeStep: String, CaseIterable, Equatable {
 }
 
 /// Backup & Restore: settings, history (with meetings), dictionary, learned entries and cues, copied
-/// into one folder. API keys and audio stay out: keys belong in the Keychain, audio is short-lived.
+/// into one folder. API keys and audio stay out: keys belong in the Keychain, audio is short-lived or large.
 enum DataBackup {
     static let settingsFile = "settings.plist"
 

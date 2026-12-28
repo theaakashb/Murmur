@@ -51,6 +51,7 @@ struct MeetingLiveView: View {
                 Button("Copy Notice") { copyToPasteboard(recorder.consentNotice) }.buttonStyle(.link).font(.system(size: 13))
             }
             if !recorder.persists { Text("History is off: this meeting is kept only until Murmur quits.").font(.system(size: 12)).foregroundStyle(Palette.accentInk) }
+            if recorder.liveKeepsAudio { Text("The audio of this meeting is kept on this Mac.").font(.system(size: 12)).foregroundStyle(Palette.accentInk) }
             if let problem = recorder.systemAudioProblem {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(problem).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)

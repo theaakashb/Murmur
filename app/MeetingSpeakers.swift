@@ -190,15 +190,24 @@ enum SpeakerAudio {
 
     static func file(_ root: URL, meeting id: String) -> URL { root.appendingPathComponent(id + ".wav") }
 
-    static func write(_ samples: [Int16], at start: Double, to url: URL) throws {
+    /// `mixing` adds the samples to what is already there (kept meeting audio holds both streams in one file).
+    static func write(_ samples: [Int16], at start: Double, to url: URL, mixing: Bool = false) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         if !fm.fileExists(atPath: url.path) {
             guard fm.createFile(atPath: url.path, contents: wavHeader(dataBytes: 0), attributes: [.posixPermissions: 0o600]) else { throw RetentionError("Could not keep call audio") }
         }
-        let handle = try FileHandle(forWritingTo: url)
+        let handle = try FileHandle(forUpdating: url)
         defer { try? handle.close() }
-        try handle.seek(toOffset: UInt64(header + max(0, Int((start * Double(sampleRate)).rounded())) * 2))
+        let offset = UInt64(header + max(0, Int((start * Double(sampleRate)).rounded())) * 2)
+        try handle.seek(toOffset: offset)
+        var samples = samples
+        if mixing, let before = try handle.read(upToCount: samples.count * 2) {
+            before.withUnsafeBytes { bytes in
+                for i in 0..<(bytes.count / 2) { samples[i] = Int16(clamping: Int(samples[i]) + Int(bytes.loadUnaligned(fromByteOffset: i * 2, as: Int16.self))) }
+            }
+            try handle.seek(toOffset: offset)
+        }
         try handle.write(contentsOf: samples.withUnsafeBufferPointer { Data(buffer: $0) })
     }
 
