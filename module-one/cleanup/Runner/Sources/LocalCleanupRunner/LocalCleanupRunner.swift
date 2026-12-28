@@ -1,4 +1,5 @@
 import Foundation
+import MLX
 import MLXLLM
 import MLXLMCommon
 
@@ -20,6 +21,9 @@ func send(_ object: [String: Any]) {
 @main enum Main {
     static func main() async {
         guard CommandLine.arguments.count > 1 else { exit(2) }
+        // MLX keeps freed GPU buffers, by default up to nearly all of RAM, and reuses one only for almost the same size. Every
+        // text length left more behind: 1.4 GB after 20 dictations. 32 MB is as fast.
+        Memory.cacheLimit = 32 << 20
         // The pinned mlx-swift-lm reads LFM2's FFN width only from block_ff_dim, but LFM2.5 configs carry intermediate_size
         // (fixed upstream in #528, which needs mlx-swift 0.33). Copy it over so the pinned LFM2 loads; drop with the next pin bump.
         await LLMTypeRegistry.shared.registerModelType("lfm2") { data in
