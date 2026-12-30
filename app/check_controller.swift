@@ -691,6 +691,14 @@ import Carbon.HIToolbox
         precondition(leftoverKeys.allSatisfy { UserDefaults.standard.object(forKey: $0) == nil }, "wipe removes the Professional hint state, the never-detect-calls list and the meeting consent")
         precondition(controller.callOffers.never.isEmpty && MeetingConsent.needed(.standard, custom: true), "wipe refreshes the shown never list and asks meeting consent again")
         for (key, kept) in zip(leftoverKeys, keptLeftovers) { if let kept { UserDefaults.standard.set(kept, forKey: key) } }
+        // DataBackup spells the consent keys as literals; this ties them to MeetingConsent.
+        let restoreSuite = "murmur-check-restore-\(UUID())", restored = UserDefaults(suiteName: restoreSuite)!
+        defer { restored.removePersistentDomain(forName: restoreSuite) }
+        let consents = [MeetingConsent.key: MeetingConsent.version, MeetingConsent.customKey: MeetingConsent.version, MeetingConsent.audioKey: MeetingConsent.version]
+        restored.setPersistentDomain(DataBackup.merged(backup: consents.merging([Prefs.keepMeetingAudio.key: 1]) { mine, _ in mine }, current: [:]), forName: restoreSuite)
+        precondition(restored[Prefs.keepMeetingAudio] && MeetingConsent.needed(restored), "a restored backup brings no meeting consent")
+        restored.setPersistentDomain(DataBackup.merged(backup: [Prefs.keepMeetingAudio.key: true], current: consents), forName: restoreSuite)
+        precondition(!MeetingConsent.needed(restored, custom: true) && MeetingConsent.needed(restored, keepsAudio: true), "after a restore only kept meeting audio is asked again")
         let invalidRetentionSuite = "murmur-check-retention-\(UUID())"
         let invalidRetention = UserDefaults(suiteName: invalidRetentionSuite)!
         defer { invalidRetention.removePersistentDomain(forName: invalidRetentionSuite) }

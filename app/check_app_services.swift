@@ -204,11 +204,11 @@ func checkBackup() throws {
     try Data("old".utf8).write(to: live.dictionary.appendingPathComponent("cues.json"))
     try Data("h".utf8).write(to: live.history.appendingPathComponent("h.json"))
     try fm.createDirectory(at: folder, withIntermediateDirectories: true) // an existing backup is replaced
-    try DataBackup.export(live, settings: ["liveWords": true, "customAPIKeyEndpoint": "https://a.example", "modelDirectory": "/x"], to: folder)
+    try DataBackup.export(live, settings: ["liveWords": true, "customAPIKeyEndpoint": "https://a.example", "modelDirectory": "/x", "meetingConsentVersion": 1], to: folder)
     try Data("new".utf8).write(to: live.dictionary.appendingPathComponent("cues.json"))
     try fm.removeItem(at: live.history)
     let backup = try DataBackup.readSettings(from: folder)
-    check(backup["liveWords"] as? Bool == true && backup["customAPIKeyEndpoint"] == nil && backup["modelDirectory"] == nil, "backup keeps user settings and drops machine ones")
+    check(backup["liveWords"] as? Bool == true && backup["customAPIKeyEndpoint"] == nil && backup["modelDirectory"] == nil && backup["meetingConsentVersion"] == nil, "backup keeps user settings and drops machine ones")
     let merged = DataBackup.merged(backup: ["liveWords": true, "customAPIKeyEndpoint.x": "https://a.example"], current: ["liveWords": false, "customAPIKeyEndpoint.x": "https://b.example"])
     check(merged["liveWords"] as? Bool == true && merged["customAPIKeyEndpoint.x"] as? String == "https://b.example", "restore keeps this Mac's key bindings")
     try DataBackup.restore(from: folder, into: live)
@@ -224,6 +224,11 @@ func checkBackup() throws {
                                           current: ["meetingTranscription": "local"])
     check(meetingRoutes["meetingTranscription"] as? String == "local" && meetingRoutes["meetingNotesRoute"] == nil && meetingRoutes["liveWordsOnCloud"] == nil,
           "restore never changes where meeting audio, meeting notes or live words are sent")
+    let consents = ["meetingConsentVersion": 1, "meetingConsentCustomVersion": 1, "meetingConsentAudioVersion": 1]
+    let foreign = DataBackup.merged(backup: consents.merging(["keepMeetingAudio": 1]) { mine, _ in mine }, current: [:])
+    check(foreign["keepMeetingAudio"] as? Int == 1 && foreign.count == 1, "restore turns on kept meeting audio without anyone's meeting consent")
+    check(DataBackup.merged(backup: ["keepMeetingAudio": true], current: consents).keys.sorted() == ["keepMeetingAudio", "meetingConsentCustomVersion", "meetingConsentVersion"],
+          "restore keeps this Mac's meeting consent but asks again about kept audio")
 
     // A backup's nested link must not survive restore, and purge must not follow one.
     let outside = root.appendingPathComponent("outside"), old = Date(timeIntervalSinceNow: -400 * 24 * 3600)
