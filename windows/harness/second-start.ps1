@@ -13,6 +13,13 @@ public static class W {
     [DllImport("user32")] public static extern bool IsIconic(IntPtr h);
     [DllImport("user32")] public static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32")] public static extern bool PostMessage(IntPtr h, uint message, IntPtr w, IntPtr l);
+    [DllImport("user32")] static extern bool EnumChildWindows(IntPtr h, Each e, IntPtr p);
+    public static string Text(IntPtr window) {
+        var all = new StringBuilder();
+        EnumChildWindows(window, (h, _) => { var s = new StringBuilder(1000); GetWindowText(h, s, 1000); all.Append(s).Append('\n'); return true; }, IntPtr.Zero);
+        return all.ToString();
+    }
     public static IntPtr Find(int pid, string title) {
         var found = IntPtr.Zero;
         EnumWindows((h, _) => {
@@ -74,7 +81,29 @@ try {
     Wait-For 'Welcome is restored' { ![W]::IsIconic($welcome) }
     Assert ([W]::Find($guide.Id, 'Murmur') -eq 0) 'opening again brings Welcome back, not the main window'
     Write-Host "foreground: $([W]::GetForegroundWindow() -eq $welcome)"
+
+    # The running one was started as administrator (as this script is on the hosted runner), the second start is a normal one.
+    Assert ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')) 'this script runs as administrator'
+    $admin = Start-First 'admin'
+    $before = @(Get-Process Murmur).Count
+    & runas.exe /machine:amd64 /trustlevel:0x20000 "`"$((Resolve-Path $Exe).Path)`"" # a normal start, with the environment of this script
+    Wait-For 'the Murmur started as administrator shows its window' { [W]::Find($admin.Id, 'Murmur') -ne 0 }
+    Wait-For 'the normal second start ends' { @(Get-Process Murmur).Count -eq $before }
+    Assert $true 'a normal start brings the Murmur started as administrator forward'
+
+    # Windows refuses the lock (held here the way a version before the shared lock options held it): it says so and ends.
+    $refused = Join-Path $root 'refused'
+    $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath($refused)))).Substring(0, 16)
+    $lock = [Threading.EventWaitHandle]::new($false, 'AutoReset', "Local\Murmur.App.Test.$hash.Open")
+    $p = Start-Murmur 'refused'
+    Wait-For 'the refused start says something' { [W]::Find($p.Id, 'Murmur') -ne 0 }
+    $message = [W]::Find($p.Id, 'Murmur')
+    Assert ([W]::Text($message) -like '*Murmur is already running*') 'a refused start says that Murmur is already running'
+    $null = [W]::PostMessage($message, 0x10, 0, 0) # WM_CLOSE
+    Assert ($p.WaitForExit(30000)) 'the refused start ends after its message'
+    $lock.Dispose()
 } finally {
+    Get-Process Murmur -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Resolve-Path $Exe).Path } | Stop-Process -Force # also one that runas started
     $started | Where-Object { !$_.HasExited } | Stop-Process -Force
     Remove-Item Env:MURMUR_DATA_DIR, Env:MURMUR_TEST_EVENTS
     Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
