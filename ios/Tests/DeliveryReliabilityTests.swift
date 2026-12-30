@@ -817,8 +817,8 @@ final class DeliveryReliabilityTests: XCTestCase {
         model.attach(host: FakeKeyboardHost(documentIdentifier: UUID()), store: store)
         model.micTapped()
         // A keyboard opening now takes over the live request (a lock may have torn the first one down) and waits for it.
-        XCTAssertEqual(model.phase, .processing, "second tap replaced a live request during processing")
-        XCTAssertEqual(store.request?.id, live.id, "second tap replaced a live request during processing")
+        XCTAssertEqual(model.phase, .processing, "second tap replaced a live request during processing: \(store.keyboardLog)")
+        XCTAssertEqual(store.request?.id, live.id, "second tap replaced a live request during processing: \(store.keyboardLog)")
         session.stop()
     }
 
@@ -853,6 +853,7 @@ final class DeliveryReliabilityTests: XCTestCase {
         let store = SharedStore(dir: root.appendingPathComponent("shared"))
         let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
         let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { nil }, defaults: defaults)
+        await session.recoveryScanned()   // the launch scan would release the acknowledged recording written below
         let live = try addRecording(archive), req = UUID()
         store.writeDeliveryRecord(DeliveryAck(request: req, result: live))
         store.writeAck(DeliveryAck(request: req, result: live))
@@ -1036,6 +1037,26 @@ final class KeyboardDeliveryTests: XCTestCase {
         model.attach(host: host, store: store)
         model.micTapped()
         XCTAssertEqual(model.phase, .failed("Murmur is already recording."))
+    }
+
+    /// Regression: reading the Control Center switch can wait seconds on the system. A heartbeat that was fresh when
+    /// the session was read must not count as stale after that wait, and a go-back request never needs the switch.
+    func testASlowSwitchReadDoesNotMakeAFreshHeartbeatStale() {
+        for goBack in [true, false] {
+            let store = tempStore()
+            let req = KeyboardRequest(id: UUID(), field: nil, goBack: goBack)
+            store.request = req
+            var s = SessionState(); s.listening = true; s.request = req.id
+            // Whole seconds, as the file keeps them: 1 to 2 s old now, past the 5 s limit after the wait.
+            s.updatedAt = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down) - 1)
+            store.session = s
+            var reads = 0
+            let model = KeyboardModel(coldStartEnabled: { reads += 1; Thread.sleep(forTimeInterval: 4.1); return true })
+            let host = FakeKeyboardHost(documentIdentifier: UUID())
+            model.attach(host: host, store: store)
+            XCTAssertEqual(model.phase, .processing, "goBack \(goBack): \(store.keyboardLog)")
+            XCTAssertEqual(reads, goBack ? 0 : 1, "goBack \(goBack)")
+        }
     }
 
     /// Regression: Undo restores the raw words with the same leading space it removes.
