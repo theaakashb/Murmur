@@ -1,5 +1,6 @@
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Murmur.Platform;
 using Velopack;
 
 namespace Murmur.App;
@@ -14,7 +15,8 @@ public static class Program
     static void Main(string[] args)
     {
         // Uninstall removes the install folder but not our HKCU Run value; take it out so Windows doesn't keep starting a missing launcher.
-        VelopackApp.Build().OnBeforeUninstallFastCallback(_ => { LoginItem.Set(false); ModelToast.RemoveAll(); }).OnFirstRun(_ => JustInstalled = true).Run();
+        // A downloaded update is applied by a first start only: applying it ends every running Murmur, also in the middle of a dictation or meeting.
+        VelopackApp.Build().SetAutoApplyOnStartup(!SingleInstance.IsRunning(App.InstanceName())).OnBeforeUninstallFastCallback(_ => { LoginItem.Set(false); ModelToast.RemoveAll(); }).OnFirstRun(_ => JustInstalled = true).Run();
         WinRT.ComWrappersSupport.InitializeComWrappers();
         Application.Start(_ =>
         {
