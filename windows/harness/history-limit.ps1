@@ -13,11 +13,11 @@ function Wait-For([string]$what, [scriptblock]$test, [int]$seconds = 30) {
     while (!(& $test)) { if ((Get-Date) -gt $end) { throw "timed out: $what" }; Start-Sleep -Milliseconds 200 }
 }
 function Assert($ok, [string]$what) { if (!$ok) { throw "FAIL: $what" }; Write-Host "ok: $what" }
-# One entry of about 1 MB; dates count in seconds from 2001.
+# One entry of about 1 MB; dates count in seconds from 2001. The bulk is not in rawText: Settings compares its words, and one 1 MB word takes about a second.
 function Add-Entry([string]$name, [int]$hoursAgo) {
     $id = [guid]::NewGuid().ToString().ToUpperInvariant()
     $at = [long]([DateTime]::UtcNow.AddHours(-$hoursAgo) - [DateTime]::new(2001, 1, 1)).TotalSeconds
-    [IO.File]::WriteAllText("$root\$name\history\$id.json", "{`"id`":`"$id`",`"recordedAt`":$at,`"rawText`":`"$text`",`"finalText`":`"Synthetic entry`",`"insertionStatus`":`"verified`"}")
+    [IO.File]::WriteAllText("$root\$name\history\$id.json", "{`"id`":`"$id`",`"recordedAt`":$at,`"rawText`":`"synthetic entry`",`"finalText`":`"Synthetic entry`",`"insertionStatus`":`"verified`",`"cleanupRejectedOutput`":`"$text`"}")
     $id
 }
 # 55 entries, oldest first, and a diagnostic recording that must not count.
@@ -40,14 +40,8 @@ function Find-Element($from, [string]$name) {
 }
 
 try {
-    $ids = New-Data 'finite' '30-days'
-    $null = Start-Murmur 'finite'
-    $gone = @($ids | Where-Object { !(Test-Entry 'finite' $_) })
-    Assert (($gone -join ' ') -eq ($ids[0..2] -join ' ')) '30 days: at launch the three oldest of 55 entries go, and no other'
-    Assert (Test-Path "$root\finite\history\recordings\a.wav") 'the diagnostic recording stays'
-    $older = Add-Entry 'finite' 90
-
-    $ids = New-Data 'forever' 'forever'
+    # Started first, so its minute timer has run too when the last check looks.
+    $kept = New-Data 'forever' 'forever'
     $p = Start-Murmur 'forever' @('--settings')
     $byProcess = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $p.Id)
     Wait-For 'the Privacy & Storage pane is listed' { $script:item = [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $byProcess) | ForEach-Object { Find-Element $_ 'Privacy & Storage' } | Select-Object -First 1; $script:item }
@@ -63,9 +57,15 @@ try {
         $image.Save([IO.Path]::GetFullPath($Screenshot, $PWD.Path))
     }
 
+    $ids = New-Data 'finite' '30-days'
+    $null = Start-Murmur 'finite'
+    $gone = @($ids | Where-Object { !(Test-Entry 'finite' $_) })
+    Assert (($gone -join ' ') -eq ($ids[0..2] -join ' ')) '30 days: at launch the three oldest of 55 entries go, and no other'
+    Assert (Test-Path "$root\finite\history\recordings\a.wav") 'the diagnostic recording stays'
+    $older = Add-Entry 'finite' 90
     Wait-For 'the minute timer removes an entry over the limit' { !(Test-Entry 'finite' $older) } 75
     Assert ((Get-ChildItem "$root\finite\history\*.json").Count -eq 52) '30 days: the minute timer removes only the oldest entry once History is over the limit again'
-    Assert (!($ids | Where-Object { !(Test-Entry 'forever' $_) })) 'Forever: nothing is deleted'
+    Assert (!($kept | Where-Object { !(Test-Entry 'forever' $_) })) 'Forever: nothing is deleted, at launch or by the minute timer'
 } finally {
     $started | Where-Object { !$_.HasExited } | Stop-Process -Force
     Remove-Item Env:MURMUR_DATA_DIR, Env:MURMUR_TEST_EVENTS
