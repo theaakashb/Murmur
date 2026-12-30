@@ -78,7 +78,7 @@ internal sealed class LoopbackServer : IDisposable
             }
             else if (method == "POST" && path.StartsWith("/redirect/")) await Respond(int.Parse(path[10..]), [], location: $"http://localhost:{Port}/sink");
             // Far beyond the clients' 50 ms: on a stalled CI runner a reply only 200 ms away can beat their timers. Ends with the server.
-            else if (path == "/slow") { await Task.Delay(TimeSpan.FromSeconds(30), stop.Token); await Respond(200, "ok"u8.ToArray()); }
+            else if (path == "/slow") { await Task.Delay(int.Parse(Environment.GetEnvironmentVariable("SLOW_MS") ?? "30000"), stop.Token); await Respond(200, "ok"u8.ToArray()); }
             else if (path is "/large" or "/streamed") await Respond(200, Enumerable.Repeat((byte)'x', 2048).ToArray(), declareLength: path == "/large");
             else if (path.StartsWith("/exact/")) await Respond(200, Enumerable.Repeat((byte)'x', int.Parse(path[7..])).ToArray());
             else if (path.StartsWith("/stream/")) await Respond(200, Enumerable.Repeat((byte)'x', int.Parse(path[8..])).ToArray(), declareLength: false);
