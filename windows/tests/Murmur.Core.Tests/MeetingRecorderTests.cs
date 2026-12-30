@@ -59,6 +59,44 @@ public sealed class MeetingRecorderTests : IDisposable
         return recorder;
     }
 
+    static HistoryEntry Dictation(double daysAgo) => new()
+    {
+        Id = Guid.NewGuid().ToString("D"), RecordedAt = DateTime.UtcNow.AddDays(-daysAgo), RawText = new string('a', 2000), FinalText = "Synthetic", InsertionStatusRaw = "verified"
+    };
+
+    /// <summary>Ports the cap checks of app/check_meetings.swift through the call the app makes.</summary>
+    [Fact]
+    public void HistoryLimitDropsTheOldestDictationOrMeetingAndWarnsUnderForever()
+    {
+        var history = new HistoryStore(root);
+        HistoryEntry oldest = Dictation(5), newest = Dictation(0);
+        history.Save(oldest); history.Save(newest);
+        var meetingStore = new MeetingStore(Path.Combine(root, "meetings"));
+        var meeting = MeetingTests.NewMeeting(DateTime.UtcNow.AddDays(-3));
+        meeting.MyNotes = new string('b', 9000);
+        meetingStore.Save(meeting);
+        var recordings = Directory.CreateDirectory(DiagnosticRecordings.DirectoryIn(root)).FullName;
+        File.WriteAllBytes(Path.Combine(recordings, "a.wav"), new byte[50_000]);
+        var recorder = Make();
+        var used = HistoryCap.Usage(root);
+
+        Assert.Contains("above the", recorder.EnforceHistoryCap(history, HistoryRetention.Forever, 10));
+        Assert.Contains("With Forever retention", recorder.EnforceHistoryCap(history, HistoryRetention.Forever, used + 10));
+        Assert.Null(recorder.EnforceHistoryCap(history, HistoryRetention.Forever));
+        Assert.Null(recorder.EnforceHistoryCap(history, HistoryRetention.ThirtyDays, used));
+        Assert.Equal((2, 1), (history.Entries().Count, recorder.Meetings.Count));
+
+        Assert.Null(recorder.EnforceHistoryCap(history, HistoryRetention.ThirtyDays, used - 1));
+        Assert.Equal([newest.Id], history.Entries().Select(entry => entry.Id));
+        Assert.Single(recorder.Meetings);
+
+        Assert.Null(recorder.EnforceHistoryCap(history, HistoryRetention.SixMonths, 10));
+        Assert.Equal([newest.Id], history.Entries().Select(entry => entry.Id)); // never the newest, even over the limit
+        Assert.Empty(recorder.Meetings);
+        Assert.Empty(meetingStore.Meetings());
+        Assert.True(File.Exists(Path.Combine(recordings, "a.wav")));
+    }
+
     static float[] Tone(double seconds) => Enumerable.Range(0, (int)(seconds * AudioFormat.SampleRate)).Select(i => (float)(0.3 * Math.Sin(i * 0.05))).ToArray();
 
     void Drain(Func<bool> until)

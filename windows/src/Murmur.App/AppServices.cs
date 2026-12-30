@@ -42,7 +42,8 @@ internal sealed class AppServices
     public ProcessingCoordinator? Processing { get; private set; }
     public DictionaryStore? Dictionary => Processing?.Dictionary;
     public string? DataProblem { get; private set; }
-    HistoryStore store = null!;
+    /// <summary>The entries on disk; History adds the ones kept only until Murmur quits.</summary>
+    public HistoryStore Store { get; private set; } = null!;
     /// <summary>Shared by the Insights page and the tips, which count the same entries.</summary>
     public Insights.Memo InsightsMemo { get; } = new();
 
@@ -99,8 +100,8 @@ internal sealed class AppServices
     {
         PrivateFiles.PrepareDirectory(Locations.RetryAudio);
         PrivateFiles.PrepareDirectory(Locations.Dictionary);
-        store = new HistoryStore(Locations.History);
-        History = new HistoryRouter<HistoryEntry>(new HistoryDisk<HistoryEntry>(store.Save, () => store.Entries(), store.Delete), Settings.Get(Prefs.HistoryMode).PersistsTranscripts());
+        Store = new HistoryStore(Locations.History);
+        History = new HistoryRouter<HistoryEntry>(new HistoryDisk<HistoryEntry>(Store.Save, Store.Entries, Store.Delete), Settings.Get(Prefs.HistoryMode).PersistsTranscripts());
         try { Processing = new ProcessingCoordinator(Locations.Dictionary, Settings, Lexicon.English.IsCommonWord, Lexicon.English.IsKnownName); DataProblem = null; }
         catch (Exception) { Processing = null; DataProblem = "The dictionary could not be read. Dictations are held in History until it is repaired."; }
         DataReopened?.Invoke();
@@ -109,7 +110,7 @@ internal sealed class AppServices
     /// <summary>Retention purge, retry audio older than 24 hours, and the transient chunks folder (spec/settings.md).</summary>
     void PurgeAtLaunch()
     {
-        try { store.Purge(Settings.Get(Prefs.Retention)); } catch (Exception) { /* a purge problem must not stop the app */ }
+        try { Store.Purge(Settings.Get(Prefs.Retention)); } catch (Exception) { /* a purge problem must not stop the app */ }
         try
         {
             foreach (var file in Directory.EnumerateFiles(Locations.RetryAudio))

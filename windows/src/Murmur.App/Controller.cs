@@ -461,6 +461,7 @@ internal sealed partial class Controller : IDisposable
         {
             if (ss.VoiceEdit is not null) TryDelete(ss.WavPath);
             if (!Stale(ss)) { session = null; machine.ProcessingFinished(); }
+            EnforceHistoryCap();
         }
     }
 
