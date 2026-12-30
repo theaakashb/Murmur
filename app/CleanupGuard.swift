@@ -498,7 +498,16 @@ enum CleanupGuard {
             // A name of several words may be joined: "cedar lake dot com" -> "CedarLake.com" or "cedar-lake.com".
             let name = parts[0].map { $0 == "-" ? "[ -]" : NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: " ?")
             let spoken = (name.isEmpty ? [] : [name]) + parts.dropFirst().map { "dot " + NSRegularExpression.escapedPattern(for: $0) }
-            return text.replacingOccurrences(of: "(?i)(?<![\\w.-])" + spoken.joined(separator: " ") + "(?![\\w-])", with: site, options: .regularExpression)
+            let pattern = try! NSRegularExpression(pattern: "(?i)(?<![\\w.-])" + spoken.joined(separator: " ") + "(?![\\w-])")
+            var out = text
+            for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
+                let range = Range(match.range, in: text)!
+                // A joined name never swallows a negation: "no table dot com" is not "notable.com".
+                let words = text[range].split(separator: " ").dropLast(2 * (parts.count - 1))
+                if words.count > 1, words.contains(where: { CleanupText.isNegation($0.lowercased()) }) { continue }
+                out.replaceSubrange(range, with: site)
+            }
+            return out
         }
     }
 

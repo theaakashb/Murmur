@@ -1026,6 +1026,10 @@ extension ProcessingChecks {
                                 ("edit config dot json and make sure there are no errors", "Edit the config and make sure there are no errors."),
                                 ("upload report dot pdf and sorry for the delay", "Upload the report, and sorry for the delay."),
                                 ("they all play dot io games and edit config dot json", "They all play the io games and edit Config.json.")]
+                // A joined name never swallows a negation.
+                rejected += [("we have no table dot com account", "We have notable.com account."),
+                             ("there is no vice dot io page", "There is novice.io page."),
+                             ("I can not ion dot com", "I can notion.com.")]
                 let mixed = "they all play dot io games and run check dot sh"
                 for file in ["the script", "Check.sh", "check .sh", "other.sh"] {
                     rejected.append((mixed, "They all play the .io games and run \(file)."))
