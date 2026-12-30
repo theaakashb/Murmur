@@ -63,6 +63,10 @@ public class InsightsTests
             }
         Insights.Compute([kept], false, Now, Utc, memo);
         Assert.Null(memo.Facts);
+
+        // A known entry is not counted again: a planted count is used as it is.
+        memo.Facts = new() { [kept] = new Insights.TextFacts(99, 0, 0, 0) };
+        Assert.Equal(99, Assert.IsType<Insights.Stats>(Insights.Compute([kept], true, Now, Utc, memo)).Words);
     }
 
     [Fact]

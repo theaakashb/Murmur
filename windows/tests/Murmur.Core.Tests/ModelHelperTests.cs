@@ -185,7 +185,7 @@ public class ModelHelperTests
         return path;
     }
 
-    // Stop() runs on the UI thread (Release from a model row, Controller.Dispose at exit). It used to wait for the in-flight request's own timeout (300 s in the app).
+    // Stop() runs on the UI thread (Release from a model row, Controller.Dispose at exit). It used to wait for the in-flight request's own timeout (60 s in the app for Parakeet English, 300 s for the other models).
     [Fact]
     public async Task StopEndsAnInFlightRequestAtOnceInsteadOfWaitingForItsTimeout()
     {

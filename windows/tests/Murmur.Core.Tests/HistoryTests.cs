@@ -217,7 +217,10 @@ public class HistoryTests
         Assert.Equal("dddd", Text(store));
 
         // A file written a moment ago may change again within one tick of the file system's clock, so it is not trusted yet.
-        RewriteInPlace(file, kept with { FinalText = "eeee" }, File.GetLastWriteTimeUtc(file));
+        var justNow = DateTime.UtcNow;
+        File.SetLastWriteTimeUtc(file, justNow);
+        Assert.Equal("dddd", Text(store));
+        RewriteInPlace(file, kept with { FinalText = "eeee" }, justNow);
         Assert.Equal("eeee", Text(store));
 
         store.Delete(kept);
