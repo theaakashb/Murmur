@@ -521,11 +521,13 @@ enum ScreenRequest: Equatable {
         settingsPending = false
         let retentionChanged = retention != appliedRetention
         let historyChanged = historyMode != appliedHistoryMode
-        let expired: [HistoryEntry]
-        do { expired = retentionChanged ? try store?.expired(retention: retention) ?? [] : [] }
+        let expired: [HistoryEntry], expiredMeetings: Int
+        do {
+            expired = retentionChanged ? try store?.expired(retention: retention) ?? [] : []
+            expiredMeetings = retentionChanged ? try retention.cutoff().map { try meetingRecorder.expired(cutoff: $0).count } ?? 0 : 0
+        }
         catch { message = "Could not review history retention. Settings were not applied."; return }
-        let expiredMeetings = retention.cutoff().map { cutoff in meetingRecorder.meetings.filter { $0.recordedAt <= cutoff }.count } ?? 0
-        if retention != appliedRetention, !expired.isEmpty || expiredMeetings > 0 {
+        if !expired.isEmpty || expiredMeetings > 0 {
             let alert = NSAlert()
             alert.messageText = expiredMeetings == 0 ? "Delete \(expired.count) expired transcripts?" : "Delete \(expired.count) expired transcripts and \(expiredMeetings) \(expiredMeetings == 1 ? "meeting" : "meetings")?"
             alert.informativeText = "Applying this retention period permanently removes these older entries."
