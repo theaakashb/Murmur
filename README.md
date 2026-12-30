@@ -90,7 +90,7 @@ Language choices apply to dictation.
 
 ## Windows
 
-Murmur for Windows is in development on the `windows` branch. It needs Windows 11 22H2 or later on x64. Updates use Velopack and come from GitHub releases tagged `windows-v*`, which are never marked latest, so the Mac update feed ignores them. See [windows/](windows/) on that branch for the plan and build steps.
+The code for Murmur for Windows is on the `windows` branch. It needs Windows 11 22H2 or later on x64. Updates use Velopack and come from GitHub releases tagged `windows-v*`, which are never marked latest, so the Mac update feed ignores them. See [windows/](windows/) on that branch for the plan and build steps.
 
 Everything runs on this PC unless you choose a cloud provider. Apart from the bundled Silero voice detector, each model below is downloaded only when needed and checked against a pinned hash.
 
@@ -99,7 +99,7 @@ Everything runs on this PC unless you choose a cloud provider. Apart from the bu
 | English dictation | Parakeet Unified | NVIDIA Open Model License |
 | Other languages | Parakeet TDT v3 | CC BY 4.0 |
 | Other languages | Whisper large-v3-turbo | MIT |
-| Cleanup | Vedu Scribe 0.8B (GGUF) | Apache-2.0 |
+| Cleanup | Murmur Cleanup 1.2B (GGUF) | LFM Open License v1.0 |
 | Meeting notes | Gemma 3 4B | Gemma Terms of Use |
 | Speaker separation | pyannote segmentation | MIT |
 | Speaker separation | WeSpeaker embeddings | Apache-2.0 |
