@@ -54,7 +54,25 @@ import SwiftUI
         precondition(!panel.inMenuBar && panel.view == nil && placements == whileRecording + 1, "the menu bar timer goes the moment the meeting ends")
         panel.update()
         precondition(placements == whileRecording + 1, "with no meeting, updates change nothing")
-        print("Meeting start checks passed (standalone consent, cancel, accept, source replacement, minimized indicator in the notch or the menu bar).")
+        noteSourcesWrap()
+        print("Meeting start checks passed (standalone consent, cancel, accept, source replacement, minimized indicator in the notch or the menu bar; a note's cited times wrap).")
+    }
+
+    /// 12 cited times with play buttons, in the narrowest space a note gets: the 680 pt page beside the list, without paddings and checkbox.
+    @MainActor static func noteSourcesWrap() {
+        let width: CGFloat = 400, recorder = MeetingRecorder()
+        var meeting = Meeting(id: UUID().uuidString, recordedAt: Date(), source: .microphoneOnly)
+        for i in 0..<12 { meeting.insert(stream: .me, start: 36_000 + Double(i) * 60, end: 36_010 + Double(i) * 60, text: "Synthetic line \(i).") }
+        recorder.kept = [meeting.id: 1]
+        func size(_ item: NoteItem) -> CGSize {
+            NSHostingController(rootView: NoteSources(recorder: recorder, meeting: meeting, item: item) { _ in }).sizeThatFits(in: CGSize(width: width, height: 10_000))
+        }
+        let ids = meeting.lines.map(\.id), one = size(NoteItem(text: "", lines: [ids[0]])), all = size(NoteItem(text: "", lines: ids))
+        let perRow = Int((width + 8) / (one.width + 8)), rows = CGFloat((12 + perRow - 1) / perRow)
+        precondition(perRow > 1 && rows > 1, "the case needs several rows of several times")
+        precondition(all.width <= width && abs(all.height - (rows * one.height + (rows - 1) * 6)) < 1, "12 cited times fill \(rows) rows of \(perRow), none cut off: \(all), one is \(one)")
+        let owner = size(NoteItem(text: "", lines: ids, owner: String(repeating: "Synthetic owner ", count: 8), due: "Thursday"))
+        precondition(owner.width <= width && owner.height > all.height, "a long owner wraps inside the row: \(owner)")
     }
 }
 
