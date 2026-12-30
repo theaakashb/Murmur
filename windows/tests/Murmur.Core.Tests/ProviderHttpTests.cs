@@ -77,7 +77,7 @@ internal sealed class LoopbackServer : IDisposable
                 await Respond(200, []);
             }
             else if (method == "POST" && path.StartsWith("/redirect/")) await Respond(int.Parse(path[10..]), [], location: $"http://localhost:{Port}/sink");
-            // Far beyond the clients' 50 ms: a stalled CI runner can fire that timer after a reply only 200 ms away. Ends with the server.
+            // Far beyond the clients' 50 ms: on a stalled CI runner a reply only 200 ms away can beat their timers. Ends with the server.
             else if (path == "/slow") { await Task.Delay(TimeSpan.FromSeconds(30), stop.Token); await Respond(200, "ok"u8.ToArray()); }
             else if (path is "/large" or "/streamed") await Respond(200, Enumerable.Repeat((byte)'x', 2048).ToArray(), declareLength: path == "/large");
             else if (path.StartsWith("/exact/")) await Respond(200, Enumerable.Repeat((byte)'x', int.Parse(path[7..])).ToArray());
@@ -165,7 +165,8 @@ public class ProviderHttpTests : IDisposable
         var http = new ProviderHTTP(ProviderID.LocalServer, transport, 10);
         var tooBig = await Assert.ThrowsAsync<ProviderException>(() => http.ExecuteAsync(Get("/large")));
         Assert.Equal(ProviderError.MalformedResponse(ProviderID.LocalServer), tooBig.Error);
-        var slow = await Assert.ThrowsAsync<ProviderException>(() => new ProviderHTTP(ProviderID.CustomAPI, transport, 0.05).ExecuteAsync(Get("/slow")));
+        // The request's own 60 s outlasts the server's 30 s, so only the 50 ms deadline can end it with a timeout.
+        var slow = await Assert.ThrowsAsync<ProviderException>(() => new ProviderHTTP(ProviderID.CustomAPI, transport, 0.05).ExecuteAsync(Get("/slow") with { TimeoutInterval = 60 }));
         Assert.Equal(ProviderError.Timeout(ProviderID.LocalServer), slow.Error);
         var status = await http.ExecuteAsync(Get("/status/401"));
         Assert.Equal(ProviderError.Authentication(ProviderID.LocalServer), ProviderErrorClassifier.Classify(ProviderID.LocalServer, status));
