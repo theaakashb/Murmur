@@ -236,8 +236,8 @@ private func alive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
                 check(r.outcome == .insert(out) && r.fallback == nil, "\(style): a trusted repair of \(raw) is accepted: \(r.outcome)")
             }
             providers.custom = provider(rec) { _ in "Run Check.sh, no wait, run config.sh." }
-            let respelled = await p.processAsync("run check dot sh, no wait, run config dot sh", providers: providers)
-            check(respelled.fallback != nil, "\(style): a respelled name before a cue is still rejected: \(respelled.outcome)")
+            let recased = await p.processAsync("run check dot sh, no wait, run config dot sh", providers: providers)
+            check(recased.outcome == .insert("Run check.sh, no wait, run config.sh."), "\(style): a recased name before a cue gets its case back: \(recased.outcome)")
         }
         settings.options.polish = true; settings.options.professional = true; try p.update(settings, persist: false)
 

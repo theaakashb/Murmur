@@ -481,40 +481,60 @@ enum CleanupGuard {
         return (ma, mb)
     }
 
-    /// Endings the rules may leave as words ("server dot log", "example dot com"), and every other site ending.
-    private static let endings = SpokenNames.domainEndings.union(SpokenNames.everydayEndings).sorted().joined(separator: "|")
-    private static let sitePattern = try! NSRegularExpression(pattern: "(?i)(?<![\\w.])[\\w-]*(?:\\.[\\w-]+)*\\.(?:\(endings))\\b")
+    private static let endings = SpokenNames.endings.sorted().joined(separator: "|")
+    /// A written file name, path or site ("app/check.sh", "example.com/pricing", "example.com.au", ".net").
+    private static let namePattern = try! NSRegularExpression(pattern: "(?i)(?<![\\w.])(?:[\\w-]+/)*[\\w-]*(?:\\.[\\w-]+)*\\.(?:\(endings))\\b(?:\\.[a-z]{2}\\b)?(?:/[\\w-]+)*")
+    private static let nameMark = try! NSRegularExpression(pattern: "(?i) ?\\b(?:dot|slash|dash|hyphen|underscore) |[./_-]")
 
-    private static func siteNames(_ s: String) -> Set<String> {
-        Set(sitePattern.matches(in: s, range: NSRange(s.startIndex..., in: s)).map { String(s[Range($0.range, in: s)!]).lowercased() })
+    private static func writtenNames(_ s: String) -> Set<String> {
+        Set(namePattern.matches(in: s, range: NSRange(s.startIndex..., in: s)).map { String(s[Range($0.range, in: s)!]) })
     }
 
-    /// The transcript with each site the output writes ("example.com", ".NET") written the same way where it was
-    /// said as words ("example dot com"), so comparing words sees a spelling, not an inserted or missing word.
-    static func writingSites(_ raw: String, as cleaned: String) -> String {
+    /// The transcript with each name the output writes ("example.com", ".NET", "user_settings.py") written the same way
+    /// where it was said as words ("example dot com", "user underscore settings.py"), so comparing words sees a spelling,
+    /// not an inserted or missing word. A name of several words may be joined: "cedar lake dot com" -> "CedarLake.com".
+    static func writingNames(_ raw: String, as cleaned: String) -> String {
         // Longest first: "example.net" before a bare ".net".
-        siteNames(cleaned).sorted { ($0.count, $0) > ($1.count, $1) }.reduce(raw) { text, site in
-            let parts = site.components(separatedBy: ".")
-            // A name of several words may be joined: "cedar lake dot com" -> "CedarLake.com" or "cedar-lake.com".
-            let name = parts[0].map { $0 == "-" ? "[ -]" : NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: " ?")
-            let spoken = (name.isEmpty ? [] : [name]) + parts.dropFirst().map { "dot " + NSRegularExpression.escapedPattern(for: $0) }
-            let pattern = try! NSRegularExpression(pattern: "(?i)(?<![\\w.-])" + spoken.joined(separator: " ") + "(?![\\w-])")
+        writtenNames(cleaned).sorted { ($0.count, $0) > ($1.count, $1) }.reduce(raw) { text, name in
+            var spoken = "", afterMark = true
+            for (i, c) in name.enumerated() {
+                let mark = [".": i == 0 ? "dot " : "(?: dot |\\.)", "/": "(?: slash |/)", "-": "(?: dash | hyphen |[ -])", "_": "(?: underscore |[ _])"][c]
+                // A digit may be said as a word: "d three dot js" -> "D3.js".
+                let digit = c.wholeNumberValue.flatMap { n in CleanupText.cardinals.first { $0.value == n }?.key }.map { "(?:\(c)|\($0))" }
+                spoken += mark ?? (afterMark ? "" : " ?") + (digit ?? NSRegularExpression.escapedPattern(for: String(c)))
+                afterMark = mark != nil
+            }
+            let pattern = try! NSRegularExpression(pattern: "(?i)(?<![\\w./-])" + spoken + "(?![\\w/-])")
             var out = text
             for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
-                let range = Range(match.range, in: text)!
-                // A joined name never swallows a negation: "no table dot com" is not "notable.com".
-                let words = text[range].split(separator: " ").dropLast(2 * (parts.count - 1))
-                if words.count > 1, words.contains(where: { CleanupText.isNegation($0.lowercased()) }) { continue }
-                out.replaceSubrange(range, with: site)
+                let range = Range(match.range, in: text)!, said = String(text[range])
+                // Already one word: nothing was said as words. Case is `restoringNames`' work.
+                guard said.contains(" ") else { continue }
+                // A joined word never swallows a negation: "no table dot com" is not "notable.com".
+                let parts = nameMark.stringByReplacingMatches(in: said, range: NSRange(said.startIndex..., in: said), withTemplate: "|").split(separator: "|").map { $0.lowercased().split(separator: " ") }
+                if parts.contains(where: { $0.count > 1 && $0.contains { CleanupText.isNegation(String($0)) || $0 == "without" } }) { continue }
+                out.replaceSubrange(range, with: name)
             }
             return out
         }
     }
 
+    /// The output with the transcript's case for each file name and path that differs only in case ("Check.sh" for
+    /// "check.sh"). Sites and ".js" names keep the model's: "Cedar.io", "Node.js" are products as well as names.
+    static func restoringNames(_ cleaned: String, from raw: String) -> String {
+        let written = Dictionary(grouping: Set(CleanupText.tokenize(raw).filter { $0.kind == .word && SpokenNames.isWritten($0.text) }.map(\.text)), by: { $0.lowercased() })
+        guard !written.isEmpty else { return cleaned }
+        return CleanupText.render(CleanupText.tokenize(cleaned).map { token in
+            guard token.kind == .word, let names = written[token.lower], names.count == 1, !SpokenNames.ignoresCase(token.lower) else { return token }
+            return CleanupToken(kind: .word, text: names[0])
+        })
+    }
+
     /// A trusted rewrite may drop a guessed site entirely, but substituting a different site
     /// or domain ending still counts as an insertion. Include sites the rules left as words.
     static func introducesSite(raw: String, cleaned: String) -> Bool {
-        !siteNames(cleaned).isSubset(of: siteNames(writingSites(raw, as: cleaned)))
+        func names(_ s: String) -> Set<String> { Set(writtenNames(s).map { $0.lowercased() }) }
+        return !names(cleaned).isSubset(of: names(writingNames(raw, as: cleaned)))
     }
 
     /// Compare a missing guess with the spoken words. Literal sites, led sites, files and
@@ -560,7 +580,7 @@ enum CleanupGuard {
         // "dot net" or "dot com" the rules keep as words, which a model may write as ".NET" or "example.com".
         let spoken = RuleCleaner.spokenCommands(raw)
         // A different site ("example.org") or a dropped "dot" ("I drew a net pattern") leaves the words as said.
-        let forms = [spoken, writingSites(spoken, as: cleaned)]
+        let forms = [spoken, writingNames(spoken, as: cleaned)]
         var spokenOptions = options; spokenOptions.spoken = false
         return Set(forms).contains { $0 != raw && check(raw: $0, cleaned: cleaned, options: spokenOptions, allowedTerms: allowedTerms, soundsLike: soundsLike) == .pass } ? .pass : result
     }

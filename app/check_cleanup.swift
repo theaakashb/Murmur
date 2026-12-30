@@ -1290,7 +1290,8 @@ struct ThrowingCleaner: Cleaner {
             ("the whole team uses cedar dot io", "the whole team uses cedar.io"),
             ("our client hates example dot com", "our client hates example dot com"),
             ("the big problem is main dot swift", "the big problem is main.swift"),
-            ("a quick look at check dot sh helps", "a quick look at check dot sh helps"),  // "at" before a name reads as email
+            ("a quick look at check dot sh helps", "a quick look at check.sh helps"),
+            ("look at docs dot example dot com slash setup", "look at docs dot example dot com slash setup"),  // "at" before a site reads as email
             ("the same bug hits index dot html", "the same bug hits index.html"),
             ("from home I opened config dot json", "from home I opened config.json"),
             ("during the demo app dot swift crashed", "during the demo app.swift crashed"),
@@ -1383,12 +1384,13 @@ struct ThrowingCleaner: Cleaner {
         }
         let all = CleanupOptions(fillers: true, corrections: true, lists: true, punctuation: true, polish: true, professional: true, spoken: true)
         // A model that drops or splits the name is rejected, trusted or not.
-        for out in ["Run the check script.", "Run check. Sh now.", "Run Check.sh now."] {
+        for out in ["Run the check script.", "Run check. Sh now."] {
             for trusted in [false, true] {
                 if case .rejected = CleanupPipeline.judge(raw: "Run check.sh now.", cleaned: out, options: all, trusted: trusted, checksProfessional: true, allowedTerms: []) { continue }
                 failures.append("file name guard kept: \(out) trusted=\(trusted)")
             }
         }
+        if case .cleaned("Run check.sh now.") = CleanupPipeline.judge(raw: "Run check.sh now.", cleaned: "Run Check.sh now.", options: all, trusted: true, checksProfessional: true, allowedTerms: []) {} else { failures.append("file name guard: a recased name does not get its case back") }
         if case .rejected = CleanupPipeline.judge(raw: "run check.sh now", cleaned: "Run check.sh now.", options: all, trusted: true, checksProfessional: true, allowedTerms: []) { failures.append("file name guard rejected a kept name") }
         // The email path still works on its own.
         if RuleCleaner.spokenCommands("Write to sam at the rate example dot com") != "Write to sam@example.com" { failures.append("file name: email \(RuleCleaner.spokenCommands("Write to sam at the rate example dot com"))") }

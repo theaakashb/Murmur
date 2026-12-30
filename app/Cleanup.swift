@@ -99,7 +99,7 @@ enum CleanupPipeline {
         // A lone layout command ("new paragraph") is only whitespace, which trimming would drop.
         if options.spoken, !cleaned.isEmpty, !cleaned.contains(where: { $0.isLetter || $0.isNumber }), cleaned == RuleCleaner.spokenCommands(raw) { return .cleaned(cleaned) }
         // Spaces before a line break are markdown hard breaks some models add; pasted text never wants them.
-        let output = cleaned.replacingOccurrences(of: #"[ \t]+\n"#, with: "\n", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+        let output = CleanupGuard.restoringNames(cleaned.replacingOccurrences(of: #"[ \t]+\n"#, with: "\n", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines), from: raw)
         if output == raw.trimmingCharacters(in: .whitespacesAndNewlines) { return .cleaned(output) }
         let trustedRewrite = trusted && (options.polish || options.professional)
         let tokens = CleanupText.tokenize(output)
@@ -109,13 +109,10 @@ enum CleanupPipeline {
         if trustedRewrite, comparison != raw, CleanupGuard.introducesSite(raw: comparison, cleaned: output) {
             return .rejected(reason: .insertedWords)
         }
-        let raw = comparison
-        // Site names ignore case. File names and paths must come through exactly.
+        let raw = CleanupGuard.writingNames(comparison, as: output)
+        // Sites and ".js" names ignore case. Other file names and paths must come through exactly.
         func preserved(_ word: CleanupToken) -> Bool {
-            if kept.contains(word.text) { return true }
-            guard !word.text.contains("/"), let ending = word.lower.split(separator: ".").last,
-                  SpokenNames.domainEndings.contains(String(ending)) else { return false }
-            return keptLower.contains(word.lower)
+            kept.contains(word.text) || (SpokenNames.ignoresCase(word.lower) && keptLower.contains(word.lower))
         }
         let rawWords = CleanupText.tokenize(raw).filter { $0.kind == .word }
         // A name a correction takes back ("run check.sh, no wait, run config.sh") may go, as a person's name may;
@@ -136,7 +133,6 @@ enum CleanupPipeline {
                .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true { return .cleaned("") }
         // Trusted: only a malfunction is held, not an edit.
         if trustedRewrite {
-            let raw = CleanupGuard.writingSites(raw, as: output)
             let reason: CleanupFailureReason? = CleanupGuard.words(output).isEmpty ? .emptyOutput
                 : CleanupGuard.answers(raw: raw, cleaned: output) ? .answerPattern
                 : Double(output.count) > Double(raw.count) * 2 + 10 ? .lengthRatio

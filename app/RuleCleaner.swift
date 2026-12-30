@@ -806,14 +806,15 @@ extension RuleCleaner {
             if readMe { start = k - 2 }
             // The word right before "dot" is the name, even a verb ("check dot sh").
             else if k >= 1, joined(k - 1), let w = lower(k - 1), plain(w), !CleanupLexicon.grammarWords.contains(w), w != "slash" { start = k - 1 }
-            // "name at the rate gmail dot com" is an email address.
-            if start == k || (lower(start - 1).map { ["rate", "sign", "at"].contains($0) } ?? false) { k += 1; continue }
+            if start == k { k += 1; continue }
+            let domain = SpokenNames.domainEndings.contains(segs.last!) && !SpokenNames.fileExtensions.contains(segs.last!)
+            // "name at the rate gmail dot com" is an email address: all of it stays, never a part ("at docs dot example.com").
+            if domain, lower(start - 1).map({ ["rate", "sign", "at"].contains($0) }) ?? false { k = end + 1; continue }
             // An everyday ending ("the red dot app icon") counts only in a path or after a file verb: "open murmur dot app".
             // "dot net" and "dot com" are everyday too ("we use dot net core", "I mean dot com"); "go to" or "check out" leads to a site ("at" is an email).
             let before = start >= 1 && joined(start - 1) ? lower(start - 1) : nil, before2 = start >= 2 && joined(start - 2) ? lower(start - 2) : nil
             let led = before.map { fileNameVerbs.contains($0) || (["to", "out"].contains($0) && before2.map(fileNameVerbs.contains) == true) } == true
             if SpokenNames.everydayEndings.contains(segs.last!), segs.count == 1, lower(start - 1) != "slash", lower(end + 1) != "slash", !led { k += 1; continue }
-            let domain = SpokenNames.domainEndings.contains(segs.last!) && !SpokenNames.fileExtensions.contains(segs.last!)
             // A site is never named by a verb or by the word after "I" or "we": "go install dot net", "called dot dev", "I mean dot io" stay words.
             if domain, !readMe, lower(start - 1) != "slash", let w = lower(start),
                fileNameStops.contains(w) || (before.map { siteSubjects.contains($0) || CleanupLexicon.modals.contains($0) } ?? false) { k += 1; continue }

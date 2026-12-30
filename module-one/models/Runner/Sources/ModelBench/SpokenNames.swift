@@ -16,6 +16,11 @@ enum SpokenNames {
     /// Endings that are also everyday words ("the red dot app icon"): spoken, they need more evidence (`RuleCleaner.spokenFileNames`).
     static let everydayEndings: Set<String> = ["app", "co", "ai", "log", "net", "com"]
 
+    /// A site or ".js" name without a path, whose capitals are the writer's choice: "Cedar.io", "Node.js".
+    static func ignoresCase(_ lower: String) -> Bool {
+        !lower.contains("/") && lower.split(separator: ".").last.map { $0 == "js" || domainEndings.contains(String($0)) } == true
+    }
+
     static func isNameChar(_ c: Character) -> Bool { c.isLetter || c.isNumber || c == "_" || c == "-" }
 
     /// The end of a written file name, path or domain starting at `i` ("app/check.sh", ".env", "example.com"),
