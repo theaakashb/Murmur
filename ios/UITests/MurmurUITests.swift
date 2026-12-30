@@ -211,6 +211,68 @@ final class MurmurUITests: XCTestCase {
         shot("home-processing")
     }
 
+    /// Recordings without text are one line below "Tap to talk", however many there are. The list behind it recovers
+    /// and discards, and the line goes with the last one. Also at the largest text size.
+    func testHomeShowsOneLineForRecordingsWithoutText() {
+        for size in ["L", "AccessibilityXXXL"] {
+            let text = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory" + size]
+            let app = launch(onboarded: true, extra: ["-recordings", "3"] + text)
+            let lines = app.buttons.matching(identifier: "recordingsWithoutText"), line = lines.firstMatch, talk = app.buttons["talk"]
+            let recover = app.buttons.matching(identifier: "recover"), discard = app.buttons.matching(identifier: "discard")
+            func expectLine(_ label: String) {
+                let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: line)
+                XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 10), .completed, "\(size): \(label)")
+            }
+            func tapScrolling(_ element: XCUIElement) {
+                for _ in 0..<4 where !element.isHittable || element.frame.maxY > app.tabBars.firstMatch.frame.minY { app.swipeUp() }
+                XCTAssertTrue(element.isHittable, "\(size): \(element)")
+                element.tap()
+            }
+            expectLine("3 recordings without text")
+            XCTAssertEqual(lines.count, 1)
+            XCTAssertGreaterThanOrEqual(line.frame.minY, talk.frame.maxY, "\(size): the line sits below Tap to talk")
+            XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Recover' OR label BEGINSWITH 'Discard'")).count, 0, "nothing to recover or discard on Home itself")
+            shot("home-recordings-" + size)
+            tapScrolling(line)
+            XCTAssertTrue(recover.firstMatch.waitForExistence(timeout: 5))
+            XCTAssertEqual(recover.count, 3); XCTAssertEqual(discard.count, 3)
+            let first = app.descendants(matching: .any).matching(identifier: "recording").firstMatch
+            XCTAssertTrue(first.label.contains("4 seconds"), "newest first, with its length: \(first.label)")
+            XCTAssertFalse(recover.firstMatch.frame.intersects(discard.firstMatch.frame), size)
+            XCTAssertTrue(app.frame.contains(recover.firstMatch.frame) && app.frame.contains(discard.firstMatch.frame), size)
+            shot("recordings-" + size)
+            tapScrolling(recover.firstMatch)   // back on Home with the text; the recording is gone from the list
+            expectLine("2 recordings without text")
+            tapScrolling(line)
+            XCTAssertTrue(discard.firstMatch.waitForExistence(timeout: 5))
+            tapScrolling(discard.firstMatch)
+            let one = expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: discard)
+            wait(for: [one], timeout: 5)
+            tapScrolling(discard.firstMatch)   // the last one: the list closes by itself
+            XCTAssertTrue(talk.waitForExistence(timeout: 5))
+            XCTAssertFalse(line.exists, "\(size): no line when there is none")
+            shot("home-no-recordings-" + size)
+            app.terminate()
+        }
+    }
+
+    /// The line is gone while a dictation is recorded or written down, and never shown with nothing to recover.
+    func testHomeHidesTheRecordingsLineWhileBusy() {
+        for state in ["recording", "processing"] {
+            let app = launch(onboarded: true, extra: ["-recordings", "3", "-homestate", state])
+            XCTAssertTrue(app.descendants(matching: .any)["listeningState"].waitForExistence(timeout: 10))
+            XCTAssertFalse(app.buttons["recordingsWithoutText"].waitForExistence(timeout: 2), state)
+            if state == "recording" {
+                app.buttons["cancelRecording"].tap()
+                XCTAssertTrue(app.buttons["recordingsWithoutText"].waitForExistence(timeout: 5), "back when it is over")
+            }
+            app.terminate()
+        }
+        let app = launch(onboarded: true)
+        XCTAssertTrue(app.buttons["talk"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["recordingsWithoutText"].waitForExistence(timeout: 2))
+    }
+
     /// At the largest text sizes Finish and Cancel stay on screen, tappable and apart.
     func testHomeRecordingControlsAtLargeText() {
         for size in ["XXXL", "AccessibilityXXXL"] {

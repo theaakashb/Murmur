@@ -31,6 +31,7 @@ final class FakeSessionAudio: SessionAudio {
     var onLimit: (@Sendable () -> Void)?
     var onConfigChange: (@Sendable () -> Void)?
     var samples: [Float] = []
+    var writeFailed = false
     private(set) var started = false
     private(set) var capturing = false
 
@@ -41,7 +42,7 @@ final class FakeSessionAudio: SessionAudio {
     func endCapture() -> (samples: [Float], writeFailed: Bool) {
         capturing = false
         let s = samples; samples = []
-        return (s, false)
+        return (s, writeFailed)
     }
 }
 
@@ -657,6 +658,86 @@ final class DeliveryReliabilityTests: XCTestCase {
         XCTAssertEqual(session.volatileRecording?.id, recording, "the UI says Recover it, but nothing was kept")
         await session.recoveryScanned()
         XCTAssertEqual(session.recoverable, [recording])
+    }
+
+    /// One way for a recording to end, in a fresh session that hears nothing in it. Returns what is left of it.
+    private func leftover(samples count: Int, writeFailed: Bool = false, end: (ListeningSession, FakeSessionAudio) -> Void) async throws -> (files: [String], session: ListeningSession) {
+        let root = tempDir()
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        KeepListening.fifteen.store(defaults)
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let audio = FakeSessionAudio(); audio.samples = [Float](repeating: 0, count: count); audio.writeFailed = writeFailed
+        let session = ListeningSession(store: SharedStore(dir: root.appendingPathComponent("shared")), archive: archive, copy: { _ in },
+                                       pipeline: { FixedPipeline(cleaned: "") }, audio: audio, defaults: defaults)
+        await session.beginDictation(source: .app)
+        XCTAssertEqual(try archive.recordings().count, 1)
+        end(session, audio)
+        await waitUntil { session.state == .off || session.state == .listening }
+        await session.recoveryScanned()
+        return (try FileManager.default.contentsOfDirectory(atPath: archive.directory.path), session)
+    }
+
+    /// Under 0.3 s there is nothing to turn into text: the audio is deleted as the recording ends, however it ends.
+    func testRecordingUnderTheMinimumLeavesNoFileAndNothingToRecover() async throws {
+        let finished = try await leftover(samples: 4_799) { session, _ in session.finishDictation() }
+        XCTAssertEqual(finished.files, [])
+        XCTAssertEqual(finished.session.recoverable, [])
+        XCTAssertEqual(finished.session.lastError, "Nothing heard. Try again.")
+        let stopped = try await leftover(samples: 4_799) { session, _ in session.stop() }
+        XCTAssertEqual(stopped.files, [])
+        XCTAssertEqual(stopped.session.recoverable, [])
+        finished.session.stop()
+    }
+
+    /// Exactly 0.3 s is kept when it gave no text, whether it was finished or the session stopped.
+    func testRecordingOfTheMinimumWithoutTextIsKept() async throws {
+        let finished = try await leftover(samples: 4_800) { session, _ in session.finishDictation() }
+        XCTAssertEqual(finished.files.count, 1)
+        XCTAssertEqual(finished.session.recoverable.count, 1)
+        XCTAssertEqual(finished.session.lastError, "Nothing heard. Try again.")
+        let stopped = try await leftover(samples: 4_800) { session, _ in session.stop() }
+        XCTAssertEqual(stopped.files.count, 1)
+        XCTAssertEqual(stopped.session.recoverable.count, 1)
+        finished.session.stop()
+    }
+
+    /// A failed disk write under 0.3 s leaves nothing to recover, so nothing asks for that or blocks the next recording.
+    /// At 0.3 s the memory copy is kept and Home asks to recover it, as before.
+    func testFailedWriteKeepsOnlyRecordingsLongEnoughToRecover() async throws {
+        for end in [{ (s: ListeningSession, _: FakeSessionAudio) in s.stop() }, { (_: ListeningSession, a: FakeSessionAudio) in a.onWriteFailure?() }] {
+            let short = try await leftover(samples: 4_799, writeFailed: true, end: { end($0, $1) })
+            XCTAssertEqual(short.files, [])
+            XCTAssertNil(short.session.volatileRecording)
+            XCTAssertFalse(short.session.lastError?.contains("Recover") == true, short.session.lastError ?? "")
+            let kept = try await leftover(samples: 4_800, writeFailed: true, end: { end($0, $1) })
+            XCTAssertEqual(kept.session.volatileRecording?.samples.count, 4_800)
+            XCTAssertEqual(kept.session.recoverable.count, 1)
+            XCTAssertEqual(kept.session.lastError, "Recording could not be saved. Recover it before closing Murmur; the saved file may be incomplete.")
+        }
+    }
+
+    /// A short file found by a scan stays: it may have just begun. Home lists the time and length, newest first.
+    func testScanKeepsShortFilesAndListsNewestFirst() async throws {
+        let root = tempDir()
+        let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
+        let now = Date(timeIntervalSince1970: (Date().timeIntervalSince1970).rounded())
+        var ids: [UUID] = []
+        for (samples, age) in [(100, 60.0), (32_000, 0), (1_160_000, 30)] {
+            let (id, file) = try archive.create()
+            try file.write(contentsOf: Data(count: samples * 4)); try file.close()
+            if age > 0 { try archive.markComplete(id) }
+            try FileManager.default.setAttributes([.creationDate: now.addingTimeInterval(-age)], ofItemAtPath: archive.path(id).path)
+            ids.append(id)
+        }
+        let session = session(store: SharedStore(dir: root.appendingPathComponent("shared")), archive: archive, audio: FakeSessionAudio(),
+                              defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        await session.recoveryScanned()
+        let listed = session.savedRecordings()
+        XCTAssertEqual(listed.map(\.id), [ids[1], ids[2], ids[0]])
+        XCTAssertEqual(listed.map(\.at), [0, -30, -60].map { now.addingTimeInterval($0) })
+        XCTAssertEqual(listed.map(\.incomplete), [true, false, false])
+        XCTAssertEqual(listed.map { RecordingsWording.length($0.seconds) }, ["2 seconds", "1 minute, 13 seconds", "Under 1 second"])
+        XCTAssertEqual([1, 3].map(RecordingsWording.line), ["1 recording without text", "3 recordings without text"])
     }
 
     /// Regression: the app killed while processing a keyboard dictation must leave the audio recoverable on relaunch,

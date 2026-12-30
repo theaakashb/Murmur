@@ -2,8 +2,9 @@ import Foundation
 
 /// Raw 16 kHz mono Float32 recordings remain in private app storage until delivered or discarded.
 final class RecordingArchive {
+    static let appDirectory = URL.applicationSupportDirectory.appendingPathComponent("Recordings", isDirectory: true)
     let directory: URL
-    init(directory: URL = URL.applicationSupportDirectory.appendingPathComponent("Recordings", isDirectory: true)) {
+    init(directory: URL = RecordingArchive.appDirectory) {
         self.directory = directory
     }
     func create() throws -> (UUID, FileHandle) {
@@ -39,6 +40,12 @@ final class RecordingArchive {
         return data.withUnsafeBytes { bytes in
             stride(from: 0, to: usableBytes, by: MemoryLayout<Float>.size).map { bytes.loadUnaligned(fromByteOffset: $0, as: Float.self) }
         }
+    }
+    /// When a recording began and how many samples its file holds, without reading the audio.
+    func info(_ id: UUID) -> (at: Date, samples: Int)? {
+        guard let file = try? FileManager.default.attributesOfItem(atPath: path(id).path),
+              let at = file[.creationDate] as? Date, let bytes = file[.size] as? Int else { return nil }
+        return (at, bytes / MemoryLayout<Float>.size)
     }
     /// Removes recordings last written before `cutoff`.
     func purge(olderThan cutoff: Date) throws {

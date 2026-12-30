@@ -3,6 +3,8 @@ import SwiftUI
 enum AppEnv {
     /// Test seam: UI tests launch with -uitest to get fixtures instead of the real microphone, models and session.
     static let uitest = ProcessInfo.processInfo.arguments.contains("-uitest")
+    /// UI tests keep recordings in a folder of their own, so they never show or delete real ones.
+    static let recordings = uitest ? URL.temporaryDirectory.appendingPathComponent("UITestRecordings", isDirectory: true) : RecordingArchive.appDirectory
 }
 
 @main struct MurmurApp: App {

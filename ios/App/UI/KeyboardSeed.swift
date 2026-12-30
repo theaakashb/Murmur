@@ -26,12 +26,34 @@ enum KeyboardSeed {
             default: ListeningSession.shared.debugUITestEnter(.off)
             }
         }
+        // `-recordings N`: N recordings without text, newest first 4, 8, 12… seconds long, and an engine that gives them text.
+        try? FileManager.default.removeItem(at: AppEnv.recordings)
+        if let i = args.firstIndex(of: "-recordings"), args.indices.contains(i + 1), let count = Int(args[i + 1]) {
+            seedRecordings(count)
+            DictationPipelines.current = RecoveredPipeline()
+        }
         guard let i = args.firstIndex(of: "-kbseed"), args.indices.contains(i + 1) else { return }
         // The session writes its own (off) state when it is created: create it first so the seed is what stays.
         _ = ListeningSession.shared
         apply(args[i + 1], store: SharedStore())
         // The keyboard shows Ready only while the app answers its ping: hold background time so it still can from there.
         if args[i + 1] == "ready" { DispatchQueue.main.async { _ = UIApplication.shared.beginBackgroundTask(expirationHandler: nil) } }
+    }
+
+    private struct RecoveredPipeline: DictationPipeline {
+        func run(samples: [Float], style: Style) async throws -> DictationResult { DictationResult(raw: shortText, cleaned: shortText, style: style) }
+    }
+
+    @MainActor private static func seedRecordings(_ count: Int) {
+        let archive = RecordingArchive(directory: AppEnv.recordings)
+        for n in 0..<count {
+            guard let (id, file) = try? archive.create() else { continue }
+            try? file.write(contentsOf: Data(count: (n + 1) * 4 * Int(MicCapture.sampleRate) * MemoryLayout<Float>.size))
+            try? file.close()
+            try? archive.markComplete(id)
+            try? FileManager.default.setAttributes([.creationDate: Date().addingTimeInterval(Double(-n) * 3_600)], ofItemAtPath: archive.path(id).path)
+        }
+        ListeningSession.shared.refreshRecovery()
     }
 
     static func apply(_ state: String, store: SharedStore, now: Date = Date()) {

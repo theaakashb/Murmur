@@ -88,10 +88,12 @@ enum ReadyWording {
 struct HomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dictating = false
+    @State private var showingRecordings = false
     @AppStorage("historyEnabled") private var historyEnabled = true
     @ObservedObject private var session = ListeningSession.shared
     @ObservedObject private var historyManager = HistoryManager.shared
-    var body: some View {
+    var body: some View { NavigationStack { home } }
+    @ViewBuilder private var home: some View {
         let history = shownHistory(historyManager)
         let insight = shownInsights(historyManager, historyOn: historyEnabled)   // cached: computed once per change, not per redraw
         let stats: Insights.Stats? = { if case .stats(let value)? = insight { return value }; return nil }()
@@ -103,14 +105,6 @@ struct HomeView: View {
                 if let error = historyManager.error { Text(error).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
                 if let error = session.lastError { Text(error).font(Fonts.body(14)).foregroundStyle(Palette.muted) }
                 ListeningCard(session: session)
-                ForEach(session.recoverable, id: \.self) { id in
-                    HStack {
-                        Text(session.isRecordingIncomplete(id) ? "Incomplete recording" : "Saved recording").font(Fonts.body(14))
-                        Spacer()
-                        Button("Recover") { session.retryRecording(id) }
-                        Button("Discard", role: .destructive) { session.discardRecording(id) }
-                    }.row().disabled(busy)
-                }
                 if !busy {   // one recording at a time, whoever started it: its controls are in the card above
                     Button { dictating = true } label: {
                         VStack(spacing: 6) {
@@ -120,6 +114,14 @@ struct HomeView: View {
                             Text("Tap to talk").font(Fonts.body(14)).foregroundStyle(Palette.muted)
                         }
                     }.buttonStyle(.plain).accessibilityLabel("Tap to talk").accessibilityIdentifier("talk")
+                    if !session.recoverable.isEmpty {
+                        Button { showingRecordings = true } label: {
+                            HStack(spacing: 6) {
+                                Text(RecordingsWording.line(session.recoverable.count)).font(Fonts.body(14)).multilineTextAlignment(.center)
+                                Image(systemName: "chevron.right").font(.caption2).accessibilityHidden(true)
+                            }.foregroundStyle(Palette.muted).frame(minHeight: 44).contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityIdentifier("recordingsWithoutText")
+                    }
                 }
                 if insight == nil {
                     EmptyView()   // the first read is still running off the main thread
@@ -141,6 +143,8 @@ struct HomeView: View {
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: session.state)
         }
         .background(Palette.ground.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationDestination(isPresented: $showingRecordings) { RecordingsView(session: session) }
         .onAppear { if !AppEnv.uitest { historyManager.refresh() } }
         .onChange(of: historyEnabled) { if !AppEnv.uitest { historyManager.refresh() } }
         .fullScreenCover(isPresented: $dictating) { DictationView() }
@@ -160,6 +164,44 @@ struct HomeView: View {
                 Text("Copy").font(Fonts.body(12)).foregroundStyle(Palette.blue)
             }.row()
         }.buttonStyle(.plain).accessibilityHint("Copies this text")
+    }
+}
+
+enum RecordingsWording {
+    static func line(_ count: Int) -> String { "\(count) \(count == 1 ? "recording" : "recordings") without text" }
+    static func length(_ seconds: Double) -> String {
+        seconds < 1 ? "Under 1 second" : Duration.seconds(seconds.rounded()).formatted(.units(allowed: [.minutes, .seconds], width: .wide))
+    }
+}
+
+/// The recordings behind Home's one line. Recover goes back to Home, which shows the progress, the text or the error.
+private struct RecordingsView: View {
+    @ObservedObject var session: ListeningSession
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        let busy = session.state == .dictating || session.state == .processing
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Header("Recordings without text").padding(.bottom, 12)
+                ForEach(session.savedRecordings()) { recording in
+                    let time = recording.at.formatted(date: .abbreviated, time: .shortened)
+                    VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(time).font(Fonts.body(16)).foregroundStyle(Palette.ink)
+                            Text(RecordingsWording.length(recording.seconds) + (recording.incomplete ? ", incomplete" : "")).font(Fonts.body(13)).foregroundStyle(Palette.muted)
+                        }.accessibilityElement(children: .combine).accessibilityIdentifier("recording")
+                        HStack(spacing: 24) {
+                            Button("Recover") { session.retryRecording(recording.id); dismiss() }
+                                .foregroundStyle(Palette.blue).frame(minWidth: 44, minHeight: 44).accessibilityLabel("Recover \(time)").accessibilityIdentifier("recover")
+                            Button("Discard", role: .destructive) { session.discardRecording(recording.id) }
+                                .foregroundStyle(Palette.muted).frame(minWidth: 44, minHeight: 44).accessibilityLabel("Discard \(time)").accessibilityIdentifier("discard")
+                        }.font(Fonts.body(15, .semibold)).lineLimit(1).minimumScaleFactor(0.6).disabled(busy).opacity(busy ? 0.4 : 1)
+                    }.ruledRow()
+                }
+            }.padding(.horizontal, 20).padding(.bottom, 24)
+        }
+        .background(Palette.ground.ignoresSafeArea()).navigationBarTitleDisplayMode(.inline)
+        .onChange(of: session.recoverable.isEmpty) { _, empty in if empty { dismiss() } }
     }
 }
 
