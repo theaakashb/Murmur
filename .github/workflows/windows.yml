@@ -97,12 +97,6 @@ jobs:
         shell: pwsh
         timeout-minutes: 5
         run: windows/harness/history-limit.ps1 -Exe out/Murmur/Murmur.exe -Screenshot out/history-limit.png
-      - name: TEMPORARY virtual sound device
-        if: runner.os == 'Windows'
-        uses: LABSN/sound-ci-helpers@55846af113d30a2e6aa99be178b41a59ea92c759
-      - name: TEMPORARY playback tests with a sound device
-        if: runner.os == 'Windows'
-        run: dotnet test windows/tests/Murmur.Platform.Tests --filter MeetingPlayback
       - name: Kept meeting audio plays line by line
         if: runner.os == 'Windows'
         shell: pwsh
