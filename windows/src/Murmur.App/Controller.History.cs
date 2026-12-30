@@ -16,7 +16,8 @@ internal sealed partial class Controller
         EnforceHistoryCap();
         historyCapTimer = ui.CreateTimer();
         historyCapTimer.Interval = TimeSpan.FromMinutes(1);
-        historyCapTimer.Tick += (_, _) => EnforceHistoryCap();
+        // A dictation applies the limit when it ends; reading History while it saves could collide with the save.
+        historyCapTimer.Tick += (_, _) => { if (!IsBusy) EnforceHistoryCap(); };
         historyCapTimer.Start();
     }
 
