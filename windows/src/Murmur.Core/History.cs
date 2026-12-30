@@ -409,6 +409,13 @@ public sealed class HistoryStore
     readonly Action<int> onQuarantine;
     public string Directory { get; }
 
+    /// <summary>What a file looked like when it was decoded. The Mac also compares the inode; here a file must have been left alone for <see cref="Settled"/> instead.</summary>
+    readonly record struct Stamp(long Size, DateTime Written, DateTime Created);
+    /// <summary>A file written this recently is decoded again next time: two saves of the same size within one tick of the file system's clock look alike.</summary>
+    static readonly TimeSpan Settled = TimeSpan.FromSeconds(2);
+    /// <summary>The entries as last read, by file name. Replaced whole, never changed, so any thread may read it.</summary>
+    volatile Dictionary<string, (Stamp Stamp, HistoryEntry Entry)> decoded = [];
+
     /// <param name="onQuarantine">Told how many unreadable files <see cref="Entries"/> just moved aside; may run on any thread.</param>
     public HistoryStore(string directory, Action<int>? onQuarantine = null)
     {
@@ -469,8 +476,8 @@ public sealed class HistoryStore
         finally { try { File.Delete(temporary); } catch (IOException) { } }
     }
 
-    /// <summary>The entry files: <c>.json</c>, not links.</summary>
-    List<string> EntryFiles() => System.IO.Directory.EnumerateFiles(Directory).Where(f => Path.GetExtension(f) == ".json" && !FileLinks.IsLink(f)).ToList();
+    /// <summary>The entry files: <c>.json</c>, not links. On Windows the listing already holds each file's size and times, so nothing is asked per file.</summary>
+    List<FileInfo> EntryFiles() => new DirectoryInfo(Directory).EnumerateFiles().Where(f => f.Extension == ".json" && (f.Attributes & FileAttributes.ReparsePoint) == 0).ToList();
 
     /// <summary>The one validity rule: the file decodes and its name is its entry's id. <see cref="Entries"/> and <see cref="QuarantineUnreadable"/> move a file that fails it aside.</summary>
     HistoryEntry ReadEntry(string file)
@@ -489,15 +496,30 @@ public sealed class HistoryStore
     /// <summary>Newest first. A file that cannot be read is quarantined, so one damaged file never hides the others.</summary>
     public List<HistoryEntry> Entries()
     {
-        var readable = new List<HistoryEntry>();
-        int moved = 0;
-        foreach (var file in EntryFiles())
-        {
-            if (TryReadEntry(file) is { } entry) readable.Add(entry);
-            else if (Quarantine(file)) moved++;
-        }
+        var (readable, moved) = ReadAll();
         if (moved > 0) onQuarantine(moved);
         return readable.OrderByDescending(e => e.RecordedAt).ToList();
+    }
+
+    /// <summary>Decodes only new and changed files: the UI thread lists History on every page and after every dictation.</summary>
+    (List<HistoryEntry> Readable, int Moved) ReadAll()
+    {
+        var known = decoded;
+        var read = new Dictionary<string, (Stamp, HistoryEntry)>();
+        var readable = new List<HistoryEntry>();
+        int moved = 0;
+        var settledBefore = DateTime.UtcNow - Settled;
+        foreach (var file in EntryFiles())
+        {
+            // The stamp is taken before the file is read, so a save in between is decoded next time.
+            var stamp = new Stamp(file.Length, file.LastWriteTimeUtc, file.CreationTimeUtc);
+            var entry = known.TryGetValue(file.Name, out var last) && last.Stamp == stamp ? last.Entry : TryReadEntry(file.FullName);
+            if (entry is null) { if (Quarantine(file.FullName)) moved++; continue; }
+            readable.Add(entry);
+            if (stamp.Written < settledBefore) read[file.Name] = (stamp, entry);
+        }
+        decoded = read;
+        return (readable, moved);
     }
 
     public void Delete(HistoryEntry entry)
@@ -519,12 +541,7 @@ public sealed class HistoryStore
 
     /// <summary>Moves history files that cannot be decoded (or whose name does not match their id) into <c>unreadable/</c>, so one damaged file cannot
     /// stop Murmur from starting. Returns how many moved.</summary>
-    public int QuarantineUnreadable()
-    {
-        int moved = 0;
-        foreach (var file in EntryFiles()) if (TryReadEntry(file) is null && Quarantine(file)) moved++;
-        return moved;
-    }
+    public int QuarantineUnreadable() => ReadAll().Moved;
 
     /// <summary>False when another reader already moved the file.</summary>
     bool Quarantine(string file) => Locked(() =>

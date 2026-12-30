@@ -47,6 +47,24 @@ public class InsightsTests
         Assert.True(Insights.Duration(40) == "40 s" && Insights.Duration(720) == "12 min" && Insights.Duration(3900) == "1 h 5 min");
     }
 
+    // Ports the same case of app/check_insights.swift: a memo changes the cost, never the answer.
+    [Fact]
+    public void AMemoGivesTheSameInsights()
+    {
+        var memo = new Insights.Memo();
+        var kept = Item(0, "um hello there", "Hello there.", 3, "a");
+        InsightsItem[][] steps = [[kept], [kept, Item(1, "two words")], [kept with { FinalText = "Hi." }, Item(1, final: " ")], [Item(1, final: "")], [], [kept], [kept with { Expanded = true }]];
+        static string Json(Insights insights) => insights.GetType().Name + System.Text.Json.JsonSerializer.Serialize<object>(insights);
+        foreach (var items in steps)
+            for (int i = 0; i < 2; i++)
+            {
+                Assert.Equal(Json(Insights.Compute(items, true, Now, Utc)), Json(Insights.Compute(items, true, Now, Utc, memo)));
+                Assert.Equal(items.Length, memo.Facts!.Count); // the entries of the last compute only
+            }
+        Insights.Compute([kept], false, Now, Utc, memo);
+        Assert.Null(memo.Facts);
+    }
+
     [Fact]
     public void WordsChanged()
     {

@@ -192,6 +192,47 @@ public class HistoryTests
         c.Done();
     }
 
+    // Ports the same case of app/check_history.swift.
+    [Fact]
+    public void UnchangedFilesAreNotDecodedAgainAndEveryChangeIsSeen()
+    {
+        var root = TempDirs.New("history");
+        var store = new HistoryStore(root);
+        var kept = Entry(raw: "aaaa", final: "aaaa");
+        var file = Path.Combine(root, kept.Id + ".json");
+        string? Text(HistoryStore from) => from.Entries().FirstOrDefault(e => e.Id == kept.Id)?.FinalText;
+
+        store.Save(kept);
+        var hourAgo = DateTime.UtcNow.AddHours(-1);
+        File.SetLastWriteTimeUtc(file, hourAgo);
+        Assert.Equal("aaaa", Text(store));
+        RewriteInPlace(file, kept with { FinalText = "bbbb" }, hourAgo);
+        Assert.Equal("aaaa", Text(store)); // same size and times: not decoded again
+        Assert.Equal("bbbb", Text(new HistoryStore(root)));
+
+        // Saves of the same size, through another store and this one, are seen.
+        new HistoryStore(root).Save(kept with { FinalText = "cccc" });
+        Assert.Equal("cccc", Text(store));
+        store.Save(kept with { FinalText = "dddd" });
+        Assert.Equal("dddd", Text(store));
+
+        // A file written a moment ago may change again within one tick of the file system's clock, so it is not trusted yet.
+        RewriteInPlace(file, kept with { FinalText = "eeee" }, File.GetLastWriteTimeUtc(file));
+        Assert.Equal("eeee", Text(store));
+
+        store.Delete(kept);
+        Assert.Null(Text(store));
+    }
+
+    /// <summary>Changes the text but not the file's size, times or identity.</summary>
+    static void RewriteInPlace(string file, HistoryEntry entry, DateTime written)
+    {
+        var bytes = StoreJson.Encode(entry);
+        Assert.Equal(new FileInfo(file).Length, bytes.Length);
+        using (var stream = new FileStream(file, FileMode.Open, FileAccess.Write)) stream.Write(bytes);
+        File.SetLastWriteTimeUtc(file, written);
+    }
+
     [Fact]
     public void EntriesIgnoreLinkedFilesAndRejectALinkedFolder()
     {

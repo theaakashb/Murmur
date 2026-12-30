@@ -37,30 +37,50 @@ public abstract record Insights
     // Dhakal et al., CHI 2018 (doi:10.1145/3173574.3174220): five-character words per minute.
     public const double TypingWPM = 51.56;
 
-    public static Insights Compute(IEnumerable<InsightsItem> items, bool historyOn, DateTimeOffset now, TimeZoneInfo timeZone)
+    /// <summary>What one entry's text adds to the totals. Counting and diffing words is the slow part of <see cref="Compute"/>.</summary>
+    internal readonly record struct TextFacts(int Words, int Changed, double Spoken, double Final)
     {
+        /// <summary>Null when the entry has no final text.</summary>
+        public static TextFacts? Of(InsightsItem item)
+        {
+            var final = SwiftText.TrimWhitespaceAndNewlines(item.FinalText);
+            if (final.Length == 0) return null;
+            return new(SplitWords(final).Count, item.Expanded ? 0 : ChangedWords(item.RawText, final), StandardWords(item.RawText), StandardWords(final));
+        }
+    }
+
+    /// <summary>Facts by the item they came from, for the items of the last compute only: one new dictation costs one entry, not all of History.
+    /// The dictionary is replaced whole, never changed, so any thread may compute with it.</summary>
+    public sealed class Memo { internal volatile Dictionary<InsightsItem, TextFacts?>? Facts; }
+
+    public static Insights Compute(IEnumerable<InsightsItem> items, bool historyOn, DateTimeOffset now, TimeZoneInfo timeZone, Memo? memo = null)
+    {
+        var known = memo?.Facts;
+        var facts = new Dictionary<InsightsItem, TextFacts?>();
+        if (memo is not null) memo.Facts = null;
         if (!historyOn) return new HistoryOff();
         var stats = new Stats();
         double spoken = 0, seconds = 0, saved = 0;
         var apps = new Dictionary<string, AppCount>(StringComparer.Ordinal);
         foreach (var item in items)
         {
-            var final = SwiftText.TrimWhitespaceAndNewlines(item.FinalText);
-            if (final.Length == 0) continue;
+            if (known is null || !known.TryGetValue(item, out var fact)) fact = TextFacts.Of(item);
+            facts[item] = fact;
+            if (fact is not { } text) continue;
             var local = TimeZoneInfo.ConvertTime(item.RecordedAt, timeZone);
             var day = DateOnly.FromDateTime(local.DateTime);
             stats.Dictations++;
-            var words = SplitWords(final).Count;
+            var words = text.Words;
             stats.Words += words;
             stats.DailyWords[day] = stats.DailyWords.GetValueOrDefault(day) + words;
             stats.HourlyDictations[local.Hour]++;
-            if (!item.Expanded) stats.WordsChanged += ChangedWords(item.RawText, final);
+            stats.WordsChanged += text.Changed;
             if (item.Seconds is > 0 and var length && double.IsFinite(length))
             {
                 stats.TimedDictations++;
-                spoken += StandardWords(item.RawText);
+                spoken += text.Spoken;
                 seconds += length;
-                saved += StandardWords(final) / TypingWPM * 60 - length;
+                saved += text.Final / TypingWPM * 60 - length;
             }
             if (item.App is { Length: > 0 } app)
             {
@@ -71,6 +91,7 @@ public abstract record Insights
             else stats.WithoutApp++;
         }
 
+        if (memo is not null) memo.Facts = facts;
         if (stats.Dictations == 0) return new Empty();
         if (seconds > 0)
         {

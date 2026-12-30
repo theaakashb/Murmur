@@ -70,19 +70,23 @@ public static class HistoryCap
     public static string Megabytes(long bytes) => (bytes / 1_048_576.0).ToString("F1", CultureInfo.InvariantCulture) + " MB";
 
     /// <summary>Bytes of history files, including quarantined data; links are not followed.</summary>
-    public static long Usage(string directory)
+    public static long Usage(string directory) => Sizes(directory).Total;
+
+    /// <summary><see cref="Usage"/>, and the bytes of each file directly in <paramref name="directory"/> by name, from one listing.</summary>
+    public static (long Total, Dictionary<string, long> Files) Sizes(string directory)
     {
         long total = 0;
-        foreach (var path in Directory.EnumerateFileSystemEntries(directory))
+        var files = new Dictionary<string, long>();
+        foreach (var item in new DirectoryInfo(directory).EnumerateFileSystemInfos())
         {
             // Diagnostic recordings are not transcripts: they expire after 7 days on their own, and counting them would make
             // the cap delete transcript History to make room for audio it cannot remove.
-            if (Path.GetFileName(path) == DiagnosticRecordings.FolderName) continue;
-            if (FileLinks.IsLink(path)) continue;
-            if (Directory.Exists(path)) total += Usage(path);
-            else if (File.Exists(path)) total += new FileInfo(path).Length;
+            if (item.Name == DiagnosticRecordings.FolderName) continue;
+            if ((item.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+            if (item is FileInfo file) total += files[file.Name] = file.Length;
+            else total += Usage(item.FullName);
         }
-        return total;
+        return (total, files);
     }
 
     /// <summary>Pure plan. Finite retention drops oldest entries until usage fits, always keeping the newest entry (it may be the only
@@ -115,23 +119,17 @@ public static class HistoryCap
     public static HistoryCapResult<TItem> Enforce<TItem>(IReadOnlyList<TItem> entries, string directory, HistoryRetention retention,
         Action<TItem> delete, long capBytes = DefaultCapBytes) where TItem : IRetainedHistoryItem
     {
-        var sizes = EntrySizes(entries, directory);
-        var other = Math.Max(0, Usage(directory) - sizes.Values.Sum());
-        var result = Plan(entries, sizes, other, retention, capBytes);
-        foreach (var item in result.Dropped) delete(item);
-        return result;
-    }
-
-    static Dictionary<string, long> EntrySizes<TItem>(IReadOnlyList<TItem> entries, string directory) where TItem : IRetainedHistoryItem
-    {
+        var disk = Sizes(directory);
         var sizes = new Dictionary<string, long>();
         foreach (var item in entries)
         {
             if (!HistoryStore.IsUuid(item.Id)) throw new RetentionError("Invalid history identifier");
-            var path = Path.Combine(directory, item.Id + ".json");
-            if (File.Exists(path) && !FileLinks.IsLink(path)) sizes[item.Id] = new FileInfo(path).Length;
+            sizes[item.Id] = disk.Files.GetValueOrDefault(item.Id + ".json");
         }
-        return sizes;
+        var other = Math.Max(0, disk.Total - sizes.Values.Sum());
+        var result = Plan(entries, sizes, other, retention, capBytes);
+        foreach (var item in result.Dropped) delete(item);
+        return result;
     }
 }
 

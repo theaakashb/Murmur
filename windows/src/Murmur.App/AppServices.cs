@@ -43,6 +43,8 @@ internal sealed class AppServices
     public DictionaryStore? Dictionary => Processing?.Dictionary;
     public string? DataProblem { get; private set; }
     HistoryStore store = null!;
+    /// <summary>Shared by the Insights page and the tips, which count the same entries.</summary>
+    public Insights.Memo InsightsMemo { get; } = new();
 
     public AppServices(DispatcherQueue ui)
     {
