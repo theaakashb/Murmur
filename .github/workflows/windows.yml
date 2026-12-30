@@ -130,28 +130,3 @@ jobs:
           path: out/Murmur-arm64
           retention-days: 14
           if-no-files-found: error
-  repeat-temp:
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: "10.0.x"
-      - run: dotnet build windows/tests/Murmur.Core.Tests
-      - name: New server, repeated
-        run: dotnet test windows/tests/Murmur.Core.Tests --no-build --filter "FullyQualifiedName~ZzStressTemp" --logger "console;verbosity=normal"
-      - name: Old 200 ms server, repeated (control, may fail)
-        continue-on-error: true
-        env:
-          SLOW_MS: "200"
-        run: dotnet test windows/tests/Murmur.Core.Tests --no-build --filter "FullyQualifiedName~ZzStressTemp" --logger "console;verbosity=normal"
-      - name: Whole core suite, five times
-        shell: bash
-        run: for i in 1 2 3 4 5; do dotnet test windows/tests/Murmur.Core.Tests --no-build --filter "FullyQualifiedName!~ZzStressTemp" || exit 1; done
