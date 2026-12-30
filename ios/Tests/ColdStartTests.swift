@@ -1498,6 +1498,7 @@ final class ColdStartTests: XCTestCase {
         model.sessionChanged()
         model.resultReady()
         XCTAssertEqual(model.phase, .failed("Recording canceled."), h.store.keyboardLog)
+        await h.session.recoveryScanned()
         XCTAssertTrue(h.session.recoverable.isEmpty)
     }
 
