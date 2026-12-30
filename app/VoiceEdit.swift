@@ -42,10 +42,11 @@ extension AppController {
     }
     /// The separate shortcut went to the app in front, because no selection was readable there. In an app Murmur may not control
     /// that is always so: say it, with the way to allow the app. Anywhere else the key was the app's own, so nothing is shown.
-    /// A card still holding text to copy stays.
+    /// A card the user can still act on stays: text to copy, Undo for a canceled recording, or the changes cleanup made.
     func voiceEditPassedThrough() {
-        guard sessionAvailable, !isBusy, pasteFailure == nil, blockedAppInFront != nil, case .failure(let refusal) = voiceEditSession() else { return }
-        setPhase(.error, refusal.message, blockedApp: refusal.blockedApp)
+        guard sessionAvailable, !isBusy, pasteFailure == nil, modeRecovery == nil, !undo.isOpen, blockedAppInFront != nil,
+              case .failure(let refusal) = voiceEditSession(), let app = refusal.blockedApp else { return }
+        setPhase(.error, refusal.message, blockedApp: app)
     }
     /// A hold finishes on release; a quick tap stays latched until the next press, as with the dictation key.
     func voiceEditReleased() {

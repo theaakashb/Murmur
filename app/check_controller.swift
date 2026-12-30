@@ -510,7 +510,9 @@ import Carbon.HIToolbox
         controller.showInsertionResult(InsertionResult(status: .failed, detail: "synthetic", snapshot: nil), entryID: entry.id, text: entry.finalText)
         precondition(controller.pasteFailure != nil && controller.blockedApp == nil, "other failures offer no Allow")
         // An app without a bundle ID cannot be allowed by itself: the same card says so and points to System Settings.
-        let noID = AccessibilityBlockedApp(bundleID: nil, name: "Tool")
+        let noID = accessibilityBlocked(bundleID: nil, name: "Tool", allowed: false)!
+        precondition(noID == AccessibilityBlockedApp(bundleID: nil, name: "Tool") && accessibilityBlocked(bundleID: "", name: "Tool", allowed: false) == noID, "an app without a bundle ID is still named as refused")
+        precondition(accessibilityBlocked(bundleID: nil, name: nil, allowed: false)?.name == "this app" && accessibilityBlocked(bundleID: "com.example.Editor", name: "Editor", allowed: true) == nil)
         refused.blockedApp = noID
         controller.showInsertionResult(refused, entryID: entry.id, text: entry.finalText)
         precondition(controller.pasteFailure?.title == "Not allowed in Tool" && controller.blockedApp == noID && noID.actionTitle == "Open Settings", "an app without a bundle ID gets the card with Open Settings")
@@ -543,6 +545,18 @@ import Carbon.HIToolbox
         controller.voiceEditPassedThrough()
         precondition(controller.pasteFailure?.text == entry.finalText, "a card still holding text to copy stays")
         controller.setPhase(.ready, controller.idleMessage)
+        controller.modeRecovery = AppController.ModeRecovery(entryID: "check", raw: "", inserted: "", changes: 1, anchor: nil)
+        controller.voiceEditPassedThrough()
+        precondition(controller.phase == .ready && controller.modeRecovery != nil, "the card that offers the raw words stays")
+        controller.modeRecovery = nil
+        controller.undo.hold(AppController.Canceled(session: DictationSession(), samples: [0]))
+        controller.voiceEditPassedThrough()
+        precondition(controller.undo.isOpen && controller.phase == .ready, "Undo for a canceled recording stays")
+        controller.undo.discard()
+        controller.appliedRoutes.customAPIModel = ""
+        controller.voiceEditPassedThrough()
+        precondition(controller.blockedApp == nil && controller.phase == .ready, "without an engine the key stays the app's own")
+        controller.appliedRoutes.customAPIModel = "m"
         controller.accessibilityOverride = (.someApps, nil)
         controller.voiceEditPassedThrough()
         precondition(controller.phase == .ready && controller.blockedApp == nil, "in an allowed app a key without a selection stays the app's own")

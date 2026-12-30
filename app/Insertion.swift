@@ -67,9 +67,12 @@ func accessibilityAllowed(forApp bundleID: String?) -> Bool {
 
 /// The app if the user has not allowed Murmur to control it, else nil. Always nil before macOS 27.3.
 func accessibilityBlocked(_ app: NSRunningApplication) -> AccessibilityBlockedApp? {
-    guard !accessibilityAllowed(forApp: app.bundleIdentifier) else { return nil }
-    let bundleID = app.bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 }
-    return AccessibilityBlockedApp(bundleID: bundleID, name: app.localizedName ?? bundleID ?? "this app")
+    accessibilityBlocked(bundleID: app.bundleIdentifier, name: app.localizedName, allowed: accessibilityAllowed(forApp: app.bundleIdentifier))
+}
+func accessibilityBlocked(bundleID: String?, name: String?, allowed: Bool) -> AccessibilityBlockedApp? {
+    guard !allowed else { return nil }
+    let bundleID = bundleID.flatMap { $0.isEmpty ? nil : $0 }
+    return AccessibilityBlockedApp(bundleID: bundleID, name: name ?? bundleID ?? "this app")
 }
 
 /// The other app in front, when Murmur may control some apps but not that one.

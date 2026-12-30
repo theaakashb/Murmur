@@ -868,10 +868,10 @@ enum ScreenRequest: Equatable {
     }
     /// A canceled recording kept for Undo: 16 kHz mono samples in memory, never on disk,
     /// plus what its start captured, so Undo processes it as if it had finished normally.
-    private struct Canceled {
+    struct Canceled {
         let session: DictationSession, samples: [Float]
     }
-    private let undo = UndoWindow<Canceled>()
+    let undo = UndoWindow<Canceled>()
     /// Only a cancel the user asked for (Escape, the menu) can be undone; a lone tap records nothing.
     private func holdForUndo(_ url: URL) {
         guard listener?.cancelIsExplicit == true, let samples = Self.samples16k(url), !samples.isEmpty else { return }
