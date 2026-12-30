@@ -22,5 +22,5 @@ internal sealed partial class FlowPanel : Panel
     }
 
     (IReadOnlyList<(double X, double Y)> Places, double Width, double Height) Rows(double width) =>
-        FlowRows.Arrange([.. Children.Select(child => (child.DesiredSize.Width, child.DesiredSize.Height))], width);
+        FlowRows.Arrange(Children.Select(child => (child.DesiredSize.Width, child.DesiredSize.Height)).ToArray(), width);
 }
