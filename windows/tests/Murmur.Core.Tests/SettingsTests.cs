@@ -30,7 +30,7 @@ public class SettingsTests
         c.Check(store.Get(Prefs.LearningEnabled) && !store.Get(Prefs.ReadableLearning), "learning");
         c.Check(store.Get(Prefs.HistoryMode) == HistoryMode.On && store.Get(Prefs.Retention) == HistoryRetention.ThirtyDays, "history on, 30 days");
         c.Check(store.Get(Prefs.UpdateChecks) && store.Get(Prefs.AutomaticInsertion) && store.Get(Prefs.RecordingSounds), "on by default");
-        c.Check(!store.Get(Prefs.PressToToggle) && !store.Get(Prefs.IntelligentLeadingSpace) && !store.Get(Prefs.LiveWords) && !store.Get(Prefs.LiveWordsOnCloud) && !store.Get(Prefs.KeepRecordings), "off by default");
+        c.Check(!store.Get(Prefs.PressToToggle) && !store.Get(Prefs.IntelligentLeadingSpace) && !store.Get(Prefs.LiveWords) && !store.Get(Prefs.LiveWordsOnCloud) && !store.Get(Prefs.KeepRecordings) && !store.Get(Prefs.KeepMeetingAudio), "off by default");
         c.Check(store.Get(Prefs.InputDeviceUID) == "" && store.Get(Prefs.SettingsSection) == 0 && !store.Get(Prefs.SidebarCollapsed), "pane state");
         c.Check(store.Get(Prefs.MeetingPanelTopRight).Count == 0 && store.Get(Prefs.DismissedSuggestions).Count == 0, "empty lists");
         c.Check(store.Get(Prefs.DictationIndicator) == DictationIndicator.Bottom && store.Get(Prefs.MeetingIndicator) == MeetingIndicator.Tray, "Windows indicators (no notch)");

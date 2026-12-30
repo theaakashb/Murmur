@@ -233,8 +233,9 @@ public static class HistoryModes
     public static readonly string OffDisclosure = $"With history off, Murmur does not save transcript history to disk. If insertion fails and Murmur quits or stops unexpectedly, that text cannot be recovered. Retry audio can still remain for up to {RetryWindow.Text}, and learning can still save spellings in your dictionary. Turning history off does not delete existing history; delete it separately.";
 }
 
-/// <summary>Where Murmur keeps user data. The dictionary, ledger and cues share the <c>dictionary</c> directory.</summary>
-public sealed record MurmurDataLocations(string History, string Dictionary, string RetryAudio, string Chunks)
+/// <summary>Where Murmur keeps user data. The dictionary, ledger and cues share the <c>dictionary</c> directory; <paramref name="KeptAudio"/> holds the audio of
+/// meetings recorded with "Keep meeting audio" on (KeptAudio.cs).</summary>
+public sealed record MurmurDataLocations(string History, string Dictionary, string RetryAudio, string Chunks, string KeptAudio)
 {
     /// <summary>Meetings live inside the history and retry-audio folders, so retention and Delete All cover them.</summary>
     public string Meetings => Path.Combine(History, "meetings");
@@ -245,7 +246,8 @@ public sealed record MurmurDataLocations(string History, string Dictionary, stri
 
     /// <summary>The layout under <paramref name="baseDirectory"/>; the app and Delete All both use it.</summary>
     public static MurmurDataLocations Standard(string baseDirectory) =>
-        new(Path.Combine(baseDirectory, "history"), Path.Combine(baseDirectory, "dictionary"), Path.Combine(baseDirectory, "retry-audio"), Path.Combine(baseDirectory, "chunks"));
+        new(Path.Combine(baseDirectory, "history"), Path.Combine(baseDirectory, "dictionary"), Path.Combine(baseDirectory, "retry-audio"), Path.Combine(baseDirectory, "chunks"),
+            Path.Combine(baseDirectory, "meeting-audio"));
 }
 
 public sealed class DeleteAllReport
@@ -261,11 +263,11 @@ public sealed class DeleteAllReport
 
 public static class DataWipe
 {
-    /// <summary>Settings Delete All removes besides the data folders: derived from dictations or usage (spec/settings.md).</summary>
-    public static bool IsDerivedSetting(string key) => key == Prefs.DismissedSuggestions.Key || key.StartsWith("tips.", StringComparison.Ordinal);
+    /// <summary>Settings Delete All removes besides the data folders: derived from dictations or usage, and the meeting consent (spec/settings.md).</summary>
+    public static bool IsDerivedSetting(string key) => key == Prefs.DismissedSuggestions.Key || key.StartsWith("tips.", StringComparison.Ordinal) || MeetingConsent.IsConsent(key);
 
     /// <summary>
-    /// Removes history, dictionary, ledger, cues, retry audio and chunk directories, then calls <paramref name="removeCredentials"/> (which returns the names
+    /// Removes history, dictionary, ledger, cues, retry audio, chunk and kept meeting audio directories, then calls <paramref name="removeCredentials"/> (which returns the names
     /// it removed) and clears the derived settings. Continues past failures and reports them. In-memory stores must be reloaded or discarded afterwards.
     /// A link in a data location is removed, never followed: nothing outside the data folders is deleted. Deletion is a filesystem unlink;
     /// backups or snapshots may still hold copies.
@@ -274,7 +276,7 @@ public static class DataWipe
     {
         var report = new DeleteAllReport();
         var seen = new HashSet<string>();
-        foreach (var location in new[] { locations.History, locations.Dictionary, locations.RetryAudio, locations.Chunks })
+        foreach (var location in new[] { locations.History, locations.Dictionary, locations.RetryAudio, locations.Chunks, locations.KeptAudio })
         {
             var path = Path.GetFullPath(location);
             if (!seen.Add(path)) continue;
@@ -296,8 +298,8 @@ public static class DataWipe
 public static class DeleteAllDataText
 {
     public const string Title = "Delete all Murmur data?";
-    public const string Body = "This permanently deletes transcript history and meeting notes, your dictionary, learned entries and cues, retry audio, and API keys Murmur saved in Credential Manager. A meeting being recorded is stopped and discarded. Settings and the downloaded model are kept. Backups or snapshots may still hold copies. This cannot be undone.";
-    public const string Explanation = "Deletes history and meetings, dictionary, learned entries, cues, retry audio and saved API keys. Settings and the downloaded model stay.";
+    public const string Body = "This permanently deletes transcript history and meeting notes, your dictionary, learned entries and cues, retry audio, kept meeting audio, and API keys Murmur saved in Credential Manager. A meeting being recorded is stopped and discarded. Settings and the downloaded model are kept. Backups or snapshots may still hold copies. This cannot be undone.";
+    public const string Explanation = "Deletes history and meetings, dictionary, learned entries, cues, retry audio, kept meeting audio and saved API keys. Settings and the downloaded model stay.";
 }
 
 /// <summary>What happens after DataWipe: every in-memory store pointing at a deleted directory is discarded and recreated empty, in this order.
@@ -354,17 +356,18 @@ public static class PostWipeSteps
 }
 
 /// <summary>Backup &amp; Restore: settings, history (with meetings), dictionary, learned entries and cues, copied into one folder.
-/// API keys and audio stay out: keys belong in Credential Manager, audio is short-lived. Writes <c>settings.json</c> (the Mac writes settings.plist,
+/// API keys and audio stay out: keys belong in Credential Manager, audio is short-lived or large. Writes <c>settings.json</c> (the Mac writes settings.plist,
 /// so a Mac backup does not restore here in v1).</summary>
 public static class DataBackup
 {
     public const string SettingsFile = "settings.json";
 
     /// <summary>Settings that describe this PC, not the user: paths, devices, window frames, updater state, which host each saved key was approved for
-    /// (restoring that could send a key elsewhere), and where dictations are sent: a backup from someone else must never change the destination.</summary>
+    /// (restoring that could send a key elsewhere), where dictations are sent: a backup from someone else must never change the destination,
+    /// and the meeting consent: only whoever uses this PC can give it.</summary>
     public static bool IsMachineSetting(string key) =>
         key is "modelDirectory" or "inputDeviceUID" || DestinationSettings.Contains(key)
-            || key.StartsWith("customAPIKeyEndpoint", StringComparison.Ordinal) || key.StartsWith("SU", StringComparison.Ordinal) || key.StartsWith("NSWindow Frame", StringComparison.Ordinal);
+            || key.StartsWith("customAPIKeyEndpoint", StringComparison.Ordinal) || key.StartsWith("SU", StringComparison.Ordinal) || key.StartsWith("NSWindow Frame", StringComparison.Ordinal) || MeetingConsent.IsConsent(key);
 
     /// <summary>Literal keys, as in Retention.swift; the Routes port's check ties them to the route keys and <c>Prefs</c>.</summary>
     public static readonly IReadOnlySet<string> DestinationSettings = new HashSet<string>
@@ -429,11 +432,12 @@ public static class DataBackup
         return (data is null ? null : SettingsJson.TryParse(data)) ?? throw new RetentionError("This folder is not a Murmur backup.");
     }
 
-    /// <summary>The backup's settings, keeping this PC's machine settings (and dropping the backup's value for one this PC has not set).</summary>
+    /// <summary>The backup's settings, keeping this PC's machine settings (and dropping the backup's value for one this PC has not set).
+    /// The backup can turn "Keep meeting audio" on, so the consent for kept audio is asked again even when this PC had it.</summary>
     public static Dictionary<string, object?> Merged(IReadOnlyDictionary<string, object?> backup, IReadOnlyDictionary<string, object?> current)
     {
         var merged = backup.Where(s => !IsMachineSetting(s.Key)).ToDictionary(s => s.Key, s => s.Value);
-        foreach (var (key, value) in current.Where(s => IsMachineSetting(s.Key))) merged[key] = value;
+        foreach (var (key, value) in current.Where(s => IsMachineSetting(s.Key) && s.Key != MeetingConsent.AudioKey)) merged[key] = value;
         return merged;
     }
 

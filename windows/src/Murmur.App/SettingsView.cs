@@ -208,6 +208,7 @@ internal sealed partial class SettingsView
     {
         if (!panes.TryGetValue(pane, out var body)) return;
         if (pane == "Modes") Render(body, RenderModes);
+        if (pane == "Meetings") refreshKeptAudio?.Invoke();
         content.Content = body;
         shownPane = pane;
         controller.TipCards.Opened(pane);
@@ -671,7 +672,7 @@ internal sealed partial class SettingsView
         Heading("Transcript history");
         Choice("Keep history", HistoryModes.OffDisclosure, ["Save on this PC", "Off"],
             s.Settings.Get(Prefs.HistoryMode) == HistoryMode.On ? 0 : 1,
-            i => { s.Settings.Set(Prefs.HistoryMode, i == 0 ? HistoryMode.On : HistoryMode.Off); s.ApplyHistoryMode(); }, visible: true);
+            i => { s.Settings.Set(Prefs.HistoryMode, i == 0 ? HistoryMode.On : HistoryMode.Off); s.ApplyHistoryMode(); controller.Meetings.SetPersists(i == 0); }, visible: true);
         var retentions = Enum.GetValues<HistoryRetention>();
         Choice("Keep transcripts for", null, retentions.Select(r => r.Label()).ToArray(), Array.IndexOf(retentions, s.Settings.Get(Prefs.Retention)), i => { s.Settings.Set(Prefs.Retention, retentions[i]); controller.EnforceHistoryCap(); });
         historyCapWarning.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
@@ -734,11 +735,11 @@ internal sealed partial class SettingsView
         try
         {
             var backup = DataBackup.ReadSettings(folder);
-            if (!await Confirm("Restore this backup?", "This replaces your History and dictionary with the backup's. Where dictations are sent, your keys and this PC's settings stay as they are.", "Restore")) return;
+            if (!await Confirm("Restore this backup?", "This replaces your History and dictionary with the backup's. The audio of meetings that are not in the backup is deleted. Where dictations are sent, your keys and this PC's settings stay as they are.", "Restore")) return;
             var current = s.Settings.Snapshot();
             var merged = DataBackup.Merged(backup, current);
             DataBackup.Restore(folder, s.Locations);
-            foreach (var key in current.Keys.Where(k => !merged.ContainsKey(k) && !DataBackup.IsMachineSetting(k))) s.Settings.Remove(key);
+            foreach (var key in current.Keys.Where(k => !merged.ContainsKey(k))) s.Settings.Remove(key);
             foreach (var (key, value) in merged) s.Settings.Set(key, value);
             s.History.ClearSessionOnly(); s.ReopenData(); controller.ResetMeetings(); controller.ReloadShortcuts();
             ShowStatus("Backup restored. Reopen Settings to see the restored values.", true);

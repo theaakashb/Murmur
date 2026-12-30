@@ -261,9 +261,57 @@ public sealed class SystemAudioWatch
 public static class MeetingConsent
 {
     public const int Version = 1;
-    const string Key = "meetingConsentVersion";
-    public static bool Needed(ISettingsStore settings) => new Setting<int>(Key, 0).Read(settings.Get(Key)) < Version;
-    public static void Acknowledge(ISettingsStore settings) => settings.Set(Key, Version);
+    public const string Key = "meetingConsentVersion";
+    /// <summary>Set only when the sheet was acknowledged with audio or transcript going to the Custom Provider.</summary>
+    public const string CustomKey = "meetingConsentCustomVersion";
+    /// <summary>Set only when the sheet was acknowledged with "Keep meeting audio" on.</summary>
+    public const string AudioKey = "meetingConsentAudioVersion";
+    public static bool IsConsent(string key) => key.StartsWith("meetingConsent", StringComparison.Ordinal);
+
+    public static bool SendsToCustom(MeetingTranscription transcription, MeetingNotesRoute? notes) => transcription == MeetingTranscription.Cloud || notes == MeetingNotesRoute.CustomProvider;
+
+    public static bool Needed(ISettingsStore settings, bool custom = false, bool keepsAudio = false)
+    {
+        bool Old(string key) => new Setting<int>(key, 0).Read(settings.Get(key)) < Version;
+        return Old(Key) || custom && Old(CustomKey) || keepsAudio && Old(AudioKey);
+    }
+
+    public static void Acknowledge(ISettingsStore settings, bool custom = false, bool keepsAudio = false)
+    {
+        settings.Set(Key, Version);
+        if (custom) settings.Set(CustomKey, Version);
+        if (keepsAudio) settings.Set(AudioKey, Version);
+    }
+
+    public const string Title = "Before your first meeting notes";
+    public const string Acknowledgement = "I'll let participants know";
+
+    /// <summary>What the meeting's routes do with the audio and transcript; local routes say nothing leaves this PC.</summary>
+    public static string Body(MeetingTranscription transcription, MeetingNotesRoute? notes, bool keepsAudio = false)
+    {
+        const string custom = "your custom API provider";
+        bool cloud = transcription == MeetingTranscription.Cloud;
+        var first = cloud ? $"sends both to {custom} to transcribe them" : "transcribes both on this PC";
+        var second = notes != MeetingNotesRoute.CustomProvider ? "" : cloud ? " It also sends the transcript there to write notes." : $" When you stop, it sends the transcript to {custom} to write notes.";
+        return $"Murmur records your microphone and the audio of the call or apps you choose, and {first}.{second}{(keepsAudio ? " The audio is kept on this PC with the meeting." : "")}"
+            + " Recording other people may require their consent where you or they are. You are responsible for letting participants know.";
+    }
+
+    /// <summary>The text the live panel copies for the call's chat.</summary>
+    public static string Notice(MeetingTranscription transcription, MeetingNotesRoute? notes, bool keepsAudio = false)
+    {
+        var clause = (transcription, notes == MeetingNotesRoute.CustomProvider) switch
+        {
+            (MeetingTranscription.Cloud, true) => "sends the audio and transcript to a custom API provider",
+            (MeetingTranscription.Cloud, false) => "sends the audio to a custom API provider to transcribe it",
+            (_, true) => "transcribes the audio on my PC and sends the transcript to a custom API provider to write notes",
+            _ => "transcribes the audio on my PC",
+        };
+        return $"Heads up: I'm taking notes on this call with Murmur, which {clause}.{(keepsAudio ? " A recording of the audio is kept on my PC." : "")}";
+    }
+
+    public static string TranscribedWhere(MeetingTranscription transcription) =>
+        transcription == MeetingTranscription.Cloud ? "sent to your custom API provider to be transcribed" : "transcribed on this PC";
 }
 
 public static class MeetingQuit

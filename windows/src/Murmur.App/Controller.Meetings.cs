@@ -51,10 +51,13 @@ internal sealed partial class Controller
         meetings.Wire(new(store, store is null ? null : s.Locations.MeetingAudio, s.Settings.Get(Prefs.HistoryMode).PersistsTranscripts(),
             new WasapiMeetingAudio(() => s.Settings.Get(Prefs.InputDeviceUID) is { Length: > 0 } id ? id : null),
             s.Local.HelperPresent ? s.Local.TranscribeChunkAsync : null, () => meetingClock.Elapsed.TotalSeconds, action => ui.TryEnqueue(() => action()),
-            text => s.Dictionary?.Apply(text) ?? text, LoadNotesRoute, WriteMeetingNotes, () => !testing && MeetingConsent.Needed(s.Settings),
-            Path.Combine(s.Locations.RetryAudio, "speakers"), s.Local.HelperPresent ? s.Local.TranscribeChunkTimedAsync : null, DiarizeAsync));
+            text => s.Dictionary?.Apply(text) ?? text, LoadNotesRoute, WriteMeetingNotes, keepsAudio => !testing && MeetingConsent.Needed(s.Settings, SendsToCustom, keepsAudio),
+            Path.Combine(s.Locations.RetryAudio, "speakers"), s.Local.HelperPresent ? s.Local.TranscribeChunkTimedAsync : null, DiarizeAsync,
+            s.Locations.KeptAudio, () => s.Settings.Get(Prefs.KeepMeetingAudio), MeetingAudioFile.CompressAsync, MeetingPlayback.Open));
         RefreshSpeakerModels();
     }
+
+    bool SendsToCustom => MeetingConsent.SendsToCustom(MeetingRoute.Load(s.Settings), LoadNotesRoute());
 
     void ShutdownMeetings()
     {
@@ -181,14 +184,13 @@ internal sealed partial class Controller
         if (!meetings.Start(source, cloud, cloudName) && meetings.ConsentPending is { } pending)
         {
             meetings.ConsentPending = null;
-            // The Mac's consent sheet: the meeting starts only after the box is ticked and Start is pressed.
-            sheets!.Consent(pending, yes =>
+            // The Mac's consent sheet: the meeting starts only after the box is ticked and Start is pressed. What was agreed to is what the sheet said.
+            bool custom = SendsToCustom, keeps = meetings.KeepsAudio;
+            sheets!.Consent(MeetingConsent.Body(MeetingRoute.Load(s.Settings), LoadNotesRoute(), keeps), yes =>
             {
                 if (!yes) return;
-                MeetingConsent.Acknowledge(s.Settings);
-                meetings.Start(pending, cloud, cloudName);
-                TestEvents.Emit(meetings.Live is null ? "meeting-not-started" : "meeting-started", ("callAudioProblem", meetings.SystemAudioProblem is not null), ("cloud", cloud is not null), ("speakers", meetings.Live?.Speakers is not null));
-                ShowMeetingMessage();
+                MeetingConsent.Acknowledge(s.Settings, custom, keeps);
+                StartMeeting(pending);
             });
             return false;
         }

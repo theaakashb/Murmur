@@ -182,7 +182,7 @@ func checkWipe() throws {
     let base = FileManager.default.temporaryDirectory.appendingPathComponent("murmur-wipe-" + UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: base) }
     let locations = MurmurDataLocations.standard(base: base)
-    for dir in [locations.history, locations.dictionary, locations.retryAudio] {
+    for dir in [locations.history, locations.dictionary, locations.retryAudio, locations.keptAudio] {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try Data("x".utf8).write(to: dir.appendingPathComponent("f.json"))
     }
@@ -190,6 +190,7 @@ func checkWipe() throws {
     var keychainCalls = 0
     let report = DataWipe.deleteAllData(locations) { keychainCalls += 1; return ["openrouter"] }
     check(report.succeeded && keychainCalls == 1, "wipe succeeds and removes Keychain items once")
+    check(!FileManager.default.fileExists(atPath: locations.keptAudio.path) && DeleteAllDataText.body.contains("kept meeting audio"), "wipe removes kept meeting audio and says so")
     check(!FileManager.default.fileExists(atPath: locations.dictionary.appendingPathComponent("cues.json").path), "wipe removes cues.json with the dictionary folder")
     let fake = FakeDisk()
     var router: HistoryRouter<Item>? = HistoryRouter(disk: fake.disk, persists: false)
@@ -218,13 +219,18 @@ func checkBackup() throws {
     try Data("old".utf8).write(to: live.dictionary.appendingPathComponent("cues.json"))
     try Data("h".utf8).write(to: live.history.appendingPathComponent("h.json"))
     try fm.createDirectory(at: folder, withIntermediateDirectories: true) // an existing backup is replaced
-    try DataBackup.export(live, settings: ["liveWords": true, "customAPIKeyEndpoint": "https://a.example", "modelDirectory": "/x"], to: folder)
+    try DataBackup.export(live, settings: ["liveWords": true, "customAPIKeyEndpoint": "https://a.example", "modelDirectory": "/x", "meetingConsentVersion": 1], to: folder)
     try Data("new".utf8).write(to: live.dictionary.appendingPathComponent("cues.json"))
     try fm.removeItem(at: live.history)
     let backup = try DataBackup.readSettings(from: folder)
-    check(backup["liveWords"] as? Bool == true && backup["customAPIKeyEndpoint"] == nil && backup["modelDirectory"] == nil, "backup keeps user settings and drops machine ones")
+    check(backup["liveWords"] as? Bool == true && backup["customAPIKeyEndpoint"] == nil && backup["modelDirectory"] == nil && backup["meetingConsentVersion"] == nil, "backup keeps user settings and drops machine ones")
     let merged = DataBackup.merged(backup: ["liveWords": true, "customAPIKeyEndpoint.x": "https://a.example"], current: ["liveWords": false, "customAPIKeyEndpoint.x": "https://b.example"])
     check(merged["liveWords"] as? Bool == true && merged["customAPIKeyEndpoint.x"] as? String == "https://b.example", "restore keeps this Mac's key bindings")
+    let consents = ["meetingConsentVersion": 1, "meetingConsentCustomVersion": 1, "meetingConsentAudioVersion": 1]
+    let foreign = DataBackup.merged(backup: consents.merging(["keepMeetingAudio": 1]) { mine, _ in mine }, current: [:])
+    check(foreign["keepMeetingAudio"] as? Int == 1 && foreign.count == 1, "restore turns on kept meeting audio without anyone's meeting consent")
+    check(DataBackup.merged(backup: ["keepMeetingAudio": true], current: consents).keys.sorted() == ["keepMeetingAudio", "meetingConsentCustomVersion", "meetingConsentVersion"],
+          "restore keeps this Mac's meeting consent but asks again about kept audio")
     try DataBackup.restore(from: folder, into: live)
     check(fm.contents(atPath: live.dictionary.appendingPathComponent("cues.json").path) == Data("old".utf8), "restore replaces cues with the backup's")
     check(fm.fileExists(atPath: live.history.appendingPathComponent("h.json").path), "restore recreates missing history")

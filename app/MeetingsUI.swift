@@ -674,7 +674,7 @@ struct MeetingConsentSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(MeetingConsent.title).font(WindowType.body(20, weight: .bold))
-            lede(MeetingConsent.body)
+            lede(MeetingConsent.body(transcription: .local, notes: nil))
             Toggle(MeetingConsent.acknowledgement, isOn: $ticked).toggleStyle(.checkbox).font(WindowType.body(14, weight: .semibold))
             HStack {
                 Spacer()

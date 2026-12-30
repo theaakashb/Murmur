@@ -195,9 +195,40 @@ public sealed class MeetingTests : IDisposable
         Assert.True(MeetingConsent.Needed(settings));
         MeetingConsent.Acknowledge(settings);
         Assert.False(MeetingConsent.Needed(settings));
+        settings.Set(MeetingConsent.Key, MeetingConsent.Version - 1);
+        Assert.True(MeetingConsent.Needed(settings));
+        MeetingConsent.Acknowledge(settings);
+        Assert.True(MeetingConsent.Needed(settings, custom: true));
+        MeetingConsent.Acknowledge(settings, custom: true);
+        Assert.False(MeetingConsent.Needed(settings, custom: true));
+        Assert.True(MeetingConsent.Needed(settings, keepsAudio: true));
+        MeetingConsent.Acknowledge(settings, keepsAudio: true);
+        Assert.False(MeetingConsent.Needed(settings, custom: true, keepsAudio: true));
         Assert.Null(MeetingQuit.Check(false, 0));
         Assert.Equal("Stop and Quit", MeetingQuit.Check(true, 0)?.Confirm);
         Assert.Equal("Quit and Lose Them", MeetingQuit.Check(true, 2)?.Confirm);
+    }
+
+    /// <summary>Ports the consent text checks of app/check_meetings.swift: the sheet and the pasted notice say where audio and transcript go, and when audio is kept.</summary>
+    [Fact]
+    public void ConsentTextFollowsTheRoutesAndTheSwitch()
+    {
+        const MeetingTranscription local = MeetingTranscription.Local, cloud = MeetingTranscription.Cloud;
+        const MeetingNotesRoute custom = MeetingNotesRoute.CustomProvider;
+        Assert.Contains("The audio is kept on this PC", MeetingConsent.Body(local, null, keepsAudio: true));
+        Assert.Contains("recording of the audio is kept", MeetingConsent.Notice(local, null, keepsAudio: true));
+        Assert.DoesNotContain("kept", MeetingConsent.Body(local, null) + MeetingConsent.Notice(local, null));
+        Assert.True(MeetingConsent.SendsToCustom(cloud, null) && MeetingConsent.SendsToCustom(local, custom) && !MeetingConsent.SendsToCustom(local, MeetingNotesRoute.LocalModel));
+        Assert.Equal(MeetingConsent.Body(local, null), MeetingConsent.Body(local, MeetingNotesRoute.LocalModel));
+        Assert.Contains("transcribes both on this PC", MeetingConsent.Body(local, null));
+        Assert.DoesNotContain("custom API", MeetingConsent.Body(local, null));
+        Assert.Contains("sends both to your custom API provider", MeetingConsent.Body(cloud, null));
+        Assert.DoesNotContain("on this PC", MeetingConsent.Body(cloud, null));
+        Assert.Contains("transcribes both on this PC. When you stop, it sends the transcript to your custom API provider", MeetingConsent.Body(local, custom));
+        Assert.Contains("sends both to your custom API provider to transcribe them. It also sends the transcript there", MeetingConsent.Body(cloud, custom));
+        Assert.EndsWith("transcribes the audio on my PC.", MeetingConsent.Notice(local, null));
+        Assert.Contains("sends the transcript to a custom API provider", MeetingConsent.Notice(local, custom));
+        Assert.DoesNotContain("my PC", MeetingConsent.Notice(cloud, null) + MeetingConsent.Notice(cloud, custom));
     }
 
     /// <summary>Silence while an app plays may be a quiet or muted call, so the notice states the condition; hearing any

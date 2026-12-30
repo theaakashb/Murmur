@@ -13,16 +13,27 @@ public static class SpeakerAudio
     public static string File(string root, string id) =>
         Guid.TryParseExact(id, "D", out _) ? Path.Combine(root, id + ".wav") : throw new RetentionError("Invalid meeting identifier");
 
-    /// <summary>Writes a chunk's PCM16 data (the bytes of a <see cref="WAVAudio.EncodePCM16"/> file) at <paramref name="start"/> seconds.</summary>
-    public static void Write(byte[] chunkWav, double start, string path)
+    /// <summary>Writes a chunk's PCM16 data (the bytes of a <see cref="WAVAudio.EncodePCM16"/> file) at <paramref name="start"/> seconds.
+    /// <paramref name="mixing"/> adds the samples to what is already there (kept meeting audio holds both streams in one file).</summary>
+    public static void Write(byte[] chunkWav, double start, string path, bool mixing = false)
     {
         if (WAVAudio.Decode(chunkWav) is not { SampleRate: var rate } || rate != Rate || chunkWav.Length <= Header) throw new RetentionError("Could not keep call audio");
         PrivateFiles.PrepareDirectory(Path.GetDirectoryName(path)!);
         if (FileLinks.IsLink(path)) throw new RetentionError("Could not keep call audio");
-        using var file = new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read);
+        using var file = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
         if (file.Length == 0) file.Write(WavHeader(0));
-        file.Position = Header + Math.Max(0, (long)Math.Round(start * Rate, MidpointRounding.AwayFromZero)) * 2;
-        file.Write(chunkWav, Header, chunkWav.Length - Header);
+        long offset = Header + Math.Max(0, (long)Math.Round(start * Rate, MidpointRounding.AwayFromZero)) * 2;
+        var samples = chunkWav.AsSpan(Header).ToArray();
+        file.Position = offset;
+        if (mixing)
+        {
+            var before = new byte[samples.Length];
+            int read = file.ReadAtLeast(before, before.Length, throwOnEndOfStream: false);
+            for (int i = 0; i + 1 < read; i += 2)
+                BitConverter.TryWriteBytes(samples.AsSpan(i), (short)Math.Clamp(BitConverter.ToInt16(samples, i) + BitConverter.ToInt16(before, i), short.MinValue, short.MaxValue));
+            file.Position = offset;
+        }
+        file.Write(samples);
     }
 
     /// <summary>Sets the header's sizes from the file's length; the helper reads it after this.</summary>
@@ -69,15 +80,15 @@ public static class SpeakerFacts
     public const string SettingKey = "meetingSpeakers", RoomKey = "meetingRoomSpeakers", DisplayName = "Separate speakers after a meeting";
 
     public static string Explanation(bool room) =>
-        $"After Stop, the call’s audio is split into Speaker 1, Speaker 2… on this PC. To do that, Murmur keeps the call’s audio ({(room ? "or your microphone for microphone-only recordings" : "never your microphone")}) until separation finishes, at most {RetryWindow.Text}, then deletes it. Voice prints are discarded after each meeting, and nobody is recognised across meetings.";
+        $"After Stop, the call’s audio is split into Speaker 1, Speaker 2… on this PC. To do that, Murmur keeps the call’s audio ({(room ? "or your microphone for microphone-only recordings" : "never your microphone")}) until separation finishes, at most {RetryWindow.Text}, then deletes it. Voice prints are discarded after each meeting, and nobody is recognised across meetings. This copy is separate from Keep meeting audio.";
 
     public static string Credits =>
         "Speaker separation uses the pyannote segmentation-3.0 model (MIT, CNRS) and a WeSpeaker VoxCeleb ResNet34 embedding model (Apache-2.0), run with sherpa-onnx.";
 
     public static string? Status(SpeakerSeparation? separation, bool running, bool room = false) => separation?.State switch
     {
-        SpeakerState.Pending => running ? "Separating speakers…" : $"Waiting to separate speakers. {(room ? "Microphone audio" : "The call’s audio")} is kept for up to {RetryWindow.Text}.",
-        SpeakerState.Failed => $"Speakers could not be separated, so {(room ? "the microphone is labelled Room" : "the call’s side is labelled Them")}. Its audio was deleted.",
+        SpeakerState.Pending => running ? "Separating speakers…" : $"Waiting to separate speakers. {(room ? "Microphone audio" : "The call’s audio")} is kept for this for up to {RetryWindow.Text}.",
+        SpeakerState.Failed => $"Speakers could not be separated, so {(room ? "the microphone is labelled Room" : "the call’s side is labelled Them")}. The audio kept for this was deleted.",
         _ => null,
     };
 }

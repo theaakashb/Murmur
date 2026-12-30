@@ -37,6 +37,7 @@ Derived from the Swift app at commit `c70cdb1`. References are `app/<file>:<line
 | automaticInsertion | bool | true | Paste automatically | Settings.swift:61 | same |
 | pressToToggle | bool | false | Short tap latches recording | Settings.swift:62 | same |
 | recordingSounds | bool | true | Start and stop sounds | Settings.swift:63 | same |
+| keepMeetingAudio | bool | false | Meetings started from now on keep their audio | Settings.swift | Settings > Meetings |
 | keepRecordings | bool | false | Dead on the Mac: never read | Settings.swift:64 | not ported |
 | liveWords | bool | false | Live words in the bubble | Settings.swift:65 | same |
 | liveWordsOnCloud | bool | false | Live words also on cloud routes | Settings.swift:66 | same |
@@ -64,6 +65,8 @@ Derived from the Swift app at commit `c70cdb1`. References are `app/<file>:<line
 | meetingTranscription | `local`/`cloud` | `local` | Meeting transcription route | Meetings.swift:145-146 | same |
 | meetingNotesRoute | `none`/`apple-intelligence`/`custom-api` | unset: asks at first Stop | Meeting notes route | MeetingNotes.swift:45-48 | `none`/`custom-api` only |
 | meetingConsentVersion | int | 0 | Recording consent acknowledged (version 1) | Meetings.swift:316-318 | same |
+| meetingConsentCustomVersion | int | 0 | The same, given while audio or transcript goes to the Custom Provider | Meetings.swift | same |
+| meetingConsentAudioVersion | int | 0 | The same, given with `keepMeetingAudio` on; a restore drops it | Meetings.swift | same |
 | meetingSpeakers | bool | false | Separate speakers after meetings | MeetingSpeakers.swift:290 | same |
 | meetingRoomSpeakers | bool | false | Separate speakers in mic-only recordings | MeetingSpeakers.swift:290 | same |
 | callDetectionEnabled | bool | true | Offer meeting notes on calls | CallDetection.swift:8, 10 | same |
@@ -122,15 +125,16 @@ Windows root: `%LOCALAPPDATA%\Murmur\`, separate from the Velopack install folde
 | retry-audio/\<uuid\>.wav | Dictation audio kept for retry | Capture.swift:431-455 | 24 h (Retention.swift:190-194) |
 | retry-audio/meetings/\<id\>/ | Meeting chunk audio | MeetingRecorder.swift:158-159 | Removed when the meeting finishes |
 | retry-audio/speakers/\<id\>.wav | Them audio pending speaker separation | MeetingSpeakers.swift:191-197 | 24 h at most (SpeakerModelSettings.swift:16) |
+| meeting-audio/\<id\>.mp3 | Audio of meetings started with `keepMeetingAudio` on, both streams mixed. `.wav` while recording and until it is compressed (MP3 at 16 kHz and 32 kbit/s; the Mac writes `.m4a`, but the Windows AAC encoder has no 16 kHz mode) | KeptAudio.swift | As long as its meeting, or its damaged file in `history/meetings/unreadable/` |
 | chunks/ | Transient transcription chunks | Controller.swift:346-347 | Wiped at every launch |
 | Models/ | Downloaded models | ModelText.swift:97-135 | Mac keeps these in a cache folder outside the root; on Windows they sit under the root but Delete All keeps them, as on the Mac (Retention.swift:262) |
-| settings.json | Settings | (UserDefaults on the Mac) | Kept by Delete All except `dictionarySuggestionsDismissed` and `tips.*` |
+| settings.json | Settings | (UserDefaults on the Mac) | Kept by Delete All except `dictionarySuggestionsDismissed`, `tips.*` and `meetingConsent*` |
 
 `history/recordings/` (diagnostic WAVs, `Retention.swift:154-186`) is only written when `keepRecordings` is on, which never happens; not ported.
 
 ## Delete All and backup
 
-- Delete All (`Retention.swift:242-256`, `Controller+History.swift:115-137`) removes history, dictionary, retry-audio, chunks, all credentials, `dictionarySuggestionsDismissed` and `tips.*`. Settings, routes, modes and models stay.
+- Delete All (`Retention.swift:242-256`, `Controller+History.swift:115-137`) removes history, dictionary, retry-audio, chunks, meeting-audio, all credentials, `dictionarySuggestionsDismissed`, `tips.*` and `meetingConsent*`. Settings, routes, modes and models stay.
 - Backup (`Retention.swift:314-390`) writes settings (without machine-specific keys), history and dictionary to a user-chosen folder, never keys or audio. Restore keeps this machine's values for the excluded keys. Windows writes `settings.json` instead of `settings.plist`, so a Mac backup does not restore on Windows in v1.
 
 ### Required: a restore never redirects dictations or touches files outside the data folder

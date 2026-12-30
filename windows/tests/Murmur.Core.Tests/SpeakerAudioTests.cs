@@ -24,6 +24,17 @@ public sealed class SpeakerAudioTests : IDisposable
     }
 
     [Fact]
+    public void MixingAddsBothStreamsClipsAndGrowsTheFile()
+    {
+        static byte[] Chunk(params short[] samples) => [.. SpeakerAudio.WavHeader(samples.Length * 2), .. samples.SelectMany(BitConverter.GetBytes)];
+        var path = SpeakerAudio.File(root, Id);
+        SpeakerAudio.Write(Chunk(100, 100, 30_000), 1, path, mixing: true);
+        SpeakerAudio.Write(Chunk(20, -300, 30_000, 7), 1, path, mixing: true);
+        var written = File.ReadAllBytes(path)[(SpeakerAudio.Header + 32_000)..];
+        Assert.Equal([120, -200, 32_767, 7], written.Chunk(2).Select(pair => BitConverter.ToInt16(pair)));
+    }
+
+    [Fact]
     public void AWrongRateOrANameThatIsNotAMeetingIdIsRefused()
     {
         Assert.Throws<RetentionError>(() => SpeakerAudio.Write(WAVAudio.EncodePCM16(new float[100], 8000), 0, SpeakerAudio.File(root, Id)));

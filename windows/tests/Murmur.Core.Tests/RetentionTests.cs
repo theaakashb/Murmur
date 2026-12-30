@@ -112,7 +112,7 @@ public class RetentionTests
         var c = new Checker();
         var root = Fresh();
         var locations = MurmurDataLocations.Standard(Path.Combine(root, "Murmur"));
-        foreach (var dir in new[] { locations.History, locations.Dictionary, locations.RetryAudio, locations.Chunks })
+        foreach (var dir in new[] { locations.History, locations.Dictionary, locations.RetryAudio, locations.Chunks, locations.KeptAudio })
         {
             Directory.CreateDirectory(dir);
             File.WriteAllText(Path.Combine(dir, "f.json"), "x");
@@ -122,13 +122,13 @@ public class RetentionTests
         // The settings file lives beside the data folders: Delete All keeps it, apart from the derived keys.
         var settings = new InMemorySettingsStore(new Dictionary<string, object?>
         {
-            ["liveWords"] = true, ["dictionarySuggestionsDismissed"] = new[] { "x" }, ["tips.enabled"] = true, ["tips.done"] = new[] { "a" }, ["tipsy"] = 1L,
+            ["liveWords"] = true, ["dictionarySuggestionsDismissed"] = new[] { "x" }, ["tips.enabled"] = true, ["tips.done"] = new[] { "a" }, ["tipsy"] = 1L, [MeetingConsent.Key] = 1L, [MeetingConsent.AudioKey] = 1L,
         });
         var called = 0;
         var report = DataWipe.DeleteAllData(locations, () => { called++; return ["customCleanup"]; }, settings);
         c.Check(report.Succeeded && called == 1 && report.CredentialItems.SequenceEqual(["customCleanup"]), "deleteAll reports credential removal");
-        c.Check(report.Removed.Count == 4, "history, dictionary+ledger, retry audio and abandoned chunks removed");
-        foreach (var dir in new[] { locations.History, locations.Dictionary, locations.RetryAudio, locations.Chunks }) c.Check(!Directory.Exists(dir), $"{Path.GetFileName(dir)} gone");
+        c.Check(report.Removed.Count == 5 && DeleteAllDataText.Body.Contains("kept meeting audio"), "history, dictionary+ledger, retry audio, abandoned chunks and kept meeting audio removed");
+        foreach (var dir in new[] { locations.History, locations.Dictionary, locations.RetryAudio, locations.Chunks, locations.KeptAudio }) c.Check(!Directory.Exists(dir), $"{Path.GetFileName(dir)} gone");
         c.Check(settings.Snapshot().Keys.Order().SequenceEqual(["liveWords", "tipsy"]), "derived settings go, other settings stay");
 
         // The reload plan recreates empty directories (and runs every step past a failure).
@@ -140,7 +140,7 @@ public class RetentionTests
 
         Directory.CreateDirectory(locations.Dictionary);
         var second = DataWipe.DeleteAllData(locations, () => throw new InvalidOperationException("denied"));
-        c.Check(second.Absent.Count == 3 && second.Removed.Count == 1 && !second.Succeeded && second.Failures.Count == 1, "absent data and a credential failure are reported");
+        c.Check(second.Absent.Count == 4 && second.Removed.Count == 1 && !second.Succeeded && second.Failures.Count == 1, "absent data and a credential failure are reported");
         var clean = PostWipeSteps.Message(new DeleteAllReport(), []);
         c.Check(clean.Succeeded && clean.Text.Contains("All Murmur data was deleted"), "success message");
         var partial = new DeleteAllReport(); partial.Failures.Add("Could not remove saved credentials: denied");
