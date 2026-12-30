@@ -190,15 +190,24 @@ enum SpeakerAudio {
 
     static func file(_ root: URL, meeting id: String) -> URL { root.appendingPathComponent(id + ".wav") }
 
-    static func write(_ samples: [Int16], at start: Double, to url: URL) throws {
+    /// `mixing` adds the samples to what is already there (kept meeting audio holds both streams in one file).
+    static func write(_ samples: [Int16], at start: Double, to url: URL, mixing: Bool = false) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         if !fm.fileExists(atPath: url.path) {
             guard fm.createFile(atPath: url.path, contents: wavHeader(dataBytes: 0), attributes: [.posixPermissions: 0o600]) else { throw RetentionError("Could not keep call audio") }
         }
-        let handle = try FileHandle(forWritingTo: url)
+        let handle = try FileHandle(forUpdating: url)
         defer { try? handle.close() }
-        try handle.seek(toOffset: UInt64(header + max(0, Int((start * Double(sampleRate)).rounded())) * 2))
+        let offset = UInt64(header + max(0, Int((start * Double(sampleRate)).rounded())) * 2)
+        try handle.seek(toOffset: offset)
+        var samples = samples
+        if mixing, let before = try handle.read(upToCount: samples.count * 2) {
+            before.withUnsafeBytes { bytes in
+                for i in 0..<(bytes.count / 2) { samples[i] = Int16(clamping: Int(samples[i]) + Int(bytes.loadUnaligned(fromByteOffset: i * 2, as: Int16.self))) }
+            }
+            try handle.seek(toOffset: offset)
+        }
         try handle.write(contentsOf: samples.withUnsafeBufferPointer { Data(buffer: $0) })
     }
 
@@ -291,14 +300,14 @@ enum SpeakerFacts {
     static let displayName = "Separate speakers after a meeting"
     /// `room`: microphone-only recordings can be separated too (the "Separate speakers in microphone-only recordings" switch).
     static func explanation(room: Bool) -> String {
-        "After Stop, the call’s audio is split into Speaker 1, Speaker 2… on this Mac. To do that, Murmur keeps the call’s audio (\(room ? "or your microphone for microphone-only recordings" : "never your microphone")) until separation finishes, at most \(RetryWindow.text), then deletes it. Voice prints are discarded after each meeting, and nobody is recognised across meetings."
+        "After Stop, the call’s audio is split into Speaker 1, Speaker 2… on this Mac. To do that, Murmur keeps the call’s audio (\(room ? "or your microphone for microphone-only recordings" : "never your microphone")) until separation finishes, at most \(RetryWindow.text), then deletes it. Voice prints are discarded after each meeting, and nobody is recognised across meetings. This copy is separate from Keep meeting audio."
     }
     /// Credits required by the repository's NOTICE.md (CC-BY-4.0 attribution).
     static let credits = "Speaker separation uses modified Core ML conversions by Fluid Inference of the pyannote speaker-diarization-community-1 pipeline (pyannote segmentation, WeSpeaker embeddings) with PLDA parameters from BUT Speech@FIT, licensed under CC-BY-4.0: https://creativecommons.org/licenses/by/4.0/"
     static func status(_ separation: SpeakerSeparation?, running: Bool, room: Bool = false) -> String? {
         switch separation?.state {
-        case .pending?: return running ? "Separating speakers…" : "Waiting to separate speakers. \(room ? "Microphone audio" : "The call’s audio") is kept for up to \(RetryWindow.text)."
-        case .failed?: return "Speakers could not be separated, so \(room ? "the microphone is labelled Room" : "the call’s side is labelled Them"). Its audio was deleted."
+        case .pending?: return running ? "Separating speakers…" : "Waiting to separate speakers. \(room ? "Microphone audio" : "The call’s audio") is kept for this for up to \(RetryWindow.text)."
+        case .failed?: return "Speakers could not be separated, so \(room ? "the microphone is labelled Room" : "the call’s side is labelled Them"). The audio kept for this was deleted."
         default: return nil
         }
     }

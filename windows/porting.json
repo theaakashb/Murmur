@@ -149,6 +149,12 @@
       ],
       "sha256": "63ab1073a43fc815ecbec0e3780f13099d3825ce33b6fcf5ca10fd5ba40710df"
     },
+    "app/KeptAudio.swift": {
+      "csharp": [
+        "windows/src/Murmur.Core/KeptAudio.cs"
+      ],
+      "sha256": "3f45eff75fe9e660856be3ef5353340e5715ff905bae5b8f13f8f5c8b150a0dd"
+    },
     "app/KeyCheck.swift": {
       "csharp": [
         "windows/src/Murmur.Core/KeyCheck.cs"
@@ -177,7 +183,7 @@
       "csharp": [
         "windows/src/Murmur.Core/MeetingStreamFeed.cs"
       ],
-      "sha256": "2928bd5a9250ee35fd599e3d21c4379e2d319d02935bf857d4e32f3b7ff7b7ca"
+      "sha256": "aaa5e096e7b3d0495163a51bce2dbd388dd40bac9da630528c4fc4c2f7af16bc"
     },
     "app/MeetingExport.swift": {
       "csharp": [
@@ -193,24 +199,30 @@
       ],
       "sha256": "891af288ca66748b4d888b605bae2cd0a767d32949cc763b459e444ea544f379"
     },
+    "app/MeetingPlayer.swift": {
+      "csharp": [
+        "windows/src/Murmur.Core/MeetingPlayer.cs"
+      ],
+      "sha256": "63b9c32da66540ce81bb83fd495b7a8daabe2cf0be920fb62f93052ed4d2b6e2"
+    },
     "app/MeetingSpeakers.swift": {
       "csharp": [
         "windows/src/Murmur.Core/MeetingSpeakers.cs"
       ],
-      "sha256": "054033af9d1497e5b0bf3e4552541efaff9b7fe109c06516e9c8b3b9755a4dea"
+      "sha256": "419591f870755700625d69cc4afe386092e4341ae7b2e6ec10a3142beeff36a1"
     },
     "app/MeetingStore.swift": {
       "csharp": [
         "windows/src/Murmur.Core/MeetingStore.cs"
       ],
-      "sha256": "271d929430e5ae2209cb96356f9d236d8fef991b6cbace282e008dd8fe9adf30"
+      "sha256": "d60e0f304eca05ec744cbd99da538187a405417958794e2fd76ff7dd41bffb78"
     },
     "app/Meetings.swift": {
       "csharp": [
         "windows/src/Murmur.Core/Meetings.cs",
         "windows/src/Murmur.Core/MeetingStreamFeed.cs"
       ],
-      "sha256": "8a4dff9e86365a1e09547a5cb7ada9be99363042a63d60fff196473d4818806e"
+      "sha256": "f7c71a5630ad3765e8db94373de12413e5f0afda977d7e2c5d4f869b8f79a531"
     },
     "app/ModelDownload.swift": {
       "csharp": [
@@ -296,7 +308,7 @@
       "csharp": [
         "windows/src/Murmur.Core/Retention.cs"
       ],
-      "sha256": "1c162413effd88cd753d8699e9e1905b306bc0d793e1789e14b9c561c52418eb"
+      "sha256": "c5e6d24d36af89655bcee09896ceb2441438c3aa358ab9592fb13879a4653826"
     },
     "app/Routes.swift": {
       "csharp": [
@@ -322,7 +334,7 @@
         "windows/src/Murmur.Core/Settings.cs",
         "windows/src/Murmur.Core/JsonSettingsStore.cs"
       ],
-      "sha256": "5d1a434c6a1292a16e659aab00ea8789c4e278d58192016244a8062b1f380af3"
+      "sha256": "e7a144722b01be33dbc6b1c90be6fbe201356617e09f50244c069bc42252797a"
     },
     "app/SettingsView.swift": {
       "csharp": [
@@ -388,7 +400,7 @@
         "windows/tests/Murmur.Core.Tests/BackupTests.cs",
         "windows/tests/Murmur.Core.Tests/WelcomeGuideTests.cs"
       ],
-      "sha256": "f9173ed06cae114e9e662cf7b8690ccf1053b032aca7144272c81e4f76b3cbce"
+      "sha256": "44c5c92574a686cbdeb9c264a94a229c4331c3528d4dc3c3d8ebfe73f489bd55"
     },
     "app/check_boost_filter.swift": {
       "csharp": [
@@ -423,7 +435,7 @@
         "windows/tests/Murmur.Core.Tests/LearningTests.cs",
         "windows/tests/Murmur.Core.Tests/PrivateFilesTests.cs"
       ],
-      "sha256": "b89827e573e2e332c0817d188c57513cdba48d9aeb16b5c25a8907d15eb42b85"
+      "sha256": "f327133052e7ff0e06b9f4e3590f0c60f0e205b9246851e4ead00e8a97f496fb"
     },
     "app/check_history.swift": {
       "csharp": [
@@ -468,7 +480,7 @@
         "windows/tests/Murmur.Core.Tests/MeetingNotesTests.cs",
         "windows/tests/Murmur.Core.Tests/MeetingGoldenTests.cs"
       ],
-      "sha256": "e83a406b53b670e3ca0046c17c5774715dcd2712b967bcbd33be8e35a73829af"
+      "sha256": "277b466cf27d767be98489e3fe8d9abaf57c1ec48943ca05f34f83bf24e5a698"
     },
     "app/check_model_download.swift": {
       "csharp": [
@@ -515,7 +527,7 @@
       "csharp": [
         "windows/tests/Murmur.Core.Tests/MeetingTests.cs"
       ],
-      "sha256": "73f754cbcae206c24bc64e8ef8b9a1c0ae97af76944fb2d98a1ffe3e1662ac13"
+      "sha256": "fae16d9b3b4ffd96ecf8f9dea2ffccc2e4b29b9cbb061461558b6e7e27300ced"
     },
     "app/check_tips.swift": {
       "csharp": [

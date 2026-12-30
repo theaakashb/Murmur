@@ -347,15 +347,48 @@ enum MeetingConsent {
     /// Raise when the sheet's text changes, so it is shown again.
     static let version = 1
     static let key = "meetingConsentVersion"
-    static func needed(_ defaults: UserDefaults) -> Bool { defaults.integer(forKey: key) < version }
-    static func acknowledge(_ defaults: UserDefaults) { defaults.set(version, forKey: key) }
+    /// Set only when the sheet was acknowledged with audio or transcript going to the Custom Provider.
+    static let customKey = "meetingConsentCustomVersion"
+    /// Set only when the sheet was acknowledged with "Keep meeting audio" on.
+    static let audioKey = "meetingConsentAudioVersion"
+    static func sendsToCustom(transcription: MeetingTranscription, notes: MeetingNotesRoute?) -> Bool { transcription == .cloud || notes == .customAPI }
+    static func needed(_ defaults: UserDefaults, custom: Bool = false, keepsAudio: Bool = false) -> Bool {
+        defaults.integer(forKey: key) < version || (custom && defaults.integer(forKey: customKey) < version)
+            || (keepsAudio && defaults.integer(forKey: audioKey) < version)
+    }
+    static func acknowledge(_ defaults: UserDefaults, custom: Bool = false, keepsAudio: Bool = false) {
+        defaults.set(version, forKey: key)
+        if custom { defaults.set(version, forKey: customKey) }
+        if keepsAudio { defaults.set(version, forKey: audioKey) }
+    }
 
     static let title = "Before your first meeting notes"
-    static let body = "Murmur records your microphone and the audio of the call or apps you choose, and transcribes both on this Mac. Recording other people may require their consent where you or they are. You are responsible for letting participants know."
+    /// What the meeting's routes do with the audio and transcript; local routes say nothing leaves this Mac.
+    static func body(transcription: MeetingTranscription, notes: MeetingNotesRoute?, keepsAudio: Bool = false) -> String {
+        let custom = "your custom API provider"
+        let first = transcription == .cloud ? "sends both to \(custom) to transcribe them" : "transcribes both on this Mac"
+        let second = notes == .customAPI ? (transcription == .cloud ? " It also sends the transcript there to write notes." : " When you stop, it sends the transcript to \(custom) to write notes.") : ""
+        return "Murmur records your microphone and the audio of the call or apps you choose, and \(first)." + second
+            + (keepsAudio ? " The audio is kept on this Mac with the meeting." : "")
+            + " Recording other people may require their consent where you or they are. You are responsible for letting participants know."
+    }
     static let acknowledgement = "I'll let participants know"
     static let reminder = "Let others know you're taking notes."
     /// Copied for the user to paste into the call chat. Murmur never sends it.
-    static let notice = "Heads up: I'm taking notes on this call with Murmur, which transcribes the audio on my Mac."
+    static func notice(transcription: MeetingTranscription, notes: MeetingNotesRoute?, keepsAudio: Bool = false) -> String {
+        let clause: String
+        switch (transcription, notes == .customAPI) {
+        case (.local, false): clause = "transcribes the audio on my Mac"
+        case (.local, true): clause = "transcribes the audio on my Mac and sends the transcript to a custom API provider to write notes"
+        case (.cloud, false): clause = "sends the audio to a custom API provider to transcribe it"
+        case (.cloud, true): clause = "sends the audio and transcript to a custom API provider"
+        }
+        return "Heads up: I'm taking notes on this call with Murmur, which \(clause)." + (keepsAudio ? " A recording of the audio is kept on my Mac." : "")
+    }
+
+    static func transcribedWhere(_ transcription: MeetingTranscription) -> String {
+        transcription == .cloud ? "sent to your custom API provider to be transcribed" : "transcribed on this Mac"
+    }
 }
 
 /// What quitting now would cost a meeting, for the confirmation Quit shows; nil when nothing is at risk.

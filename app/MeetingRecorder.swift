@@ -719,7 +719,7 @@ import os
         catch { message = "Could not save the Markdown file." }
     }
     func copyNotes(_ meeting: Meeting, lecture: Bool = false) { copyToPasteboard(MeetingExport.notes(meeting, lecture: lecture)) }
-    func copyNotice() { copyToPasteboard(MeetingConsent.notice) }
+    func copyNotice() { copyToPasteboard(MeetingConsent.notice(transcription: .local, notes: nil)) }
 
     static func runningCallApps() -> [CallApp] {
         let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))

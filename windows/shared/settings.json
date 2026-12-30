@@ -91,6 +91,11 @@
       "type" : "bool"
     },
     {
+      "key" : "keepMeetingAudio",
+      "mac" : false,
+      "type" : "bool"
+    },
+    {
       "key" : "keepRecordings",
       "mac" : false,
       "type" : "bool"

@@ -53,7 +53,7 @@ public sealed class MeetingRecorderTests : IDisposable
         var recorder = new MeetingRecorder();
         recorder.Wire(new(new MeetingStore(Path.Combine(root, "meetings")), Path.Combine(root, "audio"), persists, audio,
             (path, _) => { lock (transcribed) transcribed.Add(Path.GetFileName(path)); return Task.FromResult<ChunkText?>(new("hello there")); },
-            () => clock, posted.Enqueue, text => text, () => route, (meeting, lecture, _) => notes!(meeting, lecture, default), () => consent,
+            () => clock, posted.Enqueue, text => text, () => route, (meeting, lecture, _) => notes!(meeting, lecture, default), _ => consent,
             Path.Combine(root, "speakers"), (path, _) => { lock (timedCalls) timedCalls.Add(Path.GetFileName(path)); return Task.FromResult<ChunkText?>(new("hello there")); },
             (audio, threshold, token) => diarize!(audio, threshold, token)));
         return recorder;

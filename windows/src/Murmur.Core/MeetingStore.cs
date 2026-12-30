@@ -51,9 +51,19 @@ public sealed class MeetingStore
 
             if (FileLinks.IsLink(Unreadable)) throw new RetentionError("Unreadable meetings require a real directory");
             PrivateFiles.PrepareDirectory(Unreadable);
-            File.Move(path, Path.Combine(Unreadable, Guid.NewGuid().ToString("D") + ".json"));
+            // The meeting's id stays in the name, so its kept audio stays until this file expires.
+            var stem = Path.GetFileNameWithoutExtension(path);
+            File.Move(path, Path.Combine(Unreadable, (Guid.TryParseExact(stem, "D", out _) ? stem + "." : "") + Guid.NewGuid().ToString("D") + ".json"));
         }
         return found.OrderByDescending(meeting => meeting.RecordedAt).ToArray();
+    }
+
+    /// <summary>The id of every meeting file on disk, damaged ones included, without reading them.</summary>
+    public HashSet<string> Ids()
+    {
+        var files = System.IO.Directory.EnumerateFiles(Directory);
+        if (!FileLinks.IsLink(Unreadable) && System.IO.Directory.Exists(Unreadable)) files = files.Concat(System.IO.Directory.EnumerateFiles(Unreadable));
+        return files.Where(path => Path.GetExtension(path) == ".json").Select(KeptAudio.Meeting).ToHashSet();
     }
 
     public bool Exists(string id) => Guid.TryParseExact(id, "D", out _) && File.Exists(FilePath(id)) && !FileLinks.IsLink(FilePath(id));

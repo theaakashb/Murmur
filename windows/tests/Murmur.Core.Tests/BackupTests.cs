@@ -43,13 +43,13 @@ public class BackupTests
         Write(Path.Combine(live.History, "h.json"), "h");
         Directory.CreateDirectory(folder); // an existing backup is replaced
         Write(Path.Combine(folder, "stale.txt"), "stale");
-        DataBackup.Export(live, new Dictionary<string, object?> { ["liveWords"] = true, ["customAPIKeyEndpoint"] = "https://a.example", ["modelDirectory"] = "C:\\x" }, folder);
+        DataBackup.Export(live, new Dictionary<string, object?> { ["liveWords"] = true, ["customAPIKeyEndpoint"] = "https://a.example", ["modelDirectory"] = "C:\\x", ["meetingConsentVersion"] = 1 }, folder);
         Assert.False(File.Exists(Path.Combine(folder, "stale.txt")));
         Write(Path.Combine(live.Dictionary, "cues.json"), "new");
         Directory.Delete(live.History, true);
 
         var backup = DataBackup.ReadSettings(folder);
-        Assert.True(backup["liveWords"] is true && !backup.ContainsKey("customAPIKeyEndpoint") && !backup.ContainsKey("modelDirectory"), "backup keeps user settings and drops machine ones");
+        Assert.True(backup["liveWords"] is true && !backup.ContainsKey("customAPIKeyEndpoint") && !backup.ContainsKey("modelDirectory") && !backup.ContainsKey("meetingConsentVersion"), "backup keeps user settings and drops machine ones");
         var merged = DataBackup.Merged(new Dictionary<string, object?> { ["liveWords"] = true, ["customAPIKeyEndpoint.x"] = "https://a.example" },
                                        new Dictionary<string, object?> { ["liveWords"] = false, ["customAPIKeyEndpoint.x"] = "https://b.example" });
         Assert.True(merged["liveWords"] is true && merged["customAPIKeyEndpoint.x"] is "https://b.example", "restore keeps this PC's key bindings");
@@ -69,6 +69,7 @@ public class BackupTests
         Write(Path.Combine(live.History, "h.json"), "h");
         Write(Path.Combine(live.RetryAudio, "a.wav"), "audio");
         Write(Path.Combine(live.Chunks, "c.wav"), "audio");
+        Write(Path.Combine(live.KeptAudio, "m.mp3"), "audio");
         var folder = Path.Combine(root, "backup");
         DataBackup.Export(live, new Dictionary<string, object?>(), folder);
         Assert.Equal(["history", DataBackup.SettingsFile], Directory.GetFileSystemEntries(folder).Select(p => Path.GetFileName(p)!).Order(StringComparer.Ordinal).ToArray());
@@ -80,6 +81,15 @@ public class BackupTests
         var routed = DataBackup.Merged(new Dictionary<string, object?> { ["cleanupChoice"] = "custom-api", ["customAPIBaseURL"] = "https://other.example/v1", ["transcriptionRoute"] = "custom" },
                                        new Dictionary<string, object?> { ["cleanupChoice"] = "local-rules" });
         Assert.True(routed["cleanupChoice"] is "local-rules" && !routed.ContainsKey("customAPIBaseURL") && !routed.ContainsKey("transcriptionRoute"), "restore never changes where dictations are sent");
+    }
+
+    /// <summary>A backup can turn "Keep meeting audio" on, but only whoever uses this PC can give the meeting consent.</summary>
+    [Fact]
+    public void RestoreAsksForMeetingConsentAgain()
+    {
+        var consents = new Dictionary<string, object?> { ["meetingConsentVersion"] = 1, ["meetingConsentCustomVersion"] = 1, ["meetingConsentAudioVersion"] = 1 };
+        Assert.Equal(["keepMeetingAudio"], DataBackup.Merged(new Dictionary<string, object?>(consents) { ["keepMeetingAudio"] = true }, new Dictionary<string, object?>()).Keys);
+        Assert.Equal(["keepMeetingAudio", "meetingConsentCustomVersion", "meetingConsentVersion"], DataBackup.Merged(new Dictionary<string, object?> { ["keepMeetingAudio"] = true }, consents).Keys.Order(StringComparer.Ordinal));
     }
 
     [Fact]

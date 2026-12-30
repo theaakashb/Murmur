@@ -230,6 +230,16 @@ final class MeetingStreamFeed {
         return Double(file.length) / file.fileFormat.sampleRate
     }
 
+    /// A chunk file's samples: 16 kHz mono 16-bit, as the chunker writes them.
+    static func samples(_ url: URL) throws -> [Int16] {
+        let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatInt16, interleaved: false)
+        guard file.processingFormat.sampleRate == Double(SpeakerAudio.sampleRate),
+              let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)) else { throw CaptureError("Unexpected chunk format") }
+        try file.read(into: buffer)
+        guard let channel = buffer.int16ChannelData else { throw CaptureError("Unexpected chunk format") }
+        return Array(UnsafeBufferPointer(start: channel[0], count: Int(buffer.frameLength)))
+    }
+
     /// Called on the capture queue, in order.
     func receive(_ event: Chunker.Event) {
         switch event {
@@ -255,5 +265,48 @@ final class MeetingStreamFeed {
         var peak: Float = 0
         for i in 0..<Int(buffer.frameLength) { peak = max(peak, abs(samples[0][i])) }
         return (Double(file.length) / file.fileFormat.sampleRate, peak)
+    }
+}
+
+/// Writes the live meeting's kept audio. Both capture queues add their chunks here before transcription,
+/// which deletes them, so a chunk that cannot be transcribed is still kept.
+final class KeptAudioWriter: @unchecked Sendable {
+    private let url: URL, lock = NSLock()
+    private var failed = false
+    init(_ url: URL) { self.url = url }
+
+    /// True when a chunk is missing from the file.
+    var incomplete: Bool { lock.withLock { failed } }
+
+    func add(_ job: MeetingPump.Job) {
+        lock.withLock {
+            do { try SpeakerAudio.write(MeetingStreamFeed.samples(job.url), at: job.start, to: url, mixing: true) }
+            catch { failed = true; meetingLog.notice("meeting-kept-audio-write-failed") }
+        }
+    }
+
+    /// Writes a finished meeting's WAV as AAC at 32 kbit/s beside it, and throws unless the new file reads back at full length.
+    /// `KeptAudio.replaceWAV` then swaps them.
+    static func compress(_ root: URL, meeting id: String) throws {
+        let wav = KeptAudio.wav(root, meeting: id), partial = KeptAudio.partial(root, meeting: id)
+        try SpeakerAudio.finish(wav)
+        try? FileManager.default.removeItem(at: partial)
+        let seconds = try autoreleasepool { try encode(wav, to: partial) }
+        guard let written = MeetingStreamFeed.seconds(partial), abs(written - seconds) < 1 else { throw CaptureError("Compressed audio is incomplete") }
+    }
+
+    /// The source's length in seconds. The new file is complete once this returns and its writer is released.
+    private static func encode(_ source: URL, to target: URL) throws -> Double {
+        let input = try AVAudioFile(forReading: source)
+        let format = input.processingFormat
+        let output = try AVAudioFile(forWriting: target, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: format.sampleRate,
+                                                                    AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 32_000])
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1 << 16) else { throw CaptureError("Cannot read kept audio") }
+        while input.framePosition < input.length {
+            try input.read(into: buffer)
+            guard buffer.frameLength > 0 else { break }
+            try output.write(from: buffer)
+        }
+        return Double(input.length) / format.sampleRate
     }
 }

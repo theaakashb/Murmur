@@ -72,6 +72,7 @@ enum Prefs {
     static let meetingPanelCollapsed = Setting("meetingPanelCollapsed", false)
     static let dictationIndicator = Setting("dictationIndicator", DictationIndicator.notch)
     static let meetingIndicator = Setting("meetingIndicator", MeetingIndicator.notch)
+    static let keepMeetingAudio = Setting("keepMeetingAudio", false)
     /// The live meeting panel's top-right corner, x then y.
     static let meetingPanelTopRight = Setting("meetingPanelTopRight", [Double]())
     /// The app build that last posted the model update notice, so each update posts it once.

@@ -36,12 +36,18 @@ public sealed record MeetingRecorderWiring(
     MeetingStore? Store, string? AudioRoot, bool Persists, IMeetingAudio Audio,
     Func<string, CancellationToken, Task<ChunkText?>>? Transcribe, Func<double> Clock, Action<Action> Post,
     Func<string, string> ApplyDictionary, Func<MeetingNotesRoute?> NotesRoute,
-    Func<Meeting, bool, CancellationToken, Task<MeetingNotesWriter.Outcome>>? NotesWriter, Func<bool> ConsentNeeded,
+    Func<Meeting, bool, CancellationToken, Task<MeetingNotesWriter.Outcome>>? NotesWriter,
+    /// <summary>Whether the sheet comes first, for a meeting that keeps its audio or not.</summary>
+    Func<bool, bool> ConsentNeeded,
     string? SpeakerRoot = null,
     /// <summary>A Them chunk with word times, so a line can be split where the voice changes.</summary>
     Func<string, CancellationToken, Task<ChunkText?>>? TranscribeTimed = null,
     /// <summary>Runs diarization on the kept WAV with the threshold; null segments mean it failed. Cancelled by Skip, deletion and quitting.</summary>
-    Func<string, double, CancellationToken, Task<IReadOnlyList<SpeakerSegment>?>>? Diarize = null);
+    Func<string, double, CancellationToken, Task<IReadOnlyList<SpeakerSegment>?>>? Diarize = null,
+    /// <summary>The folder of <see cref="KeptAudio"/>, and the "Keep meeting audio" switch.</summary>
+    string? KeptRoot = null, Func<bool>? KeepAudio = null,
+    /// <summary>Compresses a finished WAV into a new file and throws unless that is complete.</summary>
+    Func<string, string, Task>? CompressAudio = null, Func<string, IMeetingPlayback?>? OpenAudio = null);
 
 /// <summary>Everything runs on the thread that calls it. Pump results and stream failures come back through <c>Post</c>.</summary>
 public sealed class MeetingRecorder
@@ -65,6 +71,20 @@ public sealed class MeetingRecorder
     MeterScale meScale = new(), themScale = new();
     bool Persists => w.Persists;
     readonly Dictionary<string, CancellationTokenSource> separations = [];
+    /// <summary>The live meeting's kept audio; null when it keeps none.</summary>
+    KeptAudioWriter? keptWriter;
+    readonly HashSet<string> compressing = [];
+    /// <summary>With History off the saved meetings are not in <see cref="Meetings"/>, but they still expire. Read once per reload.</summary>
+    Dictionary<string, DateTime>? savedDates;
+
+    public MeetingRecorder() => Player = new(file => w.OpenAudio?.Invoke(file));
+    /// <summary>Plays kept audio; it stops when that audio goes or a meeting starts.</summary>
+    public MeetingPlayer Player { get; }
+    /// <summary>Bytes of kept audio per finished meeting; a meeting without any is absent.</summary>
+    public Dictionary<string, long> Kept { get; private set; } = [];
+    /// <summary>Whether a meeting started now keeps its audio. A meeting that is not saved keeps none.</summary>
+    public bool KeepsAudio => Persists && w.Store is not null && w.KeptRoot is not null && w.KeepAudio?.Invoke() == true;
+    public bool LiveKeepsAudio => Persists && keptWriter is not null;
 
     /// <summary>Set while the speaker models are present and the switch is on. Read when a meeting starts, so a change never affects a meeting in progress.</summary>
     public bool SpeakersAvailable { get; set; }
@@ -100,11 +120,22 @@ public sealed class MeetingRecorder
     public void Wire(MeetingRecorderWiring wiring)
     {
         w = wiring;
+        Player.Stop();
         if (w.AudioRoot is { } root) PrivateFiles.PrepareDirectory(root);
         if (w.Store is { } store)
             foreach (var meeting in Safe(store.Meetings) ?? [])
                 if (!meeting.Finished && meeting.Id != Live?.Id) { meeting.Finished = true; Write(meeting); }
         Reload();
+        CompressKept();
+    }
+
+    /// <summary>History was turned on or off. A meeting that is recording follows it too.</summary>
+    public void SetPersists(bool persists)
+    {
+        if (persists == Persists) return;
+        w = w with { Persists = persists };
+        Reload();
+        Notify();
     }
 
     static T? Safe<T>(Func<T> read) where T : class
@@ -114,10 +145,12 @@ public sealed class MeetingRecorder
 
     public void Reload()
     {
+        savedDates = null;
         if (Persists)
         {
-            var waiting = Meetings.Where(meeting => Unsaved.Contains(meeting.Id));
             var onDisk = (w.Store is { } store ? Safe(store.Meetings) ?? [] : []).Where(meeting => meeting.Id != Live?.Id && !Unsaved.Contains(meeting.Id));
+            // Those of this session made while History was off stay in the list, like its dictations.
+            var waiting = Meetings.Where(meeting => Unsaved.Contains(meeting.Id) || w.Store?.Exists(meeting.Id) != true);
             Meetings = waiting.Concat(onDisk).OrderByDescending(meeting => meeting.RecordedAt).ToList();
         }
         else Unsaved.Clear();
@@ -136,7 +169,7 @@ public sealed class MeetingRecorder
     {
         if (Live is not null) { Message = "A meeting is already being recorded."; return false; }
         if (!w.Audio.CallAudioSupported) source = MeetingSource.MicrophoneOnly;
-        if (w.ConsentNeeded()) { ConsentPending = source; return false; }
+        if (w.ConsentNeeded(KeepsAudio)) { ConsentPending = source; return false; }
         if (w.AudioRoot is not { } root || w.Transcribe is null) { Message = "Meeting notes are unavailable: private storage could not be opened."; return false; }
         var meeting = new Meeting { Id = Guid.NewGuid().ToString("D"), RecordedAt = DateTime.UtcNow, Source = source, TranscribedBy = cloud is null ? null : cloudName };
         // Fixed when the meeting starts, like the route: keep the Them stream for diarization.
@@ -154,10 +187,12 @@ public sealed class MeetingRecorder
         meWatch = new(started); themWatch = new(started);
         meScale = new(); themScale = new(); themPlaying = true; lastPlayingCheck = 0;
         folder = dir; livePump = pump;
+        keptWriter = KeepsAudio ? new(KeptAudio.Wav(w.KeptRoot!, meeting.Id)) : null;
         Live = meeting;
+        Player.Stop();
         if (StartMe() is not null)
         {
-            Live = null; folder = null; livePump = null; pumps.Remove(meeting.Id);
+            Live = null; folder = null; livePump = null; keptWriter = null; pumps.Remove(meeting.Id);
             try { FileLinks.DeleteTree(dir); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             Message = "The microphone could not start. Check Microphone access in Windows Settings > Privacy & security > Microphone.";
             return false;
@@ -170,7 +205,11 @@ public sealed class MeetingRecorder
     }
 
     MeetingStreamFeed Feed(MeetingStream stream) =>
-        new(stream, folder!, Now - started, livePump!.Enqueue, () => w.Post(() => StreamFailed(stream)));
+        new(stream, folder!, Now - started, Enqueue(livePump!), () => w.Post(() => StreamFailed(stream)));
+
+    /// <summary>Where a live chunk goes: into the kept audio, if this meeting has it, then to transcription, which deletes the chunk.</summary>
+    Action<MeetingPump.Job> Enqueue(MeetingPump pump) =>
+        keptWriter is { } writer ? job => { writer.Add(job); pump.Enqueue(job); } : pump.Enqueue;
 
     string? StartMe()
     {
@@ -213,7 +252,7 @@ public sealed class MeetingRecorder
         SystemAudioProblem = null; audioWatch = new();
         StopStream(ref them);
         Save(true);
-        DeleteKeptAudio(meeting.Id);
+        DeleteSpeakerAudio(meeting.Id);
     }
 
     public void Stop() => Finish(true);
@@ -227,6 +266,10 @@ public sealed class MeetingRecorder
         Live = null;
         Meetings.Insert(0, meeting);
         Write(meeting);
+        // History turned off while it recorded: this meeting is gone when Murmur quits, and so is its audio.
+        if (!Persists) DeleteAudio(meeting.Id);
+        else if (keptWriter?.Incomplete == true) Message = "Part of this meeting's audio could not be kept. The transcript is not affected.";
+        keptWriter = null; RefreshKept(); CompressKept();
         if (manual) askOnDone.Add(meeting.Id);
         if (Busy(meeting.Id)) Finishing.Add(meeting.Id); else { pumps.Remove(meeting.Id); Separate(meeting.Id); }
         AskEnded = false; Warning = null; audioWatch = new(); MeLevel = ThemLevel = 0;
@@ -240,7 +283,8 @@ public sealed class MeetingRecorder
         StopStream(ref me); StopStream(ref them); folder = null; livePump = null;
         if (pumps.Remove(meeting.Id, out var pump)) pump.Stop();
         if (w.AudioRoot is { } root) try { FileLinks.DeleteTree(MeetingAudio.Folder(root, meeting.Id)); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        Unsaved.Remove(meeting.Id); Erase(meeting.Id); DeleteKeptAudio(meeting.Id);
+        Unsaved.Remove(meeting.Id); Erase(meeting.Id); DeleteSpeakerAudio(meeting.Id);
+        keptWriter = null; DeleteAudio(meeting.Id);
         Live = null; AskEnded = false; Warning = null; SystemAudioProblem = null; audioWatch = new();
         Notify();
     }
@@ -274,7 +318,7 @@ public sealed class MeetingRecorder
             // A leftover finished after notes were written: they no longer cover the whole transcript.
             if (SwiftText.TrimWhitespaceAndNewlines(spelled).Length > 0) meeting.MarkNotesOutdated();
         });
-        if (job.Stream == (Any(id)?.Source.SpeakerStream ?? MeetingStream.Them)) KeepAudio(id, job);
+        if (job.Stream == (Any(id)?.Source.SpeakerStream ?? MeetingStream.Them)) KeepSpeakerAudio(id, job);
         try { File.Delete(job.Path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         Settle(id);
     }
@@ -438,6 +482,7 @@ public sealed class MeetingRecorder
     public void Tick()
     {
         var now = Now;
+        if (!Player.Tick()) { Message = Unplayable; Notify(); }
         if (Unsaved.Count > 0 && now - lastRetry >= 2) { lastRetry = now; RetryUnsaved(); }
         if (Live is not { } meeting) return;
         Elapsed = now - started;
@@ -519,11 +564,69 @@ public sealed class MeetingRecorder
             try { store.Delete(id); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Message = "Could not delete this meeting."; return; }
         Unsaved.Remove(id);
         if (pumps.Remove(id, out var pump)) pump.Stop();
-        Finishing.Remove(id); NotesProblem.Remove(id); CancelSeparation(id); DeleteKeptAudio(id);
+        Finishing.Remove(id); NotesProblem.Remove(id); CancelSeparation(id); DeleteSpeakerAudio(id);
         if (NotesChoicePending == id) NotesChoicePending = null;
         if (w.AudioRoot is { } root) try { FileLinks.DeleteTree(MeetingAudio.Folder(root, id)); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         Meetings.RemoveAll(meeting => meeting.Id == id);
         RefreshLeftovers();
+        DeleteAudio(id);
+    }
+
+    // --- kept audio ---
+    /// <summary>Deletes only the kept audio; the transcript and notes stay.</summary>
+    public void DeleteAudio(string id)
+    {
+        compressing.Remove(id);
+        if (Player.Meeting == id) Player.Stop();
+        try { if (w.KeptRoot is { } root) KeptAudio.Delete(root, id); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Message = "Could not delete this meeting's audio."; }
+        RefreshKept();
+        Notify();
+    }
+
+    void RefreshKept()
+    {
+        var ids = Meetings.Select(meeting => meeting.Id).ToHashSet();
+        Kept = w.KeptRoot is { } root ? KeptAudio.Sizes(root).Where(file => ids.Contains(file.Key)).ToDictionary() : [];
+        if (Player.Meeting is { } playing && !Kept.ContainsKey(playing)) Player.Stop();
+    }
+
+    /// <summary>Plays a finished meeting's kept audio from <paramref name="from"/>, or from where it was paused.</summary>
+    public void Play(string id, double? from = null)
+    {
+        if (Live is not null) Message = "Stop the recording before you play a meeting, or your microphone may record it.";
+        else if (w.KeptRoot is not { } root || KeptAudio.FilePath(root, id) is not { } file || !Player.Play(id, file, from)) Message = Unplayable;
+    }
+    const string Unplayable = "This meeting's audio could not be played.";
+
+    /// <summary>Compresses the kept audio of finished meetings: the one just stopped, or one a quit left uncompressed.</summary>
+    void CompressKept()
+    {
+        if (w.KeptRoot is not { } root || w.CompressAudio is not { } compress) return;
+        foreach (var id in KeptAudio.Uncompressed(root).Intersect(Meetings.Select(meeting => meeting.Id)).Except(compressing).ToArray())
+        {
+            compressing.Add(id);
+            string wav = KeptAudio.Wav(root, id), partial = KeptAudio.Partial(root, id);
+            _ = Task.Run(async () =>
+            {
+                bool done = false;
+                try { SpeakerAudio.Finish(wav); await compress(wav, partial).ConfigureAwait(false); done = true; }
+                catch (Exception) { /* the WAV stays, plays too, and is tried again at the next launch */ }
+                w.Post(() =>
+                {
+                    try
+                    {
+                        // Deleted meanwhile: what the compression still wrote goes too. The files are swapped only here, on the thread that deletes, so a deletion cannot fall in between.
+                        if (!compressing.Remove(id)) KeptAudio.Delete(root, id);
+                        else if (done) KeptAudio.ReplaceWav(root, id);
+                        else File.Delete(partial);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                    RefreshKept();
+                    Notify();
+                });
+            });
+        }
     }
 
     void StopWork(string id)
@@ -565,15 +668,20 @@ public sealed class MeetingRecorder
     {
         if (cutoff is { } at)
         {
-            foreach (var meeting in Meetings.Where(m => m.RecordedAt <= at).ToArray())
-            {
-                StopWork(meeting.Id);
-                if (Persists) Erase(meeting.Id);
-            }
-            Meetings.RemoveAll(meeting => meeting.RecordedAt <= at);
+            var expired = Expired(at);
+            foreach (var id in expired) { StopWork(id); Erase(id); }
+            Meetings.RemoveAll(meeting => expired.Contains(meeting.Id));
             try { w.Store?.PurgeUnreadable(at); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
         PurgeAudio();
+    }
+
+    /// <summary>The finished meetings a cutoff removes, the saved ones that History off does not list included.</summary>
+    HashSet<string> Expired(DateTime cutoff)
+    {
+        if (!Persists && w.Store is { } store) savedDates ??= Safe(store.Meetings)?.ToDictionary(meeting => meeting.Id, meeting => meeting.RecordedAt);
+        return Meetings.Where(meeting => meeting.RecordedAt <= cutoff).Select(meeting => meeting.Id)
+            .Concat((savedDates ?? []).Where(saved => saved.Value <= cutoff && saved.Key != Live?.Id).Select(saved => saved.Key)).ToHashSet();
     }
 
     void PurgeAudio()
@@ -591,6 +699,15 @@ public sealed class MeetingRecorder
             // Resumes a separation that quitting interrupted, and fails one whose audio expired.
             foreach (var id in pending.Where(id => !active.Contains(id))) Separate(id);
         }
+        // Kept audio goes with its meeting. With History off Meetings leaves out the saved ones, so the files on disk count too; if they cannot be read, nothing is deleted.
+        if (w.KeptRoot is { } keptRoot && w.Store is { } store && Safe(store.Ids) is { } keep)
+        {
+            keep.UnionWith(Meetings.Select(meeting => meeting.Id));
+            if (Live is not null) keep.Add(Live.Id);
+            compressing.IntersectWith(keep);
+            undeleted += KeptAudio.Purge(keptRoot, keep);
+        }
+        RefreshKept();
         if (undeleted > 0) Message = $"Murmur could not delete {undeleted} expired meeting audio {(undeleted == 1 ? "file" : "files")}. It will try again; you can also remove everything with Delete All Data.";
     }
 
@@ -604,6 +721,7 @@ public sealed class MeetingRecorder
     /// <summary>Murmur is quitting: never keep recording. Untranscribed chunks stay for <see cref="RetryWindow.Text"/>.</summary>
     public void Shutdown()
     {
+        Player.Stop();
         if (Live is not null) Finish(false);
         RetryUnsaved();
         foreach (var pump in pumps.Values) pump.Stop();
@@ -615,7 +733,7 @@ public sealed class MeetingRecorder
     /// <summary><c>retry-audio\speakers</c>, beside the chunk folder, so Delete All Data's retry-audio step removes it.</summary>
     string? SpeakerRoot => w.SpeakerRoot;
 
-    void KeepAudio(string id, MeetingPump.Job job)
+    void KeepSpeakerAudio(string id, MeetingPump.Job job)
     {
         if (Any(id)?.Speakers?.State != SpeakerState.Pending || SpeakerRoot is not { } root) return;
         try { SpeakerAudio.Write(File.ReadAllBytes(job.Path), job.Start, SpeakerAudio.File(root, id)); }
@@ -666,7 +784,7 @@ public sealed class MeetingRecorder
                 meeting.DropWordTimes();
             }
         });
-        DeleteKeptAudio(id);
+        DeleteSpeakerAudio(id);
         Notify();
         TranscriptDone(id);
     }
@@ -676,7 +794,7 @@ public sealed class MeetingRecorder
         if (Any(id) is not { Speakers.State: SpeakerState.Pending }) return;
         CancelSeparation(id);
         Update(id, meeting => { meeting.Speakers = meeting.Speakers! with { State = SpeakerState.Skipped }; meeting.DropWordTimes(); });
-        DeleteKeptAudio(id);
+        DeleteSpeakerAudio(id);
         Notify();
         TranscriptDone(id);
     }
@@ -687,7 +805,7 @@ public sealed class MeetingRecorder
         Separating.Remove(id);
     }
 
-    void DeleteKeptAudio(string id)
+    void DeleteSpeakerAudio(string id)
     {
         if (SpeakerRoot is not { } root) return;
         try { File.Delete(SpeakerAudio.File(root, id)); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }

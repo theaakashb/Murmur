@@ -328,6 +328,7 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             if let start = recorder.range(of: "private func streamFailed("), let end = recorder.range(of: "private func gap(") {
                 check(String(recorder[start.lowerBound..<end.lowerBound]).contains("micOnly"), "a failed write on a microphone-only meeting does not restart the call stream")
             } else { check(false, "streamFailed is readable") }
+            check(recorder.components(separatedBy: "enqueue: enqueue(to: pump)").count == 3 && !recorder.contains("enqueue: pump.enqueue"), "both streams' chunks go to the kept audio before transcription")
         }
 
         // Consent is versioned.
@@ -340,6 +341,23 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             check(!MeetingConsent.needed(defaults), "acknowledged once")
             defaults.set(MeetingConsent.version - 1, forKey: MeetingConsent.key)
             check(MeetingConsent.needed(defaults), "an older acknowledgement asks again")
+            MeetingConsent.acknowledge(defaults)
+            check(!MeetingConsent.needed(defaults, custom: false) && MeetingConsent.needed(defaults, custom: true), "a local acknowledgement does not cover the Custom Provider")
+            MeetingConsent.acknowledge(defaults, custom: true)
+            check(!MeetingConsent.needed(defaults, custom: true) && !MeetingConsent.needed(defaults), "acknowledging the Custom Provider covers both")
+            check(MeetingConsent.needed(defaults, keepsAudio: true), "an acknowledgement without kept audio does not cover keeping it")
+            MeetingConsent.acknowledge(defaults, keepsAudio: true)
+            check(!MeetingConsent.needed(defaults, custom: true, keepsAudio: true), "acknowledging kept audio asks once")
+            check(MeetingConsent.body(transcription: .local, notes: nil, keepsAudio: true).contains("The audio is kept on this Mac") && !MeetingConsent.body(transcription: .local, notes: nil).contains("kept"), "the sheet says when audio is kept")
+            check(MeetingConsent.notice(transcription: .local, notes: nil, keepsAudio: true).contains("recording of the audio is kept") && !MeetingConsent.notice(transcription: .local, notes: nil).contains("kept"), "the pasted notice says when audio is kept")
+            check(MeetingConsent.sendsToCustom(transcription: .cloud, notes: nil) && MeetingConsent.sendsToCustom(transcription: .local, notes: .customAPI) && !MeetingConsent.sendsToCustom(transcription: .local, notes: .appleIntelligence), "which routes send to the Custom Provider")
+            let local = MeetingConsent.body(transcription: .local, notes: .appleIntelligence), plain = MeetingConsent.body(transcription: .local, notes: nil)
+            check(local == plain && local.contains("transcribes both on this Mac") && !local.contains("custom API"), "local routes say the audio stays on this Mac")
+            let audioOut = MeetingConsent.body(transcription: .cloud, notes: .none), notesOut = MeetingConsent.body(transcription: .local, notes: .customAPI), bothOut = MeetingConsent.body(transcription: .cloud, notes: .customAPI)
+            check(audioOut.contains("sends both to your custom API provider") && !audioOut.contains("on this Mac"), "custom transcription says the audio goes to the custom API provider")
+            check(notesOut.contains("transcribes both on this Mac") && notesOut.contains("sends the transcript to your custom API provider"), "custom notes say the transcript goes to the custom API provider")
+            check(bothOut.contains("sends both to your custom API provider") && bothOut.contains("sends the transcript there"), "custom for both says both leave")
+            check(MeetingConsent.notice(transcription: .local, notes: nil).hasSuffix("transcribes the audio on my Mac.") && MeetingConsent.notice(transcription: .cloud, notes: nil).contains("custom API provider") && !MeetingConsent.notice(transcription: .cloud, notes: .customAPI).contains("my Mac"), "the pasted notice follows the route")
         }
 
         // Export: hidden echo left out; transcript text cannot become Markdown structure.

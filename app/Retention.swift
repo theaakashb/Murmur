@@ -216,6 +216,8 @@ struct MurmurDataLocations {
     var dictionary: URL
     var retryAudio: URL
     var chunks: URL
+    /// Audio of meetings recorded with "Keep meeting audio" on (KeptAudio.swift).
+    var keptAudio: URL
     /// Meetings live inside the history and retry-audio folders, so retention and Delete All Data cover them.
     var meetings: URL { history.appendingPathComponent("meetings") }
     var meetingAudio: URL { retryAudio.appendingPathComponent("meetings") }
@@ -226,7 +228,8 @@ struct MurmurDataLocations {
     /// The layout under `base`; the controller and Delete All Data both use it.
     static func standard(base: URL) -> MurmurDataLocations {
         MurmurDataLocations(history: base.appendingPathComponent("history"), dictionary: base.appendingPathComponent("dictionary"),
-                            retryAudio: base.appendingPathComponent("retry-audio"), chunks: base.appendingPathComponent("chunks"))
+                            retryAudio: base.appendingPathComponent("retry-audio"), chunks: base.appendingPathComponent("chunks"),
+                            keptAudio: base.appendingPathComponent("meeting-audio"))
     }
 }
 
@@ -240,7 +243,7 @@ struct DeleteAllReport {
 }
 
 enum DataWipe {
-    /// Removes history, dictionary, ledger, cues, retry audio and chunk directories, then calls
+    /// Removes history, dictionary, ledger, cues, retry audio, chunk and kept meeting audio directories, then calls
     /// `removeKeychainItems` (which returns the item names it removed). Continues past failures
     /// and reports them. In-memory stores must be reloaded or discarded afterwards
     /// (`DictionaryStore.reload()`, `CorrectionLedger.reload()`, a new `HistoryStore`).
@@ -250,7 +253,7 @@ enum DataWipe {
         var report = DeleteAllReport()
         var seen = Set<String>()
         let fm = FileManager.default
-        for url in [locations.history, locations.dictionary, locations.retryAudio, locations.chunks] {
+        for url in [locations.history, locations.dictionary, locations.retryAudio, locations.chunks, locations.keptAudio] {
             let path = url.standardizedFileURL.path
             guard seen.insert(path).inserted else { continue }
             guard (try? fm.attributesOfItem(atPath: path)) != nil else { report.absent.append(url); continue }
@@ -265,8 +268,8 @@ enum DataWipe {
 
 enum DeleteAllDataText {
     static let title = "Delete all Murmur data?"
-    static let body = "This permanently deletes transcript history and meeting notes, your dictionary, learned entries and cues, retry audio, and API keys Murmur saved in the Keychain. A meeting being recorded is stopped and discarded. Settings and the downloaded model are kept. Backups or snapshots may still hold copies. This cannot be undone."
-    static let explanation = "Deletes history and meetings, dictionary, learned entries, cues, retry audio and saved API keys. Settings and the downloaded model stay."
+    static let body = "This permanently deletes transcript history and meeting notes, your dictionary, learned entries and cues, retry audio, kept meeting audio, and API keys Murmur saved in the Keychain. A meeting being recorded is stopped and discarded. Settings and the downloaded model are kept. Backups or snapshots may still hold copies. This cannot be undone."
+    static let explanation = "Deletes history and meetings, dictionary, learned entries, cues, retry audio, kept meeting audio and saved API keys. Settings and the downloaded model stay."
 }
 
 /// What happens after DataWipe: every in-memory store pointing at a deleted directory is discarded
@@ -312,16 +315,17 @@ enum PostWipeStep: String, CaseIterable, Equatable {
 }
 
 /// Backup & Restore: settings, history (with meetings), dictionary, learned entries and cues, copied
-/// into one folder. API keys and audio stay out: keys belong in the Keychain, audio is short-lived.
+/// into one folder. API keys and audio stay out: keys belong in the Keychain, audio is short-lived or large.
 enum DataBackup {
     static let settingsFile = "settings.plist"
 
     /// Settings that describe this Mac, not the user: paths, devices, window frames, updater state,
     /// which host each Keychain key was approved for (restoring that could send a key elsewhere),
-    /// and where dictations are sent: a backup from someone else must never change the destination.
+    /// where dictations are sent: a backup from someone else must never change the destination,
+    /// and the meeting consent: only whoever uses this Mac can give it.
     static func isMachineSetting(_ key: String) -> Bool {
         ["modelDirectory", "inputDeviceUID"].contains(key) || destinationSettings.contains(key)
-            || key.hasPrefix("customAPIKeyEndpoint") || key.hasPrefix("SU") || key.hasPrefix("NSWindow Frame")
+            || key.hasPrefix("customAPIKeyEndpoint") || key.hasPrefix("SU") || key.hasPrefix("NSWindow Frame") || key.hasPrefix("meetingConsent")
     }
     /// Literal keys keep Retention Foundation-only; check_routes ties them to `RouteSettings.Key` and `Prefs`.
     static let destinationSettings: Set<String> = [
@@ -352,9 +356,10 @@ enum DataBackup {
         return settings
     }
 
-    /// The backup's settings, keeping this Mac's machine settings.
+    /// The backup's settings, keeping this Mac's machine settings. The backup can turn "Keep meeting audio" on,
+    /// so the consent for kept audio is asked again even when this Mac had it.
     static func merged(backup: [String: Any], current: [String: Any]) -> [String: Any] {
-        backup.filter { !isMachineSetting($0.key) }.merging(current.filter { isMachineSetting($0.key) }) { _, mine in mine }
+        backup.filter { !isMachineSetting($0.key) }.merging(current.filter { isMachineSetting($0.key) && $0.key != "meetingConsentAudioVersion" }) { _, mine in mine }
     }
 
     /// A backup is someone else's folder: a link inside it could point purge or writes outside Murmur's storage.

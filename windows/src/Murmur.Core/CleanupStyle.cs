@@ -79,6 +79,7 @@ public static class SettingsSearchKeywords
     static readonly Dictionary<string, string> Extra = new()
     {
         ["Cleanup style"] = "tidy faithful natural strict polish professional tone rewrite rules filler um uh spoken corrections backtrack lists numbered punctuation capitals commands numbers digits",
+        ["Keep meeting audio"] = "save recording sound retention privacy storage",
     };
 
     public static bool Matches(string title, string query) =>
