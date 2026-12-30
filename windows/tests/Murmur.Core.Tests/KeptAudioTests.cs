@@ -235,6 +235,8 @@ public sealed class KeptAudioTests : IDisposable
         var id = Record(recorder, () => { recorder.SetPersists(false); Assert.False(recorder.LiveKeepsAudio); });
         Drain(() => recorder.Meetings[0].Lines.Count == 2);
         Assert.Equal(id, recorder.Meetings[0].Id);
+        var unsaved = Record(recorder); // a meeting after the switch leaves nothing on disk
+        Assert.False(File.Exists(Path.Combine(Saved, unsaved + ".json")));
         Assert.Empty(Files(id));
         Assert.Empty(recorder.Kept);
     }

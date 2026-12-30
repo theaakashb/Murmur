@@ -18,9 +18,13 @@ function Get-Named([string]$name) {
     $byName = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $name)
     @([Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $byProcess) | ForEach-Object { $_.FindAll('Descendants', $byName) } | ForEach-Object { $_ })
 }
+# One look can miss an element while the window changes, so nothing is read from a single look.
+function Get-One([string]$name) {
+    Wait-For "`"$name`" is shown" { $script:one = @(Get-Named $name); $one.Count -gt 0 }
+    $one[0]
+}
 function Invoke-Named([string]$name) {
-    Wait-For "`"$name`" is shown" { (Get-Named $name).Count -gt 0 }
-    (Get-Named $name)[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    (Get-One $name).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 function Save-Screen([string]$name) {
     if (!$Screenshots) { return }
@@ -59,11 +63,11 @@ try {
     # Under the note: 24 times, each beside its own play button, on as many rows as they need.
     Wait-For 'the cited times are shown' { (Get-Named 'Cited line at 1:55').Count -eq 1 }
     Save-Screen 'kept-audio-notes'
-    $window = (Get-Named 'Meeting detail')[0].Current.BoundingRectangle
+    $window = (Get-One 'Meeting detail').Current.BoundingRectangle
     $tops = @()
     foreach ($n in 0..23) {
         $clock = '{0}:{1:00}' -f [math]::Floor($n * 5 / 60), ($n * 5 % 60)
-        $cite = (Get-Named "Cited line at $clock")[0].Current.BoundingRectangle; $play = (Get-Named "Play from $clock")[0].Current.BoundingRectangle
+        $cite = (Get-One "Cited line at $clock").Current.BoundingRectangle; $play = (Get-One "Play from $clock").Current.BoundingRectangle
         if ($play.Right -gt $cite.Left + 1 -or $cite.Left - $play.Right -gt 12 -or [math]::Abs(($play.Top + $play.Bottom) - ($cite.Top + $cite.Bottom)) -gt 6) { throw "FAIL: the play button of $clock is not beside it: $play and $cite" }
         if ($cite.Right -gt $window.Right) { throw "FAIL: $clock is outside the window" }
         $tops += [math]::Round($cite.Top)
@@ -81,15 +85,17 @@ try {
                 $minutes, $seconds = $clock -split ':'
                 $from = [int]$minutes * 60 + [int]$seconds
                 Wait-For "$tab plays from $clock" {
-                    $script:position = (Get-Named "Position in the meeting’s audio")[0].GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern).Current.Value
+                    $script:position = (Get-One "Position in the meeting’s audio").GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern).Current.Value
                     $position -gt $from + 0.5 -and $position -lt $from + 5
                 } 15
-                Assert ((Get-Named 'Pause').Count -eq 1 -and (Get-Named "Play from $clock").Count -eq 0) "${tab}: the audio plays from $clock (now at $([math]::Round($position, 1)) s) and only that button shows Pause"
+                Wait-For "only the button of $clock shows Pause" { (Get-Named 'Pause').Count -eq 1 -and (Get-Named "Play from $clock").Count -eq 0 } 3
+                Assert $true "${tab}: the audio plays from $clock (now at $([math]::Round($position, 1)) s) and only that button shows Pause"
             }
             if ($tab -eq 'Transcript') { Save-Screen 'kept-audio-transcript' }
         }
         Wait-For 'the button turns back to Play when its line ends' { (Get-Named 'Play from 1:30').Count -eq 1 } 10
-        Assert ((Get-Named "Pause the meeting’s audio").Count -eq 1) 'the audio goes on after the line'
+        $null = Get-One "Pause the meeting’s audio"
+        Assert $true 'the button turns back to Play when its line ends, and the audio goes on'
         Invoke-Named "Pause the meeting’s audio"
         Wait-For 'the audio pauses' { (Get-Named "Play the meeting’s audio").Count -eq 1 }
     } else {
