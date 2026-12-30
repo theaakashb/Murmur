@@ -1053,11 +1053,18 @@ extension ProcessingChecks {
                 } else {
                     accepted.append(("my kids love dot io games", "My kids love io games."))
                 }
-                // The rules leave this everyday ending as words. Local Professional's existing
-                // expansion check holds both spellings, even the correct one.
-                let spelled = ("the domain example dot com is taken", "The domain example.com is taken.")
-                if shape.checksProfessional && options.professional { rejected.append(spelled) }
-                else { accepted.append(spelled) }
+                // The rules leave an everyday ending as words, and the model may write the site it was said as.
+                accepted += [("the domain example dot com is taken", "The domain example.com is taken."),
+                             ("my favorite site is example dot com", "My favorite site is example.com."),
+                             ("we host it on example dot net", "We host it on example.net."),
+                             ("our landing page lives at cedar dot com now", "Our landing page lives at cedar.com now."),
+                             ("please email the team about acme dot com before Friday", "Please email the team about Acme.com before Friday."),
+                             ("the new site acme dot com goes live tomorrow", "The new site, Acme.com, goes live tomorrow."),
+                             ("we host it on acme dot com", "We host it on acme.com."),
+                             ("we use dot net and host on example dot com", "We use .NET and host on example.com."),
+                             ("we moved from acme dot net to acme dot com", "We moved from acme dot net to acme.com."),
+                             ("what's the domain? example dot com", "What's the domain? Example.com."),
+                             ("our new site is cedar lake dot com", "Our new site is CedarLake.com.")]
                 let changed = ("the domain example dot com is taken", "The domain example.org is taken.")
                 if guarded || (shape.checksProfessional && options.professional) { rejected.append(changed) }
                 else { accepted.append(changed) }

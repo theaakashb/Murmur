@@ -492,6 +492,18 @@ enum CleanupGuard {
         [spoken] + ["(?i)\\bdot (?=(?:\(endings))\\b)", "(?i) dot (?=(?:\(endings))\\b)"].map { spoken.replacingOccurrences(of: $0, with: ".", options: .regularExpression) }
     }
 
+    /// The transcript with each site the output writes ("example.com", ".NET") written the same way where it was
+    /// said as words ("example dot com"), so comparing words sees a spelling, not an inserted or missing word.
+    static func writingSites(_ raw: String, as cleaned: String) -> String {
+        // Longest first: "example.net" before a bare ".net".
+        siteNames(cleaned).sorted { ($0.count, $0) > ($1.count, $1) }.reduce(raw) { text, site in
+            let parts = site.components(separatedBy: ".")
+            // A name of several words may be joined: "cedar lake dot com" -> "CedarLake.com".
+            let name = parts[0].map { NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: " ?")
+            return text.replacingOccurrences(of: "(?i)(?<![\\w.-])\(name)\(name.isEmpty ? "" : " ")dot \(parts[1])(?![\\w-])", with: site, options: .regularExpression)
+        }
+    }
+
     /// A trusted rewrite may drop a guessed site entirely, but substituting a different site
     /// or domain ending still counts as an insertion. Include sites the rules left as words.
     static func introducesSite(raw: String, cleaned: String) -> Bool {
@@ -541,15 +553,10 @@ enum CleanupGuard {
         guard result != .pass, options.spoken else { return result }
         // "dot net" or "dot com" the rules keep as words, which a model may write as ".NET" or "example.com".
         let spoken = RuleCleaner.spokenCommands(raw)
-        let forms = siteForms(spoken)
+        // A different site ("example.org") or a dropped "dot" ("I drew a net pattern") leaves the words as said.
+        let forms = [spoken, writingSites(spoken, as: cleaned)]
         var spokenOptions = options; spokenOptions.spoken = false
-        // A rewritten form passes only with every name it creates in the output, in any case (".NET"):
-        // never a different site ("example.org") or a dropped "dot" ("I drew a net pattern").
-        let before = siteNames(spoken)
-        func kept(_ form: String) -> Bool {
-            siteNames(form).subtracting(before).allSatisfy { cleaned.range(of: "(?i)(?<![\\w.])" + NSRegularExpression.escapedPattern(for: $0) + "(?![\\w-])", options: .regularExpression) != nil }
-        }
-        return Set(forms).contains { $0 != raw && ($0 == spoken || kept($0)) && check(raw: $0, cleaned: cleaned, options: spokenOptions, allowedTerms: allowedTerms, soundsLike: soundsLike) == .pass } ? .pass : result
+        return Set(forms).contains { $0 != raw && check(raw: $0, cleaned: cleaned, options: spokenOptions, allowedTerms: allowedTerms, soundsLike: soundsLike) == .pass } ? .pass : result
     }
 
     private static func checkWords(raw: String, cleaned: String, options: CleanupOptions, allowedTerms: [String],
