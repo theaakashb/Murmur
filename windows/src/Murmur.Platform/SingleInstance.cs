@@ -19,6 +19,18 @@ public sealed class SingleInstance : IDisposable
         IsFirst = first;
     }
 
+    /// <summary>Whether a Murmur with this name runs now, without becoming it.</summary>
+    public static bool IsRunning(string name)
+    {
+        try
+        {
+            if (!Mutex.TryOpenExisting(name, out var running)) return false;
+            running.Dispose();
+            return true;
+        }
+        catch (UnauthorizedAccessException) { return true; } // it exists, started as administrator
+    }
+
     /// <summary>For a later start: signals the running one and lets it take the foreground, a right Windows gives only to the process the person just opened.</summary>
     public void AskToOpen()
     {

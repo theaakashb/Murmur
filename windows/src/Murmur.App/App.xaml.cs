@@ -60,6 +60,13 @@ public partial class App : Application
         catch (Exception e) { CrashLog.Write(e); throw; }
     }
 
+    /// <summary>One name per data folder.</summary>
+    internal static string InstanceName()
+    {
+        var dataDir = Environment.GetEnvironmentVariable("MURMUR_DATA_DIR");
+        return string.IsNullOrWhiteSpace(dataDir) ? @"Local\Murmur.App" : @"Local\Murmur.App.Test." + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(dataDir))))[..16];
+    }
+
     void Launch()
     {
         // Development aid: --bubble-demo <state> <seconds> [light|dark] shows the real pill window for a while and exits. Its own mutex, no services, no data folder, no clipboard.
@@ -76,8 +83,7 @@ public partial class App : Application
             return;
         }
         var dataDir = Environment.GetEnvironmentVariable("MURMUR_DATA_DIR");
-        var name =string.IsNullOrWhiteSpace(dataDir) ? @"Local\Murmur.App" : @"Local\Murmur.App.Test." + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(dataDir))))[..16];
-        instance = new SingleInstance(name);
+        instance = new SingleInstance(InstanceName());
         if (!instance.IsFirst) { instance.AskToOpen(); Environment.Exit(0); }
 
         var queue = DispatcherQueue.GetForCurrentThread();

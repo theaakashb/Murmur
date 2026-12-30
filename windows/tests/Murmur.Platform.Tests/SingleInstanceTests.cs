@@ -32,6 +32,14 @@ public sealed class SingleInstanceTests
     }
 
     [Fact]
+    public void IsRunningOnlyWhileOneRuns()
+    {
+        Assert.False(SingleInstance.IsRunning(name));
+        using (new SingleInstance(name)) Assert.True(SingleInstance.IsRunning(name));
+        Assert.False(SingleInstance.IsRunning(name));
+    }
+
+    [Fact]
     public void AnotherNameStaysSeparate()
     {
         using var opened = new SemaphoreSlim(0);
