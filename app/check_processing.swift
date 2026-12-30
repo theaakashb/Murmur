@@ -1064,7 +1064,12 @@ extension ProcessingChecks {
                              ("we use dot net and host on example dot com", "We use .NET and host on example.com."),
                              ("we moved from acme dot net to acme dot com", "We moved from acme dot net to acme.com."),
                              ("what's the domain? example dot com", "What's the domain? Example.com."),
-                             ("our new site is cedar lake dot com", "Our new site is CedarLake.com.")]
+                             ("our new site is cedar lake dot com", "Our new site is CedarLake.com."),
+                             ("our new site is cedar lake dot com", "Our new site is cedar-lake.com."),
+                             ("the shop at shop dot example dot com is down", "The shop at shop.example.com is down."),
+                             ("the backup log is server dot log", "The backup log is server.log.")]
+                // The rules name "lake.io" from the last word alone; a trusted model may join both words.
+                if !guarded { accepted.append(("our new site is cedar lake dot io", "Our new site is cedarlake.io.")) }
                 let changed = ("the domain example dot com is taken", "The domain example.org is taken.")
                 if guarded || (shape.checksProfessional && options.professional) { rejected.append(changed) }
                 else { accepted.append(changed) }

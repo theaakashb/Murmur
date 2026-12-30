@@ -481,15 +481,12 @@ enum CleanupGuard {
         return (ma, mb)
     }
 
-    private static let endings = SpokenNames.domainEndings.sorted().joined(separator: "|")
-    private static let sitePattern = try! NSRegularExpression(pattern: "(?i)(?<![\\w.])[\\w-]*\\.(?:\(endings))\\b")
+    /// Endings the rules may leave as words ("server dot log", "example dot com"), and every other site ending.
+    private static let endings = SpokenNames.domainEndings.union(SpokenNames.everydayEndings).sorted().joined(separator: "|")
+    private static let sitePattern = try! NSRegularExpression(pattern: "(?i)(?<![\\w.])[\\w-]*(?:\\.[\\w-]+)*\\.(?:\(endings))\\b")
 
     private static func siteNames(_ s: String) -> Set<String> {
         Set(sitePattern.matches(in: s, range: NSRange(s.startIndex..., in: s)).map { String(s[Range($0.range, in: s)!]).lowercased() })
-    }
-
-    private static func siteForms(_ spoken: String) -> [String] {
-        [spoken] + ["(?i)\\bdot (?=(?:\(endings))\\b)", "(?i) dot (?=(?:\(endings))\\b)"].map { spoken.replacingOccurrences(of: $0, with: ".", options: .regularExpression) }
     }
 
     /// The transcript with each site the output writes ("example.com", ".NET") written the same way where it was
@@ -498,17 +495,17 @@ enum CleanupGuard {
         // Longest first: "example.net" before a bare ".net".
         siteNames(cleaned).sorted { ($0.count, $0) > ($1.count, $1) }.reduce(raw) { text, site in
             let parts = site.components(separatedBy: ".")
-            // A name of several words may be joined: "cedar lake dot com" -> "CedarLake.com".
-            let name = parts[0].map { NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: " ?")
-            return text.replacingOccurrences(of: "(?i)(?<![\\w.-])\(name)\(name.isEmpty ? "" : " ")dot \(parts[1])(?![\\w-])", with: site, options: .regularExpression)
+            // A name of several words may be joined: "cedar lake dot com" -> "CedarLake.com" or "cedar-lake.com".
+            let name = parts[0].map { $0 == "-" ? "[ -]" : NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: " ?")
+            let spoken = (name.isEmpty ? [] : [name]) + parts.dropFirst().map { "dot " + NSRegularExpression.escapedPattern(for: $0) }
+            return text.replacingOccurrences(of: "(?i)(?<![\\w.-])" + spoken.joined(separator: " ") + "(?![\\w-])", with: site, options: .regularExpression)
         }
     }
 
     /// A trusted rewrite may drop a guessed site entirely, but substituting a different site
     /// or domain ending still counts as an insertion. Include sites the rules left as words.
     static func introducesSite(raw: String, cleaned: String) -> Bool {
-        let sites = siteNames(cleaned)
-        return !sites.isEmpty && !sites.isSubset(of: siteForms(raw).flatMap(siteNames))
+        !siteNames(cleaned).isSubset(of: siteNames(writingSites(raw, as: cleaned)))
     }
 
     /// Compare a missing guess with the spoken words. Literal sites, led sites, files and
