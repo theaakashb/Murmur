@@ -25,7 +25,7 @@ The run folder `C:\src\harness-run-<timestamp>` holds `results.json`, `summary.t
 | `Driver/` | Session-1 UI driver: launches each target, presses Right Ctrl with `SendInput`, reads back through UI Automation, watches the clipboard, reads Win+V history. |
 | `pages/textarea.html` | The `file://` page with a `<textarea>` that Edge opens. |
 | `run-exit.ps1` | Builds, starts the fake provider, writes `settings.json` (Custom Provider on the fake for transcription and cleanup, Polish on, `automaticInsertion` on, `shortcut` `right-ctrl`), launches `Murmur.exe` with `MURMUR_DATA_DIR`, `MURMUR_SYNTHETIC_AUDIO`, `MURMUR_TEST_EVENTS=1` through a launcher `.cmd` in session 1, runs the driver, collects results, cleans up. |
-| `second-start.ps1` | Starts the published app twice per throwaway data folder and checks which window of the running one comes up. Runs in the hosted Windows port check. |
+| `second-start.ps1` | Starts the published app twice per throwaway data folder and checks which window of the running one comes up, and what a start says when Windows refuses it the lock. Runs in the hosted Windows port check. |
 | `StubApp/` | A stand-in `Murmur.exe` that implements the three test hooks, only to test the harness itself before the real app exists. Not part of the exit run. `-AppExe StubApp\bin\Release\net10.0-windows10.0.19041.0\Murmur.exe` runs the whole harness against it. |
 
 Targets: Notepad (7 dictations), Edge textarea (7), VS Code with a new untitled file (6). VS Code is the Electron app; a second Electron app was not added.
