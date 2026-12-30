@@ -481,10 +481,11 @@ final class KeyboardModel: ObservableObject {
             // A Control-started recording that already finished and is processing: wait for its result like a
             // request the keyboard started. With the prototype off, only a recording in flight is adopted,
             // unless the go-back screen started it for the keyboard the user is returning to.
-            guard coldStartEnabled() || r.goBack == true else { return "Control Center recording is off" }
+            // The heartbeat first: reading the switch can wait seconds on the system, and `s` was read before that.
             guard let seen = s.updatedAt else { return "no session heartbeat" }
             let age = Date().timeIntervalSince(seen)
             guard age < Self.sessionFreshness else { return String(format: "session heartbeat stale %.1fs", age) }
+            guard r.goBack == true || coldStartEnabled() else { return "Control Center recording is off" }
         }
         return nil
     }
@@ -533,7 +534,7 @@ final class KeyboardModel: ObservableObject {
         if req.field == nil {
             // Adopting a fieldless result after the fact belongs to the Control Center prototype; with the flag
             // off a fieldless request is left alone, as before, unless the go-back screen started it.
-            guard coldStartEnabled() || req.goBack == true else {
+            guard req.goBack == true || coldStartEnabled() else {
                 noteAdoptionBlock("Control Center recording is off", id: req.id, store: store)
                 return
             }
