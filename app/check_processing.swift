@@ -1026,6 +1026,8 @@ extension ProcessingChecks {
                                ("run app slash check dot sh", "Run App/check.sh.", "Run app/check.sh."),
                                ("run check dot sh", "Run Check.sh.", "Run check.sh."), ("run check dot sh", "Run check.SH.", "Run check.sh."),
                                ("run main dot py", "Run Main.py.", "Run main.py."), ("report dot pdf is attached", "Report.pdf is attached.", "report.pdf is attached."),
+                               ("main dot js throws an error", "Main.js throws an error.", "main.js throws an error."),
+                               ("our staging site is test dot cedar dot io", "Our staging site is test.cedar.io.", "Our staging site is test.cedar.io."),
                                ("they all play dot io games and edit config dot json", "They all play the io games and edit Config.json.", "They all play the io games and edit config.json.")]
                 // A joined name never swallows a negation.
                 rejected += [("we have no table dot com account", "We have notable.com account."),

@@ -520,12 +520,15 @@ enum CleanupGuard {
     }
 
     /// The output with the transcript's case for each file name and path that differs only in case ("Check.sh" for
-    /// "check.sh"). Sites and ".js" names keep the model's: "Cedar.io", "Node.js" are products as well as names.
+    /// "check.sh"). Sites, and ".js" names inside a sentence, keep the model's: "Cedar.io", "Node.js" are products as well as names.
+    /// At a sentence start a capital says nothing about the name ("Main.js throws an error").
     static func restoringNames(_ cleaned: String, from raw: String) -> String {
         let written = Dictionary(grouping: Set(CleanupText.tokenize(raw).filter { $0.kind == .word && SpokenNames.isWritten($0.text) }.map(\.text)), by: { $0.lowercased() })
         guard !written.isEmpty else { return cleaned }
-        return CleanupText.render(CleanupText.tokenize(cleaned).map { token in
-            guard token.kind == .word, let names = written[token.lower], names.count == 1, !SpokenNames.ignoresCase(token.lower) else { return token }
+        let tokens = CleanupText.tokenize(cleaned)
+        return CleanupText.render(tokens.enumerated().map { i, token in
+            guard token.kind == .word, let names = written[token.lower], names.count == 1,
+                  !SpokenNames.ignoresCase(token.lower) || (token.lower.hasSuffix(".js") && CleanupText.isSentenceStart(tokens, i)) else { return token }
             return CleanupToken(kind: .word, text: names[0])
         })
     }
