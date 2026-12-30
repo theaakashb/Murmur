@@ -343,6 +343,39 @@ final class AudioRecoveryTests: XCTestCase {
         XCTAssertEqual(r.store.pending?.failure, "Murmur stopped: another app took the microphone.")
     }
 
+    // MARK: Cancel
+
+    /// Audio that Cancel could not delete stays on the phone, so Home must say so.
+    func testCancelSaysSoWhenTheRecordingCannotBeDeleted() async throws {
+        let r = rig()
+        try await r.session.start()
+        await r.session.beginDictation(source: .app)
+        let recording = try XCTUnwrap(try r.archive.recordings().first)
+        // A read-only folder: its files can be listed but not removed.
+        let folder = r.archive.directory.path
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder) }
+
+        r.session.cancelDictation()
+        await r.session.recoveryScanned()
+        XCTAssertEqual(try r.archive.recordings(), [recording], "the delete was expected to fail")
+        XCTAssertNotNil(r.session.lastError, "the canceled audio was kept without a word")
+        XCTAssertEqual(r.session.state, .listening)
+    }
+
+    func testCancelDeletesTheRecordingWithoutAnError() async throws {
+        let r = rig()
+        try await r.session.start()
+        await r.session.beginDictation(source: .app)
+        XCTAssertEqual(try r.archive.recordings().count, 1)
+
+        r.session.cancelDictation()
+        await r.session.recoveryScanned()
+        XCTAssertEqual(try r.archive.recordings(), [])
+        XCTAssertNil(r.session.lastError)
+        XCTAssertEqual(r.session.state, .listening)
+    }
+
     // MARK: Route changes
 
     func testRouteChangeRestartsCaptureOnceAndKeepsDictation() async throws {

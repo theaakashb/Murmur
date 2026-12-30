@@ -480,7 +480,7 @@ final class ListeningSession: ObservableObject {
             else { tellKeyboard(request: r, "Recording canceled.") }
         }
         _ = audio.endCapture()
-        if let id = recordingID { try? archive.discard(id); recordingID = nil; refreshRecovery() }
+        if let id = recordingID { recordingID = nil; releaseRecording(id) }
         // A Control start that opened the session itself ends with its canceled recording: audio off, no activity.
         // Leaving it "ready" would keep an active audio session with no Live Activity right after the start intent
         // returned, which iOS ends the app for.
