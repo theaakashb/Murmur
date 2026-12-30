@@ -3,6 +3,11 @@
 param([Parameter(Mandatory)][string]$Exe, [string]$Screenshots)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
+Add-Type -Namespace Murmur -Name Pill -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern System.IntPtr FindWindowW(string cls, string title);
+[DllImport("user32.dll")] static extern bool IsWindowVisible(System.IntPtr window);
+public static bool Shown() { return IsWindowVisible(FindWindowW("MurmurPillWindow", null)); }
+'@
 $root = Join-Path ([IO.Path]::GetTempPath()) "murmur-kept-audio-$([guid]::NewGuid().ToString('N'))"
 $env:MURMUR_TEST_EVENTS = '1'
 $env:MURMUR_DATA_DIR = $root
@@ -101,10 +106,13 @@ try {
     } else {
         Write-Host '::warning::No sound output on this machine: playing a line was not checked'
         Invoke-Named 'Transcript'
+        Assert (![Murmur.Pill]::Shown()) 'no message is up before Play'
         Invoke-Named 'Play from 0:20'
-        Wait-For 'the app says that the audio could not be played' { (Get-Named "This meeting's audio could not be played.").Count -gt 0 }
+        # The pill draws its text itself, so UI Automation cannot read it: the screenshot shows what it says.
+        Wait-For 'a message says that the audio could not be played' { [Murmur.Pill]::Shown() } 10
+        Save-Screen 'kept-audio-no-output'
         Wait-For 'the button shows Play again' { (Get-Named 'Play from 0:20').Count -eq 1 -and (Get-Named 'Pause').Count -eq 0 }
-        Save-Screen 'kept-audio-transcript'
+        Assert $true 'without a sound output a message comes up and the button shows Play again'
     }
 
     # Deleting the audio leaves the transcript.
