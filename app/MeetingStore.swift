@@ -27,7 +27,7 @@ struct MeetingStore {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
     /// Newest first. A file that cannot be read moves to `unreadable/` (still expiring by date) so one
-    /// damaged meeting cannot hide the rest.
+    /// damaged meeting cannot hide the rest. Its new name starts with the meeting's id, which `ids()` reads back.
     func meetings() throws -> [Meeting] {
         var found: [Meeting] = []
         for url in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isSymbolicLinkKey]) where url.pathExtension == "json" {
@@ -37,14 +37,19 @@ struct MeetingStore {
                 found.append(meeting); continue
             }
             try FileManager.default.createDirectory(at: unreadable, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            try FileManager.default.moveItem(at: url, to: unreadable.appendingPathComponent(UUID().uuidString + ".json"))
+            let id = url.deletingPathExtension().lastPathComponent
+            let name = (UUID(uuidString: id) == nil ? "" : id + ".") + UUID().uuidString + ".json"
+            try FileManager.default.moveItem(at: url, to: unreadable.appendingPathComponent(name))
         }
         return found.sorted { $0.recordedAt > $1.recordedAt }
     }
     var unreadable: URL { directory.appendingPathComponent("unreadable", isDirectory: true) }
-    /// Every meeting on disk, without reading the files.
+    /// Every meeting on disk, the damaged ones in `unreadable/` included, without reading the files.
     func ids() throws -> Set<String> {
-        Set(try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).filter { $0.pathExtension == "json" }.map { $0.deletingPathExtension().lastPathComponent })
+        let fm = FileManager.default
+        var files = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        if !FileLinks.isLink(unreadable), fm.fileExists(atPath: unreadable.path) { files += try fm.contentsOfDirectory(at: unreadable, includingPropertiesForKeys: nil) }
+        return Set(files.filter { $0.pathExtension == "json" }.map { String($0.lastPathComponent.prefix { $0 != "." }) })
     }
     func exists(_ id: String) -> Bool { FileManager.default.fileExists(atPath: directory.appendingPathComponent(id + ".json").path) }
     func delete(_ id: String) throws { try FileManager.default.removeItem(at: try file(id)) }
