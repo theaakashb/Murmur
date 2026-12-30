@@ -14,6 +14,7 @@ public sealed class WarmRunner : IDisposable
 {
     readonly SemaphoreSlim gate = new(1, 1);
     readonly int readySeconds, readyWithVocabularySeconds, readyRunnerSeconds, requestSeconds;
+    internal int RequestLimit(HelperLaunch launch) => launch.RunnerFlag is null ? requestSeconds : ModelHelper.RequestTimeoutSeconds;
     Process? process;
     string? key;
     bool requestedGpu, usingGpu;
@@ -22,7 +23,7 @@ public sealed class WarmRunner : IDisposable
     /// <summary>Called after each start with vocabulary arguments: true when the helper could not load dictionary support (it then transcribes without it).</summary>
     public Action<bool>? OnDictionaryStatus { get; set; }
 
-    public WarmRunner(int readySeconds = 60, int readyWithVocabularySeconds = 120, int requestSeconds = ModelHelper.RequestTimeoutSeconds, int readyRunnerSeconds = 180)
+    public WarmRunner(int readySeconds = 60, int readyWithVocabularySeconds = 120, int requestSeconds = ModelHelper.EnglishRequestTimeoutSeconds, int readyRunnerSeconds = 180)
     {
         this.readySeconds = readySeconds; this.readyWithVocabularySeconds = readyWithVocabularySeconds; this.readyRunnerSeconds = readyRunnerSeconds; this.requestSeconds = requestSeconds;
     }
@@ -65,7 +66,7 @@ public sealed class WarmRunner : IDisposable
                 {
                     await p.StandardInput.WriteLineAsync(line.AsMemory(), ct).ConfigureAwait(false);
                     await p.StandardInput.FlushAsync(ct).ConfigureAwait(false);
-                    if (await ReadLineAsync(p, requestSeconds, ct).ConfigureAwait(false) is { } answer &&
+                    if (await ReadLineAsync(p, RequestLimit(launch), ct).ConfigureAwait(false) is { } answer &&
                         (!usingGpu || ModelHelper.StringField(Parse(answer), "error") != "transcription failed")) return answer;
                 }
                 catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException or OperationCanceledException) { }

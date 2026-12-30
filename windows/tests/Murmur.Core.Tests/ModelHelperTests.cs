@@ -96,6 +96,14 @@ public class ModelHelperTests
     }
 
     [Fact]
+    public void AStuckEnglishHelperIsGivenUpAfterSixtySecondsAndASlowerModelAfterThreeHundred()
+    {
+        using var runner = new WarmRunner();
+        Assert.Equal(60, runner.RequestLimit(HelperLaunch.Make(ModelFolder())!));
+        Assert.Equal(300, runner.RequestLimit(new HelperLaunch("models", [], "key", Model: LocalSpeechModel.WhisperTurbo)));
+    }
+
+    [Fact]
     public async Task WarmRunnerRejectsAnOversizedAnswerAndAHelperThatIsNeverReady()
     {
         if (OperatingSystem.IsWindows()) return;
