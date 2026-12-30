@@ -445,6 +445,8 @@ import Carbon.HIToolbox
         for use in GuideText.uses {
             precondition(ProcessingCoordinator.localRules(use.samples[0], terms: [], options: CleanupStyle.tidy.options).text == use.samples[1], "the stored Tidy sample is the rules' output: \(use.key)")
         }
+        // The rules drop the commas around a filler inside a sentence, so the notes sample keeps its filler at the start.
+        precondition(GuideText.use("notes").samples[1] == "Idea, what if the onboarding just asks one question first?", "the Tidy notes sample reads as one clean sentence")
         // Without English dictation nothing is cleaned: Tidy is the only offer and previews the words as spoken.
         let keptLanguages = controller.dictationLanguages
         controller.dictationLanguages = ["hi"]
