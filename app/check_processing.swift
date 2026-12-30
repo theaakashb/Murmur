@@ -1077,6 +1077,7 @@ extension ProcessingChecks {
                              ("we are moving the api from python to node dot js this month", "We are moving the API from Python to Node.js this month."),
                              ("the new page is built with vue dot js", "The new page is built with Vue.js."),
                              ("look at docs dot example dot com slash setup before the call", "Look at docs.example.com/setup before the call."),
+                             ("look at docs dot example dot com before the call", "Look at docs.example.com before the call."),
                              ("the page at docs dot example dot com slash guide is wrong", "The page at docs.example.com/guide is wrong."),
                              ("our site is example dot com dot au", "Our site is example.com.au."),
                              ("look at sample dot test dot ts", "Look at sample.test.ts."), ("look at check dot sh", "Look at check.sh."),
@@ -1115,7 +1116,7 @@ extension ProcessingChecks {
         }
         try p.deleteEntry(id: boost.id)
         settings.options = CleanupOptions(fillers: true, punctuation: true, spoken: true); try p.update(settings, persist: false)
-        for (raw, name) in [("look at docs dot example dot com slash setup", "docs dot example dot com slash setup"), ("jane at the rate mail dot example dot com", "mail dot example dot com"),
+        for (raw, name) in [("look at docs dot example dot com slash setup", "docs.example.com/setup"), ("look at docs dot example dot com", "docs dot example dot com"), ("jane at the rate mail dot example dot com", "mail dot example dot com"),
                             ("look at sample dot test dot ts", "sample.test.ts"), ("look at check dot sh", "check.sh")] {
             check(text(p.process(raw)).contains(name), "after at, a name is written whole or not at all: \(raw) -> \(text(p.process(raw)))")
         }

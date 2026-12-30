@@ -809,7 +809,8 @@ extension RuleCleaner {
             if start == k { k += 1; continue }
             let domain = SpokenNames.domainEndings.contains(segs.last!) && !SpokenNames.fileExtensions.contains(segs.last!)
             // "name at the rate gmail dot com" is an email address: all of it stays, never a part ("at docs dot example.com").
-            if domain, lower(start - 1).map({ ["rate", "sign", "at"].contains($0) }) ?? false { k = end + 1; continue }
+            // With a path it is a site: "look at example dot com slash pricing".
+            if domain, let at = lower(start - 1), ["rate", "sign"].contains(at) || (at == "at" && lower(end + 1) != "slash") { k = end + 1; continue }
             // An everyday ending ("the red dot app icon") counts only in a path or after a file verb: "open murmur dot app".
             // "dot net" and "dot com" are everyday too ("we use dot net core", "I mean dot com"); "go to" or "check out" leads to a site ("at" is an email).
             let before = start >= 1 && joined(start - 1) ? lower(start - 1) : nil, before2 = start >= 2 && joined(start - 2) ? lower(start - 2) : nil

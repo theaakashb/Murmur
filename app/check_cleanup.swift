@@ -1291,7 +1291,8 @@ struct ThrowingCleaner: Cleaner {
             ("our client hates example dot com", "our client hates example dot com"),
             ("the big problem is main dot swift", "the big problem is main.swift"),
             ("a quick look at check dot sh helps", "a quick look at check.sh helps"),
-            ("look at docs dot example dot com slash setup", "look at docs dot example dot com slash setup"),  // "at" before a site reads as email
+            ("look at docs dot example dot com slash setup", "look at docs.example.com/setup"),
+            ("look at docs dot example dot com today", "look at docs dot example dot com today"),  // "at" before a site without a path reads as email
             ("the same bug hits index dot html", "the same bug hits index.html"),
             ("from home I opened config dot json", "from home I opened config.json"),
             ("during the demo app dot swift crashed", "during the demo app.swift crashed"),
