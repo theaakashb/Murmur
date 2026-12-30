@@ -70,25 +70,36 @@ try {
     }
     Assert (@($tops | Select-Object -Unique).Count -gt 1) "24 cited times are on $(@($tops | Select-Object -Unique).Count) rows, each beside its play button and inside the window"
 
-    # From a cited time, then line by line in the transcript.
-    foreach ($tab in 'Notes', 'Transcript') {
-        Invoke-Named $tab
-        foreach ($clock in '0:20', '1:30') {
-            Invoke-Named "Play from $clock"
-            $minutes, $seconds = $clock -split ':'
-            $from = [int]$minutes * 60 + [int]$seconds
-            Wait-For "$tab plays from $clock" {
-                $script:position = (Get-Named "Position in the meeting’s audio")[0].GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern).Current.Value
-                $position -gt $from + 0.5 -and $position -lt $from + 5
-            } 15
-            Assert ((Get-Named 'Pause').Count -eq 1 -and (Get-Named "Play from $clock").Count -eq 0) "${tab}: the audio plays from $clock (now at $([math]::Round($position, 1)) s) and only that button shows Pause"
+    # Playing needs a sound output, which the hosted runners do not have; there the app must say so and show Play again.
+    $output = @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render' -ErrorAction SilentlyContinue | Where-Object { $_.GetValue('DeviceState') -eq 1 }).Count -gt 0
+    if ($output) {
+        # From a cited time, then line by line in the transcript.
+        foreach ($tab in 'Notes', 'Transcript') {
+            Invoke-Named $tab
+            foreach ($clock in '0:20', '1:30') {
+                Invoke-Named "Play from $clock"
+                $minutes, $seconds = $clock -split ':'
+                $from = [int]$minutes * 60 + [int]$seconds
+                Wait-For "$tab plays from $clock" {
+                    $script:position = (Get-Named "Position in the meeting’s audio")[0].GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern).Current.Value
+                    $position -gt $from + 0.5 -and $position -lt $from + 5
+                } 15
+                Assert ((Get-Named 'Pause').Count -eq 1 -and (Get-Named "Play from $clock").Count -eq 0) "${tab}: the audio plays from $clock (now at $([math]::Round($position, 1)) s) and only that button shows Pause"
+            }
+            if ($tab -eq 'Transcript') { Save-Screen 'kept-audio-transcript' }
         }
-        if ($tab -eq 'Transcript') { Save-Screen 'kept-audio-transcript' }
+        Wait-For 'the button turns back to Play when its line ends' { (Get-Named 'Play from 1:30').Count -eq 1 } 10
+        Assert ((Get-Named "Pause the meeting’s audio").Count -eq 1) 'the audio goes on after the line'
+        Invoke-Named "Pause the meeting’s audio"
+        Wait-For 'the audio pauses' { (Get-Named "Play the meeting’s audio").Count -eq 1 }
+    } else {
+        Write-Host '::warning::No sound output on this machine: playing a line was not checked'
+        Invoke-Named 'Transcript'
+        Invoke-Named 'Play from 0:20'
+        Wait-For 'the app says that the audio could not be played' { (Get-Named "This meeting's audio could not be played.").Count -gt 0 }
+        Wait-For 'the button shows Play again' { (Get-Named 'Play from 0:20').Count -eq 1 -and (Get-Named 'Pause').Count -eq 0 }
+        Save-Screen 'kept-audio-transcript'
     }
-    Wait-For 'the button turns back to Play when its line ends' { (Get-Named 'Play from 1:30').Count -eq 1 } 10
-    Assert ((Get-Named "Pause the meeting’s audio").Count -eq 1) 'the audio goes on after the line'
-    Invoke-Named "Pause the meeting’s audio"
-    Wait-For 'the audio pauses' { (Get-Named "Play the meeting’s audio").Count -eq 1 }
 
     # Deleting the audio leaves the transcript.
     Invoke-Named 'Delete Audio…'

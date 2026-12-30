@@ -17,6 +17,16 @@ public sealed class MeetingPlaybackTests : IDisposable
         SpeakerAudio.Finish(path);
     }
 
+    /// <summary>The hosted runners have none.</summary>
+    static bool HasOutputDevice
+    {
+        get
+        {
+            using var devices = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render");
+            return devices?.GetSubKeyNames().Any(name => { using var device = devices.OpenSubKey(name); return device?.GetValue("DeviceState") is 1; }) == true;
+        }
+    }
+
     static void Wait(Func<bool> until, string what)
     {
         for (var stop = DateTime.UtcNow.AddSeconds(20); !until(); Thread.Sleep(20)) if (DateTime.UtcNow > stop) Assert.Fail("timed out: " + what);
@@ -67,9 +77,9 @@ public sealed class MeetingPlaybackTests : IDisposable
         playback.Position = 20;
         Assert.Equal(20, playback.Position);
         playback.Play();
-        Wait(() => playback.Failed || playback.Position > 20.3, "the audio plays or the machine has no output device");
-        if (playback.Failed) { if (Environment.GetEnvironmentVariable("MURMUR_TEST_NOTES") is { Length: > 0 } notes) File.AppendAllText(notes, "playback failed: no output device?\n"); }
-        else
+        Wait(() => playback.Failed || playback.Position > 20.3, "the audio plays, or fails for lack of an output device");
+        Assert.Equal(HasOutputDevice, !playback.Failed);
+        if (HasOutputDevice)
         {
             Assert.InRange(playback.Position, 20.3, 23);
             Assert.InRange(playback.Seconds, 39.9, 40.1);
