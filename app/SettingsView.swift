@@ -224,8 +224,10 @@ struct SettingsView: View {
         }
     }
 
-    var setupComplete: Bool {
-        controller.microphoneAuthorized && controller.accessibilityAuthorized && controller.inputMonitoringAuthorized && controller.speechModelSatisfied
+    var setupComplete: Bool { canStartDictation && controller.accessibilityAuthorized }
+    /// Setup asks for all apps; starting a dictation needs only some.
+    var canStartDictation: Bool {
+        controller.microphoneAuthorized && controller.accessibilityStartsDictation && controller.inputMonitoringAuthorized && controller.speechModelSatisfied
     }
 
     @ViewBuilder var sidebar: some View {
@@ -406,7 +408,8 @@ struct SettingsView: View {
         }
         if !setupComplete {
             HStack {
-                Text(controller.accessibilityAuthorized && controller.inputMonitoringAuthorized
+                Text(canStartDictation ? "Murmur can type only in the apps you allowed. Allow all apps to dictate anywhere."
+                     : controller.accessibilityStartsDictation && controller.inputMonitoringAuthorized
                      ? (controller.speechModelSatisfied ? "Murmur needs the microphone before you can dictate." : "Murmur needs the microphone and its speech model before you can dictate.")
                      : "Accessibility and Input Monitoring are needed before Murmur can type for you.")
                     .font(WindowType.body(14))

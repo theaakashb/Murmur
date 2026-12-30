@@ -75,6 +75,7 @@ private struct BubbleView: View {
             Text(summary).font(.system(size: 12, weight: .medium)).fixedSize(horizontal: false, vertical: true)
                 .help(message).allowsHitTesting(false).accessibilityHidden(true)
             Spacer(minLength: 4)
+            if let app = controller.blockedApp { AllowAppButton(controller: controller, app: app) }
         }
         .padding(8).frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(RoundedRectangle(cornerRadius: 18))
@@ -83,6 +84,7 @@ private struct BubbleView: View {
         .accessibilityLabel(summary)
         .accessibilityHint("Open Murmur to view the full error.")
         .accessibilityAction { openError() }
+        .accessibilityActions { if let app = controller.blockedApp { AllowAppButton(controller: controller, app: app) } }
         .modifier(UtilityGlass(radius: 18))
     }
 
@@ -92,11 +94,25 @@ private struct BubbleView: View {
     }
 }
 
+/// The way out of a refusal in an app Murmur may not control: macOS's question for that app, or System Settings.
+private struct AllowAppButton: View {
+    let controller: AppController
+    let app: AccessibilityBlockedApp
+    var body: some View {
+        Button(app.actionTitle) { controller.requestAccessibility(for: app) }.controlSize(.small)
+            .accessibilityHint(app.bundleID == nil ? "Opens Accessibility in System Settings, where you can allow all apps" : "Asks to let Murmur control \(app.name)")
+    }
+}
+
 /// The dictation could not be pasted, so the bubble shows it with Copy. History and ⌃⌘V
 /// still work. The panel never becomes key, so clicking leaves the user's app in front.
 private struct PasteFailureCard: View {
     @ObservedObject var controller: AppController
     let failure: AppController.PasteFailure
+    private var hint: String {
+        if let app = controller.blockedApp, app.bundleID == nil { return "macOS can’t allow just this app. Allow all apps in System Settings." }
+        return "⌃⌘V pastes it too"
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
@@ -109,12 +125,9 @@ private struct PasteFailureCard: View {
             Text(failure.text).font(.system(size: 12)).lineLimit(3).truncationMode(.tail).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading).accessibilityLabel("Dictation: \(failure.text)")
             HStack {
-                Text("⌃⌘V pastes it too").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(hint).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
-                if let app = failure.allowApp {
-                    Button("Allow") { controller.requestAccessibility(forApp: app.bundleID) }.controlSize(.small)
-                        .accessibilityHint("Asks to let Murmur paste into \(app.name)")
-                }
+                if let app = controller.blockedApp { AllowAppButton(controller: controller, app: app) }
                 Button("Copy") { controller.copyPasteFailure() }.buttonStyle(.borderedProminent).controlSize(.small)
             }
         }
@@ -339,7 +352,7 @@ final class BubblePresenter {
         transition = UUID()
         atNotch = notch
         panel.alphaValue = 1
-        let width = editLabel != nil ? min(300, max(200, frame.width - 32)) : notch ? 72 + geo.notchInset : live ? min(420, max(240, frame.width - 32)) : minimal ? 80 : card != nil ? min(320, max(200, frame.width - 32)) : min(240, max(180, frame.width - 32))
+        let width = editLabel != nil ? min(300, max(200, frame.width - 32)) : notch ? 72 + geo.notchInset : live ? min(420, max(240, frame.width - 32)) : minimal ? 80 : card != nil || controller.blockedApp != nil ? min(320, max(200, frame.width - 32)) : min(240, max(180, frame.width - 32))
         let content = editLabel.map { AnyView(EditingBubble(controller: controller, label: $0)) } ?? (notch ? AnyView(HStack(spacing: 0) {
             VoiceBubbles(controller: controller, meter: controller.meter, phase: phase, ink: Palette.accent).scaleEffect(0.75).frame(width: 72, height: notchHeight)
             Color.clear.frame(width: geo.notchInset, height: notchHeight)

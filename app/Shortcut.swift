@@ -247,6 +247,8 @@ final class ShortcutListener {
     /// Main thread: a captured press and its release of `editBinding`.
     var onEditPress: (() -> Void)?
     var onEditRelease: (() -> Void)?
+    /// Main thread: a fresh press of `editBinding` while idle that went to the app in front, because no selection was readable there.
+    var onEditPassedThrough: (() -> Void)?
     private let editLock = NSLock()
     private var editHeld = false
     /// Timestamps of the events the tap swallowed, so the main thread acts on exactly those.
@@ -437,6 +439,8 @@ final class ShortcutListener {
             if type == .keyUp { onEditRelease?() } else if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { onEditPress?() }
             return
         }
+        if type == .keyDown, machine.state == .idle, let edit = editBinding, key == edit.keyCode, event.getIntegerValueField(.keyboardEventAutorepeat) == 0,
+           event.flags.intersection(CustomShortcut.relevant) == edit.modifiers { onEditPassedThrough?() }
         if type == .keyDown && key == Int64(kVK_Escape) {
             if !queued.isEmpty { cancelQueued(); return } // Cancels only the queued recording.
             if machine.state == .processing && event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { onEscapeWhileProcessing?() }

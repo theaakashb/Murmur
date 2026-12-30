@@ -34,7 +34,7 @@ extension SettingsView {
                     Button("Finish Dictation", action: controller.stopRecording).buttonStyle(InkButtonStyle(kind: .filled))
                 } else {
                     Button("Start Dictation", action: controller.startDictationFromHome).buttonStyle(InkButtonStyle(kind: .filled))
-                        .disabled(!setupComplete || controller.isBusy)
+                        .disabled(!canStartDictation || controller.isBusy)
                         .help("Murmur steps aside so your words go to the app you were using. Press the shortcut to finish.")
                 }
             }
