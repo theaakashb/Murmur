@@ -14,6 +14,14 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
         let dir = base.appendingPathComponent("history/meetings", isDirectory: true)
         let store = try MeetingStore(directory: dir)
         let audioRoot = base.appendingPathComponent("retry-audio/meetings", isDirectory: true)
+        let keptRoot = base.appendingPathComponent("meeting-audio", isDirectory: true)
+        /// A meeting's kept audio, as if already compressed.
+        func keep(_ id: String) throws -> URL {
+            try fm.createDirectory(at: keptRoot, withIntermediateDirectories: true)
+            let url = KeptAudio.compressed(keptRoot, meeting: id)
+            try Data([1]).write(to: url)
+            return url
+        }
 
         var meeting = Meeting(id: UUID().uuidString, recordedAt: Date(), source: MeetingSource(name: "Zoom", bundleID: "us.zoom.xos"))
         meeting.finished = true
@@ -21,46 +29,69 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
         let chunk = MeetingAudio.folder(audioRoot, meeting: meeting.id).appendingPathComponent(MeetingAudio.name(.me, start: 0))
         try fm.createDirectory(at: chunk.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data([1]).write(to: chunk)
+        let audio = try keep(meeting.id)
 
         let recorder = MeetingRecorder(defaults: UserDefaults(suiteName: "murmur-meeting-reload-\(UUID().uuidString)")!)
-        recorder.wire(.init(store: store, audioRoot: audioRoot, persists: true, applyDictionary: { $0 }, notesRoute: { nil },
+        recorder.wire(.init(store: store, audioRoot: audioRoot, keptAudio: (keptRoot, { false }), persists: true, applyDictionary: { $0 }, notesRoute: { nil },
                             notesWriter: { _, _ in throw NotesFailure.failed("unused") }, verifySpeakerModel: { false },
                             local: .init(transcribe: { _, done in done(nil) }, transcribeTimed: { _, done in done(nil) }, helper: base)))
-        check(recorder.meetings.map(\.id) == [meeting.id] && fm.fileExists(atPath: chunk.path), "a readable store keeps the meeting and its audio")
+        check(recorder.meetings.map(\.id) == [meeting.id] && fm.fileExists(atPath: chunk.path) && recorder.kept == [meeting.id: 1], "a readable store keeps the meeting and its audio")
 
         // The store directory becomes a plain file: reading it fails.
         try fm.removeItem(at: dir)
         try Data().write(to: dir)
         check((try? store.meetings()) == nil, "the stand-in store cannot be read")
         recorder.reload()
-        check(fm.fileExists(atPath: chunk.path), "a failed read leaves the kept audio in place")
+        check(fm.fileExists(atPath: chunk.path) && fm.fileExists(atPath: audio.path), "a failed read leaves the kept audio in place")
         check(recorder.meetings.map(\.id) == [meeting.id], "a failed read keeps the meetings already loaded")
 
         // A successful read that finds no meetings does purge.
         try fm.removeItem(at: dir)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         recorder.reload()
-        check(recorder.meetings.isEmpty && !fm.fileExists(atPath: chunk.path), "a successful read of no meetings still purges audio")
+        check(recorder.meetings.isEmpty && !fm.fileExists(atPath: chunk.path) && !fm.fileExists(atPath: audio.path) && recorder.kept.isEmpty, "a successful read of no meetings still purges audio")
 
         // A launch whose first read fails: the recorder holds no meetings, yet nothing may be purged against that.
         let kept = Meeting(id: UUID().uuidString, recordedAt: Date(), source: MeetingSource(name: "Zoom", bundleID: "us.zoom.xos"))
         let chunk2 = MeetingAudio.folder(audioRoot, meeting: kept.id).appendingPathComponent(MeetingAudio.name(.me, start: 0))
         try fm.createDirectory(at: chunk2.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data([1]).write(to: chunk2)
+        let audio2 = try keep(kept.id)
         try fm.removeItem(at: dir)
         try Data().write(to: dir)
         let launch = MeetingRecorder(defaults: UserDefaults(suiteName: "murmur-meeting-reload-\(UUID().uuidString)")!)
-        launch.wire(.init(store: store, audioRoot: audioRoot, persists: true, applyDictionary: { $0 }, notesRoute: { nil },
+        launch.wire(.init(store: store, audioRoot: audioRoot, keptAudio: (keptRoot, { false }), persists: true, applyDictionary: { $0 }, notesRoute: { nil },
                           notesWriter: { _, _ in throw NotesFailure.failed("unused") }, verifySpeakerModel: { false },
                           local: .init(transcribe: { _, done in done(nil) }, transcribeTimed: { _, done in done(nil) }, helper: base)))
         check(launch.loadFailed && launch.meetings.isEmpty, "a failed first read is remembered")
         launch.purge(cutoff: nil)
         launch.purge(cutoff: Date())
-        check(fm.fileExists(atPath: chunk2.path), "purging after a failed first read keeps every meeting's audio")
+        check(fm.fileExists(atPath: chunk2.path) && fm.fileExists(atPath: audio2.path), "purging after a failed first read keeps every meeting's audio")
         try fm.removeItem(at: dir)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         launch.reload()
         check(!launch.loadFailed && !fm.fileExists(atPath: chunk2.path), "the next successful read clears the failure and purges again")
+
+        // With History off the saved meetings are not in memory: their kept audio stays, and only audio without a meeting on disk goes
+        // (a restored backup with History off leaves such audio). Without a readable store nothing is deleted.
+        try store.save(kept)
+        let saved = try keep(kept.id)
+        for (store, persists) in [(store, false), (nil, true)] as [(MeetingStore?, Bool)] {
+            let off = MeetingRecorder(defaults: UserDefaults(suiteName: "murmur-meeting-reload-\(UUID().uuidString)")!)
+            off.wire(.init(store: store, audioRoot: audioRoot, keptAudio: (keptRoot, { true }), persists: persists, applyDictionary: { $0 }, notesRoute: { nil },
+                           notesWriter: { _, _ in throw NotesFailure.failed("unused") }, verifySpeakerModel: { false }, local: nil))
+            let orphan = try keep(UUID().uuidString)
+            off.purge(cutoff: Date())
+            check(fm.fileExists(atPath: saved.path) && !off.keepsAudio, persists ? "without a store no kept audio is deleted or added" : "with History off a saved meeting's audio stays and none is added")
+            check(fm.fileExists(atPath: orphan.path) == persists, persists ? "without a store audio without a meeting stays too" : "with History off audio without a meeting on disk is deleted")
+            if !persists {
+                try fm.removeItem(at: dir); try Data().write(to: dir)
+                off.purge(cutoff: Date())
+                check(fm.fileExists(atPath: saved.path), "with History off and an unreadable store no kept audio is deleted")
+                try fm.removeItem(at: dir); try fm.createDirectory(at: dir, withIntermediateDirectories: true); try store?.save(kept)
+            }
+        }
+        try store.delete(kept.id)
 
         // Custom notes chosen after the meeting's start consent (at the first Stop, or in Settings mid-meeting) send nothing until consent.
         var spoken = Meeting(id: UUID().uuidString, recordedAt: Date(), source: MeetingSource(name: "Zoom", bundleID: "us.zoom.xos"))
@@ -72,7 +103,7 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
         var route: MeetingNotesRoute? = nil
         var asked: [String] = []
         let notes = MeetingRecorder(defaults: consentDefaults)
-        notes.wire(.init(store: store, audioRoot: audioRoot, persists: true, applyDictionary: { $0 }, notesRoute: { route },
+        notes.wire(.init(store: store, audioRoot: audioRoot, keptAudio: (keptRoot, { false }), persists: true, applyDictionary: { $0 }, notesRoute: { route },
                          notesWriter: { _, _ in throw NotesFailure.failed("unused") }, verifySpeakerModel: { false },
                          local: .init(transcribe: { _, done in done(nil) }, transcribeTimed: { _, done in done(nil) }, helper: base)))
         notes.onNotesConsentNeeded = { id, _ in asked.append(id) }
@@ -86,7 +117,7 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
         check(!MeetingConsent.needed(consentDefaults, custom: true) && notes.notesWriting.contains(spoken.id), "after consent the notes are written")
         route = .appleIntelligence
         let local = MeetingRecorder(defaults: UserDefaults(suiteName: "murmur-meeting-consent-\(UUID().uuidString)")!)
-        local.wire(.init(store: store, audioRoot: audioRoot, persists: true, applyDictionary: { $0 }, notesRoute: { route },
+        local.wire(.init(store: store, audioRoot: audioRoot, keptAudio: (keptRoot, { false }), persists: true, applyDictionary: { $0 }, notesRoute: { route },
                          notesWriter: { _, _ in throw NotesFailure.failed("unused") }, verifySpeakerModel: { false },
                          local: .init(transcribe: { _, done in done(nil) }, transcribeTimed: { _, done in done(nil) }, helper: base)))
         local.onNotesConsentNeeded = { _, _ in check(false, "on-device notes never ask for the Custom consent") }

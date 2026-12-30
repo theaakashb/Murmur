@@ -8,7 +8,7 @@ extension AppController {
         // Once per change, not per render: computing it walks all of History.
         insights = Insights.compute(history.filter { !sessionOnlyIDs.contains($0.id) && $0.editOriginal == nil }.map {
             InsightsItem(recordedAt: $0.recordedAt, rawText: $0.rawText, finalText: $0.finalText, seconds: $0.seconds, app: $0.app, expanded: $0.cues != nil)
-        }, historyOn: appliedHistoryMode == .on, now: Date(), calendar: .current)
+        }, historyOn: appliedHistoryMode == .on, now: Date(), calendar: .current, memo: insightsMemo)
         tips.changed() // dictations and apps earn the Modes dot
     }
     func copyEntry(_ entry: HistoryEntry) { copyToPasteboard(entry.finalText) }
@@ -148,7 +148,7 @@ extension AppController {
                 [ProfessionalHint.stateKey, CallDetectionSettings.neverKey].forEach(UserDefaults.standard.removeObject(forKey:)); professionalHint.state = ProfessionalHintState()
                 callOffers.reloadNever()
                 // Meeting consent is asked again after a wipe.
-                [MeetingConsent.key, MeetingConsent.customKey].forEach(UserDefaults.standard.removeObject(forKey:))
+                [MeetingConsent.key, MeetingConsent.customKey, MeetingConsent.audioKey].forEach(UserDefaults.standard.removeObject(forKey:))
                 recoveryEntryID = nil; recoveryAudio = nil; historyCapWarning = nil; historyNotice = nil
             case .recreateHistory:
                 let next = try makeHistoryStore(locations.history)
@@ -191,7 +191,7 @@ extension AppController {
         let backup: [String: Any]
         do { backup = try DataBackup.readSettings(from: folder) } catch { message = "Restore failed: \(error)"; return }
         let alert = NSAlert(); alert.messageText = "Restore from this backup?"
-        alert.informativeText = "Your current settings, history, dictionary and cues are replaced by the backup's. API keys stay. A meeting being recorded is discarded. Murmur restarts afterwards."
+        alert.informativeText = "Your current settings, history, dictionary and cues are replaced by the backup's. API keys stay. A meeting being recorded is discarded, and kept audio of meetings that are not in the backup is deleted. Murmur restarts afterwards."
         alert.addButton(withTitle: "Restore and Restart"); alert.addButton(withTitle: "Cancel")
         guard alert.runDestructive() == .alertFirstButtonReturn else { return }
         guard !isBusy else { message = "Finish the current dictation before restoring."; return }

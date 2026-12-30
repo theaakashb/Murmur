@@ -15,6 +15,7 @@ extension GuideState {
     mutating func takeSample(_ use: GuideText.Use) {
         heard = true; sample = true; cheer = false; listening = false; notice = nil
         text = use.samples[0]; seconds = use.secs
+        previewGen += 1
     }
 }
 
@@ -35,6 +36,10 @@ struct GuideState {
     var app: String?
     var style: CleanupStyle?
     var previews: [CleanupStyle: String] = [:]
+    /// The user's own previews came out the same, so the styles' list shows the sample sentence instead.
+    var previewsSame = false
+    /// The sample sentence as each style writes it, loaded like the user's own when theirs came out the same.
+    var samplePreviews: [CleanupStyle: String] = [:]
     var real = GuideReal.idle
     var requested: Set<Permission> = []
     /// Installed apps for the last page's chips; nil until the page has looked. Never saved.
@@ -45,6 +50,12 @@ struct GuideState {
     var sheet: GuideSheet?
     /// The cleanup provider could not preview the sentence (no key, offline, model missing).
     var previewFailed = false
+    /// Bumped whenever the previews are cleared, so a pass still in flight for the old sentence or picks is dropped when it returns.
+    var previewGen = 0
+    /// Forgets the last sentence's previews and drops any pass still in flight.
+    mutating func clearPreviews() {
+        previewGen += 1; previews = [:]; samplePreviews = [:]; previewsSame = false; previewFailed = false
+    }
     /// Fixtures: whether "Open <app>" would launch the chosen app on this Mac.
     var opens: Bool?
     var micDenied: Bool?, model: GuideModel?, ax: GuidePerm?, im: GuidePerm?, cleanup: GuideModel?, styles: [CleanupStyle]?
@@ -79,7 +90,7 @@ struct WelcomeGuideView: View {
         self.controller = controller; self.close = close; self.changeLanguage = changeLanguage; fixed = fixture != nil
         var start = fixture ?? GuideState(page: WelcomeGuide.startPage(), progress: WelcomeGuide.progress())
         if fixture == nil {
-            start.style = CleanupStyle.allCases.first { $0.label == start.progress.style }
+            start.style = CleanupStyle(label: start.progress.style)
             // A saved style that is not on offer now (the cleanup model is not ready) is cleared, not shown selected.
             start.style = GuideText.restoredStyle(start.style?.label, offered: controller.guideStyles.map(\.label)).flatMap { l in CleanupStyle.allCases.first { $0.label == l } }
             // What was dictated is never kept, so a guide reopened past page 2 continues on the sample sentence.
@@ -153,7 +164,7 @@ struct WelcomeGuideView: View {
         }
         .onChange(of: controller.lastDictationText) {
             // A wipe or a deleted entry with the guide open: forget the words shown and their previews.
-            if controller.lastDictationText == nil, !s.sample, s.heard { s.text = ""; s.previews = [:]; s.previewFailed = false; if s.page == .firstWords { s.heard = false; s.cheer = false } }
+            if controller.lastDictationText == nil, !s.sample, s.heard { s.text = ""; s.clearPreviews(); if s.page == .firstWords { s.heard = false; s.cheer = false } }
             dictatedInApp()
         }
         .onReceive(poll) { _ in if s.page == .everywhere { controller.refreshPermissionsAndShortcut() } else { controller.refreshPermissions() }; tick() }
@@ -164,7 +175,6 @@ struct WelcomeGuideView: View {
 
     private func go(_ page: WelcomeGuide.Page) {
         s.page = page; s.tip = nil; burst = nil; s.fresh = false; awaiting = false
-        if page == .voice { Task { await loadPreviews() } }
         if page == .everywhere { detectApps() }
         announce(page.title)
     }
@@ -388,7 +398,10 @@ struct WelcomeGuideView: View {
         if !s.progress.uses.contains(s.progress.first ?? "") { s.progress.first = s.progress.uses.first }
         resetDictation(); s.app = nil
     }
-    private func resetDictation() { s.heard = false; s.sample = false; s.cheer = false; s.style = nil; s.tries = 0; s.text = ""; s.seconds = 0 }
+    private func resetDictation() {
+        s.heard = false; s.sample = false; s.cheer = false; s.style = nil; s.tries = 0; s.text = ""; s.seconds = 0
+        s.clearPreviews()
+    }
 
     private var wordsPage: some View {
         let g = pace, downloading = speech != .ready, working = speech.isWorking || cleanup?.isWorking == true
@@ -494,6 +507,8 @@ struct WelcomeGuideView: View {
         awaiting = false
         guard WelcomeGuide.isUsable(text: result.text, seconds: result.seconds), let seconds = result.seconds else { s.notice = GuideText.nothingHeard; announce(GuideText.nothingHeard); return }
         s.notice = nil; s.text = result.text; s.seconds = seconds; s.listening = false; s.heard = true; s.sample = false; s.cheer = false
+        // The new sentence's previews are loaded on page 3; the last sentence's, sample or not, no longer apply.
+        s.clearPreviews()
         let words = result.text.split(separator: " ").count
         let done = {
             s.typed = nil; s.cheer = true; grown = false
@@ -513,9 +528,10 @@ struct WelcomeGuideView: View {
     }
 
     private var voicePage: some View {
-        let sample = s.sample
+        let sample = s.sample, swapped = s.previewsSame && !s.sample
         return VStack(alignment: .leading, spacing: 0) {
-            head(GuideText.voiceTitle, GuideText.voiceShort(sample: sample, styles: styles.count), GuideText.voiceMore + (cleanup == nil ? "" : " " + GuideText.lfmNote), extraView: cleanup?.isWorking == true ? AnyView(cancelButton) : nil)
+            head(GuideText.voiceTitle, GuideText.voiceShort(sample: sample || swapped, styles: styles.count), GuideText.voiceMore + (cleanup == nil ? "" : " " + GuideText.lfmNote), extraView: cleanup?.isWorking == true ? AnyView(cancelButton) : nil)
+            if swapped { alert(GuideText.alreadyClean) }
             VStack(spacing: 0) {
                 ForEach(styles, id: \.self) { style in
                     Button { s.style = style } label: {
@@ -553,14 +569,24 @@ struct WelcomeGuideView: View {
         }
     }
     private func preview(_ style: CleanupStyle) -> String {
-        if s.sample { return use.samples[(CleanupStyle.allCases.firstIndex(of: style) ?? 0) + 1] }
+        if s.sample || s.previewsSame { return s.samplePreviews[style] ?? storedSample(style) }
         return s.previews[style] ?? "…"
     }
+    /// The stored sample as `style` writes it, standing in for any the route cannot preview.
+    private func storedSample(_ style: CleanupStyle) -> String { use.samples[(CleanupStyle.allCases.firstIndex(of: style) ?? 0) + 1] }
     private func loadPreviews() async {
-        guard !s.sample, !s.heard || !s.text.isEmpty, let raw = controller.setupResult?.raw ?? (s.text.isEmpty ? nil : s.text) else { return }
-        for style in styles where s.previews[style] == nil {
-            if let text = await controller.guidePreview(raw, style: style) { s.previews[style] = text } else { s.previewFailed = true }
-        }
+        guard !fixed, !s.sample, !s.heard || !s.text.isEmpty, let raw = controller.setupResult?.raw ?? (s.text.isEmpty ? nil : s.text) else { return }
+        let gen = s.previewGen, sample = use.samples[0]
+        let stored = Dictionary(uniqueKeysWithValues: styles.map { ($0, storedSample($0)) })
+        // The sentence and sample are snapshotted here; a pass whose generation moved on (new dictation, picks change, wipe) is dropped.
+        guard let out = await WelcomeGuide.previewPass(
+            raw: raw, styles: styles, sample: sample, stored: stored,
+            preview: { await controller.guidePreview($0, style: $1) },
+            isCurrent: { s.previewGen == gen }
+        ) else { return }
+        let swapped = out.same && !s.previewsSame
+        s.previews = out.previews; s.samplePreviews = out.samplePreviews; s.previewsSame = out.same; s.previewFailed = out.failed
+        if swapped { announce(GuideText.alreadyClean) }
     }
 
     private var everywherePage: some View {
@@ -592,7 +618,7 @@ struct WelcomeGuideView: View {
             HStack(spacing: 8) { ForEach(apps, id: \.self) { a in chip(a, on: s.app == a) { s.app = a; s.progress.app = a } } }.padding(.top, 24)
                 .accessibilityElement(children: .contain).accessibilityLabel("First app")
             VStack(spacing: 0) {
-                permRow(.accessibility, GuideText.axTitle, GuideText.axName, GuideText.axWhy)
+                permRow(.accessibility, GuideText.axTitle, GuideText.axName, GuideText.axWhy())
                 permRow(.inputMonitoring, GuideText.imTitle, GuideText.imName, GuideText.imWhy)
             }.overlay(alignment: .top) { Rectangle().fill(SetupPalette.ink.opacity(0.16)).frame(height: 1) }.padding(.top, 20)
         })

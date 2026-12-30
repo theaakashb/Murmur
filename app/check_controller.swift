@@ -3,6 +3,7 @@ import Foundation
 import AppKit
 import ApplicationServices
 import AVFoundation
+import Carbon.HIToolbox
 
 @main struct ControllerChecks {
     // The app's insertion helpers.
@@ -183,15 +184,53 @@ import AVFoundation
         let before = Set(try manager.contentsOfDirectory(atPath: temp.path))
         let controller = AppController(environment: .fixture())
         defer { controller.shutdown() }
-        controller.turnCleanupSwitchesOff()
-        controller.cleanupChoice = .localRules
+        controller.cleanupStyle = .tidy
+        controller.cleanupChoice = .localModel
         controller.cleanupStyle = .polish
         precondition(controller.cleanupChoice == .localModel && controller.cleanupPolish && !controller.cleanupProfessional,
-                     "Polish on a local route moves to the Local model")
+                     "Polish runs on the Local model")
         controller.cleanupChoice = .customAPI
         controller.cleanupStyle = .strict
         precondition(controller.cleanupChoice == .customAPI && !controller.cleanupPolish && !controller.cleanupProfessional,
                      "Strict remembers the AI provider without using it")
+        // Tidy: every edit on, no model level, and the stored route left for the other styles.
+        controller.cleanupStyle = .tidy
+        precondition(controller.cleanupStyle == .tidy && controller.cleanupChoice == .customAPI && controller.cleanupOptions == CleanupOptions(punctuation: true, spoken: true, tidy: true)
+                     && !controller.cleanupOptions.usesRoute, "Tidy turns every edit on, keeps the route and never uses it")
+        controller.cleanupStyle = .professional
+        precondition(controller.cleanupStyle == .professional && !controller.cleanupTidy && controller.cleanupOptions.anyEnabled, "a model style over Tidy leaves Tidy")
+        controller.cleanupStyle = .strict
+        // Tidy at dictation start: no cleanup provider is built, so no model loads and an unconfigured Custom Provider does not refuse.
+        controller.cleanupStyle = .tidy
+        precondition(!controller.cleanupOptions.usesRoute && controller.routePlan(controller.appliedRoutes, cleanupSendsText: controller.cleanupOptions.usesRoute).cleaner == nil, "Tidy builds no cleanup provider")
+        // Writing modes still rewrite under Tidy. The cleanup route's provider is built for an enabled rewrite mode (the Local model rewrites
+        // presets itself), never for plain Tidy dictation, and a provider that is not set up never refuses the dictation.
+        let keptModes = controller.writingModes, keptChoice = controller.cleanupChoice, keptModel = controller.customAPIModel, keptURL = controller.customAPIBaseURL
+        controller.cleanupChoice = .customAPI; controller.customAPIBaseURL = "http://localhost:11434/v1"; controller.customAPIModel = "m"; controller.cleanupStyle = .tidy; controller.applySettings()
+        precondition(controller.appliedRoutes.cleanup == .customAPI && controller.processing?.settings.options.tidy == true, "Tidy on a Custom Provider route is applied")
+        controller.writingModes = []
+        precondition(controller.dictationPlan(sendsCleanup: true).cleaner == nil, "plain Tidy dictation builds no cleanup provider")
+        controller.writingModes = WritingMode.presets
+        precondition(controller.dictationPlan(sendsCleanup: true).cleaner != nil, "an enabled preset inheriting Tidy still gets the provider for its rewrite")
+        precondition(controller.dictationPlan(sendsCleanup: false).cleaner == nil, "a voice edit or other language builds none")
+        controller.writingModes = WritingMode.presets.map { var m = $0; m.enabled = false; return m }
+        precondition(controller.dictationPlan(sendsCleanup: true).cleaner == nil, "disabled presets build none")
+        controller.writingModes = WritingMode.presets; controller.customAPIModel = ""; controller.applySettings()
+        precondition(controller.routePlan(controller.appliedRoutes, cleanupSendsText: true).refusal != nil, "a Custom Provider with no model is not set up")
+        precondition(controller.dictationPlan(sendsCleanup: true).refusal == nil, "a rewrite mode never makes an unset Custom Provider refuse Tidy dictation")
+        controller.cleanupChoice = .localModel; controller.applySettings()
+        let keptLocal = controller.localSlot.status
+        if !controller.localSlot.row.isReady {
+            precondition(controller.dictationPlan(sendsCleanup: true).cleaner == nil, "before the Local model is downloaded the presets stay on the engine, as on the removed Local rules route")
+        }
+        if controller.localSlot.downloader != nil {
+            controller.localSlot.status = .ready
+            precondition(controller.dictationPlan(sendsCleanup: true).cleaner is LocalModelCleanupProvider, "once ready, the Local model rewrites a preset inheriting Tidy")
+            controller.localSlot.status = keptLocal
+        }
+        controller.customAPIBaseURL = keptURL
+        controller.writingModes = keptModes; controller.cleanupChoice = keptChoice; controller.customAPIModel = keptModel; controller.applySettings()
+        controller.cleanupStyle = .strict
         controller.dictationLanguages = ["en"]; controller.meetingLanguages = []
         precondition(controller.effectiveMeetingLanguages == ["en"] && controller.meetingSpeechModel == .parakeetEnglish, "unsaved meeting languages follow dictation")
         controller.meetingLanguages = ["en", "hi"]
@@ -397,44 +436,47 @@ import AVFoundation
         controller.setPhase(.ready, ""); controller.setupShowing = false; controller.murmurIsFrontmost = { true }
         // The user's own cleanup route: local rules offer two styles until the model is ready; a Custom Provider never previews
         // without a configured provider, so the sentence goes nowhere.
-        controller.cleanupChoice = .localRules
-        precondition(controller.guideStyles == [.strict] && !controller.localSlot.row.isReady, "the default route offers Natural")
+        controller.cleanupChoice = .localModel
+        precondition(controller.guideStyles == [.tidy] && !controller.localSlot.row.isReady, "without model-based cleanup the guide offers Tidy")
         precondition(ran { await controller.guidePreview("um hello there", style: .polish) } == nil, "the local model styles need the local model")
-        let naturalPreview = ran { await controller.guidePreview("um hello there", style: .strict) }
-        precondition(naturalPreview != nil && naturalPreview?.lowercased().contains("um") == false, "Natural previews the rule-cleaned sentence")
-        // Without English dictation nothing is cleaned: Natural is the only offer, previews the words as spoken, and the guide leaves every switch off.
+        let tidyPreview = ran { await controller.guidePreview("um hello there", style: .tidy) }
+        precondition(tidyPreview != nil && tidyPreview?.lowercased().contains("um") == false, "Tidy previews the rule-cleaned sentence without a model")
+        // Each use's stored Tidy sample is what Tidy's rules really write.
+        for use in GuideText.uses {
+            precondition(ProcessingCoordinator.localRules(use.samples[0], terms: [], options: CleanupStyle.tidy.options).text == use.samples[1], "the stored Tidy sample is the rules' output: \(use.key)")
+        }
+        // Without English dictation nothing is cleaned: Tidy is the only offer and previews the words as spoken.
         let keptLanguages = controller.dictationLanguages
         controller.dictationLanguages = ["hi"]
-        precondition(controller.guideStyles == [.strict] && ran { await controller.guidePreview("um hello there", style: .strict) } == "um hello there", "other languages preview Natural as spoken")
-        controller.applyGuideStyle(.strict)
-        precondition(controller.cleanupStyle == .strict && !controller.cleanupOptions.anyEnabled, "the guide's Natural keeps every switch off without English dictation")
+        precondition(controller.guideStyles == [.tidy] && ran { await controller.guidePreview("um hello there", style: .tidy) } == "um hello there", "other languages preview Tidy as spoken")
         controller.dictationLanguages = keptLanguages
-        controller.applyGuideStyle(.strict)
-        precondition(controller.cleanupOptions.anyEnabled, "the guide's Natural over all-off switches starts the standard edits in English")
+        controller.cleanupStyle = .strict
+        controller.applyGuideStyle(.tidy)
+        precondition(controller.cleanupStyle == .tidy && controller.cleanupOptions == CleanupStyle.tidy.options, "the guide's Tidy sets Tidy with every edit on")
         controller.cleanupChoice = .localModel
-        precondition(!controller.cleanupModelUsable || controller.guideStyles.count == 1, "the local model route waits for its model")
+        precondition(!controller.cleanupModelUsable || controller.guideStyles == [.tidy], "the local model route offers Tidy until its model is ready")
         // Local model route with its model ready offers all three styles (where the build has the manifest); Apple is not a cleanup route on Mac,
         // and a configured Custom Provider cannot be previewed here without sending text over the network, so no seam is used for it.
         if controller.localSlot.downloader != nil {
             controller.cleanupChoice = .localModel
             let keptStatus = controller.localSlot.status
             controller.localSlot.status = .ready
-            precondition(controller.guideStyles.count == 3 && controller.guideBytes(speechPending: false, cleanupPending: false) == nil, "the local model route offers all three styles once ready, with nothing left to download")
+            precondition(controller.guideStyles == CleanupStyle.allCases && controller.guideBytes(speechPending: false, cleanupPending: false) == nil, "the local model route offers all four styles once ready, with nothing left to download")
             controller.localSlot.status = keptStatus
         }
         controller.cleanupChoice = .customAPI
         precondition(!controller.cleanupModelUsable, "no local cleanup model download on a Custom Provider route")
-        precondition(controller.guideStyles.count == 3, "a Custom Provider offers its own styles")
+        precondition(controller.guideStyles == CleanupStyle.allCases, "a Custom Provider offers its own styles")
         precondition(ran { await controller.guidePreview("um hello there", style: .polish) } == nil, "an unconfigured Custom Provider produces no preview and sends nothing")
         // The size line: the manifests' real sizes, only for what this route will download.
-        controller.cleanupChoice = .localRules
+        controller.cleanupChoice = .localModel
         let speechSize = controller.requiredSpeechSlot.downloader?.downloadSize, cleanupSize = controller.localSlot.downloader?.downloadSize
         if controller.transcriptionRoute == .local, let speechSize, !controller.requiredSpeechSlot.row.isReady {
             precondition(controller.guideDownloadBytes == speechSize + (controller.cleanupModelUsable && !controller.localSlot.row.isReady ? cleanupSize ?? 0 : 0), "the size line adds the speech and cleanup manifests")
         }
         controller.cleanupChoice = .customAPI
         precondition(controller.guideDownloadBytes == (controller.transcriptionRoute == .local && !controller.requiredSpeechSlot.row.isReady ? speechSize : nil), "no cleanup bytes on a Custom Provider route")
-        controller.cleanupChoice = .localRules
+        controller.cleanupChoice = .localModel
 
         let created = Set(try manager.contentsOfDirectory(atPath: temp.path)).subtracting(before)
         guard let name = created.first(where: { $0.hasPrefix("Dictation-preview-") }) else { preconditionFailure("Preview storage missing") }
@@ -457,6 +499,16 @@ import AVFoundation
         precondition(controller.phase == .error && controller.message.contains("⌃⌘V") && controller.lastDictationText == entry.finalText)
         precondition(controller.pasteFailure == AppController.PasteFailure(entryID: entry.id, text: entry.finalText), "a failed paste shows the text card")
         precondition(controller.pasteFailure?.title == "Couldn’t paste here", "a failed paste (app quit, focus moved, secure field, Secure Input) is titled as a failure")
+        // macOS 27.3 per-app Accessibility: an app the user has not allowed refuses the paste; the card names it and offers Allow.
+        let blocked = AccessibilityBlockedApp(bundleID: "com.example.Editor", name: "Editor")
+        var refused = InsertionResult(status: .failed, detail: "Accessibility is not allowed for com.example.Editor; no paste attempted", snapshot: nil)
+        refused.blockedApp = blocked
+        controller.showInsertionResult(refused, entryID: entry.id, text: entry.finalText)
+        precondition(controller.phase == .error && controller.message == AppController.blockedAppMessage("Editor") && controller.message.contains("Privacy & Security → Accessibility"))
+        precondition(controller.pasteFailure == AppController.PasteFailure(entryID: entry.id, text: entry.finalText, title: "Not allowed in Editor", allowApp: blocked), "a refused app gets the text card with Allow")
+        controller.requestAccessibility(forApp: blocked.bundleID) // the check environment never prompts
+        controller.showInsertionResult(InsertionResult(status: .failed, detail: "synthetic", snapshot: nil), entryID: entry.id, text: entry.finalText)
+        precondition(controller.pasteFailure?.allowApp == nil, "other failures offer no Allow")
         controller.setPhase(.error, "Another failure")
         precondition(controller.pasteFailure == nil, "any later status replaces the card")
         // Paths where Murmur deliberately did not paste also show the card.
@@ -569,7 +621,7 @@ import AVFoundation
         try Data([4, 5, 6]).write(to: chunk)
         let dismissedKey = Prefs.dismissedSuggestions.key, keptDismissed = UserDefaults.standard.object(forKey: dismissedKey)
         UserDefaults.standard[Prefs.dismissedSuggestions] = ["synthetic"]
-        let leftoverKeys = [ProfessionalHint.stateKey, CallDetectionSettings.neverKey, MeetingConsent.key, MeetingConsent.customKey], keptLeftovers = leftoverKeys.map { UserDefaults.standard.object(forKey: $0) }
+        let leftoverKeys = [ProfessionalHint.stateKey, CallDetectionSettings.neverKey, MeetingConsent.key, MeetingConsent.customKey, MeetingConsent.audioKey], keptLeftovers = leftoverKeys.map { UserDefaults.standard.object(forKey: $0) }
         leftoverKeys.forEach { UserDefaults.standard.set("synthetic", forKey: $0) }
         CallDetectionSettings.addNever("synthetic.app", .standard); controller.callOffers.reloadNever()
         precondition(controller.callOffers.never.contains("synthetic.app"), "the never list is loaded")
@@ -590,14 +642,69 @@ import AVFoundation
         defer { invalidRetention.removePersistentDomain(forName: invalidRetentionSuite) }
         invalidRetention.set("invalid", forKey: Prefs.retention.key)
         precondition(invalidRetention[Prefs.retention] == .thirtyDays, "an unknown stored retention reads as 30 days")
-        // Settings saved with every cleanup switch off, under the old four-style list, open as Natural with every switch off, and the words stay as dictated.
-        let savedOffSuite = "murmur-check-saved-off-\(UUID())"
-        let savedOff = UserDefaults(suiteName: savedOffSuite)!
-        defer { savedOff.removePersistentDomain(forName: savedOffSuite) }
-        for flag in CleanupOptions.Flag.toggles { savedOff.set(false, forKey: flag.setting.key) }
-        controller.loadSettings(from: savedOff)
-        precondition(controller.cleanupStyle == .strict && controller.cleanupOptions == .allOff, "saved settings with every switch off open as Natural with every switch off")
-        precondition(CleanupPipeline.process(raw: "Um, call acme, no, I mean Bob.", options: controller.cleanupOptions, cleaner: RuleCleaner()) == .unchanged("Um, call acme, no, I mean Bob."), "Natural with every switch off returns the dictated words")
+        // Voice edit shortcut: same-key default, Off and a separate shortcut persist; an unknown stored value keeps the default.
+        let voiceEditSuite = "murmur-check-voice-edit-\(UUID())"
+        let voiceEditDefaults = UserDefaults(suiteName: voiceEditSuite)!
+        defer { voiceEditDefaults.removePersistentDomain(forName: voiceEditSuite) }
+        let keptVoiceEdit = controller.voiceEditShortcut
+        defer { controller.voiceEditShortcut = keptVoiceEdit }
+        precondition(voiceEditDefaults[Prefs.voiceEditShortcut] == EditTrigger.sameKey, "voice edit defaults to the dictation key when text is selected")
+        controller.voiceEditShortcut = EditTrigger.off
+        controller.saveSettings(to: voiceEditDefaults)
+        precondition(voiceEditDefaults[Prefs.voiceEditShortcut] == EditTrigger.off, "Off persists")
+        controller.voiceEditShortcut = EditTrigger.sameKey
+        controller.loadSettings(from: voiceEditDefaults)
+        precondition(controller.voiceEditShortcut == EditTrigger.off && !controller.voiceEditEnabled && !controller.voiceEditTipAvailable, "Off reloads, turns voice edit off and keeps the tip hidden")
+        precondition(controller.voiceEditConflict(keyCode: Int64(kVK_ANSI_E), modifiers: .maskControl) == nil, "with Off, no key conflicts with voice edit")
+        precondition(TipPresenter.voiceEditHow(controller).isEmpty, "with Off, the tip advertises nothing")
+        let separateEdit = CustomShortcut(keyCode: Int64(kVK_ANSI_E), modifiers: .maskControl, key: "E")
+        controller.voiceEditShortcut = separateEdit.stored
+        controller.saveSettings(to: voiceEditDefaults)
+        precondition(voiceEditDefaults[Prefs.voiceEditShortcut] == separateEdit.stored, "a separate shortcut persists")
+        controller.voiceEditShortcut = EditTrigger.sameKey
+        controller.loadSettings(from: voiceEditDefaults)
+        precondition(controller.voiceEditShortcut == separateEdit.stored && controller.voiceEditEnabled, "a separate shortcut reloads with voice edit on")
+        precondition(controller.voiceEditConflict(keyCode: Int64(kVK_ANSI_E), modifiers: .maskControl) != nil, "the dictation shortcut cannot reuse the separate voice edit shortcut")
+        precondition(controller.voiceEditConflict(keyCode: Int64(kVK_ANSI_R), modifiers: .maskControl) == nil, "another key is no conflict")
+        precondition(TipPresenter.voiceEditHow(controller).contains(separateEdit.label), "the separate-shortcut tip names the recorded key")
+        controller.voiceEditShortcut = EditTrigger.sameKey
+        precondition(controller.voiceEditEnabled && TipPresenter.voiceEditHow(controller).contains(controller.shortcutName), "the same-key tip names the dictation key")
+        voiceEditDefaults.set("old-or-unknown", forKey: Prefs.voiceEditShortcut.key)
+        controller.loadSettings(from: voiceEditDefaults)
+        precondition(controller.voiceEditShortcut == "old-or-unknown" && controller.voiceEditEnabled && TipPresenter.voiceEditHow(controller).contains(controller.shortcutName), "an unknown stored value falls back to the default")
+        controller.voiceEditShortcut = keptVoiceEdit
+        // Migration: saved cleanup switches become a style, and the switches themselves are ignored from then on.
+        func migrated(_ stored: [CleanupOptions.Flag: Bool], route: CleanupChoice = .localModel) -> (CleanupStyle, CleanupOptions) {
+            let suite = "murmur-check-migrate-\(UUID())", defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            for (flag, value) in stored { defaults.set(value, forKey: flag.setting.key) }
+            controller.loadSettings(from: defaults); controller.cleanupChoice = route
+            let style = controller.cleanupStyle, options = controller.cleanupOptions
+            // A coordinator loading the same defaults agrees.
+            precondition(ProcessingSettings.load(from: defaults).options == options, "processing loads the same migrated options")
+            return (style, options)
+        }
+        let allOff = Dictionary(uniqueKeysWithValues: CleanupOptions.Flag.toggles.map { ($0, false) })
+        precondition(migrated(allOff) == (.tidy, CleanupStyle.tidy.options), "every switch off (the old Faithful) becomes Tidy")
+        precondition(migrated(allOff.merging([.polish: true, .professional: true]) { $1 }) == (.tidy, CleanupStyle.tidy.options), "every switch off becomes Tidy even with a stored model level")
+        precondition(CleanupPipeline.process(raw: "Um, call acme, no, I mean Bob.", options: CleanupStyle.tidy.options, cleaner: RuleCleaner()) != .unchanged("Um, call acme, no, I mean Bob."), "migrated Tidy runs the rules")
+        precondition(migrated([:]) == (.strict, CleanupStyle.strict.options), "defaults stay Natural")
+        precondition(migrated([.fillers: false, .punctuation: false]) == (.strict, CleanupStyle.strict.options), "Natural with some switches off stays Natural, every edit on")
+        precondition(migrated([.polish: true, .lists: false, .spoken: false]) == (.polish, CleanupStyle.polish.options), "Polish stays Polish, every edit on")
+        precondition(migrated([.polish: true, .professional: true, .corrections: false]) == (.professional, CleanupStyle.professional.options), "Professional stays Professional, every edit on")
+        precondition(migrated([.tidy: true, .fillers: false]) == (.tidy, CleanupStyle.tidy.options), "Tidy stays Tidy")
+        precondition(migrated([.fillers: false, .corrections: false, .lists: false, .punctuation: false, .spoken: true]) == (.strict, CleanupStyle.strict.options), "one switch on keeps the style")
+        // Writing modes with their own switches migrate the same way; "Same as Cleanup" stays nil.
+        let modesSuite = "murmur-check-migrate-modes-\(UUID())", modesDefaults = UserDefaults(suiteName: modesSuite)!
+        defer { modesDefaults.removePersistentDomain(forName: modesSuite) }
+        let oldModes = [WritingMode(name: "faithful", options: .allOff), WritingMode(name: "natural", options: CleanupOptions(fillers: false)),
+                        WritingMode(name: "polish", options: CleanupOptions(lists: false, polish: true)), WritingMode(name: "pro", options: CleanupOptions(punctuation: false, professional: true)),
+                        WritingMode(name: "inherit")]
+        WritingModes.save(oldModes, to: modesDefaults); modesDefaults.set(true, forKey: WritingModes.presetsSeededKey)
+        let loaded = WritingModes.load(from: modesDefaults)
+        precondition(loaded.map { $0.options.map { CleanupStyle($0) } } == [.tidy, .strict, .polish, .professional, nil], "each mode keeps its style; an all-off mode becomes Tidy")
+        precondition(loaded.compactMap(\.options) == [CleanupStyle.tidy, .strict, .polish, .professional].map(\.options), "a mode's stored switches are ignored")
+        precondition(CleanupStyle(label: "Faithful") == .tidy && CleanupStyle(label: "Natural") == .strict && CleanupStyle(label: "Tidy") == .tidy && CleanupStyle(label: nil) == nil, "a saved Faithful label (the guide's progress) restores as Tidy")
         precondition(controller.history.isEmpty && !controller.hasRecoveryAudio && !manager.fileExists(atPath: recovery.path), "wipe refreshes empty storage")
         precondition(!manager.fileExists(atPath: chunk.path), "wipe removes abandoned chunk audio")
         controller.pasteLastDictation()
@@ -658,7 +765,7 @@ import AVFoundation
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let helper = dir.appendingPathComponent("helper"), starts = dir.appendingPathComponent("starts")
-        try "#!/bin/sh\necho \"start $*\" >> '\(starts.path)'\ncase \"$*\" in *--ctc*) echo '{\"ready\":true,\"vocabulary_error\":true}';; *) echo '{\"ready\":true}';; esac\nwhile read p; do [ \"$p\" = \"$(dirname \"$p\")/die\" ] && exit 1; echo \"{\\\"text\\\":\\\"$(basename \"$p\")\\\"}\"; done\n"
+        try "#!/bin/sh\necho \"start $*\" >> '\(starts.path)'\ncase \"$*\" in *--ctc*) echo '{\"ready\":true,\"vocabulary_error\":true}';; *) echo '{\"ready\":true}';; esac\nwhile read p; do [ \"$p\" = \"$(dirname \"$p\")/die\" ] && exit 1; [ \"$p\" = \"$(dirname \"$p\")/hang\" ] && exec sleep 30; echo \"{\\\"text\\\":\\\"$(basename \"$p\")\\\"}\"; done\n"
             .write(to: helper, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
         let runner = WarmRunner(), models = dir
@@ -682,8 +789,12 @@ import AVFoundation
         precondition(lastStart == "start \(models.path) --serve --ctc /c --vocabulary /v", "helper receives the dictionary arguments")
         precondition(dictionaryStatus == true, "a helper that could not load dictionary support is reported")
         runner.stopNow()
+        let stuck = WarmRunner(answerTimeout: 1), asked = Date(), gaveUp = DispatchSemaphore(value: 0); var late: Data?
+        stuck.transcribe(dir.appendingPathComponent("hang"), helper: helper, launch: HelperLaunch(models: models, dictionaryArguments: [], key: "k1")) { late = $0; gaveUp.signal() }
+        precondition(gaveUp.wait(timeout: .now() + 20) == .success && late == nil && Date().timeIntervalSince(asked) < 15, "a helper that stops answering is given up after the answer timeout")
+        stuck.stopNow()
         try helperLaunchChecks(dir)
-        print("Warm runner checks passed (one launch, fallback on death, restart, model change).")
+        print("Warm runner checks passed (one launch, fallback on death or hang, restart, model change).")
     }
 
     /// HelperLaunch.make: dictionary arguments only with a verified dictionary model and a vocabulary.

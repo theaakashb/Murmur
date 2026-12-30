@@ -5,14 +5,14 @@ extension AppController {
     func diagnostics() -> Diagnostics {
         let info = Bundle.main.infoDictionary
         let style = cleanupStyle
-        let choice = style.needsModel ? cleanupChoice : .localRules
+        let choice: CleanupChoice? = style.needsModel ? cleanupChoice : nil
         let last = appliedHistoryMode.persistsTranscripts ? history.first : nil
         return Diagnostics(
             appVersion: info?["CFBundleShortVersionString"] as? String ?? "unknown", build: info?["CFBundleVersion"] as? String ?? "unknown",
             macOS: ProcessInfo.processInfo.operatingSystemVersionString, macModel: Self.macModelIdentifier(),
             microphone: permission().rawValue, accessibilityAllowed: accessibilityAuthorized, inputMonitoringAllowed: inputMonitoringAuthorized,
             transcription: transcriptionRoute == .local ? .thisMac(model: ModelFacts.batch.repository) : .custom,
-            cleanup: choice == .customAPI ? .custom : .service(name: choice.displayName, model: choice == .localModel ? LocalCleanupIdentity.modelID : nil), cleanupStyle: style.label,
+            cleanup: choice == .customAPI ? .custom : .service(name: choice?.displayName ?? CleanupChoice.rulesDisplayName, model: choice == .localModel ? LocalCleanupIdentity.modelID : nil), cleanupStyle: style.label,
             historyOn: appliedHistoryMode.persistsTranscripts, retention: appliedRetention.label,
             models: modelSlots.map { let slot = self[keyPath: $0]; return (slot.facts.displayName, slot.row.isReady) },
             lastResult: last.map { entry in

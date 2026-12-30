@@ -28,6 +28,32 @@ struct InsertionResult {
     /// Uptime when the text became visible: ⌘V posted, or the first read-back that matched the field.
     /// The clipboard restore and the read-back's remaining wait come after it. Nil when nothing was pasted.
     var visibleAt: TimeInterval? = nil
+    /// macOS 27.3+: the frontmost app the user has not allowed Murmur to control, so nothing was pasted.
+    var blockedApp: AccessibilityBlockedApp? = nil
+}
+
+struct AccessibilityBlockedApp: Equatable { let bundleID: String; let name: String }
+
+/// macOS 27.3 lets the user allow Accessibility for chosen apps only, and AXIsProcessTrusted() then reads
+/// true when any one app is allowed while requests to the others fail with kAXErrorAPIDisabled. Before 27.3
+/// access always covers every app, so AXIsProcessTrusted() is the whole answer and these change nothing.
+/// The result can change at any moment, so it is never cached.
+func accessibilityAllowedForAllApps() -> Bool {
+    if #available(macOS 27.3, *) {
+        return AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionTargetBundleIdentifier: kAXTrustedCheckTargetAllApplications] as CFDictionary)
+    }
+    return AXIsProcessTrusted()
+}
+
+/// Whether Murmur may control this app: allowed for it or for every app. An app without a bundle identifier
+/// needs all apps. True before macOS 27.3, where the caller's AXIsProcessTrusted() check decides. Checked once
+/// before a paste: focus reads in an app that is not allowed already fail, which sends delivery to that paste.
+func accessibilityAllowed(forApp bundleID: String?) -> Bool {
+    if #available(macOS 27.3, *) {
+        guard let bundleID, !bundleID.isEmpty else { return accessibilityAllowedForAllApps() }
+        return AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionTargetBundleIdentifier: bundleID as CFString] as CFDictionary)
+    }
+    return true
 }
 
 enum InsertionError: Error, CustomStringConvertible {
@@ -334,7 +360,14 @@ func pasteIntoFrontmostApp(_ text: String) -> InsertionResult {
     guard AXIsProcessTrusted() else { return failed("Accessibility permission is unavailable; no paste attempted") }
     guard !IsSecureEventInputEnabled() else { return failed("Secure input is on; no paste attempted") }
     RunLoop.current.run(until: Date())
-    guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier, pid != getpid() else { return failed("No other app is frontmost") }
+    guard let frontmost = NSWorkspace.shared.frontmostApplication, frontmost.processIdentifier != getpid() else { return failed("No other app is frontmost") }
+    let pid = frontmost.processIdentifier
+    guard accessibilityAllowed(forApp: frontmost.bundleIdentifier) else {
+        let bundleID = frontmost.bundleIdentifier ?? ""
+        var result = failed("Accessibility is not allowed for \(bundleID.isEmpty ? "unknown" : bundleID); no paste attempted")
+        if !bundleID.isEmpty { result.blockedApp = AccessibilityBlockedApp(bundleID: bundleID, name: frontmost.localizedName ?? bundleID) }
+        return result
+    }
     let focus = LearningFocusIdentity.capture(pid: pid)
     guard !focus.secure else { return failed("Secure field rejected") }
     let pasted = pasteThroughClipboard(text, lease: clipboardLease, stillTarget: {

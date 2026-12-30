@@ -9,15 +9,15 @@ names="../module-one/models/Runner/Sources/ModelBench/SpokenNames"
 text="CleanupTypes CleanupText $names CleanupLexicon CleanupGuard RuleCleaner PrivateFiles Dictionary Learning HistoryCap DataLocations"
 providers="AudioFormat Log CleanupTypes CleanupText $names ProviderTypes ProviderHTTP OpenAICompatible Credentials"
 pipeline="AudioFormat Log $text Cleanup Settings CleanupPrompt ProviderTypes ProviderHTTP OpenAICompatible Credentials VoiceCues Processing WritingModes EditPrompt"
-meetings="AudioFormat HistoryCap CleanupText $names CallApps MeetingSource Meetings MeetingStore MeetingCap MeetingAudio MeetingExport MeetingNotes MeetingSpeakers $wire"
+meetings="AudioFormat HistoryCap CleanupText $names CallApps MeetingSource Meetings MeetingStore MeetingCap MeetingAudio KeptAudio MeetingExport MeetingNotes MeetingSpeakers $wire"
 models="Digests ModelManifest ModelDownload"
 table="launch|LaunchOptions
 history|CleanupTypes CleanupText $names PrivateFiles HistoryCap History ModelFiles ModelText DictationLanguages $wire $models
 controller|app
 meeting_start|app
 recording|PrivateFiles AudioFormat HistoryCap Log Shortcut Capture Session
-speaker_flow|Log PrivateFiles Capture CleanupTypes History ModelFiles ModelText DictationLanguages ModelFlow $models $meetings MeetingCapture LiveMeter MeetingRecorder SpeakerModelSettings DesignSystem
-meeting_reload|Log PrivateFiles Capture CleanupTypes History ModelFiles ModelText DictationLanguages ModelFlow $models $meetings MeetingCapture LiveMeter MeetingRecorder SpeakerModelSettings DesignSystem
+speaker_flow|Log PrivateFiles Capture CleanupTypes History ModelFiles ModelText DictationLanguages ModelFlow $models $meetings MeetingCapture LiveMeter MeetingPlayer MeetingRecorder SpeakerModelSettings DesignSystem
+meeting_reload|Log PrivateFiles Capture CleanupTypes History ModelFiles ModelText DictationLanguages ModelFlow $models $meetings MeetingCapture LiveMeter MeetingPlayer MeetingRecorder SpeakerModelSettings DesignSystem
 delivery|Delivery
 diagnostics|Diagnostics
 dictionary|$text EnglishLexicon

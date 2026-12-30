@@ -20,8 +20,10 @@ struct CleanupOptions: Codable, Equatable, Hashable, Sendable {
     /// "at the rate", "hashtag", "ten percent", and the explicit "write an email to X saying" layout
     /// (see `RuleCleaner.spokenCommands`).
     var spoken: Bool
+    /// Tidy: local rules only, never the cleanup model or a provider, on every route (`DictationStyle.usesModel`). Clears Polish and Professional.
+    var tidy: Bool
 
-    init(fillers: Bool = true, corrections: Bool = true, lists: Bool = true, punctuation: Bool = false, polish: Bool = false, professional: Bool = false, spoken: Bool = false) {
+    init(fillers: Bool = true, corrections: Bool = true, lists: Bool = true, punctuation: Bool = false, polish: Bool = false, professional: Bool = false, spoken: Bool = false, tidy: Bool = false) {
         self.fillers = fillers
         self.corrections = corrections
         self.lists = lists
@@ -29,22 +31,23 @@ struct CleanupOptions: Codable, Equatable, Hashable, Sendable {
         self.polish = polish
         self.professional = professional
         self.spoken = spoken
+        self.tidy = tidy
         includePolish()
     }
 
-    /// Professional includes Polish.
-    private mutating func includePolish() { polish = polish || professional }
+    /// Professional includes Polish; Tidy has neither.
+    private mutating func includePolish() { polish = !tidy && (polish || professional); professional = !tidy && professional }
 
-    /// One cleanup switch: the option it sets and where it is stored (`setting`, in Settings.swift). Every list of the switches walks `allCases`.
+    /// One cleanup flag: the option it sets and where it is stored (`setting`, in Settings.swift). Every list of the flags walks `allCases`.
     enum Flag: CaseIterable {
-        case fillers, corrections, lists, punctuation, polish, professional, spoken
+        case fillers, corrections, lists, punctuation, polish, professional, spoken, tidy
         var path: WritableKeyPath<CleanupOptions, Bool> {
             switch self {
             case .fillers: \.fillers; case .corrections: \.corrections; case .lists: \.lists; case .punctuation: \.punctuation
-            case .polish: \.polish; case .professional: \.professional; case .spoken: \.spoken
+            case .polish: \.polish; case .professional: \.professional; case .spoken: \.spoken; case .tidy: \.tidy
             }
         }
-        /// The five edits the user switches on and off; Polish and Professional are the cleanup style.
+        /// The five edits. Users no longer switch them: every style runs all five (`migrated`); Tidy, Polish and Professional are the cleanup style.
         static let toggles: [Flag] = [.fillers, .corrections, .lists, .punctuation, .spoken]
     }
 
@@ -61,7 +64,8 @@ struct CleanupOptions: Codable, Equatable, Hashable, Sendable {
                   lists: try c.decode(Bool.self, forKey: .lists), punctuation: try c.decodeIfPresent(Bool.self, forKey: .punctuation) ?? false,
                   polish: try c.decodeIfPresent(Bool.self, forKey: .polish) ?? false,
                   professional: try c.decodeIfPresent(Bool.self, forKey: .professional) ?? false,
-                  spoken: try c.decodeIfPresent(Bool.self, forKey: .spoken) ?? false)
+                  spoken: try c.decodeIfPresent(Bool.self, forKey: .spoken) ?? false,
+                  tidy: try c.decodeIfPresent(Bool.self, forKey: .tidy) ?? false)
     }
 
     /// Approved default: every comfort on.
@@ -70,6 +74,16 @@ struct CleanupOptions: Codable, Equatable, Hashable, Sendable {
     static let allOff = CleanupOptions(fillers: false, corrections: false, lists: false)
 
     var anyEnabled: Bool { fillers || corrections || lists || punctuation || spoken }
+    /// Cleanup that may go through the chosen cleanup route: Tidy and every-edit-off never do.
+    var usesRoute: Bool { anyEnabled && !tidy }
+
+    /// Saved settings (global or a writing mode's) as a style: the switches left the UI, so every style runs all five edits and stored
+    /// switch values are read only here. Every switch off (the old Faithful) becomes Tidy; otherwise the style stays Natural, Polish,
+    /// Professional or Tidy. Applied on each load, so it is idempotent. History keeps the options a dictation ran with, unmigrated.
+    var migrated: CleanupOptions {
+        let tidy = self.tidy || !anyEnabled
+        return CleanupOptions(punctuation: true, polish: polish, professional: professional, spoken: true, tidy: tidy)
+    }
 }
 
 

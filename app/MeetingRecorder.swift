@@ -11,7 +11,8 @@ struct MeetingTranscriber {
 
 /// Records one meeting at a time: the microphone through a meeting-only Capture,
 /// the call's audio through SystemAudioTap, both chunked into one MeetingPump that shares the warm
-/// helper with dictation. Lines are saved as they arrive; audio chunks are deleted once transcribed.
+/// helper with dictation. Lines are saved as they arrive; audio chunks are deleted once transcribed,
+/// after a copy went into the kept audio if the meeting has it (KeptAudio.swift).
 @MainActor final class MeetingRecorder: ObservableObject {
     @Published var live: Meeting? { didSet { syncClock() } }
     /// Finished meetings, newest first (from disk, or memory only with History off).
@@ -26,6 +27,10 @@ struct MeetingTranscriber {
     @Published private(set) var finishing: Set<String> = []
     /// Meetings with chunk audio left over (a crash, or a chunk that failed twice).
     @Published var leftovers: [String: Int] = [:]
+    /// Bytes of kept audio per finished meeting; a meeting without any is absent.
+    @Published var kept: [String: Int64] = [:]
+    /// Plays kept audio; it stops when that audio goes or a meeting starts.
+    let player = MeetingPlayer()
     @Published var consentPending: MeetingSource?
     /// Why the call's audio could not be recorded; the view offers "Record only my microphone".
     @Published var systemAudioProblem: String?
@@ -47,6 +52,8 @@ struct MeetingTranscriber {
         var store: MeetingStore?
         /// `retry-audio/meetings`.
         var audioRoot: URL?
+        /// `meeting-audio`, and whether a meeting started now keeps its audio there.
+        var keptAudio: (root: URL, on: () -> Bool)?
         var persists: Bool
         var applyDictionary: (String) -> String
         /// The notes route in Settings, nil until the first Stop asks.
@@ -85,6 +92,13 @@ struct MeetingTranscriber {
     var onLiveChange: (() -> Void)?
     private(set) var store: MeetingStore?
     private(set) var audioRoot: URL?
+    private var keptAudio: (root: URL, on: () -> Bool)?
+    /// The live meeting's kept audio; nil when it keeps none.
+    private var keptWriter: KeptAudioWriter?
+    private var compressing: Set<String> = []
+    /// Whether a meeting started now keeps its audio. Never with History off: its meetings are not saved either.
+    var keepsAudio: Bool { persists && store != nil && keptAudio?.on() == true }
+    var liveKeepsAudio: Bool { persists && keptWriter != nil }
     var persists = true
     private let defaults: UserDefaults
     let meter = LiveMeter()
@@ -105,6 +119,7 @@ struct MeetingTranscriber {
     private var meWatch = StreamWatch(now: 0), themWatch = StreamWatch(now: 0)
     private var lastPlayingCheck: TimeInterval = 0
     private var themPlaying = true
+    private var audioWatch = SystemAudioWatch()
     private var meScale = MeterScale(), themScale = MeterScale()
     /// The default output device when the tap was built; a change rebuilds the tap.
     private var outputUID: String?
@@ -152,7 +167,7 @@ struct MeetingTranscriber {
         applyDictionary = wiring.applyDictionary; notesRoute = wiring.notesRoute; notesWriter = wiring.notesWriter
         verifySpeakerModel = wiring.verifySpeakerModel; local = wiring.local
         let store = wiring.store, audioRoot = wiring.audioRoot
-        self.store = store; self.audioRoot = audioRoot; self.persists = wiring.persists
+        self.store = store; self.audioRoot = audioRoot; self.keptAudio = wiring.keptAudio; self.persists = wiring.persists
         if let audioRoot { try? FileManager.default.createDirectory(at: audioRoot, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
         if let store, let open = try? store.meetings().filter({ !$0.finished }) {
             for var meeting in open where meeting.id != live?.id { meeting.finished = true
@@ -160,10 +175,11 @@ struct MeetingTranscriber {
             }
         }
         reload()
+        compressKept()
     }
 
     /// The notice the live panel copies, for this meeting's transcription route and the notes route now.
-    var consentNotice: String { MeetingConsent.notice(transcription: live?.transcribedBy == nil ? .local : .custom, notes: notesRoute()) }
+    var consentNotice: String { MeetingConsent.notice(transcription: live?.transcribedBy == nil ? .local : .custom, notes: notesRoute(), keepsAudio: liveKeepsAudio) }
 
     func reload() {
         // With History off, finished meetings live only in memory, until Murmur quits.
@@ -195,7 +211,7 @@ struct MeetingTranscriber {
     func start(_ source: MeetingSource, custom: MeetingTranscriber? = nil) -> StartResult {
         guard live == nil else { message = "A meeting is already being recorded."; return .alreadyRecording }
         let source = SystemAudioTap.isSupported ? source : .microphoneOnly
-        if MeetingConsent.needed(defaults, custom: custom != nil || notesRoute() == .customAPI) { consentPending = source; return .needsConsent(source) }
+        if MeetingConsent.needed(defaults, custom: custom != nil || notesRoute() == .customAPI, keepsAudio: keepsAudio) { consentPending = source; return .needsConsent(source) }
         guard let audioRoot, local != nil else { message = "Meeting notes are unavailable: private storage could not be opened."; return .failed }
         var meeting = Meeting(id: UUID().uuidString, recordedAt: Date(), source: source)
         meeting.transcribedBy = custom?.name
@@ -207,13 +223,16 @@ struct MeetingTranscriber {
         let pump = makePump(meeting.id, custom: custom?.run, timed: meeting.speakers != nil && custom == nil, timedStream: source.speakerStream)
         started = ProcessInfo.processInfo.systemUptime; lastVoice = started; lastSave = started
         systemAudioProblem = nil; warning = nil; askEnded = false; behind = false; meter.elapsed = 0; message = nil
+        audioWatch = SystemAudioWatch()
         callApp = source.bundleID; callWasUsingMic = false
         meWatch = StreamWatch(now: started); themWatch = StreamWatch(now: started)
         meScale = MeterScale(); themScale = MeterScale(); themPlaying = true; lastPlayingCheck = 0
         self.folder = folder; livePump = pump
+        openKeptAudio(meeting.id)
         live = meeting
+        player.stop()
         if let error = startMe() {
-            live = nil; self.folder = nil; livePump = nil; pumps[meeting.id] = nil; try? FileManager.default.removeItem(at: folder)
+            live = nil; self.folder = nil; livePump = nil; keptWriter = nil; pumps[meeting.id] = nil; try? FileManager.default.removeItem(at: folder)
             meetingLog.notice("meeting-mic-start-failed error=\(String(describing: error), privacy: .public)")
             message = "The microphone could not start. Check Microphone access in System Settings."
             return .failed
@@ -227,13 +246,24 @@ struct MeetingTranscriber {
         return .started
     }
 
+    /// Whether the meeting keeps its audio is decided once, as it starts. Internal, like `enqueue(to:)`, so a check can run both without a microphone.
+    func openKeptAudio(_ id: String) {
+        keptWriter = keepsAudio ? keptAudio.map { KeptAudioWriter(KeptAudio.wav($0.root, meeting: id)) } : nil
+    }
+
+    /// Where a live chunk goes: into the kept audio, if this meeting has it, then to transcription, which deletes the chunk.
+    func enqueue(to pump: MeetingPump) -> (MeetingPump.Job) -> Void {
+        guard let keptWriter else { return pump.enqueue }
+        return { job in keptWriter.add(job); pump.enqueue(job) }
+    }
+
     /// Starts (or, after a stall, rebuilds) the microphone stream; its chunks continue the same
     /// stream from the meeting's current time. The old capture is stopped first, which flushes its last chunk.
     private func startMe() -> Error? {
         guard let folder, let pump = livePump else { return CaptureError("No meeting") }
         capture?.stop(); capture = nil
         let me = Capture()
-        let feed = MeetingStreamFeed(stream: .me, folder: folder, offset: ProcessInfo.processInfo.systemUptime - started, enqueue: pump.enqueue) { [weak self] in
+        let feed = MeetingStreamFeed(stream: .me, folder: folder, offset: ProcessInfo.processInfo.systemUptime - started, enqueue: enqueue(to: pump)) { [weak self] in
             DispatchQueue.main.async { self?.streamFailed(.me) }
         }
         do {
@@ -256,7 +286,7 @@ struct MeetingTranscriber {
             target = .allExcept(CallApp.ownBundleIDs(main: Bundle.main.bundleIdentifier, running: clients))
         }
         let tap = SystemAudioTap(chunkFolder: folder)
-        let feed = MeetingStreamFeed(stream: .them, folder: folder, offset: ProcessInfo.processInfo.systemUptime - started, enqueue: pump.enqueue) { [weak self] in
+        let feed = MeetingStreamFeed(stream: .them, folder: folder, offset: ProcessInfo.processInfo.systemUptime - started, enqueue: enqueue(to: pump)) { [weak self] in
             DispatchQueue.main.async { self?.streamFailed(.them) }
         }
         tap.attachChunks(feed.receive)
@@ -264,11 +294,13 @@ struct MeetingTranscriber {
         do { try tap.start(target); self.tap = tap; return nil } catch { return error }
     }
 
-    /// Continues with the microphone only after the call's audio failed.
+    /// Continues with the microphone only after the call's audio failed or stayed silent.
     func continueWithMicrophoneOnly() {
         guard var meeting = live else { return }
-        meeting.source.micOnly = true; meeting.speakers = nil; live = meeting; systemAudioProblem = nil; save(force: true)
-        deleteKeptAudio(meeting.id)
+        meeting.source.micOnly = true; meeting.speakers = nil; live = meeting; systemAudioProblem = nil; audioWatch = SystemAudioWatch()
+        tap?.stop(); tap = nil
+        save(force: true)
+        deleteSpeakerAudio(meeting.id)
     }
 
     /// Stops capture; the last chunks are still transcribed into the saved meeting.
@@ -282,9 +314,13 @@ struct MeetingTranscriber {
         live = nil
         meetings.insert(meeting, at: 0)
         write(meeting)
+        // History turned off while it recorded: this meeting is gone when Murmur quits, and so is its audio.
+        if !persists { try? removeKept(meeting.id) }
+        else if keptWriter?.incomplete == true { message = "Part of this meeting's audio could not be kept. The transcript is not affected." }
+        keptWriter = nil; refreshKept(); compressKept()
         if manual { askOnDone.insert(meeting.id) }
         if pumps[meeting.id]?.isIdle == false { finishing.insert(meeting.id) } else { pumps[meeting.id] = nil; separate(meeting.id) }
-        askEnded = false; warning = nil; meter.meLevel = 0; meter.themLevel = 0
+        askEnded = false; warning = nil; audioWatch = SystemAudioWatch(); meter.meLevel = 0; meter.themLevel = 0
         meetingLog.notice("meeting-stopped seconds=\(Int(meeting.seconds))")
         onLiveChange?(); refreshLeftovers()
         if pumps[meeting.id] == nil { transcriptDone(meeting.id) }
@@ -295,9 +331,11 @@ struct MeetingTranscriber {
         capture?.stop(); tap?.stop(); capture = nil; tap = nil; folder = nil; livePump = nil
         forget(meeting.id)
         if let audioRoot { try? FileManager.default.removeItem(at: MeetingAudio.folder(audioRoot, meeting: meeting.id)) }
-        deleteKeptAudio(meeting.id)
+        deleteSpeakerAudio(meeting.id)
+        keptWriter = nil
+        if let root = keptAudio?.root { try? KeptAudio.delete(root, meeting: meeting.id) }
         erase(meeting.id)
-        live = nil; askEnded = false; warning = nil; systemAudioProblem = nil
+        live = nil; askEnded = false; warning = nil; systemAudioProblem = nil; audioWatch = SystemAudioWatch()
         onLiveChange?()
     }
 
@@ -306,7 +344,7 @@ struct MeetingTranscriber {
         cancel()
         pumps.values.forEach { $0.stop() }; pumps = [:]
         speakerRunner.cancelAll(); separating = []
-        meetings = []; finishing = []; leftovers = [:]; unsaved = []; store = nil; audioRoot = nil; loadFailed = false
+        meetings = []; finishing = []; leftovers = [:]; unsaved = []; store = nil; audioRoot = nil; keptAudio = nil; kept = [:]; player.stop(); loadFailed = false
         notesProblem = [:]; notesChoicePending = nil; askOnDone = []
     }
 
@@ -344,7 +382,7 @@ struct MeetingTranscriber {
             // A leftover finished after notes were written: they no longer cover the whole transcript.
             if !spelled.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { $0.markNotesOutdated() }
         }
-        if job.stream == (anyMeeting(id)?.source.speakerStream ?? .them) { keepAudio(id, job) }
+        if job.stream == (anyMeeting(id)?.source.speakerStream ?? .them) { keepSpeakerAudio(id, job) }
         try? FileManager.default.removeItem(at: job.url)
         settle(id)
     }
@@ -482,7 +520,8 @@ struct MeetingTranscriber {
 
     /// A chunk file could not be written: mark the gap and rebuild the stream with a new chunker.
     private func streamFailed(_ stream: MeetingStream) {
-        guard live != nil else { return }
+        // Microphone-only has no call stream: stopping its tap flushes a chunk, and a failed write must not restart it.
+        guard let meeting = live, !(stream == .them && meeting.source.micOnly) else { return }
         gap(stream, reason: "write-failed")
         rebuild(stream, reason: "write-failed")
     }
@@ -497,6 +536,7 @@ struct MeetingTranscriber {
         guard let meeting = live else { return }
         let error: Error?
         if stream == .me { error = startMe(); meWatch.rebuilt(now: ProcessInfo.processInfo.systemUptime) }
+        else if meeting.source.micOnly { error = nil }
         else { error = startTap(meeting.source); themWatch.rebuilt(now: ProcessInfo.processInfo.systemUptime) }
         meetingLog.notice("meeting-rebuild stream=\(stream.rawValue, privacy: .public) reason=\(reason, privacy: .public) ok=\(error == nil, privacy: .public) error=\(error.map { String(describing: $0) } ?? "-", privacy: .public)")
     }
@@ -534,16 +574,29 @@ struct MeetingTranscriber {
         }
         watch(.me, meWatch.update(count: capture.map { c in c.queue.sync { Int64(c.frames) } } ?? 0, now: now))
         if live == nil { return }
-        if meeting.source.micOnly == false && systemAudioProblem == nil {
+        if meeting.source.micOnly == false {
             // A tap delivers nothing while no tapped app plays (YouTube paused, a call not yet connected): idle, not a stall.
             if now - lastPlayingCheck >= 1 { lastPlayingCheck = now; themPlaying = tap?.isPlaying(AudioProcessList.all()) ?? true }
-            watch(.them, themWatch.update(count: tap.map { t in t.queue.sync { t.buffers } } ?? 0, now: now, idle: !themPlaying))
+            if SystemAudioWatch.runsStallWatch(problem: systemAudioProblem) { watch(.them, themWatch.update(count: tap.map { t in t.queue.sync { t.buffers } } ?? 0, now: now, idle: !themPlaying)) }
+            if let tap {
+                let sample = tap.queue.sync(execute: { tap.heardSignal })
+                // Silence while an app plays may be a denied grant or a quiet or muted call: state the condition, never switch.
+                if systemAudioProblem == nil || systemAudioProblem == SystemAudioWatch.noAudioMessage {
+                    audioWatch.update(heardSignal: sample, playing: themPlaying, now: now)
+                    if audioWatch.noAudio, systemAudioProblem == nil {
+                        systemAudioProblem = SystemAudioWatch.noAudioMessage
+                        meetingLog.notice("meeting-system-audio-silent at=\(self.meter.elapsed, format: .fixed(precision: 1))")
+                    } else if audioWatch.heard, systemAudioProblem == SystemAudioWatch.noAudioMessage {
+                        systemAudioProblem = nil
+                    }
+                }
+                // Still no call audio after a minute: say so even if nothing played yet.
+                if systemAudioProblem == nil, meter.elapsed > 60, !audioWatch.heard, warning == nil {
+                    warning = SystemAudioWatch.noAudioWarning
+                } else if warning == SystemAudioWatch.noAudioWarning, audioWatch.heard { warning = nil }
+            }
         }
         behind = (pumps[meeting.id]?.backlog ?? 0) > MeetingLimits.behind
-        // A denied tap may deliver silence rather than an error: say so after 60 s without call audio.
-        if let tap, systemAudioProblem == nil, meter.elapsed > 60, !tap.queue.sync(execute: { tap.heardSignal }), warning == nil {
-            warning = "No call audio yet. If the call is playing, check that Murmur is allowed under System Audio Recording in System Settings → Privacy & Security."
-        } else if let tap, warning?.hasPrefix("No call audio") == true, tap.queue.sync(execute: { tap.heardSignal }) { warning = nil }
         if now - lastTapRefresh >= 2 {
             lastTapRefresh = now; tap?.refreshProcesses()
             // A call can switch the output device (a headset entering call mode); the aggregate is built on it.
@@ -596,9 +649,53 @@ struct MeetingTranscriber {
         }
         forget(id); notesProblem[id] = nil
         if notesChoicePending == id { notesChoicePending = nil }
-        deleteKeptAudio(id)
+        deleteSpeakerAudio(id)
         if let audioRoot { try? FileManager.default.removeItem(at: MeetingAudio.folder(audioRoot, meeting: id)) }
-        meetings.removeAll { $0.id == id }; refreshLeftovers()
+        try? removeKept(id)
+        meetings.removeAll { $0.id == id }; refreshLeftovers(); refreshKept()
+    }
+
+    /// Deletes only the kept audio; the transcript and notes stay.
+    func deleteAudio(_ id: String) {
+        do { try removeKept(id) } catch { message = "Could not delete this meeting's audio." }
+        refreshKept()
+    }
+
+    private func removeKept(_ id: String) throws {
+        compressing.remove(id)
+        if let root = keptAudio?.root { try KeptAudio.delete(root, meeting: id) }
+    }
+
+    private func refreshKept() {
+        let ids = Set(meetings.map(\.id))
+        let found = keptAudio.map { KeptAudio.sizes($0.root).filter { ids.contains($0.key) } } ?? [:]
+        if kept != found { kept = found }
+        if let playing = player.meeting, found[playing] == nil { player.stop() }
+    }
+
+    /// Plays a finished meeting's kept audio from `start`, or from where it was paused.
+    func play(_ id: String, from start: Double? = nil) {
+        guard live == nil else { message = "Stop the recording before you play a meeting, or your microphone may record it."; return }
+        guard let root = keptAudio?.root, let file = KeptAudio.file(root, meeting: id), player.play(id, file: file, from: start)
+        else { message = "This meeting's audio could not be played."; return }
+    }
+
+    /// Compresses the kept audio of finished meetings: the one just stopped, or one a quit left uncompressed.
+    private func compressKept() {
+        guard let root = keptAudio?.root else { return }
+        for id in KeptAudio.uncompressed(root).intersection(meetings.map(\.id)).subtracting(compressing) {
+            compressing.insert(id)
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let ok = (try? KeptAudioWriter.compress(root, meeting: id)) != nil
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    // Deleted meanwhile: what the compression still wrote goes too. The files are swapped only here, on the main thread, so a deletion cannot fall in between.
+                    if self.compressing.remove(id) == nil { try? KeptAudio.delete(root, meeting: id) }
+                    else if !ok || (try? KeptAudio.replaceWAV(root, meeting: id)) == nil { meetingLog.notice("meeting-kept-audio-compress-failed") }
+                    self.refreshKept()
+                }
+            }
+        }
     }
 
     /// Return IDs that remain so a failed deletion can be retried without selecting again.
@@ -650,6 +747,9 @@ struct MeetingTranscriber {
             // Resumes a separation that quitting interrupted, and fails one whose audio expired.
             for id in pending where !active.contains(id) { separate(id) }
         }
+        // Kept audio goes with its meeting. With History off `meetings` leaves out the saved ones, so the files on disk count too; if they cannot be read, nothing is deleted.
+        if let root = keptAudio?.root, let saved = try? store?.ids() { undeleted += KeptAudio.purge(root, keep: saved.union(meetings.map(\.id)).union(live.map { [$0.id] } ?? [])) }
+        refreshKept()
         // Audio past its limit that is still on disk is a privacy fact the user should see, not a log line.
         if undeleted > 0 { message = "Murmur could not delete \(undeleted) expired meeting audio \(undeleted == 1 ? "file" : "files"). It will try again; you can also remove everything with Delete All Data." }
     }
@@ -670,14 +770,10 @@ struct MeetingTranscriber {
         clock?.invalidate(); clock = nil
     }
 
-    private func keepAudio(_ id: String, _ job: MeetingPump.Job) {
+    private func keepSpeakerAudio(_ id: String, _ job: MeetingPump.Job) {
         guard anyMeeting(id)?.speakers?.state == .pending, let speakerRoot else { return }
         do {
-            let file = try AVAudioFile(forReading: job.url, commonFormat: .pcmFormatInt16, interleaved: false)
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)) else { return }
-            try file.read(into: buffer)
-            guard file.processingFormat.sampleRate == Double(SpeakerAudio.sampleRate), let channel = buffer.int16ChannelData else { return }
-            try SpeakerAudio.write(Array(UnsafeBufferPointer(start: channel[0], count: Int(buffer.frameLength))), at: job.start, to: SpeakerAudio.file(speakerRoot, meeting: id))
+            try SpeakerAudio.write(MeetingStreamFeed.samples(job.url), at: job.start, to: SpeakerAudio.file(speakerRoot, meeting: id))
         } catch { meetingLog.notice("meeting-keep-audio-failed") }
     }
 
@@ -708,7 +804,7 @@ struct MeetingTranscriber {
                 meeting.dropWordTimes()
             }
         }
-        deleteKeptAudio(id)
+        deleteSpeakerAudio(id)
         let found = Set(meetings.first { $0.id == id }?.lines.compactMap(\.speaker) ?? []).count
         meetingLog.notice("speakers-finished ok=\(segments != nil, privacy: .public) speakers=\(found) reason=\(segments == nil ? reason : "-", privacy: .public)")
         transcriptDone(id)
@@ -721,11 +817,11 @@ struct MeetingTranscriber {
             meeting.speakers?.state = .skipped
             meeting.dropWordTimes()
         }
-        deleteKeptAudio(id)
+        deleteSpeakerAudio(id)
         transcriptDone(id)
     }
 
-    private func deleteKeptAudio(_ id: String) {
+    private func deleteSpeakerAudio(_ id: String) {
         guard let speakerRoot else { return }
         try? FileManager.default.removeItem(at: SpeakerAudio.file(speakerRoot, meeting: id))
     }

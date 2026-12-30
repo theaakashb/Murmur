@@ -312,34 +312,72 @@ enum MeetingLimits {
     }
 }
 
+/// Watches the call's audio tap for silence. A missing System Audio Recording grant makes the tap
+/// yield zeros, but so does a call where nobody has spoken yet or that is muted, so silence alone
+/// cannot tell a denial from a quiet call: the notice states the condition and never switches the
+/// recording on its own. Once any non-zero sample has arrived, the grant clearly works, so the
+/// watch latches `heard` for the rest of the meeting and does not arm again after a tap rebuild
+/// (an output-device change such as a headset entering call mode).
+struct SystemAudioWatch {
+    /// Seconds of playing audio with no non-zero sample before the user is told.
+    static let silenceAfter: TimeInterval = 5
+    static let noAudioMessage = "No call audio yet. If someone in the call is talking, allow Murmur under System Audio Recording in System Settings → Privacy & Security, or record only your microphone."
+    static let noAudioWarning = "No call audio yet. If someone in the call is talking, allow Murmur under System Audio Recording in System Settings → Privacy & Security."
+    /// True when any non-zero sample has arrived in this meeting; latched for the whole meeting.
+    private(set) var heard = false
+    /// True while the tapped apps have played with no non-zero sample for `silenceAfter` seconds.
+    private(set) var noAudio = false
+    private var unheardSince: TimeInterval?
+
+    /// Whether the call stream's stall-and-rebuild watch runs while `problem` is shown. It runs whenever a
+    /// tap exists, including while the "No call audio yet" notice shows: a quiet tap can still stall and
+    /// must be rebuilt, or the notice would never clear.
+    static func runsStallWatch(problem: String?) -> Bool { problem == nil || problem == noAudioMessage }
+
+    /// One update per recorder tick. Hearing a sample latches `heard` and clears the notice for good;
+    /// a pause resets the silence timer.
+    mutating func update(heardSignal: Bool, playing: Bool, now: TimeInterval) {
+        if heardSignal { heard = true }
+        guard !heard, playing else { unheardSince = nil; noAudio = false; return }
+        let start = unheardSince ?? now
+        unheardSince = start
+        noAudio = now - start >= Self.silenceAfter
+    }
+}
+
 enum MeetingConsent {
     /// Raise when the sheet's text changes, so it is shown again.
     static let version = 1
     static let key = "meetingConsentVersion"
     /// Set only when the sheet was acknowledged with audio or transcript going to the Custom Provider.
     static let customKey = "meetingConsentCustomVersion"
+    /// Set only when the sheet was acknowledged with "Keep meeting audio" on.
+    static let audioKey = "meetingConsentAudioVersion"
     static func sendsToCustom(transcription: MeetingTranscription, notes: MeetingNotesRoute?) -> Bool { transcription == .custom || notes == .customAPI }
-    static func needed(_ defaults: UserDefaults, custom: Bool = false) -> Bool {
+    static func needed(_ defaults: UserDefaults, custom: Bool = false, keepsAudio: Bool = false) -> Bool {
         defaults.integer(forKey: key) < version || (custom && defaults.integer(forKey: customKey) < version)
+            || (keepsAudio && defaults.integer(forKey: audioKey) < version)
     }
-    static func acknowledge(_ defaults: UserDefaults, custom: Bool = false) {
+    static func acknowledge(_ defaults: UserDefaults, custom: Bool = false, keepsAudio: Bool = false) {
         defaults.set(version, forKey: key)
         if custom { defaults.set(version, forKey: customKey) }
+        if keepsAudio { defaults.set(version, forKey: audioKey) }
     }
 
     static let title = "Before your first meeting notes"
     /// What the meeting's routes do with the audio and transcript; local routes say nothing leaves this Mac.
-    static func body(transcription: MeetingTranscription, notes: MeetingNotesRoute?) -> String {
+    static func body(transcription: MeetingTranscription, notes: MeetingNotesRoute?, keepsAudio: Bool = false) -> String {
         let custom = "your custom API provider"
         let first = transcription == .custom ? "sends both to \(custom) to transcribe them" : "transcribes both on this Mac"
         let second = notes == .customAPI ? (transcription == .custom ? " It also sends the transcript there to write notes." : " When you stop, it sends the transcript to \(custom) to write notes.") : ""
         return "Murmur records your microphone and the audio of the call or apps you choose, and \(first)." + second
+            + (keepsAudio ? " The audio is kept on this Mac with the meeting." : "")
             + " Recording other people may require their consent where you or they are. You are responsible for letting participants know."
     }
     static let acknowledgement = "I'll let participants know"
     static let reminder = "Let others know you're taking notes."
     /// Copied for the user to paste into the call chat. Murmur never sends it.
-    static func notice(transcription: MeetingTranscription, notes: MeetingNotesRoute?) -> String {
+    static func notice(transcription: MeetingTranscription, notes: MeetingNotesRoute?, keepsAudio: Bool = false) -> String {
         let clause: String
         switch (transcription, notes == .customAPI) {
         case (.local, false): clause = "transcribes the audio on my Mac"
@@ -347,7 +385,7 @@ enum MeetingConsent {
         case (.custom, false): clause = "sends the audio to a custom API provider to transcribe it"
         case (.custom, true): clause = "sends the audio and transcript to a custom API provider"
         }
-        return "Heads up: I'm taking notes on this call with Murmur, which \(clause)."
+        return "Heads up: I'm taking notes on this call with Murmur, which \(clause)." + (keepsAudio ? " A recording of the audio is kept on my Mac." : "")
     }
     /// The Meetings page's note on where the two streams are transcribed.
     static func transcribedWhere(_ transcription: MeetingTranscription) -> String {

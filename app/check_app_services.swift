@@ -182,7 +182,7 @@ func checkWipe() throws {
     let base = FileManager.default.temporaryDirectory.appendingPathComponent("murmur-wipe-" + UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: base) }
     let locations = MurmurDataLocations.standard(base: base)
-    for dir in [locations.history, locations.dictionary, locations.retryAudio] {
+    for dir in [locations.history, locations.dictionary, locations.retryAudio, locations.keptAudio] {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try Data("x".utf8).write(to: dir.appendingPathComponent("f.json"))
     }
@@ -190,6 +190,7 @@ func checkWipe() throws {
     var keychainCalls = 0
     let report = DataWipe.deleteAllData(locations) { keychainCalls += 1; return ["openrouter"] }
     check(report.succeeded && keychainCalls == 1, "wipe succeeds and removes Keychain items once")
+    check(!FileManager.default.fileExists(atPath: locations.keptAudio.path) && !locations.backedUp.contains(locations.keptAudio) && DeleteAllDataText.body.contains("kept meeting audio"), "wipe removes kept meeting audio and says so; a backup leaves it out")
     check(!FileManager.default.fileExists(atPath: locations.dictionary.appendingPathComponent("cues.json").path), "wipe removes cues.json with the dictionary folder")
 }
 
@@ -373,6 +374,35 @@ func checkWelcomeGuide() {
     check(!GuideText.sayInShort(app: "Notion").before.contains("Open") && (GuideText.sayInShort(app: "Notion").before + " Right Option " + GuideText.sayInShort(app: "Notion").after).count < 60, "page 4's one line stays short enough for one line")
     check(!GuideText.termsBody.contains { $0.1.contains("Settings > About") } && GuideText.termsBody.contains { $0.1.contains("murmurdictation.com/terms") }, "terms point to the website, not an About pane")
     check(GuideText.uses.allSatisfy { $0.samples.count == GuideText.tone.count + 1 }, "every use has the raw sample and one in every style")
+    // An already-clean sentence comes out the same in the styles' previews; page 3 then shows the sample sentence instead.
+    check(WelcomeGuide.readAlike("  Hi, Sam, how are you? ") == "hi, sam, how are you" && WelcomeGuide.readAlike("Really?!") == "really", "a preview reads trimmed, lowercased, without final punctuation")
+    check(WelcomeGuide.previewsMatch(["Hi, Sam, how are you?", "hi, sam, how are you.", "HI SAM, HOW ARE YOU?"]), "previews the same in every style, whatever the case or final punctuation, are one")
+    check(WelcomeGuide.previewsMatch(["Different.", "Same?", "same!"]) && WelcomeGuide.previewsMatch(["Same.", "Same.", "Different."]), "any two previews reading the same leaves no comparison")
+    check(!WelcomeGuide.previewsMatch(["Um, hey Sam, so I'm running late.", "Hey Sam, running fifteen minutes late.", "Hi Sam, I'm running late."]), "three different previews keep the user's own sentence")
+    check(!WelcomeGuide.previewsMatch(["Only Natural, before the model is ready."]) && !WelcomeGuide.previewsMatch([]), "a single offered preview, or none, is never a match")
+    check(!WelcomeGuide.previewsMatch(["Hi Sam.", "Hi, Sam."]), "punctuation inside the sentence still tells the styles apart")
+    check(GuideText.alreadyClean.contains("already clean") && GuideText.alreadyClean.contains("sample"), "the swapped line says the sentence was already clean and a sample stands in")
+    // Page 3's preview pass: the swap decision, the per-style fallback, the sample's own match, and dropping a stale pass.
+    // Covered in `checkPreviewPass()` (async).
+
+    // Permission wording: the guide says when the microphone is used and names the Accessibility caption only where macOS shows it.
+    check(GuideText.sayMore.contains("once") && GuideText.sayMore.contains("while you dictate or take meeting notes"), "the microphone line says it is asked once and covers dictation and meeting notes")
+    let ax273 = GuideText.axWhy(version: OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0))
+    let ax272 = GuideText.axWhy(version: OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 0))
+    let ax140 = GuideText.axWhy(version: OperatingSystemVersion(majorVersion: 14, minorVersion: 0, patchVersion: 0))
+    check(ax273.contains("never presses Return") && ax273.contains("System Settings shows this access as “Control your entire Mac and all apps”"), "from macOS 27.3 the Accessibility tip quotes what System Settings shows")
+    check(!ax273.contains("macOS calls this permission"), "the tip does not claim macOS calls it that")
+    check(ax272.contains("never presses Return") && !ax272.contains("Control your entire Mac and all apps") && ax140.contains("never presses Return") && !ax140.contains("Control your entire Mac and all apps"), "earlier macOS versions do not quote a caption they do not show")
+    check(GuideText.imWhy.contains("shortcut") && GuideText.imWhy.contains("Escape"), "the Input Monitoring tip says what is listened for")
+    // Purpose strings are specific, active sentences about when recording happens.
+    let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    if let data = try? Data(contentsOf: dir.appendingPathComponent("Info.plist")),
+       let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] {
+        let mic = plist["NSMicrophoneUsageDescription"] as? String ?? ""
+        let audio = plist["NSAudioCaptureUsageDescription"] as? String ?? ""
+        check(mic == "Murmur records your voice while you dictate and during meeting notes you start." && mic.hasSuffix("."), "the microphone purpose string says when Murmur records")
+        check(audio == "Murmur records audio from other apps only during meeting notes you start." && audio.hasSuffix("."), "the system audio purpose string says what is recorded and when")
+    } else { check(false, "Info.plist purpose strings are readable") }
 }
 
 func checkSettingsSearch() {
@@ -396,6 +426,92 @@ func checkSettingsSearch() {
     let views = ["SettingsView", "SettingsPaneViews", "CleanupStyle"].compactMap { try? String(contentsOf: dir.appendingPathComponent($0 + ".swift"), encoding: .utf8) }.joined()
     let missing = SettingsSearch.all.filter { !SettingsAnchor.all.contains($0.target) && !views.contains("\"\($0.target)\"") }.map(\.title)
     check(views.contains("toggleRow(") && missing.isEmpty, "every search target is an anchor or a label in the settings views: \(missing)")
+    // Users choose only a cleanup style: no view, guide page or search result offers the five cleanup switches.
+    let switches = ["Remove filler words", "Apply spoken corrections", "Format spoken lists", "Fix punctuation and capitalization", "Spoken commands and numbers"]
+    let surfaces = views + ["WelcomeGuideView", "WelcomeGuideText", "SettingsView", "HomeView"].compactMap { try? String(contentsOf: dir.appendingPathComponent($0 + ".swift"), encoding: .utf8) }.joined()
+    check(!surfaces.contains("Flag.toggles") && !surfaces.contains("dynamicMember: toggle") && switches.allSatisfy { !surfaces.contains($0) }, "no settings view or guide page shows a cleanup switch")
+    // "Cleanup runs on" no longer offers Local rules: Tidy covers it, and the view offers no route picker of its own.
+    let routes = (try? String(contentsOf: dir.appendingPathComponent("Routes.swift"), encoding: .utf8)) ?? ""
+    check(routes.contains("enum CleanupChoice") && !routes.contains("case localRules") && !surfaces.contains("CleanupChoice.allCases") && !surfaces.contains(".localRules"), "Cleanup runs on offers no Local rules choice")
+    // Dictation start preloads the Local model only through `DictationStyle.preloadsModel`, so plain Tidy dictation preloads nothing.
+    let controllerSource = (try? String(contentsOf: dir.appendingPathComponent("Controller.swift"), encoding: .utf8)) ?? ""
+    check(controllerSource.contains("DictationStyle.preloadsModel(startMode: dictation.mode") && !controllerSource.contains("(plan.cleaner as? LocalModelCleanupProvider)?.prewarm()"), "dictation start preloads the Local model only when the dictation can use it")
+    check(switches.allSatisfy { title in !SettingsSearch.all.contains { $0.title == title } } && SettingsSearch.matches("filler").contains { $0.title == "Cleanup style" } && SettingsSearch.matches("tidy").contains { $0.title == "Cleanup style" }, "search finds the cleanup style, not the old switches")
+}
+
+/// Open at Login is opt-in: launch never registers Murmur, and the Settings toggle decides.
+func checkLoginItemOptIn() {
+    let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    let main = (try? String(contentsOf: dir.appendingPathComponent("main.swift"), encoding: .utf8)) ?? ""
+    let prefs = (try? String(contentsOf: dir.appendingPathComponent("Settings.swift"), encoding: .utf8)) ?? ""
+    let views = (try? String(contentsOf: dir.appendingPathComponent("SettingsPaneViews.swift"), encoding: .utf8)) ?? ""
+    check(!main.isEmpty && !main.contains("setOpenAtLogin") && !main.contains("openAtLoginDefaulted"), "launch does not turn on Open at Login")
+    check(!prefs.isEmpty && !prefs.contains("openAtLoginDefaulted"), "no first-launch login-item default remains")
+    check(views.contains("\"Open at login\"") && views.contains("controller.setOpenAtLogin"), "the Settings toggle still controls Open at Login")
+}
+
+/// Page 3's preview pass: which sentence is shown, where the stored sample stands in, and when a stale pass is dropped.
+func checkPreviewPass() async {
+    let styles = ["natural", "polish", "pro"], stored = ["natural": "Stored N", "polish": "Stored P", "pro": "Stored Pro"]
+    let sample = "sample raw"
+    var asked: [(String, String)] = []
+    func pass(_ raw: String, _ preview: @escaping (String, String) async -> String?, current: @escaping () -> Bool = { true }) async -> WelcomeGuide.PreviewOutcome<String>? {
+        asked = []
+        return await WelcomeGuide.previewPass(raw: raw, styles: styles, sample: sample, stored: stored,
+            preview: { text, style in asked.append((text, style)); return await preview(text, style) }, isCurrent: current)
+    }
+
+    // Three distinct previews: the user's own sentence, sample never sent.
+    let distinct = await pass("um hi") { text, style in text == sample ? "unexpected" : "\(style): \(text)" }
+    check(distinct == WelcomeGuide.PreviewOutcome(previews: ["natural": "natural: um hi", "polish": "polish: um hi", "pro": "pro: um hi"]), "distinct previews keep the user's own sentence and do not swap")
+    check(asked.map(\.0) == ["um hi", "um hi", "um hi"], "a distinct sentence never sends the sample")
+
+    // All alike or any two alike: swap to the sample through the same route.
+    let allSame = await pass("Hi, Sam.") { text, style in text == sample ? "\(style) sample" : "Hi, Sam." }
+    check(allSame?.same == true && allSame?.samplePreviews == ["natural": "natural sample", "polish": "polish sample", "pro": "pro sample"], "alike previews swap to the sample sentence in every style")
+    check(asked.map(\.0) == ["Hi, Sam.", "Hi, Sam.", "Hi, Sam.", sample, sample, sample], "the sample runs through the same route as the user's own")
+    let twoSame = await pass("Hi, Sam.") { text, style in text == sample ? "\(style) sample" : style == "pro" ? "Hi, Sam!" : "Hi, Sam." }
+    check(twoSame?.same == true && twoSame?.samplePreviews["pro"] == "pro sample", "any two alike previews swap to the sample")
+
+    // One style the route cannot produce: failed, no swap, sample not sent.
+    let failed = await pass("um hi") { text, style in style == "pro" ? nil : "\(style): \(text)" }
+    check(failed?.failed == true && failed?.same == false && failed?.samplePreviews.isEmpty == true, "a style the route cannot produce fails the pass without swapping")
+    check(asked.allSatisfy { $0.0 != sample }, "a failed pass sends no sample")
+
+    // A single offered style never matches, so never swaps.
+    let single = await WelcomeGuide.previewPass(raw: "um hi", styles: ["natural"], sample: sample, stored: stored,
+        preview: { text, _ in text }, isCurrent: { true })
+    check(single?.same == false && single?.samplePreviews.isEmpty == true, "a single offered style never swaps")
+
+    // Sample route returns nil for one style: the stored sample stands in there only.
+    let nilSample = await pass("Hi, Sam.") { text, style in
+        if text == sample { return style == "polish" ? nil : "\(style) sample" }
+        return "Hi, Sam."
+    }
+    check(nilSample?.same == true && nilSample?.samplePreviews == ["natural": "natural sample", "polish": "Stored P", "pro": "pro sample"], "the stored sample stands in for a sample style the route cannot produce")
+
+    // Sample previews also alike (e.g. processing == nil returns the raw text for every style): stored samples for every row.
+    let sameSample = await pass("Hi, Sam.") { text, _ in text == sample ? sample : "Hi, Sam." }
+    check(sameSample?.same == true && sameSample?.samplePreviews == stored, "when the sample's own previews read alike, the stored samples stand in for every style")
+    let twoSameSample = await pass("Hi, Sam.") { text, style in
+        if text == sample { return style == "pro" ? "Different" : "Same" }
+        return "Hi, Sam."
+    }
+    check(twoSameSample?.same == true && twoSameSample?.samplePreviews == stored, "when any two of the sample's previews read alike, the stored samples stand in for every style")
+
+    // A stale pass (dictation or picks changed mid-flight) drops its result.
+    var calls = 0
+    let stale = await pass("um hi", { text, _ in "\(text) ok" }, current: { calls += 1; return calls < 2 })
+    check(stale == nil, "a pass whose source changed between awaits drops its result")
+
+    // A cancelled pass drops its result too.
+    let task = Task { () -> WelcomeGuide.PreviewOutcome<String>? in
+        await WelcomeGuide.previewPass(raw: "um hi", styles: styles, sample: sample, stored: stored,
+            preview: { text, _ in try? await Task.sleep(nanoseconds: 20_000_000); return "\(text) ok" }, isCurrent: { true })
+    }
+    task.cancel()
+    let cancelled = await task.value
+    check(cancelled == nil, "a cancelled pass drops its result")
 }
 
 @main struct AppServicesChecks {
@@ -403,7 +519,9 @@ func checkSettingsSearch() {
         checkModelRow()
         checkLiveWordsSplit()
         checkWelcomeGuide()
+        await checkPreviewPass()
         checkSettingsSearch()
+        checkLoginItemOptIn()
         try checkHistoryRouter()
         checkExpiryAndText()
         try checkWipe(); try checkBackup()

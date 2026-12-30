@@ -128,17 +128,17 @@ let fixtureNow = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, 
         // Exercise the style binding without capture, providers, or saved user data.
         let styleView = SettingsView(controller: controller)
         let savedChoice = controller.cleanupChoice
-        controller.cleanupChoice = .localRules
-        // Settings saved with every switch off (a style the app no longer lists) open as Natural, and choosing Natural leaves the switches alone.
-        controller.turnCleanupSwitchesOff()
-        precondition(styleView.cleanupStyle.wrappedValue == .strict)
+        controller.cleanupChoice = .localModel
+        // Every style turns every edit on; Tidy keeps the stored route and uses none.
+        styleView.cleanupStyle.wrappedValue = .tidy
+        precondition(styleView.cleanupStyle.wrappedValue == .tidy && controller.cleanupTidy && controller.cleanupFillers && controller.cleanupCorrections && controller.cleanupLists && controller.cleanupPunctuation && controller.cleanupSpoken && controller.cleanupChoice == .localModel)
         styleView.cleanupStyle.wrappedValue = .strict
-        precondition(styleView.cleanupStyle.wrappedValue == .strict && !controller.cleanupFillers && !controller.cleanupCorrections && !controller.cleanupLists && !controller.cleanupPunctuation && !controller.cleanupSpoken)
+        precondition(styleView.cleanupStyle.wrappedValue == .strict && !controller.cleanupTidy && controller.cleanupFillers && controller.cleanupSpoken)
         controller.cleanupChoice = .customAPI
         styleView.cleanupStyle.wrappedValue = .professional
         precondition(styleView.cleanupStyle.wrappedValue == .professional && controller.cleanupPolish && controller.cleanupProfessional && controller.cleanupFillers && controller.cleanupPunctuation)
-        controller.turnCleanupSwitchesOff()
-        precondition(styleView.cleanupStyle.wrappedValue == .strict)
+        styleView.cleanupStyle.wrappedValue = .tidy
+        precondition(styleView.cleanupStyle.wrappedValue == .tidy && !controller.cleanupPolish && !controller.cleanupProfessional && controller.cleanupChoice == .customAPI)
         styleView.cleanupStyle.wrappedValue = .polish
         precondition(styleView.cleanupStyle.wrappedValue == .polish && controller.cleanupPolish && !controller.cleanupProfessional && controller.cleanupSpoken)
         styleView.cleanupStyle.wrappedValue = .strict
@@ -237,10 +237,10 @@ let fixtureNow = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, 
             if args.contains("--cleanup-pane") { controller.screenRequest = .settingsPane(.cleanup, anchor: scrollTarget) }
             if args.contains("--modes-pane") { controller.screenRequest = .settingsPane(.modes, anchor: scrollTarget) }
             if args.contains("--transcription-pane") { controller.screenRequest = .settingsPane(.transcription, anchor: scrollTarget) }
-            // --cleanup-style -1|0|1|2: Natural with every switch off, Natural, Polish or Professional, with an AI model stored.
+            // --cleanup-style -1|0|1|2: Tidy, Natural, Polish or Professional, with an AI model stored.
             if let flag = args.firstIndex(of: "--cleanup-style"), args.indices.contains(flag + 1), let style = Int(args[flag + 1]) {
                 controller.cleanupChoice = args.contains("--custom-cleanup") ? .customAPI : .localModel; controller.cleanupPolish = style >= 1; controller.cleanupProfessional = style == 2
-                if style == -1 { controller.turnCleanupSwitchesOff() }
+                if style == -1 { controller.cleanupStyle = .tidy }
             }
             // --local-model ready|downloading|failed|notice|update: the managed local cleanup row in its states (no download runs).
             if let flag = args.firstIndex(of: "--local-model"), args.indices.contains(flag + 1) {
@@ -303,6 +303,13 @@ let fixtureNow = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, 
             }
             if let i = args.firstIndex(of: "--voice-edit") {
                 controller.showVoiceEditFixture(args.indices.contains(i + 1) ? args[i + 1] : "")
+                if let path = ProcessInfo.processInfo.environment["MURMUR_PILL_PNG"] { controller.bubble.panel.writeSnapshot(to: URL(fileURLWithPath: path)) }
+            }
+            if args.contains("--paste-blocked") {
+                var refused = InsertionResult(status: .failed, detail: "synthetic", snapshot: nil)
+                refused.blockedApp = AccessibilityBlockedApp(bundleID: "com.apple.TextEdit", name: "TextEdit")
+                controller.bubble.hide()
+                controller.showInsertionResult(refused, entryID: entries.first?.id, text: "Synthetic dictation that TextEdit refused.")
                 if let path = ProcessInfo.processInfo.environment["MURMUR_PILL_PNG"] { controller.bubble.panel.writeSnapshot(to: URL(fileURLWithPath: path)) }
             }
             if CommandLine.arguments.contains("--undo") {
@@ -397,6 +404,7 @@ let fixtureNow = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, 
                 let panel = MeetingPanelPresenter(recorder: recorder) { fixtureGeometry(notch: args.contains("--fake-notch")) }
                 recorder.onLiveChange = { panel.update() }
                 recorder.showFixture([call, solo], live: args.contains("--meeting-live") ? live : nil, leftovers: [solo.id: 2], separating: args.contains("--separating") ? [call.id] : [], unsaved: args.contains("--unsaved") ? [solo.id] : [])
+                if args.contains("--kept-audio") { recorder.kept = [call.id: 7_340_032] }
                 if args.contains("--consent") { recorder.consentPending = .everything }
                 if args.contains("--notes-choice") { recorder.notesChoicePending = call.id }
                 controller.screenRequest = .meetings
@@ -487,13 +495,13 @@ let fixtureFlags: [(flag: String, meaning: String)] = [
     ("--dictionary", "seed three dictionary entries and open the Dictionary pane"),
     ("--cues", "seed two voice cues and open the Cues pane"),
     ("--mode-editor", "seed the writing-mode presets and open the Prompt Mode editor"),
-    ("--cleanup-style N", "cleanup choice -1 Natural with every switch off, 0 Natural, 1 Polish, 2 Professional, with a model stored"),
+    ("--cleanup-style N", "cleanup choice -1 Tidy, 0 Natural, 1 Polish, 2 Professional, with a model stored"),
     ("--custom-cleanup", "with --cleanup-style: custom provider instead of the local model"),
     ("--local-model STATE", "local cleanup model row: ready, downloading, failed, notice, update"),
     ("--local-transcription", "transcription route Local"),
     ("--custom-transcription", "transcription route Custom provider"),
     ("--dictation-languages a,b", "dictation languages to show"),
-    ("--guide STATE", "open the welcome guide in a state: 1a-1c, 2a-2s, 3a-3d, 4a-4i, 1t/1l/4s open the Terms, licences and Sources sheets (without it the guide is marked finished)"),
+    ("--guide STATE", "open the welcome guide in a state: 1a-1c, 2a-2s, 3a-3g, 4a-4i, 1t/1l/4s open the Terms, licences and Sources sheets (without it the guide is marked finished)"),
     ("--home-milestone", "seed a 10,000-word milestone on Home"),
     ("--explore-dots", "seed first use 10 days ago so Settings shows the explore dots"),
     ("--tab", "with --explore-dots: open the Cues pane instead of General"),
@@ -515,6 +523,7 @@ let fixtureFlags: [(flag: String, meaning: String)] = [
     ("--no-notch", "synthetic screen without a notch"),
     ("--mode-recovery STAGE", "writing-mode recovery pill: offer, copy or reverted"),
     ("--used-mode", "with --mode-recovery: the dictation used a mode"),
+    ("--paste-blocked", "paste card for an app not allowed under per-app Accessibility (Allow and Copy)"),
     ("--voice-edit RESULT", "voice-edit pill: custom, no-engine, declined, too-long or applied"),
     ("--call-offer", "call-detection offer for Zoom"),
     ("--call-offer-browser", "call-detection offer for Arc"),
@@ -529,6 +538,7 @@ let fixtureFlags: [(flag: String, meaning: String)] = [
     ("--lecture-notes", "open the Meetings lecture-notes tab"),
     ("--outdated", "mark the notes out of date"),
     ("--transcript", "open the Transcript tab"),
+    ("--kept-audio", "first meeting with its audio kept"),
     ("--unsaved", "mark the second meeting not saved to disk"),
     ("--speakers", "first meeting with three separated speakers, one renamed"),
     ("--separating", "first meeting with speaker separation pending"),
@@ -579,10 +589,13 @@ extension GuideState {
         case "2k": s.model = .failed(64)
         case "3a": said()
         case "3b": said(); s.style = .polish
-        case "3c": said(); s.styles = [.strict]; s.cleanup = .downloading(60)
-        case "3d": said(); s.styles = [.strict]; s.cleanup = .failed(60)
+        case "3c": said(); s.styles = [.tidy]; s.cleanup = .downloading(60)
+        case "3d": said(); s.styles = [.tidy]; s.cleanup = .failed(60)
         case "3e": said(); s.previews = [:]; s.previewFailed = true; s.cleanup = nil
-        case "3f": said(); s.styles = [.strict]; s.cleanup = .idle
+        case "3f": said(); s.styles = [.tidy]; s.cleanup = .idle
+        case "3g": said(); s.text = "Hi, Sam, how are you?"; s.seconds = 3
+            s.previews = [.tidy: "Hi Sam, how are you?", .strict: "Hi Sam, how are you?", .polish: "Hi Sam, how are you!", .professional: "hi sam, how are you"]
+            s.previewsSame = true; s.samplePreviews = at
         case "4i": said(); s.style = .polish; s.detected = ["Mail"]
         case "4a": said(); s.style = .polish
         case "4b": said(); s.style = .polish; s.app = "Notion"

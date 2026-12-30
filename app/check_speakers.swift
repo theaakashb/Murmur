@@ -182,6 +182,12 @@ func segment(_ speaker: String, _ start: Double, _ end: Double) -> SpeakerSegmen
             let folder = try FileManager.default.attributesOfItem(atPath: root.path)
             check((attributes[.posixPermissions] as? Int) == 0o600 && (folder[.posixPermissions] as? Int) == 0o700, "kept audio is owner-only")
 
+            let mixed = root.appendingPathComponent("mixed.wav")
+            try SpeakerAudio.write([100, 100, 30_000], at: 1, to: mixed, mixing: true)
+            try SpeakerAudio.write([20, -300, 30_000, 7], at: 1, to: mixed, mixing: true)
+            let sum = try Data(contentsOf: mixed).dropFirst(44 + 32_000)
+            check(sum.count == 8 && Array(Data(sum).withUnsafeBytes { raw in (0..<4).map { raw.loadUnaligned(fromByteOffset: $0 * 2, as: Int16.self) } }) == [120, -200, 32_767, 7], "mixing adds both streams, clips instead of wrapping, and grows the file")
+
             SpeakerAudio.purge(root, keep: [id])
             check(FileManager.default.fileExists(atPath: file.path), "audio waiting for separation is kept under 24 hours")
             SpeakerAudio.purge(root, keep: [id], now: Date().addingTimeInterval(RetryWindow.lifetime))

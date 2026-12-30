@@ -58,11 +58,11 @@ Murmur keeps dictation local by default. Review these data flows before enabling
 
 - Transcription and cleanup run on this Mac by default. Only three things use the network: model downloads (when you ask for one, or when the welcome guide starts them after you accept its Terms and model licences; the size is shown and you can cancel), update checks, and a Custom Provider you set up with your own key.
 - Writing modes run on the AI engine that matches your cleanup choice: Apple Intelligence on this Mac (macOS 26) for local routes, or your Custom Provider. With the Local model, the Email, Notes and Prompt presets run on the Local model. A mode dictation is sent only to that engine.
-- Voice edit (your dictation key when text is selected, or a separate shortcut you record) sends the text you selected and your spoken instruction to the AI engine that matches your cleanup route, only when you press it: Apple Intelligence on this Mac for local routes, or your Custom Provider at its address. If that engine fails, the text is never sent to another one. When an edit is applied, History saves the original selection, your instruction and the result on this Mac, with the same retention and Delete All Data as dictations; with History Off nothing is kept after Murmur quits.
+- Voice edit (your dictation key when text is selected, a separate shortcut you record, or Off in Settings → Recording) sends the text you selected and your spoken instruction to the AI engine that matches your cleanup route, only when you press it: Apple Intelligence on this Mac for local routes, or your Custom Provider at its address. If that engine fails, the text is never sent to another one. When an edit is applied, History saves the original selection, your instruction and the result on this Mac, with the same retention and Delete All Data as dictations; with History Off nothing is kept after Murmur quits.
 - A Custom Provider is opt-in. Settings displays the destination and data disclosure inline. Cloud transcription does not silently switch providers; failed or rejected AI cleanup can use local rules. It uses your own credentials where required; loopback servers can work without a key.
 - API keys are stored in the macOS Keychain. The provider client redacts key representations and uses content-free errors; do not include keys in issue reports.
 - Transcript history stays on the Mac with no cloud sync. Retention is 30 days by default, with six-month and forever options. History Off keeps new transcripts only until Murmur quits, but does not erase existing history or disable retry audio and dictionary learning. Each entry also keeps diagnostic detail (segment scores, cleanup output, timing) in the same file. Settings can optionally keep each dictation's recording for 7 days (off by default); Delete All Data removes it.
-- Audio is not kept as a permanent history. Failed dictation audio, unfinished meeting chunks and call audio waiting for speaker separation can remain locally for up to 24 hours. Expiry is enforced while Murmur runs; quitting the app does not run a background deletion service.
+- Audio is not kept as a permanent history unless you turn on Settings → Meetings → Keep meeting audio, which is off by default. With it on, each meeting you start keeps one audio file on this Mac, with both sides of the call, for as long as the meeting itself, and you can play it from any transcript line or note; delete it from the meeting, or with Delete All Data. It is not sent anywhere because of this setting, does not count towards the History size limit, and Murmur's own backups do not include it. Failed dictation audio, unfinished meeting chunks and call audio waiting for speaker separation can remain locally for up to 24 hours. Expiry is enforced while Murmur runs; quitting the app does not run a background deletion service.
 - Voice cues (Settings → Writing → Cues) are saved in an owner-only file on the Mac and are never sent to a cleanup provider; the text of a cue reaches the destination exactly as saved. Bug-report diagnostics never include them.
 - Correction learning is on by default. It observes edits to the inserted span for up to a minute; in unreadable fields it can use an in-memory key observer. Disable learning or require readable fields in Settings → Dictionary. Learned spellings are saved separately from transcript history.
 - Optional screen context is off by default. When enabled for AI cleanup, selected text, clipboard text and focused-window text can accompany the transcript to the chosen cleanup route.
@@ -73,12 +73,12 @@ Murmur keeps dictation local by default. Review these data flows before enabling
 
 ## Removing your data
 
-Settings → History & Privacy → Delete All Data removes local dictation and meeting history, generated and personal meeting notes, retry audio, dictionary, cues and learning data, held transcripts, and Murmur's API keys. Settings and downloaded models remain. It does not delete copies held by cloud providers, backups, or other applications.
+Settings → History & Privacy → Delete All Data removes local dictation and meeting history, generated and personal meeting notes, retry audio, kept meeting audio, dictionary, cues and learning data, held transcripts, and Murmur's API keys. Settings and downloaded models remain. It does not delete copies held by cloud providers, backups, or other applications.
 
 For manual removal after quitting Murmur, including downloaded models:
 
 ```sh
-# History, settings data, dictionary, cues, learned entries and retry audio
+# History, settings data, dictionary, cues, learned entries, retry audio and kept meeting audio
 rm -rf ~/Library/Application\ Support/Dictation
 # Downloaded models
 rm -rf ~/Library/Caches/Dictation

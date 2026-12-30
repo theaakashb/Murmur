@@ -111,6 +111,10 @@ private struct PasteFailureCard: View {
             HStack {
                 Text("⌃⌘V pastes it too").font(.system(size: 11)).foregroundStyle(.secondary)
                 Spacer(minLength: 4)
+                if let app = failure.allowApp {
+                    Button("Allow") { controller.requestAccessibility(forApp: app.bundleID) }.controlSize(.small)
+                        .accessibilityHint("Asks to let Murmur paste into \(app.name)")
+                }
                 Button("Copy") { controller.copyPasteFailure() }.buttonStyle(.borderedProminent).controlSize(.small)
             }
         }

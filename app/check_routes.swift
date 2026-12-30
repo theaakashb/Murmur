@@ -156,7 +156,6 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         let unset = RouteSettings()
         check(unset.customAPIBaseURL.isEmpty && unset.customTranscriptionAPIBaseURL.isEmpty && unset.customAPIModel.isEmpty && unset.customTranscriptionModel.isEmpty, "a custom provider has no default address or model")
         check(RoutePlan.make({ var s = unset; s.transcription = .custom; s.cleanup = .customAPI; return s }(), cleanupSendsText: true) { _ in testKey }.stages.isEmpty, "an unconfigured custom provider has no destination")
-        check(makeCleanupProvider(.localRules, key: testKey, apiBaseURL: "", model: "") == nil, "local rules has no provider")
         check(makeCleanupProvider(.customAPI, key: nil, apiBaseURL: "http://localhost:11434", model: "llama3.2") is OpenAICompatibleCleanupProvider, "local custom API needs no key")
         check(makeCleanupProvider(.customAPI, key: nil, apiBaseURL: "http://localhost:11434", model: " ") == nil, "custom API needs a model")
         check((makeCleanupProvider(.customAPI, key: nil, apiBaseURL: "http://localhost:11434", model: "m", reasoningEffort: " low ") as? OpenAICompatibleCleanupProvider)?.reasoningEffort == "low"
@@ -164,22 +163,22 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
               && RouteSettings().customAPIReasoningEffort == "low", "reasoning effort defaults to low, is trimmed, and empty sends none")
         check(makeCleanupProvider(.customAPI, key: testKey, apiBaseURL: "ftp://x", model: "m") == nil, "custom API rejects a bad URL")
         check(makeCleanupProvider(.customAPI, key: nil, apiBaseURL: "https://api.example.com/v1", model: "m") is OpenAICompatibleCleanupProvider, "custom API key is optional")
-        check(CleanupChoice.allCases == [.localRules, .localModel, .customAPI], "cleanup choices: local rules, local model and custom API; Apple Intelligence is meeting notes only")
+        check(CleanupChoice.allCases == [.localModel, .customAPI] && CleanupChoice(rawValue: "local-rules") == nil, "cleanup runs on the Local model or a Custom Provider; Local rules is gone (Tidy covers it) and Apple Intelligence is meeting notes only")
         do { // AI engine: availability and defaults
             var r = RouteSettings()
             check(AIEngine.customProvider.unavailableReason(routes: r) != nil && AIEngine.customProvider.provider(routes: r, key: { _ in testKey }) == nil, "Custom engine needs a configured provider; an unavailable engine builds no provider")
             r.customAPIBaseURL = "https://api.example.com/v1"; r.customAPIModel = "m"
             check(AIEngine.customProvider.unavailableReason(routes: r) == nil && AIEngine.customProvider.provider(routes: r, key: { _ in nil }) is OpenAICompatibleCleanupProvider, "Custom engine builds the existing provider")
-            let apple = AIEngine.derive(cleanup: .localRules)
+            let apple = AIEngine.derive(cleanup: .localModel)
             check(AIEngine.derive(cleanup: .customAPI) == .customProvider, "the custom route keeps its own engine")
-            check(apple == AIEngine.derive(cleanup: .localModel) && (apple == nil || apple == .appleIntelligence), "local routes use Apple Intelligence only where available")
+            check(apple == nil || apple == .appleIntelligence, "the local route uses Apple Intelligence only where available")
         }
         check(CleanupChoice.localModel.providerID == .localModel && CleanupChoice.localModel.providerID != CleanupChoice.customAPI.providerID && CleanupChoice.localModel.credentialID == .localModel, "local model is its own provider with no key")
         check(makeCleanupProvider(.localModel, key: nil, apiBaseURL: "https://api.example.com/v1", model: "m") is LocalModelCleanupProvider, "local model factory ignores custom provider settings")
         let localPlan = RoutePlan.make({ var s = RouteSettings(); s.cleanup = .localModel; return s }(), cleanupSendsText: true, key: { _ in nil })
         check(localPlan.refusal == nil && localPlan.stages.isEmpty && localPlan.cleaner?.id == .localModel, "local model needs no key and discloses nothing leaving this Mac")
         check(localPlan.cleaner?.disclosure.summary.contains("nothing leaves this Mac") == true, "local model disclosure says it stays on this Mac")
-        check(CleanupChoice.localRules.processingRoute == .local && CleanupChoice.customAPI.processingRoute == .custom, "processing route mapping")
+        check(CleanupChoice.allCases.allSatisfy { $0.processingRoute == .custom }, "processing route mapping: every choice has a provider")
         check(TranscriptionRoute(rawValue: "cloud") == .custom && CleanupRoute(rawValue: "cloud") == .custom && TranscriptionRoute.custom.rawValue == "cloud", "a stored cloud route value still loads as the Custom Provider")
     }
 
@@ -190,7 +189,7 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
         let all: (ProviderID) -> APIKey? = { _ in testKey }
 
         let local = RoutePlan.make(RouteSettings(), cleanupSendsText: true, key: all)
-        check(local.usesLocalModel && local.cleaner == nil && local.stages.isEmpty && local.refusal == nil, "defaults are local/local with no disclosure")
+        check(local.usesLocalModel && local.cleaner?.id == .localModel && local.stages.isEmpty && local.refusal == nil, "defaults are this Mac's speech model and Local model, with no disclosure")
 
         var cloud = RouteSettings(); cloud.transcription = .custom
         let unconfigured = RoutePlan.make(cloud, cleanupSendsText: true, key: all)
@@ -260,15 +259,27 @@ private func floatStereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Dat
     }
 
     static func settingsChecks(_ defaults: UserDefaults) {
-        check(RouteSettings.load(from: defaults) == RouteSettings(), "missing settings load as local defaults")
+        check(RouteSettings.load(from: defaults) == RouteSettings() && defaults[Prefs.cleanupTidy], "missing settings load as local defaults, on Tidy (no stored route was Local rules)")
+        defaults[Prefs.cleanupTidy] = false
         var settings = RouteSettings(); settings.transcription = .custom
         settings.cleanup = .customAPI; settings.customAPIBaseURL = "https://api.example.com/v1"; settings.customAPIModel = "qwen"
         settings.save(to: defaults)
         check(RouteSettings.load(from: defaults) == settings, "route settings round-trip")
-        defaults.set("gemini", forKey: Prefs.cleanupChoice.key)
-        check(RouteSettings.load(from: defaults).cleanup == .localRules, "a stored choice that no longer exists loads as local rules")
-        defaults.set("removed-route", forKey: Prefs.transcriptionRoute.key); defaults.set("removed-route", forKey: Prefs.cleanupChoice.key)
-        check({ let s = RouteSettings.load(from: defaults); return s.transcription == .local && s.cleanup == .localRules }(), "a stored route that no longer exists loads as the local defaults")
+        check(defaults[Prefs.cleanupTidy] == false, "a stored Custom Provider route keeps its style")
+        defaults.set("removed-route", forKey: Prefs.transcriptionRoute.key)
+        check(RouteSettings.load(from: defaults).transcription == .local, "a stored transcription route that no longer exists loads as local")
+        // The removed Local rules route, no stored route (it was the default), and any value that is not a current route (on main
+        // it loaded as Local rules, e.g. the retired `murmur-cloud` and `apple-intelligence`) open as Tidy on the Local model, once.
+        for stored in ["local-rules", nil, "murmur-cloud", "apple-intelligence", "removed-route-\(UUID())"] as [String?] {
+            let suite = "murmur-check-local-rules-\(UUID())", old = UserDefaults(suiteName: suite)!
+            defer { old.removePersistentDomain(forName: suite) }
+            old.set(stored, forKey: Prefs.cleanupChoice.key); old.set(true, forKey: Prefs.cleanupPolish.key)
+            let loaded = RouteSettings.load(from: old)
+            check(loaded.cleanup == .localModel && old.string(forKey: Prefs.cleanupChoice.key) == "local-model" && old[Prefs.cleanupTidy], "a \(stored ?? "missing") route becomes Tidy on the Local model")
+            check(ProcessingSettings.load(from: old).options == CleanupOptions(punctuation: true, spoken: true, tidy: true), "processing loads the migrated Tidy")
+            old[Prefs.cleanupTidy] = false
+            check(RouteSettings.load(from: old).cleanup == .localModel && !old[Prefs.cleanupTidy], "the migration runs once: a style chosen later stays")
+        }
     }
 
     // MARK: Audio

@@ -40,6 +40,8 @@ enum ScreenRequest: Equatable {
     @Published var showInDock = Prefs.showInDock.fallback
     @Published var dictationIndicator = Prefs.dictationIndicator.fallback
     @Published var meetingIndicator = Prefs.meetingIndicator.fallback
+    /// Applies to meetings started after it changes.
+    @Published var keepMeetingAudio = Prefs.keepMeetingAudio.fallback
     /// A screen the window should switch to, set from a menu item or the UI fixture. The window clears it once shown.
     @Published var screenRequest: ScreenRequest?
     /// CoreAudio UID of the chosen microphone; empty means the system default.
@@ -52,7 +54,8 @@ enum ScreenRequest: Equatable {
     @Published var permissionsSummary = ""
     @Published var hasRecoveryAudio = false
     var microphoneAuthorized: Bool { permission() == .authorized }
-    var accessibilityAuthorized: Bool { AXIsProcessTrusted() }
+    /// Every app: Murmur dictates wherever the cursor is. On macOS 27.3 a grant for some apps only reads as needed.
+    var accessibilityAuthorized: Bool { accessibilityAllowedForAllApps() }
     var inputMonitoringAuthorized: Bool { CGPreflightListenEventAccess() }
     var modelAvailable: Bool { modelFilesAvailable() }
     @Published var intelligentLeadingSpace = Prefs.intelligentLeadingSpace.fallback
@@ -78,6 +81,8 @@ enum ScreenRequest: Equatable {
     /// Professional above Polish (`CleanupOptions.professional`).
     @Published var cleanupProfessional = Prefs.cleanupProfessional.fallback
     @Published var cleanupSpoken = Prefs.cleanupSpoken.fallback
+    /// Tidy: local rules only, never a model (`CleanupOptions.tidy`).
+    @Published var cleanupTidy = Prefs.cleanupTidy.fallback
     /// Screen context for AI cleanup, opt-in; a writing mode can override it.
     @Published var screenContext = Prefs.screenContext.fallback
     /// Writing modes, saved as soon as they change and read at each recording start.
@@ -121,6 +126,7 @@ enum ScreenRequest: Equatable {
     @Published var sessionOnlyIDs: Set<String> = []
     /// Home and Insights, from the History kept on disk only.
     @Published var insights: Insights = .empty
+    let insightsMemo = Insights.Memo()
     var historySummary: String { HistoryText.summary(mode: appliedHistoryMode, count: history.count, sessionOnly: sessionOnlyIDs.count) }
     // Sparkle owns update dialogs, installation and the automatic schedule.
     @Published var updateChecksEnabled = Prefs.updateChecks.fallback
@@ -190,7 +196,7 @@ enum ScreenRequest: Equatable {
     var pendingVoiceEdit: VoiceEditSession?
     var voiceEdit: VoiceEditSession?
     var voiceEditPressedAt: TimeInterval = 0
-    /// `EditTrigger.sameKey`: the dictation key, when text is selected. Otherwise a recorded `CustomShortcut`.
+    /// `EditTrigger.sameKey`: the dictation key, when text is selected. `EditTrigger.off`: never. Otherwise a recorded `CustomShortcut`.
     @Published var voiceEditShortcut = Prefs.voiceEditShortcut.fallback
     var capture: Capture?
     /// The dictation in progress or last finished; a new one replaces it at start (`DictationSession.swift`).
@@ -231,6 +237,13 @@ enum ScreenRequest: Equatable {
     private var notificationObservers: [NSObjectProtocol] = []
     let environment: AppEnvironment
     let readyNotifier = ModelReadyNotifier()
+    /// Whether the welcome guide's screen is active in the main window; the notifier also checks the window is on screen.
+    var guideShowing = false
+    /// Called as the guide screen opens and closes. A notice held back while the guide was on screen posts once it leaves.
+    func setGuideShowing(_ showing: Bool) {
+        guideShowing = showing
+        if !showing { readyNotifier.guideClosed() }
+    }
     /// The checks replace the microphone with this; nil in the app.
     var captureFake: (start: (URL) throws -> Void, stop: () -> Bool)?
     /// Checks only: a dictation starts without microphone permission or a downloaded model, and processing waits for the check to finish it.
@@ -435,7 +448,7 @@ enum ScreenRequest: Equatable {
     func refreshPermissions() {
         // Login Items can be changed in System Settings; this runs whenever Murmur is reactivated.
         if environment.managesLoginItem { openAtLogin = SMAppService.mainApp.status == .enabled }
-        permissionsSummary = "Microphone: \(permission().rawValue) · Accessibility: \(AXIsProcessTrusted() ? "allowed" : "needed") · Input Monitoring: \(CGPreflightListenEventAccess() ? "allowed" : "needed")"
+        permissionsSummary = "Microphone: \(permission().rawValue) · Accessibility: \(accessibilityAllowedForAllApps() ? "allowed" : AXIsProcessTrusted() ? "some apps" : "needed") · Input Monitoring: \(CGPreflightListenEventAccess() ? "allowed" : "needed")"
     }
     func requestMicrophone() {
         AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in DispatchQueue.main.async { self?.refreshPermissions() } }
@@ -447,11 +460,23 @@ enum ScreenRequest: Equatable {
             if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined { requestMicrophone() }
             else { openPermissionSettings(.microphone) }
         case .accessibility:
-            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(options)
+            var options: [CFString: CFTypeRef] = [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): kCFBooleanTrue]
+            // On macOS 27.3 the prompt without a target is skipped once any one app is allowed; this asks for all apps.
+            if #available(macOS 27.3, *) { options[kAXTrustedCheckOptionTargetBundleIdentifier] = kAXTrustedCheckTargetAllApplications }
+            _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
         case .inputMonitoring:
             if CGRequestListenEventAccess() { refreshPermissionsAndShortcut() }
         }
+    }
+
+    /// The paste card's Allow button (macOS 27.3+): asks the user to let Murmur control the app that refused the paste.
+    func requestAccessibility(forApp bundleID: String) {
+        guard environment.promptsForPermissions else { return }
+        if #available(macOS 27.3, *) {
+            let options: [CFString: CFTypeRef] = [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): kCFBooleanTrue,
+                                                  kAXTrustedCheckOptionTargetBundleIdentifier: bundleID as CFString]
+            _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+        } else { openPermissionSettings(.accessibility) }
     }
 
     func openPermissionSettings(_ permission: Permission) {
@@ -465,7 +490,7 @@ enum ScreenRequest: Equatable {
         if panel.runModal() == .OK, let url = panel.url { modelDirectory = url.path }
     }
     /// Settings apply as soon as they change; there is no Apply button. Changes made in the same
-    /// moment (turning every cleanup switch off flips several toggles) apply once. Confirmations still appear,
+    /// moment (choosing a cleanup style sets several flags) apply once. Confirmations still appear,
     /// and Cancel puts the control back.
     func settingsChanged() {
         guard !applyScheduled else { return }
@@ -503,13 +528,14 @@ enum ScreenRequest: Equatable {
             guard alert.runDestructive() == .alertFirstButtonReturn else { historyMode = appliedHistoryMode; return }
         }
         let routes = routeSettings
-        if routes.cleanup == .localModel && appliedRoutes.cleanup != .localModel { LocalModelCleanupProvider().prewarm() }
+        if routes.cleanup == .localModel && appliedRoutes.cleanup != .localModel && !cleanupTidy { LocalModelCleanupProvider().prewarm() }
         appliedRoutes = routes; routes.save(to: .standard)
         appliedRetention = retention
         appliedHistoryMode = historyMode; records?.persistsTranscripts = historyMode.persistsTranscripts
         if meetingRecorder.persists != historyMode.persistsTranscripts { meetingRecorder.persists = historyMode.persistsTranscripts; meetingRecorder.reload() }
         let defaults = UserDefaults.standard
         defaults[Prefs.modelDirectory] = modelDirectory; saveSettings(to: defaults)
+        if !voiceEditEnabled { tips.voiceEditTurnedOff() }
         if liveWords { prepareLiveWords() }
         Capture.preferredInputUID = inputDeviceUID.isEmpty ? nil : inputDeviceUID
         if let processing {
@@ -534,6 +560,16 @@ enum ScreenRequest: Equatable {
         // A status still on screen (an insertion result, Undo) stays; only the idle hint follows the shortcut mode.
         if phase == .ready, !hasStatusToShow { message = idleMessage }
         updateMenu?()
+    }
+    /// The route plan at dictation start. `sendsCleanup` is false for a voice edit or dictation other than English.
+    /// A mode's rewrite runs on the cleanup route's provider when that has a fixed prompt (the Local model), so the provider is built for
+    /// any enabled rewrite mode, under Tidy too, once the Local model is downloaded (before that the presets stay on the engine, Apple
+    /// Intelligence, as on the removed Local rules route). Dictation that would send nothing else is never refused because that provider is not set up.
+    func dictationPlan(sendsCleanup: Bool) -> RoutePlan {
+        let sendsText = sendsCleanup && ((processing?.settings.options.usesRoute ?? false) || writingModes.contains { $0.enabled && $0.options?.usesRoute == true })
+        let rewrites = sendsCleanup && (appliedRoutes.cleanup != .localModel || localSlot.row.isReady) && writingModes.contains { $0.enabled && $0.transform != nil }
+        let plan = routePlan(appliedRoutes, cleanupSendsText: sendsText || rewrites)
+        return plan.refusal != nil && !sendsText ? routePlan(appliedRoutes, cleanupSendsText: false) : plan
     }
     func routePlan(_ routes: RouteSettings, cleanupSendsText: Bool) -> RoutePlan {
         var refusal: String?
@@ -561,7 +597,7 @@ enum ScreenRequest: Equatable {
         next.onPasteChord = { [weak self] in self?.pasteLastDictation() }
         next.onRevertChord = { [weak self] in self?.revertToRaw() }
         next.revertOffered = { [weak self] in self?.revertOffered == true }
-        if case .custom(let edit) = ShortcutBinding(stored: voiceEditShortcut), voiceEditShortcut != EditTrigger.sameKey {
+        if let edit = VoiceEditTrigger(stored: voiceEditShortcut).separateShortcut {
             next.editBinding = edit; next.editSelectionProbe = editSelectionReadable
             next.onEditPress = { [weak self] in self?.voiceEditPressed() }
             next.onEditRelease = { [weak self] in self?.voiceEditReleased() }
@@ -634,8 +670,7 @@ enum ScreenRequest: Equatable {
             guard let languages = DictationLanguages(codes: Set(dictationLanguages)) else {
                 refuse("Choose at least one supported dictation language.", done: done); return
             }
-            let sendsText = !editing && languages == .english && ((processing?.settings.options.anyEnabled ?? false) || writingModes.contains { $0.enabled && $0.options?.anyEnabled == true })
-            let plan = routePlan(appliedRoutes, cleanupSendsText: sendsText)
+            let plan = dictationPlan(sendsCleanup: !editing && languages == .english)
             if let refusal = plan.refusal { refuse(refusal, done: done); return }
             let modelPath = speechModelPath(for: languages.localModel)
             if !skipStartGates, plan.usesLocalModel, let refusal = ModelGate.startRefusal(modelAvailable: speechModelReady(languages.localModel), runtimeAvailable: BundledModels.helper != nil, downloadingActiveModel: speechModelInFlight(languages.localModel)) {
@@ -643,7 +678,6 @@ enum ScreenRequest: Equatable {
             }
             var next = DictationSession(languages: languages, transcriber: plan.transcriber)
             next.providers = CleanupProviders(route: appliedRoutes.cleanup.processingRoute, custom: plan.cleaner, engine: engineProvider())
-            (plan.cleaner as? LocalModelCleanupProvider)?.prewarm()
             next.destination = try? captureFocus()
             if next.destination?.secure == true { refuse("Password fields cannot receive dictation.", done: done); return }
             if next.destination?.pid == getpid() { next.destination = nil }
@@ -655,6 +689,9 @@ enum ScreenRequest: Equatable {
             next.screen = screenForDestination(next.destination)
             dictation = next
             if languages == .english { captureModeAndContext(aiCleanup: plan.cleaner != nil && voiceEdit == nil) }
+            // Preloaded only when this dictation can use it: plain Tidy dictation does not (`DictationStyle.preloadsModel`).
+            if let local = plan.cleaner as? LocalModelCleanupProvider, let settings = processing?.settings,
+               DictationStyle.preloadsModel(startMode: dictation.mode, modes: writingModes, settings: settings) { local.prewarm() }
         }
         let wasListening = session.state == .listening
         if wasListening, action == .finish {
@@ -688,7 +725,8 @@ enum ScreenRequest: Equatable {
     /// Writing mode for the app (and page) focused at start, and screen context when an AI route will
     /// use it. The page URL is read through Accessibility (no Automation prompt), only when an enabled
     /// mode lists a website, and is used here and dropped. Screen text is read only with screen context
-    /// on (globally or in a mode), never under Secure Input or in a secure field, and stays in memory.
+    /// on (globally or in a mode) and only when the dictation can send it (never under Tidy), never under
+    /// Secure Input or in a secure field, and stays in memory.
     private func captureModeAndContext(aiCleanup: Bool) {
         dictation.mode = nil; dictation.context = nil
         let front = NSWorkspace.shared.frontmostApplication
@@ -877,7 +915,11 @@ enum ScreenRequest: Equatable {
     }
     /// A dictation that could not be pasted, shown in the bubble with Copy. Any other status replaces it.
     /// `title` names why: a failed paste, or a paste Murmur did not attempt.
-    struct PasteFailure: Equatable { let entryID: String?; let text: String; var title = "Couldn’t paste here" }
+    struct PasteFailure: Equatable {
+        let entryID: String?; let text: String; var title = "Couldn’t paste here"
+        /// macOS 27.3+: the app Murmur is not allowed to control; the card offers to allow it.
+        var allowApp: AccessibilityBlockedApp? = nil
+    }
     @Published private(set) var pasteFailure: PasteFailure?
     /// Voice edit's processing bubble shows where the text goes; other processing bubbles stay as dots.
     private(set) var processingLabel: String?
@@ -1104,7 +1146,8 @@ enum ScreenRequest: Equatable {
         }
         savedEntry.cleanup = detail
         let providers = dictation.providers
-        guard let processing, providers.route != .local || style?.usesEngine == true else {
+        // Tidy runs local rules here on every route, so it never waits on or names a provider.
+        guard let processing, (providers.route != .local && style?.options.tidy != true) || style?.usesEngine == true else {
             complete(processing?.process(text, style: style, providers: providers) ?? ProcessingResult(outcome: .heldForRecovery(raw: text, reason: .cleanerFailed)), entry: savedEntry, store: store, done: done); return
         }
         requestStage = .cleanup; requestDone = done
@@ -1160,8 +1203,10 @@ enum ScreenRequest: Equatable {
         timingLog.notice("cleanup took=\(ProcessInfo.processInfo.systemUptime - self.dictation.cleanupStartedAt, format: .fixed(precision: 3)) path=\(result.cleanupPath?.rawValue ?? "none", privacy: .public)")
         // A writing-mode dictation ran on the AI engine, whatever the cleanup route is.
         if dictation.languages == .english {
-            entry.cleanupProvider = result.engine?.rawValue ?? (dictation.providers.route == .local ? "local-rules" : dictation.providers.custom?.id.rawValue)
-            entry.cleanupModel = result.engine != nil ? dictation.providers.engine?.modelID : dictation.providers.custom?.modelID
+            // Rules on this Mac (Tidy, or Natural off the Local model) sent nothing, even when a provider was built for a mode's rewrite.
+            let rulesOnly = result.engine == nil && (dictation.providers.route == .local || result.cleanupPath == .localRoute)
+            entry.cleanupProvider = result.engine?.rawValue ?? (rulesOnly ? "local-rules" : dictation.providers.custom?.id.rawValue)
+            entry.cleanupModel = result.engine != nil ? dictation.providers.engine?.modelID : rulesOnly ? nil : dictation.providers.custom?.modelID
         }
         entry.contextUsed = result.contextUsed
         let text = entry.rawText
@@ -1203,7 +1248,7 @@ enum ScreenRequest: Equatable {
             endDictation(done); return
         }
         lastDictationText = processed
-        professionalHint.consider(entryID: entry.id, raw: text, professionalActive: cleanupProfessional && cleanupChoice.runsModelLevels)
+        professionalHint.consider(entryID: entry.id, raw: text, professionalActive: cleanupProfessional)
         if environment.showsTipsAndCallOffers { tips.recordDictation(final: processed, seconds: entry.seconds) }
         if dictation.insert {
             // Murmur never pastes into itself, but a text view in its own window (the Report an Issue box) takes the text directly.
@@ -1287,7 +1332,6 @@ enum ScreenRequest: Equatable {
         guard let retry else { hasRecoveryAudio = false; return }
         hasRecoveryAudio = ((try? FileManager.default.contentsOfDirectory(at: retry.directory, includingPropertiesForKeys: nil)) ?? []).contains { $0.pathExtension == "wav" }
     }
-    func turnCleanupSwitchesOff() { for flag in CleanupOptions.Flag.toggles { self[keyPath: flag.global] = false } }
     /// Starts (or restarts, when what it loads changed) the warm helper in the background, so the
     /// next dictation does not wait for a model load.
     func prewarm() {

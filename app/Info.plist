@@ -11,8 +11,8 @@
 <key>CFBundleShortVersionString</key><string>0.1.0</string>
 <key>LSUIElement</key><true/>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
-<key>NSMicrophoneUsageDescription</key><string>Murmur records speech while you activate the dictation shortcut, and during meeting notes you start.</string>
-<key>NSAudioCaptureUsageDescription</key><string>Murmur records the call's audio only during meeting notes you start, and transcribes it on this Mac.</string>
+<key>NSMicrophoneUsageDescription</key><string>Murmur records your voice while you dictate and during meeting notes you start.</string>
+<key>NSAudioCaptureUsageDescription</key><string>Murmur records audio from other apps only during meeting notes you start.</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict></plist>

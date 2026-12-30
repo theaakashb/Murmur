@@ -41,7 +41,7 @@ extension CleanupOptions.Flag {
     var setting: Setting<Bool> {
         switch self {
         case .fillers: Prefs.cleanupFillers; case .corrections: Prefs.cleanupCorrections; case .lists: Prefs.cleanupLists; case .punctuation: Prefs.cleanupPunctuation
-        case .polish: Prefs.cleanupPolish; case .professional: Prefs.cleanupProfessional; case .spoken: Prefs.cleanupSpoken
+        case .polish: Prefs.cleanupPolish; case .professional: Prefs.cleanupProfessional; case .spoken: Prefs.cleanupSpoken; case .tidy: Prefs.cleanupTidy
         }
     }
 }
@@ -72,6 +72,8 @@ enum Prefs {
     static let cleanupPolish = Setting("cleanupPolish", false)
     static let cleanupProfessional = Setting("cleanupProfessional", false)
     static let cleanupSpoken = Setting("cleanupSpokenCommands", true)
+    /// The Tidy style (`CleanupOptions.tidy`); the five edit switches are read only to migrate (`CleanupOptions.migrated`).
+    static let cleanupTidy = Setting("cleanupTidy", false)
     static let learningEnabled = Setting("learningEnabled", true)
     static let readableLearning = Setting("learningRequiresReadableField", false)
     /// Screen context for AI cleanup routes: opt-in, off by default. A writing mode can override it.
@@ -95,12 +97,11 @@ enum Prefs {
     static let meetingPanelCollapsed = Setting("meetingPanelCollapsed", false)
     static let dictationIndicator = Setting("dictationIndicator", DictationIndicator.notch)
     static let meetingIndicator = Setting("meetingIndicator", MeetingIndicator.notch)
+    static let keepMeetingAudio = Setting("keepMeetingAudio", false)
     /// The live meeting panel's top-right corner, x then y.
     static let meetingPanelTopRight = Setting("meetingPanelTopRight", [Double]())
     /// The app build that last posted the model update notice, so each update posts it once.
     static let modelUpdateNoticeBuild = Setting("modelUpdateNoticeBuild", "")
-    /// Open at login is switched on once, at the first launch.
-    static let openAtLoginDefaulted = Setting("openAtLoginDefaulted", false)
     /// Folded "heard" words of dismissed dictionary suggestions. Derived from dictations, so Delete All Data removes it.
     static let dismissedSuggestions = Setting("dictionarySuggestionsDismissed", [String]())
 }

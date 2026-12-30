@@ -148,8 +148,26 @@ struct StageTiming: Codable, Equatable {
     var capture: Double? = nil, handoff: Double? = nil, insertionDone: Double? = nil
 }
 
+/// The entries as last read, with a stamp for each file name. One is reused while its file keeps the same size, modification time and inode (as
+/// `ModelVerificationCache` does for models). Every save renames a new file into place, so a changed entry is always decoded
+/// again, whoever wrote it.
+private final class DecodedEntries: @unchecked Sendable {
+    struct Stamp: Equatable {
+        let size: Int64, seconds: Int, nanoseconds: Int, inode: UInt64
+        init(_ info: stat) { size = Int64(info.st_size); seconds = info.st_mtimespec.tv_sec; nanoseconds = info.st_mtimespec.tv_nsec; inode = UInt64(info.st_ino) }
+    }
+    struct Contents { var stamps: [String: Stamp] = [:], newestFirst: [HistoryEntry] = [] }
+    private let lock = NSLock()
+    private var contents = Contents()
+    var current: Contents {
+        get { lock.withLock { contents } }
+        set { lock.withLock { contents = newValue } }
+    }
+}
+
 struct HistoryStore {
     let directory: URL
+    private let decoded = DecodedEntries()
     /// Told how many unreadable files `entries()` just moved aside; may run on any thread.
     private let onQuarantine: (Int) -> Void
     init(directory: URL, onQuarantine: @escaping (Int) -> Void = { _ in }) throws {
@@ -200,11 +218,6 @@ struct HistoryStore {
         defer { close(folder) }
         guard fsync(folder) == 0 else { throw RetentionError("Cannot flush history directory") }
     }
-    /// The entry files: `.json`, not symbolic links.
-    private func entryFiles() throws -> [URL] {
-        try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isSymbolicLinkKey])
-            .filter { $0.pathExtension == "json" && ((try? $0.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true) }
-    }
     /// The one validity rule: the file decodes and its name is its entry's id. `entries()` moves a file that fails it aside.
     private func readEntry(_ file: URL) throws -> HistoryEntry {
         let entry = try JSONDecoder().decode(HistoryEntry.self, from: Data(contentsOf: file))
@@ -214,13 +227,28 @@ struct HistoryStore {
         return entry
     }
     /// Newest first. A file that cannot be read is quarantined, so one damaged file never hides the others.
+    /// The main thread calls this after every dictation and every minute, so only new and changed files are decoded.
     func entries() throws -> [HistoryEntry] {
-        var readable: [HistoryEntry] = [], moved = 0
-        for file in try entryFiles() {
-            if let entry = try? readEntry(file) { readable.append(entry) } else if try quarantine(file) { moved += 1 }
+        let known = decoded.current, folder = directory.path + "/" // `appendingPathComponent` checks the disk on every call.
+        var read = DecodedEntries.Contents(), moved = 0
+        for name in try FileManager.default.contentsOfDirectory(atPath: directory.path) {
+            // The entry files: `.json`, not symbolic links. The stamp is read before the file, so a save in between is decoded next time.
+            var info = stat()
+            guard name.hasSuffix(".json"), lstat(folder + name, &info) == 0, info.st_mode & S_IFMT != S_IFLNK else { continue }
+            read.stamps[name] = DecodedEntries.Stamp(info)
         }
+        if read.stamps == known.stamps { return known.newestFirst }
+        read.newestFirst = known.newestFirst.filter { entry in let name = entry.id + ".json"; return read.stamps[name] == known.stamps[name] }
+        for (name, stamp) in read.stamps where stamp != known.stamps[name] {
+            let file = directory.appendingPathComponent(name)
+            if let entry = try? readEntry(file) { read.newestFirst.append(entry); continue }
+            read.stamps[name] = nil
+            if try quarantine(file) { moved += 1 }
+        }
+        read.newestFirst.sort { $0.recordedAt > $1.recordedAt }
+        decoded.current = read
         if moved > 0 { onQuarantine(moved) }
-        return readable.sorted { $0.recordedAt > $1.recordedAt }
+        return read.newestFirst
     }
     func delete(_ entry: HistoryEntry) throws {
         guard UUID(uuidString: entry.id) != nil else { throw RetentionError("Invalid history identifier") }
