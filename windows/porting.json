@@ -165,13 +165,13 @@
       "csharp": [
         "windows/src/Murmur.Core/LocalCleanup.cs"
       ],
-      "sha256": "eb2957032c56133e5b12b779ba6267383b3f02f30927eb5f61a4cf87d9d0e939"
+      "sha256": "022e9474f606e91c1caa6a0279d1146c39000f6b951e3d5054bab0bbd62ab911"
     },
     "app/LocalCleanupFacts.swift": {
       "csharp": [
         "windows/src/Murmur.Core/LocalCleanup.cs"
       ],
-      "sha256": "c74f0acd9874f1d3fdcf1e87b240fdd14fe3993ab059e2d5bd4111bb01223215"
+      "sha256": "f47fd269da20cc8902b3ed5b38908604365d943e403d58870b4fa132bfe212a4"
     },
     "app/MeetingCapture.swift": {
       "csharp": [

@@ -305,6 +305,5 @@ Use a fresh branch from `windows` for each new task.
 ## Windows 0.3.9: Murmur Cleanup 1.2B (2026-11-30)
 - PR #133 replaces Murmur Cleanup 2B with Murmur Cleanup 1.2B (LFM2.5, LFM Open License v1.0), as Mac 0.3.9 does: GGUF Q8_0 from `clouddevaakash/murmur-cleanup-1.2b-gguf@d31cf65`, folder `murmur-cleanup-1.2b-<rev7>`; `murmur-cleanup-2b-<rev7>` is retired. The helper sends the LFM2.5 chat prompt without `<|startoftext|>` (the GGUF sets `add_bos_token`). Figures: `CLEANUP_BENCHMARK.md`.
 - Gates passed on the Star Labs PC with the CI-built `windows-v0.3.9-rc.1` draft assets through a local feed: update from windows-v0.3.8 through the in-app Restart to Update, 2B retired, in-app 1.2B download, synthetic dictation cleaned by 1.2B, Ctrl+Win+Z revert, fresh install. The live GitHub update needs a published release (installed apps follow pre-releases too).
-- Follow-up: `MacLikeModel.Profile` keeps the Mac goldens' 2B name and id until the goldens are regenerated after the Mac 1.2B swap is merged into `windows`.
 - The PC now has a user-local .NET SDK and work folders under `C:\src\w039*`. The Platform tests' Notepad helper closed every Notepad before PR #135; run them only with no Notepad open.
 
