@@ -17,7 +17,7 @@ internal sealed class InsightsView(AppServices s, Action openPrivacy)
     {
         var panel = MurmurStyle.Page("Insights", "Counted on this PC from the dictations History keeps. Nothing is sent anywhere.");
         Insights result;
-        try { result = Insights.Compute(s.History.Entries().Select(InsightsItem.FromHistory), s.Settings.Get(Prefs.HistoryMode) == HistoryMode.On, DateTimeOffset.Now, TimeZoneInfo.Local); }
+        try { result = Insights.Compute(s.History.Entries().Select(InsightsItem.FromHistory), s.Settings.Get(Prefs.HistoryMode) == HistoryMode.On, DateTimeOffset.Now, TimeZoneInfo.Local, s.InsightsMemo); }
         catch (Exception) { result = new Insights.Empty(); }
         switch (result)
         {

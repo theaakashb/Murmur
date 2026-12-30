@@ -12,7 +12,10 @@ public static class ModelHelper
 {
     /// <summary>Largest helper answer read: 4 MB, as on the Mac.</summary>
     public const int OutputLimit = 4 * 1024 * 1024;
+    /// <summary>The one-shot helper, and a warm request to a multilingual model, which is slower.</summary>
     public const int RequestTimeoutSeconds = 300;
+    /// <summary>A warm request to Parakeet English, which answers a dictation in seconds: a helper silent for this long is stuck. It is stopped, and the caller falls back as after any failed request.</summary>
+    public const int EnglishRequestTimeoutSeconds = 60;
 
     /// <summary>The four files a model folder must hold (sherpa-onnx NeMo transducer, int8).</summary>
     public static readonly string[] RequiredFiles = ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"];

@@ -473,7 +473,7 @@ internal sealed partial class Controller : IDisposable
         if (GuideDictationOwner.TellsGuideNoResult(ss.ForGuide, SetupCapture, SetupShowing)) SetupDictated?.Invoke(new SetupDictation("", "", 0)); // the guide says so inline instead of staying silent
     }
 
-    /// <summary>The local route under one deadline. The helper chain (chunks, whole-file retry, one-shot) can add up to 15 minutes of 300 s limits; on the deadline the helpers are killed and the audio is kept for retry.</summary>
+    /// <summary>The local route under one deadline. The helper chain (chunks, whole-file retry, one-shot) can add up to several minutes of limits; on the deadline the helpers are killed and the audio is kept for retry.</summary>
     async Task<(CloudTranscriptionOutcome Outcome, CloudTranscriptionDetail Detail)> TranscribeLocalWithinDeadline(Session ss, AudioCaptureResult capture)
     {
         var (answer, timedOut) = await ProcessingDeadline.RunAsync(ct => TranscribeLocalAsync(ss, capture.Samples16k, ct), ProcessingDeadline.Transcription(capture.Seconds), ss.Cts.Token);

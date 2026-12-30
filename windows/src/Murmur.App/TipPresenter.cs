@@ -62,7 +62,7 @@ internal sealed class TipPresenter
 
     Insights.Stats? Stats()
     {
-        try { return Insights.Compute(s.History.Entries().Select(InsightsItem.FromHistory), true, DateTimeOffset.Now, TimeZoneInfo.Local) as Insights.Stats; }
+        try { return Insights.Compute(s.History.Entries().Select(InsightsItem.FromHistory), true, DateTimeOffset.Now, TimeZoneInfo.Local, s.InsightsMemo) as Insights.Stats; }
         catch (Exception) { return null; }
     }
 

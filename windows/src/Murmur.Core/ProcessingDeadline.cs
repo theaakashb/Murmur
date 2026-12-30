@@ -2,8 +2,8 @@ namespace Murmur.Core;
 
 /// <summary>
 /// Bounds on the waits between the end of a recording and its transcript. The Mac has none of these: it reads the focus synchronously at key down and its only
-/// time limits are 300 s per helper request (app/ModelHelper.swift readLine(timeout: 300)) and 300 s for the one-shot (app/Controller.swift launchRunner).
-/// On Windows the focus probe is UI Automation, which can hang, and the local route chains three of those 300 s limits, so both get a conservative bound here.
+/// time limits are 60 s per Parakeet English helper request, 300 s for the multilingual models (app/ModelHelper.swift WarmRunner) and 300 s for the one-shot (app/Controller.swift launchRunner).
+/// On Windows the focus probe is UI Automation, which can hang, and the local route chains several of those limits, so both get a conservative bound here.
 /// </summary>
 public static class ProcessingDeadline
 {

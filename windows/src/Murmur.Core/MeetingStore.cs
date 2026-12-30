@@ -84,12 +84,12 @@ public static class MeetingCap
     public static HistoryCapResult<CappedHistoryItem> Enforce(IEnumerable<IRetainedHistoryItem> entries, IEnumerable<Meeting> meetings,
         string historyDirectory, MeetingStore store, HistoryRetention retention, Action<string> deleteEntry, long capBytes = HistoryCap.DefaultCapBytes)
     {
+        var disk = HistoryCap.Sizes(historyDirectory);
         var sizes = new Dictionary<string, long>();
         var items = new List<CappedHistoryItem>();
         foreach (var entry in entries)
         {
-            var path = Path.Combine(historyDirectory, entry.Id + ".json");
-            sizes[entry.Id] = Guid.TryParseExact(entry.Id, "D", out _) && File.Exists(path) && !FileLinks.IsLink(path) ? new FileInfo(path).Length : 0;
+            sizes[entry.Id] = disk.Files.GetValueOrDefault(entry.Id + ".json");
             items.Add(new(entry.Id, entry.RecordedAt, false));
         }
         foreach (var meeting in meetings)
@@ -97,7 +97,7 @@ public static class MeetingCap
             sizes[meeting.Id] = store.Size(meeting.Id);
             items.Add(new(meeting.Id, meeting.RecordedAt, true));
         }
-        var result = HistoryCap.Plan(items, sizes, Math.Max(0, HistoryCap.Usage(historyDirectory) - sizes.Values.Sum()), retention, capBytes);
+        var result = HistoryCap.Plan(items, sizes, Math.Max(0, disk.Total - sizes.Values.Sum()), retention, capBytes);
         foreach (var item in result.Dropped)
         {
             if (item.IsMeeting) store.Delete(item.Id);
