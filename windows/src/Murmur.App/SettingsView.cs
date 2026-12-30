@@ -31,6 +31,7 @@ internal sealed partial class SettingsView
     readonly Dictionary<string, StackPanel> panes = [];
     readonly List<Action> refreshNotes = [];
     readonly InfoBar status = MurmurStyle.Named(new InfoBar { IsClosable = true }, "Data operation status");
+    readonly TextBlock historyCapWarning = MurmurStyle.Text("", "MurmurSettingLabel");
     readonly TextBlock title = new() { Style = MurmurStyle.Style("MurmurHeading") };
     readonly TextBlock description = MurmurStyle.Text("", "MurmurDescription");
     readonly Border tabHost = new() { Margin = new Thickness(0, 24, 0, 0) };
@@ -60,6 +61,7 @@ internal sealed partial class SettingsView
             Content = new StackPanel { Padding = new Thickness(36, 28, 36, 32), Width = 772, HorizontalAlignment = HorizontalAlignment.Left, Children = { title, description, tabHost, introHost, content } }
         }, "Settings pane");
         controller.TipCards.Changed += RefreshTips;
+        controller.HistoryCapWarningChanged += RefreshHistoryCapWarning;
         BuildPane("General", BuildGeneral);
         BuildPane("Recording", BuildRecording);
         BuildPane("Transcription", BuildTranscription);
@@ -177,7 +179,7 @@ internal sealed partial class SettingsView
     }
 
     /// <summary>Stop listening for tip and speech model changes (the window closed). A closed window raises no Unloaded, so its model rows would stay subscribed.</summary>
-    public void Detach() { controller.TipCards.Changed -= RefreshTips; speechRow?.Detach(); meetingRow?.Detach(); }
+    public void Detach() { controller.TipCards.Changed -= RefreshTips; controller.HistoryCapWarningChanged -= RefreshHistoryCapWarning; speechRow?.Detach(); meetingRow?.Detach(); }
 
     ModelRow? speechRow;
 
@@ -671,7 +673,10 @@ internal sealed partial class SettingsView
             s.Settings.Get(Prefs.HistoryMode) == HistoryMode.On ? 0 : 1,
             i => { s.Settings.Set(Prefs.HistoryMode, i == 0 ? HistoryMode.On : HistoryMode.Off); s.ApplyHistoryMode(); }, visible: true);
         var retentions = Enum.GetValues<HistoryRetention>();
-        Choice("Keep transcripts for", null, retentions.Select(r => r.Label()).ToArray(), Array.IndexOf(retentions, s.Settings.Get(Prefs.Retention)), i => s.Settings.Set(Prefs.Retention, retentions[i]));
+        Choice("Keep transcripts for", null, retentions.Select(r => r.Label()).ToArray(), Array.IndexOf(retentions, s.Settings.Get(Prefs.Retention)), i => { s.Settings.Set(Prefs.Retention, retentions[i]); controller.EnforceHistoryCap(); });
+        historyCapWarning.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+        page.Children.Add(historyCapWarning);
+        RefreshHistoryCapWarning();
 
         Heading("Your data");
         var backup = MurmurStyle.Named(new Button { Content = "Back Up…" }, "Back up Murmur data");
@@ -686,6 +691,12 @@ internal sealed partial class SettingsView
         }, visible: true);
         Row("Delete all data", "Deletes History, settings and credentials from this PC. Downloaded models stay.", delete, visible: true);
         page.Children.Add(status);
+    }
+
+    void RefreshHistoryCapWarning()
+    {
+        historyCapWarning.Text = controller.HistoryCapWarning ?? "";
+        historyCapWarning.Visibility = controller.HistoryCapWarning is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     void ShowStatus(string message, bool succeeded)

@@ -526,6 +526,40 @@ public sealed class MeetingRecorder
         RefreshLeftovers();
     }
 
+    void StopWork(string id)
+    {
+        if (pumps.Remove(id, out var pump)) pump.Stop();
+        Finishing.Remove(id); Unsaved.Remove(id); CancelSeparation(id);
+    }
+
+    /// <summary>Applies the History size limit (app/Controller+History.swift enforceHistoryCap): saved meetings live inside the History folder, so they
+    /// share one oldest-first list with the dictations. Returns the warning to show, which only Forever has.</summary>
+    public string? EnforceHistoryCap(HistoryStore history, HistoryRetention retention, long capBytes = HistoryCap.DefaultCapBytes)
+    {
+        var entries = history.Entries();
+        HistoryCapStatus status;
+        if (w.Store is { } store)
+        {
+            // An unsaved meeting exists only in memory: dropping it would free nothing and lose it.
+            var saved = Persists ? Meetings.Where(meeting => !Unsaved.Contains(meeting.Id)) : [];
+            var result = MeetingCap.Enforce(entries, saved, history.Directory, store, retention, id => history.Delete(entries.First(entry => entry.Id == id)), capBytes);
+            Forget(result.Dropped.Where(item => item.IsMeeting).Select(item => item.Id).ToHashSet());
+            status = result.Status;
+        }
+        else status = HistoryCap.Enforce(entries, history.Directory, retention, history.Delete, capBytes).Status;
+        return retention == HistoryRetention.Forever ? status.Warning : null;
+    }
+
+    /// <summary>Drops meetings whose files the size limit deleted.</summary>
+    void Forget(HashSet<string> ids)
+    {
+        if (ids.Count == 0) return;
+        foreach (var id in ids) StopWork(id);
+        Meetings.RemoveAll(meeting => ids.Contains(meeting.Id));
+        PurgeAudio();
+        Notify();
+    }
+
     /// <summary>Expires meetings with History's retention, and chunk audio after <see cref="RetryWindow.Text"/>.</summary>
     public void Purge(DateTime? cutoff)
     {
@@ -533,8 +567,7 @@ public sealed class MeetingRecorder
         {
             foreach (var meeting in Meetings.Where(m => m.RecordedAt <= at).ToArray())
             {
-                if (pumps.Remove(meeting.Id, out var pump)) pump.Stop();
-                Finishing.Remove(meeting.Id); Unsaved.Remove(meeting.Id); CancelSeparation(meeting.Id);
+                StopWork(meeting.Id);
                 if (Persists) Erase(meeting.Id);
             }
             Meetings.RemoveAll(meeting => meeting.RecordedAt <= at);

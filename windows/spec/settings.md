@@ -111,7 +111,7 @@ Windows root: `%LOCALAPPDATA%\Murmur\`, separate from the Velopack install folde
 
 | path | contents | Mac ref | retention |
 | --- | --- | --- | --- |
-| history/\<uuid\>.json | One History entry | History.swift:189-200 | By `retention`; 50 MB cap warning (Retention.swift:75) |
+| history/\<uuid\>.json | One History entry | History.swift:189-200 | By `retention`, and the 50 MB limit shared with meetings: oldest first, or a warning under Forever (Controller+History.swift:75) |
 | history/.pending-\<uuid\> | Temp before rename | History.swift:190-194 | Cleaned at open |
 | history/unreadable/ | Damaged entries moved aside | History.swift:234-250 | Still expires with retention |
 | history/meetings/\<uuid\>.json | Meeting transcript and notes | MeetingStore.swift:21-29 | Covered by retention and Delete All |

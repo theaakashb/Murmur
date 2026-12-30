@@ -34,6 +34,7 @@ internal sealed partial class Controller
         WireMeetings();
         meetings.Changed += OnMeetingChanged;
         meetings.Purge(s.Settings.Get(Prefs.Retention).Cutoff(DateTime.UtcNow));
+        InitHistoryCap();
         meetings.RecoverLeftovers();
         meetingTick = ui.CreateTimer();
         meetingTick.Interval = TimeSpan.FromSeconds(MeetingLimits.TickInterval);
@@ -58,6 +59,7 @@ internal sealed partial class Controller
     void ShutdownMeetings()
     {
         meetingTick?.Stop();
+        historyCapTimer?.Stop();
         meetings.Shutdown();
     }
 
@@ -68,6 +70,7 @@ internal sealed partial class Controller
         meetings.Shutdown();
         meetings.Meetings.Clear();
         WireMeetings();
+        EnforceHistoryCap();
     }
 
     // --- speaker separation ---

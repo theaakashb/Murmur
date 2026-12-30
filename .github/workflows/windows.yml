@@ -92,6 +92,18 @@ jobs:
         shell: pwsh
         timeout-minutes: 5
         run: windows/harness/second-start.ps1 -Exe out/Murmur/Murmur.exe
+      - name: History keeps to its size limit
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 5
+        run: windows/harness/history-limit.ps1 -Exe out/Murmur/Murmur.exe -Screenshot out/history-limit.png
+      - name: Upload the History limit screenshot
+        if: runner.os == 'Windows' && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: history-limit
+          path: out/history-limit.png
+          retention-days: 14
       - name: Upload the unsigned build
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
