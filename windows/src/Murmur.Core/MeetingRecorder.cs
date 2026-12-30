@@ -153,7 +153,7 @@ public sealed class MeetingRecorder
             var waiting = Meetings.Where(meeting => Unsaved.Contains(meeting.Id) || w.Store?.Exists(meeting.Id) != true);
             Meetings = waiting.Concat(onDisk).OrderByDescending(meeting => meeting.RecordedAt).ToList();
         }
-        else Unsaved.Clear();
+        else Unsaved.RemoveWhere(id => id == Live?.Id || w.Store?.Exists(id) != true);
         PurgeAudio();
     }
 
@@ -265,10 +265,10 @@ public sealed class MeetingRecorder
         meeting.Finished = true;
         Live = null;
         Meetings.Insert(0, meeting);
-        Write(meeting);
-        // History turned off while it recorded: this meeting is gone when Murmur quits, and so is its audio.
-        if (!Persists) DeleteAudio(meeting.Id);
-        else if (keptWriter?.Incomplete == true) Message = "Part of this meeting's audio could not be kept. The transcript is not affected.";
+        if (Persists) Write(meeting);
+        // History turned off while it recorded: this meeting is gone when Murmur quits, and so are the part saved before that and its audio.
+        else { Erase(meeting.Id); DeleteAudio(meeting.Id); if (w.Store?.Exists(meeting.Id) == true) Message = "Could not delete the part of this meeting that was saved before History was turned off."; }
+        if (Persists && keptWriter?.Incomplete == true) Message = "Part of this meeting's audio could not be kept. The transcript is not affected.";
         keptWriter = null; RefreshKept(); CompressKept();
         if (manual) askOnDone.Add(meeting.Id);
         if (Busy(meeting.Id)) Finishing.Add(meeting.Id); else { pumps.Remove(meeting.Id); Separate(meeting.Id); }
@@ -412,10 +412,10 @@ public sealed class MeetingRecorder
         Write(meeting);
     }
 
-    /// <summary>Every meeting write goes through here: a failure is remembered and shown, never dropped.</summary>
+    /// <summary>Every meeting write goes through here: a failure is remembered and shown, never dropped. With History off, only a meeting that is already saved is written, so its file keeps up with the list.</summary>
     void Write(Meeting meeting)
     {
-        if (!Persists || w.Store is not { } store) return;
+        if (w.Store is not { } store || !Persists && !store.Exists(meeting.Id)) return;
         try { store.Save(meeting); Unsaved.Remove(meeting.Id); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or StoreError or RetentionError) { Unsaved.Add(meeting.Id); }
     }
@@ -560,7 +560,7 @@ public sealed class MeetingRecorder
     public void Delete(string id)
     {
         if (Live?.Id == id) { Message = "Stop the meeting before deleting it."; return; }
-        if (Persists && w.Store is { } store && store.Exists(id))
+        if (w.Store is { } store && store.Exists(id))
             try { store.Delete(id); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Message = "Could not delete this meeting."; return; }
         Unsaved.Remove(id);
         if (pumps.Remove(id, out var pump)) pump.Stop();

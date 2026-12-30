@@ -560,7 +560,7 @@ internal sealed partial class MeetingsView
         var dialog = new ContentDialog
         {
             XamlRoot = root(), Title = one ? "Delete this meeting?" : $"Delete {meetings.Count} meetings?",
-            Content = new TextBlock { Text = one ? $"“{meetings[0].Title}”, its transcript and its notes are deleted from this PC. This can’t be undone." : "Their transcripts and notes are deleted from this PC. This can’t be undone.", TextWrapping = TextWrapping.Wrap },
+            Content = new TextBlock { Text = one ? $"“{meetings[0].Title}”, its transcript, its notes and any kept audio are deleted from this PC. This can’t be undone." : "Their transcripts, notes and any kept audio are deleted from this PC. This can’t be undone.", TextWrapping = TextWrapping.Wrap },
             PrimaryButtonText = "Delete", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close
         };
         if (await MurmurStyle.Named(dialog, "Delete meetings").ShowAsync() != ContentDialogResult.Primary) return;

@@ -208,6 +208,7 @@ internal sealed partial class SettingsView
     {
         if (!panes.TryGetValue(pane, out var body)) return;
         if (pane == "Modes") Render(body, RenderModes);
+        if (pane == "Meetings") refreshKeptAudio?.Invoke();
         content.Content = body;
         shownPane = pane;
         controller.TipCards.Opened(pane);

@@ -242,6 +242,42 @@ public sealed class KeptAudioTests : IDisposable
     }
 
     [Fact]
+    public void WithHistoryOffASavedMeetingIsStillDeletedAndKeptUpToDate()
+    {
+        string deleted = Finished(), edited = Finished();
+        var recorder = Make();
+        recorder.SetPersists(false);
+        recorder.Delete(deleted);
+        Assert.False(File.Exists(Path.Combine(Saved, deleted + ".json")));
+        recorder.SetNotes("my note", edited);
+        recorder.SetPersists(true);
+        Assert.Equal("my note", Assert.Single(recorder.Meetings).MyNotes);
+    }
+
+    [Fact]
+    public void AMeetingStoppedJustBeforeHistoryGoesOffKeepsItsLastLines()
+    {
+        var recorder = Make();
+        var id = Record(recorder);
+        recorder.SetPersists(false); // the last lines are not delivered yet
+        Drain(() => recorder.Meetings[0].Lines.Count == 2);
+        Assert.Equal(2, new MeetingStore(Saved).Meetings().Single(meeting => meeting.Id == id).Lines.Count);
+    }
+
+    [Fact]
+    public void AMeetingStillRecordingWhenHistoryGoesOffLeavesNoFileAndIsNotLostWhenItIsTurnedOn()
+    {
+        var recorder = Make();
+        var id = Record(recorder, () => { Assert.True(File.Exists(Path.Combine(Saved, recorder.Live!.Id + ".json"))); recorder.SetPersists(false); });
+        Drain(() => recorder.Meetings[0].Lines.Count == 2);
+        Assert.False(File.Exists(Path.Combine(Saved, id + ".json")));
+        recorder.SetPersists(true);
+        var meeting = Assert.Single(recorder.Meetings);
+        Assert.True(meeting.Finished);
+        Assert.Equal(2, meeting.Lines.Count);
+    }
+
+    [Fact]
     public void ConsentIsAskedForTheSwitchAndAMissingPartIsReported()
     {
         consent = keeps => keeps;

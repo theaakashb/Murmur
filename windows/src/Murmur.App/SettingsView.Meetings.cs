@@ -66,15 +66,25 @@ internal sealed partial class SettingsView
         BuildMeetingAdvanced();
     }
 
+    /// <summary>History and the size on disk change while this page is not shown.</summary>
+    Action? refreshKeptAudio;
     void BuildKeepAudio()
     {
-        bool history = s.Settings.Get(Prefs.HistoryMode).PersistsTranscripts();
-        var keep = MurmurStyle.Named(new ToggleSwitch { IsOn = s.Settings.Get(Prefs.KeepMeetingAudio), IsEnabled = history, OnContent = null, OffContent = null, MinWidth = 0 }, "Keep meeting audio");
+        var keep = MurmurStyle.Named(new ToggleSwitch { IsOn = s.Settings.Get(Prefs.KeepMeetingAudio), OnContent = null, OffContent = null, MinWidth = 0 }, "Keep meeting audio");
         keep.Toggled += (_, _) => s.Settings.Set(Prefs.KeepMeetingAudio, keep.IsOn);
         Row("Keep meeting audio", KeptAudio.Explanation, keep, visible: true);
-        if (!history) page.Children.Add(Caption("History is off, so meetings and their audio are not saved."));
-        long bytes = controller.Meetings.Kept.Values.Sum();
-        if (bytes > 0) page.Children.Add(Caption($"Kept audio uses {HistoryCap.Megabytes(bytes)} on this PC."));
+        TextBlock off = Caption("History is off, so meetings and their audio are not saved."), used = Caption("");
+        page.Children.Add(off); page.Children.Add(used);
+        void Refresh()
+        {
+            keep.IsEnabled = s.Settings.Get(Prefs.HistoryMode).PersistsTranscripts();
+            off.Visibility = keep.IsEnabled ? Visibility.Collapsed : Visibility.Visible;
+            long bytes = controller.Meetings.Kept.Values.Sum();
+            used.Text = $"Kept audio uses {HistoryCap.Megabytes(bytes)} on this PC.";
+            used.Visibility = bytes > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        Refresh();
+        refreshKeptAudio = Refresh;
     }
 
     StackPanel meetingRoutes = null!, customBody = null!;
