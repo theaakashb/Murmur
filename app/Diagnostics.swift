@@ -28,7 +28,8 @@ struct Diagnostics {
 
     var appVersion: String, build: String, macOS: String, macModel: String
     var microphone: String
-    var accessibilityAllowed: Bool, inputMonitoringAllowed: Bool
+    /// "allowed", "some apps" or "needed", as in Settings.
+    var accessibility: String, inputMonitoringAllowed: Bool
     var transcription: Route
     var cleanup: Route, cleanupStyle: String
     var historyOn: Bool, retention: String
@@ -38,7 +39,6 @@ struct Diagnostics {
 
     /// The editable block the report sheet tucks into its details section.
     var details: String {
-        func allowed(_ on: Bool) -> String { on ? "allowed" : "needed" }
         let last: String
         if !historyOn { last = "not recorded (History is off)" }
         else if let result = lastResult {
@@ -50,7 +50,7 @@ struct Diagnostics {
         Murmur: \(appVersion) (\(build))
         macOS: \(macOS)
         Mac: \(macModel)
-        Permissions: microphone \(microphone), accessibility \(allowed(accessibilityAllowed)), input monitoring \(allowed(inputMonitoringAllowed))
+        Permissions: microphone \(microphone), accessibility \(accessibility), input monitoring \(inputMonitoringAllowed ? "allowed" : "needed")
         Transcription: \(transcription.text)
         Cleanup: \(cleanup.text), style \(cleanupStyle)
         History: \(historyOn ? "on, keeping \(retention)" : "off (this session only)")

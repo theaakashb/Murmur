@@ -504,11 +504,49 @@ import Carbon.HIToolbox
         var refused = InsertionResult(status: .failed, detail: "Accessibility is not allowed for com.example.Editor; no paste attempted", snapshot: nil)
         refused.blockedApp = blocked
         controller.showInsertionResult(refused, entryID: entry.id, text: entry.finalText)
-        precondition(controller.phase == .error && controller.message == AppController.blockedAppMessage("Editor") && controller.message.contains("Privacy & Security → Accessibility"))
-        precondition(controller.pasteFailure == AppController.PasteFailure(entryID: entry.id, text: entry.finalText, title: "Not allowed in Editor", allowApp: blocked), "a refused app gets the text card with Allow")
-        controller.requestAccessibility(forApp: blocked.bundleID) // the check environment never prompts
+        precondition(controller.phase == .error && controller.message == AppController.blockedAppMessage(blocked) && controller.message.contains("Privacy & Security → Accessibility"))
+        precondition(controller.pasteFailure == AppController.PasteFailure(entryID: entry.id, text: entry.finalText, title: "Not allowed in Editor") && controller.blockedApp == blocked && blocked.actionTitle == "Allow", "a refused app gets the text card with Allow")
+        controller.requestAccessibility(for: blocked) // the check environment never prompts
         controller.showInsertionResult(InsertionResult(status: .failed, detail: "synthetic", snapshot: nil), entryID: entry.id, text: entry.finalText)
-        precondition(controller.pasteFailure?.allowApp == nil, "other failures offer no Allow")
+        precondition(controller.pasteFailure != nil && controller.blockedApp == nil, "other failures offer no Allow")
+        // An app without a bundle ID cannot be allowed by itself: the same card says so and points to System Settings.
+        let noID = AccessibilityBlockedApp(bundleID: nil, name: "Tool")
+        refused.blockedApp = noID
+        controller.showInsertionResult(refused, entryID: entry.id, text: entry.finalText)
+        precondition(controller.pasteFailure?.title == "Not allowed in Tool" && controller.blockedApp == noID && noID.actionTitle == "Open Settings", "an app without a bundle ID gets the card with Open Settings")
+        precondition(controller.message.contains("cannot allow Tool by itself") && controller.message.contains("allow all apps in System Settings") && !controller.message.contains("choose Allow"))
+        controller.requestAccessibility(for: noID)
+        // Some apps allowed: the report says so, and Home's Start Dictation is on once the shortcut runs. Setup still asks for all apps.
+        let keptListener = controller.listener
+        for (access, listening, starts) in [(AccessibilityAccess.allowed, false, true), (.someApps, true, true), (.someApps, false, false), (.needed, true, false)] {
+            controller.accessibilityOverride = (access, nil)
+            controller.listener = listening ? ShortcutListener(binding: .rightOption) { _, _ in } : nil
+            precondition(controller.accessibilityStartsDictation == starts, "Start Dictation with \(access.rawValue), shortcut running: \(listening)")
+            precondition(controller.accessibilityAuthorized == (access == .allowed) && controller.diagnostics().accessibility == access.rawValue)
+            controller.refreshPermissions()
+            precondition(controller.permissionsSummary.contains("Accessibility: \(access.rawValue) ·"), "Settings and the report use the same words")
+        }
+        controller.listener = keptListener
+        // Voice edit in an app that is not allowed names the app and offers the way out; the dictation key still dictates there.
+        let keptRoutes = controller.appliedRoutes, keptTrigger = controller.voiceEditShortcut
+        controller.appliedRoutes.cleanup = .customAPI; controller.appliedRoutes.customAPIBaseURL = "http://localhost:11434/v1"; controller.appliedRoutes.customAPIModel = "m"
+        controller.voiceEditShortcut = EditTrigger.sameKey
+        for app in [blocked, noID] {
+            controller.setPhase(.ready, controller.idleMessage)
+            controller.accessibilityOverride = (.someApps, app)
+            controller.voiceEditPassedThrough()
+            precondition(controller.phase == .error && controller.message == AppController.voiceEditBlockedMessage(app) && controller.blockedApp == app && controller.pasteFailure == nil, "voice edit names the app: \(controller.message)")
+            precondition(controller.message.components(separatedBy: ". ")[0].hasSuffix(app.name) && controller.message.contains("Privacy & Security → Accessibility"), "the bubble's one sentence says why")
+            precondition(controller.voiceEditForDictationKey() == nil, "the dictation key dictates in an app that is not allowed")
+        }
+        controller.showInsertionResult(refused, entryID: entry.id, text: entry.finalText)
+        controller.voiceEditPassedThrough()
+        precondition(controller.pasteFailure?.text == entry.finalText, "a card still holding text to copy stays")
+        controller.setPhase(.ready, controller.idleMessage)
+        controller.accessibilityOverride = (.someApps, nil)
+        controller.voiceEditPassedThrough()
+        precondition(controller.phase == .ready && controller.blockedApp == nil, "in an allowed app a key without a selection stays the app's own")
+        controller.accessibilityOverride = nil; controller.appliedRoutes = keptRoutes; controller.voiceEditShortcut = keptTrigger
         controller.setPhase(.error, "Another failure")
         precondition(controller.pasteFailure == nil, "any later status replaces the card")
         // Paths where Murmur deliberately did not paste also show the card.

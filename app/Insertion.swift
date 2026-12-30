@@ -32,7 +32,16 @@ struct InsertionResult {
     var blockedApp: AccessibilityBlockedApp? = nil
 }
 
-struct AccessibilityBlockedApp: Equatable { let bundleID: String; let name: String }
+/// macOS allows a single app by its bundle identifier; an app without one (nil) needs all apps.
+struct AccessibilityBlockedApp: Equatable {
+    let bundleID: String?; let name: String
+    /// The button beside the refusal; `AppController.requestAccessibility(for:)` runs it.
+    var actionTitle: String { bundleID == nil ? "Open Settings" : "Allow" }
+}
+
+/// The user's Accessibility choice for Murmur. `someApps` exists only on macOS 27.3 and later.
+enum AccessibilityAccess: String { case allowed, someApps = "some apps", needed }
+func currentAccessibilityAccess() -> AccessibilityAccess { accessibilityAllowedForAllApps() ? .allowed : AXIsProcessTrusted() ? .someApps : .needed }
 
 /// macOS 27.3 lets the user allow Accessibility for chosen apps only, and AXIsProcessTrusted() then reads
 /// true when any one app is allowed while requests to the others fail with kAXErrorAPIDisabled. Before 27.3
@@ -54,6 +63,19 @@ func accessibilityAllowed(forApp bundleID: String?) -> Bool {
         return AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionTargetBundleIdentifier: bundleID as CFString] as CFDictionary)
     }
     return true
+}
+
+/// The app if the user has not allowed Murmur to control it, else nil. Always nil before macOS 27.3.
+func accessibilityBlocked(_ app: NSRunningApplication) -> AccessibilityBlockedApp? {
+    guard !accessibilityAllowed(forApp: app.bundleIdentifier) else { return nil }
+    let bundleID = app.bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 }
+    return AccessibilityBlockedApp(bundleID: bundleID, name: app.localizedName ?? bundleID ?? "this app")
+}
+
+/// The other app in front, when Murmur may control some apps but not that one.
+func blockedFrontmostApp() -> AccessibilityBlockedApp? {
+    guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid() else { return nil }
+    return accessibilityBlocked(app)
 }
 
 enum InsertionError: Error, CustomStringConvertible {
@@ -362,10 +384,9 @@ func pasteIntoFrontmostApp(_ text: String) -> InsertionResult {
     RunLoop.current.run(until: Date())
     guard let frontmost = NSWorkspace.shared.frontmostApplication, frontmost.processIdentifier != getpid() else { return failed("No other app is frontmost") }
     let pid = frontmost.processIdentifier
-    guard accessibilityAllowed(forApp: frontmost.bundleIdentifier) else {
-        let bundleID = frontmost.bundleIdentifier ?? ""
-        var result = failed("Accessibility is not allowed for \(bundleID.isEmpty ? "unknown" : bundleID); no paste attempted")
-        if !bundleID.isEmpty { result.blockedApp = AccessibilityBlockedApp(bundleID: bundleID, name: frontmost.localizedName ?? bundleID) }
+    if let blocked = accessibilityBlocked(frontmost) {
+        var result = failed("Accessibility is not allowed for \(blocked.bundleID ?? "unknown"); no paste attempted")
+        result.blockedApp = blocked
         return result
     }
     let focus = LearningFocusIdentity.capture(pid: pid)

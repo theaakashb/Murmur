@@ -162,14 +162,14 @@ extension SettingsView {
     }
 
     func permissionRow(_ permission: Permission) -> some View {
-        permissionRow(permission.title, allowed: isAllowed(permission), actionTitle: permissionActionTitle(permission)) { grant(permission) }
+        permissionRow(permission.title, allowed: isAllowed(permission), missing: permission == .accessibility && controller.accessibilityAccess == .someApps ? "Some apps" : "Needed", actionTitle: permissionActionTitle(permission)) { grant(permission) }
     }
 
-    func permissionRow(_ title: String, allowed: Bool, actionTitle: String, action: @escaping () -> Void) -> some View {
+    func permissionRow(_ title: String, allowed: Bool, missing: String = "Needed", actionTitle: String, action: @escaping () -> Void) -> some View {
         HStack(spacing: 14) {
             Text(title).font(Font.system(size: 15, weight: .semibold))
             Spacer()
-            mono(allowed ? "Allowed ✓" : "Needed", color: allowed ? Palette.accentInk : Palette.ink)
+            mono(allowed ? "Allowed ✓" : missing, color: allowed ? Palette.accentInk : Palette.ink)
             if !allowed { Button(actionTitle, action: action).buttonStyle(InkButtonStyle()) }
         }
         .frame(minHeight: 44).padding(.vertical, 18)

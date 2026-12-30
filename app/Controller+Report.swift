@@ -10,7 +10,7 @@ extension AppController {
         return Diagnostics(
             appVersion: info?["CFBundleShortVersionString"] as? String ?? "unknown", build: info?["CFBundleVersion"] as? String ?? "unknown",
             macOS: ProcessInfo.processInfo.operatingSystemVersionString, macModel: Self.macModelIdentifier(),
-            microphone: permission().rawValue, accessibilityAllowed: accessibilityAuthorized, inputMonitoringAllowed: inputMonitoringAuthorized,
+            microphone: permission().rawValue, accessibility: accessibilityAccess.rawValue, inputMonitoringAllowed: inputMonitoringAuthorized,
             transcription: transcriptionRoute == .local ? .thisMac(model: ModelFacts.batch.repository) : .custom,
             cleanup: choice == .customAPI ? .custom : .service(name: choice?.displayName ?? CleanupChoice.rulesDisplayName, model: choice == .localModel ? LocalCleanupIdentity.modelID : nil), cleanupStyle: style.label,
             historyOn: appliedHistoryMode.persistsTranscripts, retention: appliedRetention.label,

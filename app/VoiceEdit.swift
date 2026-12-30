@@ -31,7 +31,7 @@ extension AppController {
         if voiceEdit != nil, listener.machine.state == .listening { stopRecording(); return }
         guard listener.machine.state == .idle, !isBusy else { return }
         switch voiceEditSession() {
-        case .failure(let refusal): setPhase(.error, refusal.message)
+        case .failure(let refusal): setPhase(.error, refusal.message, blockedApp: refusal.blockedApp)
         case .success(let edit):
             pendingVoiceEdit = edit
             voiceEditPressedAt = ProcessInfo.processInfo.systemUptime
@@ -39,6 +39,13 @@ extension AppController {
             pendingVoiceEdit = nil
             if listener.machine.state != .listening { voiceEdit = nil }
         }
+    }
+    /// The separate shortcut went to the app in front, because no selection was readable there. In an app Murmur may not control
+    /// that is always so: say it, with the way to allow the app. Anywhere else the key was the app's own, so nothing is shown.
+    /// A card still holding text to copy stays.
+    func voiceEditPassedThrough() {
+        guard sessionAvailable, !isBusy, pasteFailure == nil, blockedAppInFront != nil, case .failure(let refusal) = voiceEditSession() else { return }
+        setPhase(.error, refusal.message, blockedApp: refusal.blockedApp)
     }
     /// A hold finishes on release; a quick tap stays latched until the next press, as with the dictation key.
     func voiceEditReleased() {
@@ -59,7 +66,16 @@ extension AppController {
 
     /// `dictates`: nothing to edit here (no readable selection, no engine), so the dictation key dictates as it always did.
     /// A selection that is too long is not that: dictating would overwrite it, so it is refused instead.
-    struct VoiceEditRefusal: Error { let message: String; var dictates = false }
+    /// `blockedApp`: the refusal is macOS not allowing Murmur in that app.
+    struct VoiceEditRefusal: Error { let message: String; var dictates = false; var blockedApp: AccessibilityBlockedApp? = nil }
+
+    /// The bubble shows the first sentence, so it says why; the window shows it all.
+    nonisolated static func voiceEditBlockedMessage(_ app: AccessibilityBlockedApp) -> String {
+        guard app.bundleID != nil else {
+            return "Voice edit needs access to all apps to work in \(app.name). macOS cannot allow \(app.name) by itself: allow all apps in System Settings → Privacy & Security → Accessibility."
+        }
+        return "Murmur is not allowed to control \(app.name). Choose Allow to use voice edit there, or allow it in System Settings → Privacy & Security → Accessibility."
+    }
 
     /// The chosen engine and the current selection, or the one line that says why not. Makes no call and records nothing.
     func voiceEditSession() -> Result<VoiceEditSession, VoiceEditRefusal> {
@@ -72,6 +88,7 @@ extension AppController {
         case .success(let chosen): engine = chosen
         case .failure(let refusal): return .failure(refusal)
         }
+        if let app = blockedAppInFront { return .failure(VoiceEditRefusal(message: Self.voiceEditBlockedMessage(app), dictates: true, blockedApp: app)) }
         guard let target = try? captureFocus() else { return no("Select some text first.") }
         if target.secure { return no("Voice edit does not work in password fields.") }
         if target.pid == getpid() { return no("Voice edit works on text in other apps.") }
