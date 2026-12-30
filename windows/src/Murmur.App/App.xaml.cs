@@ -84,11 +84,7 @@ public partial class App : Application
         }
         var dataDir = Environment.GetEnvironmentVariable("MURMUR_DATA_DIR");
         instance = new SingleInstance(InstanceName());
-        if (!instance.IsFirst)
-        {
-            if (!instance.AskToOpen()) Native.MessageBoxW(IntPtr.Zero, "Murmur is already running, but Windows doesn't let this start bring it forward. Open it from its icon in the taskbar's notification area.", "Murmur", 0x40);
-            Environment.Exit(0);
-        }
+        if (!instance.IsFirst) { instance.AskToOpen(); Environment.Exit(0); }
 
         var queue = DispatcherQueue.GetForCurrentThread();
         services = new AppServices(queue);
@@ -105,7 +101,7 @@ public partial class App : Application
 
         // Open at login is opt-in: launch never registers Murmur, and the Settings → Updates toggle decides. A login item an
         // existing user already has stays in the registry and keeps showing as on.
-        Updater = new Updater(Updater.ProductionSource(), () => services.Settings.Get(Prefs.UpdateChecks), () => controller.IsBusy, instance.RunsInAnotherSession);
+        Updater = new Updater(Updater.ProductionSource(), () => services.Settings.Get(Prefs.UpdateChecks), () => controller.IsBusy);
         Updater.UpdateReady += version => TestEvents.Emit("update-ready", ("version", version));
         Updater.Start();
 

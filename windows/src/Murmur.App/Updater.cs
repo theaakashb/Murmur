@@ -13,7 +13,7 @@ internal sealed class Updater : IDisposable
     static readonly TimeSpan Interval = TimeSpan.FromHours(4);
 
     readonly UpdateManager manager;
-    readonly Func<bool> enabled, busy, runsElsewhere;
+    readonly Func<bool> enabled, busy;
     readonly Timer timer;
     readonly SemaphoreSlim gate = new(1, 1);
     VelopackAsset? ready;
@@ -24,11 +24,10 @@ internal sealed class Updater : IDisposable
     public string? ReadyVersion => ready?.Version.ToString();
 
     /// <param name="source">GitHub in production; a local folder in tests (MURMUR_UPDATE_FEED).</param>
-    /// <param name="runsElsewhere">Whether this user runs Murmur in another Windows session: applying an update would end that one too.</param>
-    public Updater(IUpdateSource source, Func<bool> enabled, Func<bool> busy, Func<bool> runsElsewhere)
+    public Updater(IUpdateSource source, Func<bool> enabled, Func<bool> busy)
     {
         manager = new UpdateManager(source);
-        this.enabled = enabled; this.busy = busy; this.runsElsewhere = runsElsewhere;
+        this.enabled = enabled; this.busy = busy;
         timer = new Timer(_ => _ = CheckAsync(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
@@ -67,15 +66,14 @@ internal sealed class Updater : IDisposable
     {
         if (ready is null) return "No update is ready.";
         if (busy()) return "Finish dictation or meeting recording before updating.";
-        if (runsElsewhere()) return "Murmur is also open in another Windows session. Quit it there before updating.";
         manager.ApplyUpdatesAndRestart(ready);
         return null;
     }
 
-    /// <summary>On quit: install a downloaded update after this process exits, without restarting. Left for a later start while Murmur runs in another session.</summary>
+    /// <summary>On quit: install a downloaded update after this process exits, without restarting.</summary>
     public void ApplyOnExit()
     {
-        if (ready is not null && !runsElsewhere()) manager.WaitExitThenApplyUpdates(ready, silent: true, restart: false);
+        if (ready is not null) manager.WaitExitThenApplyUpdates(ready, silent: true, restart: false);
     }
 
     public void Dispose() => timer.Dispose();
