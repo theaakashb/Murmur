@@ -1,4 +1,5 @@
 using Murmur.Core;
+using Murmur.Platform;
 using H.NotifyIcon;
 using H.NotifyIcon.Core;
 using Microsoft.UI;
@@ -14,7 +15,8 @@ namespace Murmur.App;
 public partial class App : Application
 {
     internal static TitleBarTheme CaptionTheme { get; private set; } = TitleBarTheme.UseDefaultAppMode;
-    static Mutex? single;
+    static Mutex? single; // the bubble demo's
+    static SingleInstance? instance;
     /// <summary>Null until launch. Settings/tray bind to <c>Updater.UpdateReady</c>, <c>ReadyVersion</c>, <c>RestartToUpdate()</c> and <c>LoginItem</c>.</summary>
     internal static Updater? Updater { get; private set; }
     AppServices? services;
@@ -75,8 +77,8 @@ public partial class App : Application
         }
         var dataDir = Environment.GetEnvironmentVariable("MURMUR_DATA_DIR");
         var name =string.IsNullOrWhiteSpace(dataDir) ? @"Local\Murmur.App" : @"Local\Murmur.App.Test." + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(dataDir))))[..16];
-        single = new Mutex(true, name, out var first);
-        if (!first) Environment.Exit(0);
+        instance = new SingleInstance(name);
+        if (!instance.IsFirst) { instance.AskToOpen(); Environment.Exit(0); }
 
         var queue = DispatcherQueue.GetForCurrentThread();
         services = new AppServices(queue);
@@ -132,6 +134,8 @@ public partial class App : Application
         else if (Program.JustInstalled && string.IsNullOrWhiteSpace(dataDir)) Main().ShowHome();
         if (launchArgs.Contains("--bubble")) bubble.ShowListening();
         if (launchArgs.Contains("--start-meeting")) controller.StartMeeting();
+        // Murmur was opened again while it runs: same window as a click on the ready notification.
+        instance.OnOpen(() => queue.TryEnqueue(() => OpenFromToast(OnboardingText.NoticeTarget(this.welcome is not null))));
     }
 
     static async Task DemoThenExit(Bubble pill, string state, double seconds)
@@ -202,7 +206,7 @@ public partial class App : Application
     static void BringForward(Window window)
     {
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
-        Native.ShowWindow(hwnd, 9); // SW_RESTORE
+        if (Native.IsIconic(hwnd)) Native.ShowWindow(hwnd, 9); // SW_RESTORE; on a maximized window it would shrink it
         window.Activate();
         Native.SetForegroundWindow(hwnd);
     }
