@@ -18,6 +18,7 @@ internal sealed partial class SettingsView
         page.Children.Add(picker.Panel);
         meetingRoutes = new StackPanel();
         page.Children.Add(meetingRoutes);
+        BuildKeepAudio();
         refreshNotes.Add(() => { if (sharedNote is not null) sharedNote.Visibility = controller.MeetingModelSharedWithDictation ? Visibility.Visible : Visibility.Collapsed; });
 
         // The on-device notes model: the same responsive row as the other models (progress, cancel, remove, verify), with the no-GPU warning where the model is chosen.
@@ -51,7 +52,7 @@ internal sealed partial class SettingsView
         var roomRow = new Grid { MinHeight = 56, ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } }, Children = { MurmurStyle.Text("Separate speakers in microphone-only recordings", "MurmurSettingLabel"), room } };
         Grid.SetColumn(room, 1);
         details.Children.Add(roomRow);
-        details.Children.Add(MurmurStyle.Text($"For microphone-only recordings, microphone audio is kept on this PC until speaker separation finishes, up to {RetryWindow.Text}, then deleted.", "MurmurCaption"));
+        details.Children.Add(MurmurStyle.Text($"For microphone-only recordings, a copy of the microphone audio is kept on this PC until speaker separation finishes, up to {RetryWindow.Text}, then deleted.", "MurmurCaption"));
         foreach (var slot in new[] { s.SpeakerSegmentationSlot, s.SpeakerEmbeddingSlot })
             details.Children.Add(MurmurStyle.Card(new ModelRow(s, slot, controller, root, go => go(), SpeakersChanged).Panel));
         details.Children.Add(MurmurStyle.Text(SpeakerFacts.Credits, "MurmurCaption"));
@@ -63,6 +64,17 @@ internal sealed partial class SettingsView
         page.Children.Add(neverPanel);
         RenderNever();
         BuildMeetingAdvanced();
+    }
+
+    void BuildKeepAudio()
+    {
+        bool history = s.Settings.Get(Prefs.HistoryMode).PersistsTranscripts();
+        var keep = MurmurStyle.Named(new ToggleSwitch { IsOn = s.Settings.Get(Prefs.KeepMeetingAudio), IsEnabled = history, OnContent = null, OffContent = null, MinWidth = 0 }, "Keep meeting audio");
+        keep.Toggled += (_, _) => s.Settings.Set(Prefs.KeepMeetingAudio, keep.IsOn);
+        Row("Keep meeting audio", KeptAudio.Explanation, keep, visible: true);
+        if (!history) page.Children.Add(Caption("History is off, so meetings and their audio are not saved."));
+        long bytes = controller.Meetings.Kept.Values.Sum();
+        if (bytes > 0) page.Children.Add(Caption($"Kept audio uses {HistoryCap.Megabytes(bytes)} on this PC."));
     }
 
     StackPanel meetingRoutes = null!, customBody = null!;

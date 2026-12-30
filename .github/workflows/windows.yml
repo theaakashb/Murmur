@@ -97,6 +97,18 @@ jobs:
         shell: pwsh
         timeout-minutes: 5
         run: windows/harness/history-limit.ps1 -Exe out/Murmur/Murmur.exe -Screenshot out/history-limit.png
+      - name: Kept meeting audio plays line by line
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 5
+        run: windows/harness/kept-audio.ps1 -Exe out/Murmur/Murmur.exe -Screenshots out/kept-audio
+      - name: Upload the kept audio screenshots
+        if: runner.os == 'Windows' && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kept-audio
+          path: out/kept-audio
+          retention-days: 14
       - name: Upload the History limit screenshot
         if: runner.os == 'Windows' && !cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

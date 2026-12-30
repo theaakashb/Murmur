@@ -12,7 +12,6 @@ namespace Murmur.App;
 internal sealed class LiveMeetingPanel
 {
     const double Width = 340, Height = 520, PillWidth = 96, PillHeight = 30;
-    const string Notice = "Heads up: I'm taking notes on this call with Murmur, which transcribes the audio on my PC.";
     readonly Window window = new();
     readonly nint hwnd;
     readonly Border surface = new() { Style = MurmurStyle.Style("MurmurBubble") };
@@ -47,6 +46,9 @@ internal sealed class LiveMeetingPanel
         timer.Tick += (_, _) => Tick();
         timer.Start();
     }
+
+    /// <summary>The notice for this meeting's transcription route and the notes route now.</summary>
+    string Notice() => MeetingConsent.Notice(controller.Meetings.Live?.TranscribedBy is null ? MeetingTranscription.Local : MeetingTranscription.Cloud, MeetingNotesRoutes.Load(s.Settings), controller.Meetings.LiveKeepsAudio);
 
     static Button Quiet(string text, Action click)
     {
@@ -98,7 +100,7 @@ internal sealed class LiveMeetingPanel
 
         var reminder = MurmurStyle.Text("Let others know you’re taking notes.", "MurmurSettingLabel"); reminder.FontSize = 13; reminder.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
         var copyNotice = new HyperlinkButton { Content = "Copy Notice", FontSize = 13, Padding = new Thickness(0) };
-        copyNotice.Click += (_, _) => Native.CopyText(Notice);
+        copyNotice.Click += (_, _) => Native.CopyText(Notice());
         var remind = new Grid { ColumnSpacing = 8, ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } }, Children = { reminder, copyNotice } };
         Grid.SetColumn(copyNotice, 1);
 
@@ -147,11 +149,12 @@ internal sealed class LiveMeetingPanel
     void UpdateStatus(MeetingRecorder r)
     {
         bool persists = s.Settings.Get(Prefs.HistoryMode).PersistsTranscripts();
-        var signature = string.Join('|', persists, r.SystemAudioProblem, r.Warning, r.Behind, r.AskEnded, appNote.Text);
+        var signature = string.Join('|', persists, r.LiveKeepsAudio, r.SystemAudioProblem, r.Warning, r.Behind, r.AskEnded, appNote.Text);
         if (signature == statusSignature) return;
         statusSignature = signature;
         status.Children.Clear();
         if (!persists) status.Children.Add(Small("History is off: this meeting is kept only until Murmur quits.", "MurmurSectionInk"));
+        if (r.LiveKeepsAudio) status.Children.Add(Small("The audio of this meeting is kept on this PC.", "MurmurSectionInk"));
         if (r.SystemAudioProblem is { } problem)
             status.Children.Add(new StackPanel { Spacing = 6, Children = { Small(problem, "MurmurSettingLabel"), new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { Quiet("Record Only My Microphone", r.ContinueWithMicrophoneOnly), Quiet("Stop", controller.StopMeeting) } } } });
         if (r.Warning is { } warning) { var w = Small(warning, "MurmurSectionInk"); w.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold; status.Children.Add(w); }

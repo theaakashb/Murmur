@@ -41,7 +41,8 @@ internal sealed partial class MeetingsView
         timer.Interval = TimeSpan.FromSeconds(1);
         timer.Tick += (_, _) => Tick();
         Recorder.Changed += OnChanged;
-        view.Unloaded += (_, _) => { timer.Stop(); Recorder.Changed -= OnChanged; };
+        Recorder.Player.Changed += RefreshPlayback;
+        view.Unloaded += (_, _) => { timer.Stop(); Recorder.Changed -= OnChanged; StopPlayback(); };
         Render();
         timer.Start();
     }
@@ -51,11 +52,13 @@ internal sealed partial class MeetingsView
         var r = Recorder;
         var picked = r.Meetings.FirstOrDefault(m => m.Id == selectedId);
         return string.Join('|', r.Meetings.Count, r.Live?.Id, r.Finishing.Count, r.NotesWriting.Count, r.NotesProblem.Count, r.Unsaved.Count, r.Leftovers.Count,
-            picked?.Notes?.WrittenAt.Ticks, picked?.LectureNotes?.WrittenAt.Ticks, picked?.LectureNotes?.Outdated, picked?.Notes?.Outdated, picked?.Lines.Count, picked?.Finished, r.Message);
+            picked?.Notes?.WrittenAt.Ticks, picked?.LectureNotes?.WrittenAt.Ticks, picked?.LectureNotes?.Outdated, picked?.Notes?.Outdated, picked?.Lines.Count, picked?.Finished, r.Message,
+            r.KeepsAudio, selectedId is not null && r.Kept.ContainsKey(selectedId));
     }
 
     void OnChanged()
     {
+        RefreshPlayback();
         if (Signature() == signature || Interlocked.Exchange(ref redrawQueued, 1) == 1) return;
         s.UI.TryEnqueue(() => { Interlocked.Exchange(ref redrawQueued, 0); Render(); });
     }
@@ -109,10 +112,13 @@ internal sealed partial class MeetingsView
     {
         bool speakers = s.Settings.Get(SpeakerFacts.SettingKey) as bool? ?? false, room = s.Settings.Get(SpeakerFacts.RoomKey) as bool? ?? false;
         string retry = RetryWindow.Text;
-        var body = Lede(speakers
+        var where = MeetingConsent.TranscribedWhere(MeetingRoute.Load(s.Settings));
+        var body = Lede(Recorder.KeepsAudio
+            ? $"Your microphone as Me and the call’s audio as Them, {where}. New meetings keep their audio on this PC until you delete it, or until the meeting is deleted or expires. You can turn this off in Settings → Meetings."
+            : speakers
             ? room ? $"For calls, the call’s audio is kept until speakers are separated. For microphone-only recordings, microphone audio is kept instead. Both are deleted after separation, at most {retry}."
-                   : $"Your microphone as Me and the call’s audio as Them, transcribed on this PC. Your audio is deleted as soon as it is transcribed; the call’s is kept until its speakers are separated, at most {retry}."
-            : "Your microphone as Me and the call’s audio as Them, transcribed on this PC. Audio is deleted as soon as it is transcribed.");
+                   : $"Your microphone as Me and the call’s audio as Them, {where}. Your audio is deleted as soon as it is transcribed; the call’s is kept until its speakers are separated, at most {retry}."
+            : $"Your microphone as Me and the call’s audio as Them, {where}. Audio is deleted as soon as it is transcribed.");
         body.Visibility = Visibility.Collapsed; body.Margin = new Thickness(18, 4, 0, 0); body.MaxWidth = 560;
         var chevron = new FontIcon { Glyph = "\uE76C", FontSize = 10, Style = MurmurStyle.Style("MurmurMutedIcon") };
         var label = MurmurStyle.Text("Audio and privacy", "MurmurSettingLabel"); label.FontSize = 13;
@@ -137,12 +143,15 @@ internal sealed partial class MeetingsView
 
     MeetingsSetup? setup;
 
-    /// <summary>The window closed: the setup's model row stops listening to the controller.</summary>
-    public void Detach() => setup?.Detach();
+    /// <summary>The window closed: the setup's model row stops listening to the controller, and the audio stops.</summary>
+    public void Detach() { setup?.Detach(); StopPlayback(); }
+
+    void StopPlayback() { Recorder.Player.Changed -= RefreshPlayback; Recorder.Player.Stop(); }
 
     void Render()
     {
         signature = Signature();
+        playback.Clear();
         view.Children.Clear();
         view.RowDefinitions.Clear();
         // The first time Meetings opens it asks which languages you use (kept across redraws so a half-made choice is not lost).
@@ -245,6 +254,7 @@ internal sealed partial class MeetingsView
         var scroller = MurmurStyle.Named(new ScrollViewer { Content = list }, "Meeting list");
         var selected = filtered.FirstOrDefault(m => m.Id == selectedId) ?? (selecting ? null : filtered.FirstOrDefault());
         if (selected is not null) selectedId = selected.Id;
+        if (Recorder.Player.Meeting != selected?.Id) Recorder.Player.Stop(); // its controls are gone
 
         var grid = new Grid { ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(280) }, new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition() } };
         grid.Children.Add(scroller);
@@ -314,6 +324,7 @@ internal sealed partial class MeetingsView
         del.IsEnabled = m.Id != r.Live?.Id;
         actions.Children.Add(del);
         panel.Children.Add(new ScrollViewer { Content = actions, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled });
+        PlayerSection(panel, m);
 
         if (r.Finishing.Contains(m.Id)) panel.Children.Add(Lede("Finishing the transcript…"));
         else if (r.Leftovers.TryGetValue(m.Id, out var left))
@@ -333,6 +344,7 @@ internal sealed partial class MeetingsView
                 break;
             default: TranscriptTab(panel, m); break;
         }
+        RefreshPlayback(); // a redraw while it plays
         return MurmurStyle.Named(new ScrollViewer { Content = panel }, "Meeting detail");
     }
 
@@ -415,7 +427,7 @@ internal sealed partial class MeetingsView
             var item = items[i];
             var text = MurmurStyle.Text(item.Text, "MurmurSettingLabel"); text.FontSize = 14; text.IsTextSelectionEnabled = true;
             if (item.Done == true) text.TextDecorations = Windows.UI.Text.TextDecorations.Strikethrough;
-            var meta = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            var meta = new FlowPanel();
             if (item.Owner is { } owner) meta.Children.Add(Mono(owner));
             if (item.Due is { } due) meta.Children.Add(Mono("Due " + due));
             foreach (var id in item.Lines)
@@ -423,7 +435,7 @@ internal sealed partial class MeetingsView
                 {
                     var cite = MurmurStyle.Named(new HyperlinkButton { Content = MeetingExport.Clock(line.Start), Padding = new Thickness(0), FontSize = 11 }, "Cited line at " + MeetingExport.Clock(line.Start));
                     cite.Click += (_, _) => { tabName = "Transcript"; Render(); };
-                    meta.Children.Add(cite);
+                    meta.Children.Add(WithPlay(m, line, cite));
                 }
             var stack = new StackPanel { Spacing = 3, Children = { text, meta } };
             FrameworkElement row = stack;
@@ -433,7 +445,12 @@ internal sealed partial class MeetingsView
                 check.Click += (_, _) => Recorder.ToggleAction(index, m.Id);
                 row = check;
             }
-            else row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { MurmurStyle.Text("•", "MurmurSettingLabel"), stack } };
+            else
+            {
+                // A Grid, so the text and the times get the width that is left and wrap in it.
+                row = new Grid { ColumnSpacing = 8, ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition() }, Children = { MurmurStyle.Text("•", "MurmurSettingLabel"), stack } };
+                Grid.SetColumn(stack, 1);
+            }
             box.Children.Add(row);
         }
         panel.Children.Add(box);
@@ -503,8 +520,8 @@ internal sealed partial class MeetingsView
         if (m.Lines.Count == 0) panel.Children.Add(Lede("No words were transcribed."));
         foreach (var line in m.Lines.Where(l => showEcho || !l.IsHidden))
         {
-            var row = new Grid { ColumnSpacing = 12, ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(56) }, new ColumnDefinition { Width = new GridLength(96) }, new ColumnDefinition() } };
-            row.Children.Add(Mono(MeetingExport.Clock(line.Start)));
+            var row = new Grid { ColumnSpacing = 12, ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(Recorder.Kept.ContainsKey(m.Id) ? 84 : 56) }, new ColumnDefinition { Width = new GridLength(96) }, new ColumnDefinition() } };
+            row.Children.Add(WithPlay(m, line, Mono(MeetingExport.Clock(line.Start))));
             var who = MurmurStyle.Text(MeetingSpeakers.Label(line, m), "MurmurSettingLabel"); who.FontSize = 13; who.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
             FrameworkElement whoCell = who;
             var numbers = MeetingSpeakers.Numbers(m);

@@ -12,10 +12,6 @@ internal sealed partial class MeetingSheets(AppServices s)
 {
     Window? open;
 
-    const string ConsentTitle = "Before your first meeting notes";
-    const string ConsentBody = "Murmur records your microphone and the audio of the call or apps you choose, and transcribes both on this PC. Recording other people may require their consent where you or they are. You are responsible for letting participants know.";
-    const string Acknowledgement = "I'll let participants know";
-
     Window Sheet(string title, int width, FrameworkElement body, out Action close)
     {
         open?.Close();
@@ -47,10 +43,10 @@ internal sealed partial class MeetingSheets(AppServices s)
         return b;
     }
 
-    /// <summary>The consent sheet; <paramref name="done"/> gets true only after the box is ticked and Start is pressed.</summary>
-    public void Consent(MeetingSource source, Action<bool> done)
+    /// <summary>The consent sheet with <see cref="MeetingConsent.Body"/>; <paramref name="done"/> gets true only after the box is ticked and Start is pressed.</summary>
+    public void Consent(string text, Action<bool> done)
     {
-        var tick = new CheckBox { Content = Acknowledgement, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+        var tick = new CheckBox { Content = MeetingConsent.Acknowledgement, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
         Action close = () => { };
         bool answered = false;
         void Answer(bool yes) { if (answered) return; answered = true; close(); done(yes); }
@@ -61,7 +57,7 @@ internal sealed partial class MeetingSheets(AppServices s)
         var cancel = new Button { Content = "Cancel", MinHeight = 36, BorderThickness = new Thickness(0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
         cancel.Click += (_, _) => Answer(false);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { cancel, start } };
-        var body = new StackPanel { Spacing = 16, Children = { Heading(ConsentTitle), MurmurStyle.Text(ConsentBody), tick, buttons } };
+        var body = new StackPanel { Spacing = 16, Children = { Heading(MeetingConsent.Title), MurmurStyle.Text(text), tick, buttons } };
         var window = Sheet("Start Meeting Notes", 480, body, out close);
         window.Closed += (_, _) => Answer(false);
         window.Activate();
