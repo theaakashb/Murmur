@@ -36,12 +36,19 @@ final class BackgroundHold {
     }
 }
 
+/// A recording without text, as Home lists it.
+struct SavedRecording: Identifiable {
+    let id: UUID, at: Date, seconds: Double, incomplete: Bool
+}
+
 /// Owns the microphone while "listening" is on. The keyboard extension cannot record, so it signals this object over Darwin notes.
 @MainActor
 final class ListeningSession: ObservableObject {
     enum State: Equatable { case off, listening, dictating, processing }
 
-    static let shared = ListeningSession(store: SharedStore(), history: HistoryManager.shared, speech: .shared)
+    static let shared = ListeningSession(store: SharedStore(), archive: RecordingArchive(directory: AppEnv.recordings), history: HistoryManager.shared, speech: .shared)
+    /// 0.3 seconds. A recording with fewer samples is too short to turn into text.
+    static let minimumSamples = 4_800
 
     @Published private(set) var state: State = .off
     @Published private(set) var level: Float = 0
@@ -234,12 +241,13 @@ final class ListeningSession: ObservableObject {
         if state == .dictating {
             // The dictation delivered no text, whatever the source: keep the audio recoverable.
             let captured = audio.endCapture()
-            if !captured.writeFailed, let id = recordingID {
-                do { try archive.markComplete(id) } catch { lastError = error.localizedDescription }
-            }
-            if captured.writeFailed, let id = recordingID {
-                retainFailedRecording(id: id, samples: captured.samples)
-                lastError = "Recording could not be saved. Recover it before closing Murmur; the saved file may be incomplete."
+            if let id = recordingID, !discardedTooShort(id, samples: captured.samples) {
+                if captured.writeFailed {
+                    retainFailedRecording(id: id, samples: captured.samples)
+                    lastError = Self.unsavedMessage
+                } else {
+                    do { try archive.markComplete(id) } catch { lastError = error.localizedDescription }
+                }
             }
             recordingID = nil
             refreshRecovery()   // the aborted recording is no longer being captured: offer it on Home
@@ -441,7 +449,7 @@ final class ListeningSession: ObservableObject {
     func finishDictation() {
         guard state == .dictating else { return }
         let captured = audio.endCapture()
-        if let id = recordingID {
+        if let id = recordingID, !discardedTooShort(id, samples: captured.samples) {
             if captured.writeFailed { retainFailedRecording(id: id, samples: captured.samples) }
             else { do { try archive.markComplete(id) } catch { lastError = error.localizedDescription } }
         }
@@ -535,7 +543,7 @@ final class ListeningSession: ObservableObject {
             if source == .keyboard, let request { tellKeyboard(request: request, message) }
             return message
         }
-        guard samples.count >= 4_800 else { return fail("Nothing heard. Try again.") }
+        guard samples.count >= Self.minimumSamples else { return fail("Nothing heard. Try again.") }
         guard let p = pipeline() else { return fail("The dictation engine is not ready.") }
         do {
             let began = Date()
@@ -621,7 +629,7 @@ final class ListeningSession: ObservableObject {
                 MainActor.assumeIsolated {
                     guard let self, generation == self.recoveryGeneration else { return }
                     // Recordings kept only for a keyboard delivery acknowledgement already produced their text:
-                    // they must not appear on Home as "Saved recording" or be re-run by Recover into a duplicate History entry.
+                    // they must not be counted on Home as recordings without text or be re-run by Recover into a duplicate History entry.
                     // Nor do the recording being captured and the one being processed.
                     let busy = [self.recordingID, self.processingRecording].compactMap { $0 }
                     self.recoverable = result.recoverable.filter { !busy.contains($0) }
@@ -668,12 +676,20 @@ final class ListeningSession: ObservableObject {
             if let volatileRecording, volatileRecording.id == id { samples = volatileRecording.samples }
             else { samples = try archive.samples(id) }
             recoveryWasOff = state == .off
+            recoverable.removeAll { $0 == id }   // listed again after processing only if it still has no text
             state = .processing; persist()   // the keyboard must see "listening", not hop
             work = Task { await process(samples: samples, source: .app, recording: id) }
         } catch { lastError = error.localizedDescription }
     }
 
-    func isRecordingIncomplete(_ id: UUID) -> Bool { archive.isIncomplete(id) }
+    /// What Home's list says about each recording it offers to recover, newest first.
+    func savedRecordings() -> [SavedRecording] {
+        recoverable.compactMap { id in
+            guard let file = archive.info(id) else { return nil }
+            let samples = volatileRecording.flatMap { $0.id == id ? $0.samples.count : nil } ?? file.samples
+            return SavedRecording(id: id, at: file.at, seconds: Double(samples) / MicCapture.sampleRate, incomplete: archive.isIncomplete(id))
+        }.sorted { $0.at > $1.at }
+    }
 
     func discardRecording(_ id: UUID) {
         do {
@@ -896,10 +912,21 @@ final class ListeningSession: ObservableObject {
     private func recordingWriteFailed() {
         guard state == .dictating, let id = recordingID else { return }
         let captured = audio.endCapture()
-        retainFailedRecording(id: id, samples: captured.samples)
+        let discarded = discardedTooShort(id, samples: captured.samples)
+        if !discarded { retainFailedRecording(id: id, samples: captured.samples) }
         recordingID = nil
         stop()
-        lastError = "Recording could not be saved. Recover it before closing Murmur; the saved file may be incomplete."
+        lastError = discarded ? "Recording could not be saved." : Self.unsavedMessage   // nothing is left to recover
+    }
+
+    private static let unsavedMessage = "Recording could not be saved. Recover it before closing Murmur; the saved file may be incomplete."
+
+    /// Deletes a recording that just ended with too little audio to turn into text; true when it did.
+    /// Only for a recording that ends now, never for files found by a scan: one that has just begun is short too.
+    private func discardedTooShort(_ id: UUID, samples: [Float]) -> Bool {
+        guard samples.count < Self.minimumSamples else { return false }
+        do { try archive.discard(id) } catch { lastError = error.localizedDescription }
+        return true
     }
 
     /// A route change restarts capture only when the input could have moved: a device appearing or disappearing, or

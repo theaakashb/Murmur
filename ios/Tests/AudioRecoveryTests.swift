@@ -291,6 +291,7 @@ final class AudioRecoveryTests: XCTestCase {
 
     func testInterruptionEndingWhileDictatingKeepsTheRecordingRecoverable() async throws {
         let r = rig()
+        r.audio.samples = speech
         try await r.session.start()
         let req = UUID()
         r.store.request = KeyboardRequest(id: req, field: UUID())

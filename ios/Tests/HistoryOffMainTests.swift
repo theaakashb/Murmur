@@ -328,14 +328,16 @@ private struct EchoPipeline: DictationPipeline {
         let (store, defaults, dir) = temp()
         KeepListening.fifteen.store(defaults)
         let archive = RecordingArchive(directory: dir.appendingPathComponent("audio"))
+        let audio = FakeSessionAudio(); audio.samples = [Float](repeating: 0.1, count: 8_000)
         let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { EchoPipeline() },
-                                       audio: FakeSessionAudio(), defaults: defaults)
+                                       audio: audio, defaults: defaults)
         await session.beginDictation(source: .app)
         await session.recoveryScanned()
         XCTAssertEqual(try archive.recordings().count, 1)
         XCTAssertEqual(session.recoverable, [])
         session.stop()   // aborted: no text, so now it is offered
         await session.recoveryScanned()
+        XCTAssertEqual(session.recoverable.count, 1)
         XCTAssertEqual(session.recoverable, try archive.recordings())
     }
 
