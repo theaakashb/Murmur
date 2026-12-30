@@ -15,7 +15,7 @@ public static class Program
     static void Main(string[] args)
     {
         // Uninstall removes the install folder but not our HKCU Run value; take it out so Windows doesn't keep starting a missing launcher.
-        // A downloaded update is applied by a first start only: applying it ends every running Murmur, also in the middle of a dictation or meeting.
+        // A downloaded update is applied only while no other Murmur of this user runs, in any Windows session: applying it ends them all, also in the middle of a dictation or meeting.
         VelopackApp.Build().SetAutoApplyOnStartup(!SingleInstance.IsRunning(App.InstanceName())).OnBeforeUninstallFastCallback(_ => { LoginItem.Set(false); ModelToast.RemoveAll(); }).OnFirstRun(_ => JustInstalled = true).Run();
         WinRT.ComWrappersSupport.InitializeComWrappers();
         Application.Start(_ =>

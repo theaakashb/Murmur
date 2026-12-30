@@ -50,4 +50,42 @@ public sealed class SingleInstanceTests
         other.AskToOpen();
         Assert.False(opened.Wait(TimeSpan.FromMilliseconds(500)));
     }
+
+    [Fact]
+    public void ALockWindowsKeepsFromThisStartIsReported()
+    {
+        // Without the options of SingleInstance this lock also lets others in, so Windows refuses it to a start that uses them.
+        using var foreign = new EventWaitHandle(false, EventResetMode.AutoReset, name + ".Open");
+        using var later = new SingleInstance(name);
+        Assert.False(later.IsFirst);
+        Assert.False(later.AskToOpen());
+    }
+
+    [Fact]
+    public void ARunningMurmurSeesOneInAnotherSession()
+    {
+        using var running = new SingleInstance(name);
+        Assert.False(running.RunsInAnotherSession());
+        Assert.False(running.RunsInAnotherSession()); // asking does not make it see itself
+        using (OtherSession(name))
+        {
+            Assert.True(running.RunsInAnotherSession());
+            using var separate = new SingleInstance(name + "x");
+            Assert.False(separate.RunsInAnotherSession());
+        }
+        Assert.False(running.RunsInAnotherSession());
+    }
+
+    [Fact]
+    public void AStartSeesAMurmurInAnotherSessionAndStillOpens()
+    {
+        using var other = OtherSession(name);
+        Assert.True(SingleInstance.IsRunning(name));
+        Assert.False(SingleInstance.IsRunning(name + "x"));
+        using var here = new SingleInstance(name);
+        Assert.True(here.IsFirst);
+    }
+
+    /// <summary>What a Murmur in another Windows session looks like from this one: its Local\ names are out of sight, only the shared one shows.</summary>
+    static Mutex OtherSession(string name) => new(false, SingleInstance.EverySession(name), new NamedWaitHandleOptions { CurrentSessionOnly = false });
 }
