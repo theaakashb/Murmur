@@ -107,6 +107,11 @@ jobs:
         shell: pwsh
         timeout-minutes: 8
         run: windows/harness/settings-history.ps1 -Exe out/Murmur/Murmur.exe -Screenshots out/settings-history
+      - name: The next dictation starts after a password field was noticed late
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 5
+        run: windows/harness/late-password.ps1 -Exe out/Murmur/Murmur.exe
       - name: Upload the long History screenshots
         if: runner.os == 'Windows' && !cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
