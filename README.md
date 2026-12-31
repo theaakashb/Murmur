@@ -27,7 +27,7 @@ Development and performance testing has focused on an M3 MacBook Air with 16 GB 
 
 ### Build
 
-Install Apple Command Line Tools (`xcode-select --install`) or Xcode with a macOS 26 or newer SDK and Swift toolchain (the app still runs on macOS 14) before building.
+Install Xcode 27.3 or later before building (the app still runs on macOS 14). The Command Line Tools alone cannot build it.
 
 ```sh
 git clone https://github.com/theaakashb/Murmur.git

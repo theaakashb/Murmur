@@ -1,6 +1,6 @@
 # Standalone macOS feasibility spike
 
-This standalone harness probes shortcuts, insertion and correction observation on a live Mac; it is not the dictation application. It uses native Swift, AppKit, ApplicationServices, and CoreGraphics without third-party Build from the repository root on macOS with the Swift command-line tools. It compiles every app source (the same glob `app/check.sh` uses) with the probe's own files:
+This standalone harness probes shortcuts, insertion and correction observation on a live Mac; it is not the dictation application. It uses native Swift, AppKit, ApplicationServices, and CoreGraphics without third-party Build from the repository root on macOS with Xcode 27.3 or later. It compiles every app source (the same glob `app/check.sh` uses) with the probe's own files:
 
 ```sh
 . app/sources.sh

@@ -3,8 +3,6 @@
 # release directory. mlx-swift 0.31.6 builds its Metal kernels with the Metal compiler, which the Command Line
 # Tools lack, so its Cmlx target is replaced by the project's official prebuilt Cmlx.xcframework (checksum-verified).
 set -euo pipefail
-# app/build.sh selects the macOS 26 SDK for SwiftUI; the helper (swift-collections) needs the default SDK.
-unset SDKROOT
 project_root="$(cd "$(dirname "$0")/../.." && pwd)"
 package="$project_root/module-one/cleanup/Runner"
 deps="$project_root/runtime/cleanup-runner-deps"
