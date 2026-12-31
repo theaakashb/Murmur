@@ -1,6 +1,6 @@
 # Local cleanup model
 
-**Current:** Windows ships Murmur Cleanup 2B as a GGUF (section "Murmur Cleanup 2B revisions" below). The Vedu Scribe 0.8B text that follows is the earlier model, kept for its conversion notes.
+**Current:** Windows ships Murmur Cleanup 1.2B as a GGUF, pinned in `windows/shared/windows-models.json`. The text below is about two earlier models, Vedu Scribe 0.8B and Murmur Cleanup 2B, and is kept for its conversion notes.
 
 Vedu Scribe 0.8B (`heyvedu/vedu-scribe-0.8b` at `7dced5841c58d7d6e0118c4c123f222b35057871`, Apache-2.0, a fine-tune of
 `Qwen/Qwen3.5-0.8B`) is the "Local model" cleanup on both platforms.
