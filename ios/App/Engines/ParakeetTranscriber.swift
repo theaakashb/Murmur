@@ -93,7 +93,7 @@ final class ParakeetTranscriber: Transcriber {
             log("speech model: first load of this install, CPU first and then the Neural Engine")
             do {
                 try await load(on: .cpu, background: background)
-                startTakeover(background: background)
+                startTakeover()
                 return
             } catch where !(error is CancellationError) {
                 log("speech model: CPU load failed (app \(Self.state(background))): \(error); loading on Neural Engine")
@@ -159,12 +159,13 @@ final class ParakeetTranscriber: Transcriber {
 
     /// Loads the Neural Engine while the CPU transcribes, then swaps it in; a transcription already running finishes on
     /// the CPU. A failed load leaves the CPU in place, and the next launch tries again.
-    private func startTakeover(background: Bool) {
+    private func startTakeover() {
         lock.withLock {
             takeover = Task {
                 let started = Date()
                 do {
                     let engine = try await self.loadEngine(.neuralEngine)
+                    let elapsed = Self.seconds(-started.timeIntervalSinceNow), background = await self.isBackground()
                     self.cache.noteWarm()
                     let kept = self.lock.withLock {
                         self.takeover = nil
@@ -172,10 +173,11 @@ final class ParakeetTranscriber: Transcriber {
                         self.loaded = (engine, .neuralEngine)
                         return true
                     }
-                    self.log("speech model: loaded on Neural Engine in \(Self.seconds(-started.timeIntervalSinceNow)) s (app \(Self.state(background)))\(kept ? "" : ", after the model was freed")")
+                    self.log("speech model: loaded on Neural Engine in \(elapsed) s (app \(Self.state(background)))\(kept ? "" : ", after the model was freed")")
                     return engine
                 } catch {
                     self.lock.withLock { self.takeover = nil }
+                    let background = await self.isBackground()
                     self.log("speech model: Neural Engine load failed (app \(Self.state(background))): \(error); staying on CPU")
                     throw error
                 }
@@ -242,11 +244,18 @@ final class ParakeetTranscriber: Transcriber {
     private static func seconds(_ value: Double) -> String { String(format: "%.2f", value) }
 
     /// FluidAudio applies the configuration's units to the decoder and joint and `encoderComputeUnits` to the
-    /// encoder, so both are set; the split v3 preprocessor stays on the CPU either way.
+    /// encoder, so both are set; the split v3 preprocessor stays on the CPU either way. The CPU load only reads the
+    /// files: `downloadAndLoad` answers a failed load by deleting the model and downloading it again.
     static func loadParakeet(_ target: SpeechCompute) async throws -> Recognize {
         let configuration = MLModelConfigurationUtils.defaultConfiguration(computeUnits: target.units)
-        let models = try await AsrModels.downloadAndLoad(configuration: configuration, version: .v3,
+        let models: AsrModels
+        if target == .cpu {
+            models = try AsrModels.loadLocal(from: AsrModels.defaultCacheDirectory(), version: .v3, configuration: configuration,
+                                             encoderComputeUnits: target.units)
+        } else {
+            models = try await AsrModels.downloadAndLoad(configuration: configuration, version: .v3,
                                                          encoderComputeUnits: target.units)
+        }
         let manager = AsrManager(models: models)
         return { samples in
             var state = try TdtDecoderState()

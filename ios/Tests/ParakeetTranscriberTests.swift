@@ -303,7 +303,7 @@ final class ParakeetTranscriberTests: XCTestCase {
         await waitUntil { other.loads.count == 2 }
         u.unload()
         async let reload: Void = u.load()
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(500))
         other.neuralEngineLoadHeld = false
         try await reload
         XCTAssertEqual(u.compute, .neuralEngine)
