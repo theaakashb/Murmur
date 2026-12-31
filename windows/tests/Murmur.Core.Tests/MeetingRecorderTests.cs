@@ -292,6 +292,52 @@ public sealed class MeetingRecorderTests : IDisposable
         Assert.True(new MeetingStore(Path.Combine(root, "meetings")).Meetings().Single().Lines.Count == 1);
     }
 
+    /// <summary>Ports the failed reads of app/check_meeting_reload.swift.</summary>
+    [Fact]
+    public void AFailedReadOfTheSavedMeetingsDeletesNothingAndKeepsTheList()
+    {
+        string folder = Path.Combine(root, "meetings"), chunks = Path.Combine(root, "audio"), speakers = Path.Combine(root, "speakers");
+        var history = new HistoryStore(root);
+        history.Save(Dictation(5)); history.Save(Dictation(0));
+        var meeting = MeetingTests.NewMeeting(DateTime.UtcNow.AddDays(-1));
+        new MeetingStore(folder).Save(meeting);
+        string Waiting(string id)
+        {
+            var path = Path.Combine(MeetingAudio.Folder(chunks, id), MeetingAudio.Name(MeetingStream.Me, 0));
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, [1]);
+            return path;
+        }
+        string chunk = Waiting(meeting.Id), orphan = Waiting(Guid.NewGuid().ToString("D")), call = SpeakerAudio.File(speakers, meeting.Id);
+        Directory.CreateDirectory(speakers);
+        File.WriteAllBytes(call, [1]);
+        // A damaged file that cannot be moved to unreadable, because a file has that name, fails the whole read.
+        string damaged = Path.Combine(folder, "damaged.json"), blocked = Path.Combine(folder, "unreadable");
+        void Break() { File.WriteAllText(damaged, "{"); File.WriteAllText(blocked, ""); }
+        Break();
+
+        var recorder = Make();
+        Assert.True(recorder.LoadFailed);
+        Assert.Empty(recorder.Meetings);
+        recorder.Purge(null);
+        recorder.Purge(DateTime.UtcNow.AddDays(-30));
+        Assert.Null(recorder.EnforceHistoryCap(history, HistoryRetention.SixMonths, 10));
+        Assert.All([chunk, orphan, call], path => Assert.True(File.Exists(path)));
+        Assert.Equal(2, history.Entries().Count);
+
+        File.Delete(damaged); File.Delete(blocked);
+        recorder.Reload();
+        Assert.False(recorder.LoadFailed);
+        Assert.Equal(meeting.Id, Assert.Single(recorder.Meetings).Id);
+        Assert.Equal(1, recorder.Leftovers[meeting.Id]);
+        Assert.False(File.Exists(orphan)); // a read that works purges again
+
+        Break();
+        recorder.Reload();
+        Assert.Equal(meeting.Id, Assert.Single(recorder.Meetings).Id);
+        Assert.True(File.Exists(chunk));
+    }
+
     [Fact]
     public void NotesAreWrittenOnTheChosenRouteAndAFailureKeepsTheTranscript()
     {
