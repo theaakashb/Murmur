@@ -106,6 +106,8 @@ public sealed class MeetingRecorder
     public bool AskEnded { get; private set; }
     public HashSet<string> Finishing { get; } = [];
     public HashSet<string> Unsaved { get; } = [];
+    /// <summary>Meetings recorded while History was off that are still in the list after it was turned on. They are never saved, also not by an edit, and quitting loses them. Empty with History off, where that is true of every new meeting.</summary>
+    public HashSet<string> SessionOnly { get; private set; } = [];
     public HashSet<string> NotesWriting { get; } = [];
     public Dictionary<string, int> Leftovers { get; private set; } = [];
     public Dictionary<string, string> NotesProblem { get; } = [];
@@ -125,6 +127,7 @@ public sealed class MeetingRecorder
     public void Wire(MeetingRecorderWiring wiring)
     {
         w = wiring;
+        SessionOnly = [];
         Player.Stop();
         if (w.AudioRoot is { } root) PrivateFiles.PrepareDirectory(root);
         if (w.Store is { } store)
@@ -141,6 +144,7 @@ public sealed class MeetingRecorder
         if (persists == Persists) return;
         w = w with { Persists = persists };
         Reload();
+        SessionOnly = persists ? Meetings.Where(meeting => !Unsaved.Contains(meeting.Id) && w.Store?.Exists(meeting.Id) != true).Select(meeting => meeting.Id).ToHashSet() : [];
         if (!persists && Live is { } meeting)
         {
             // Stopped first: the capture threads would otherwise start the file again.
@@ -430,10 +434,10 @@ public sealed class MeetingRecorder
         Write(meeting);
     }
 
-    /// <summary>Every meeting write goes through here: a failure is remembered and shown, never dropped. With History off, only a meeting that is already saved is written, so its file keeps up with the list.</summary>
+    /// <summary>Every meeting write goes through here: a failure is remembered and shown, never dropped. With History off, and for <see cref="SessionOnly"/>, only a meeting that is already saved is written, so its file keeps up with the list.</summary>
     void Write(Meeting meeting)
     {
-        if (w.Store is not { } store || !Persists && !store.Exists(meeting.Id)) return;
+        if (w.Store is not { } store || (!Persists || SessionOnly.Contains(meeting.Id)) && !store.Exists(meeting.Id)) return;
         try { store.Save(meeting); Unsaved.Remove(meeting.Id); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or StoreError or RetentionError) { Unsaved.Add(meeting.Id); }
     }
@@ -587,7 +591,7 @@ public sealed class MeetingRecorder
         if (Live?.Id == id) { Message = "Stop the meeting before deleting it."; return; }
         if (w.Store is { } store && store.Exists(id))
             try { store.Delete(id); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Message = "Could not delete this meeting."; return; }
-        Unsaved.Remove(id);
+        Unsaved.Remove(id); SessionOnly.Remove(id);
         if (pumps.Remove(id, out var pump)) pump.Stop();
         Finishing.Remove(id); NotesProblem.Remove(id); CancelSeparation(id); DeleteSpeakerAudio(id);
         if (NotesChoicePending == id) NotesChoicePending = null;
@@ -657,7 +661,7 @@ public sealed class MeetingRecorder
     void StopWork(string id)
     {
         if (pumps.Remove(id, out var pump)) pump.Stop();
-        Finishing.Remove(id); Unsaved.Remove(id); CancelSeparation(id);
+        Finishing.Remove(id); Unsaved.Remove(id); SessionOnly.Remove(id); CancelSeparation(id);
     }
 
     /// <summary>Applies the History size limit (app/Controller+History.swift enforceHistoryCap): saved meetings live inside the History folder, so they
@@ -670,8 +674,8 @@ public sealed class MeetingRecorder
         HistoryCapStatus status;
         if (w.Store is { } store)
         {
-            // An unsaved meeting exists only in memory: dropping it would free nothing and lose it.
-            var saved = Persists ? Meetings.Where(meeting => !Unsaved.Contains(meeting.Id)) : [];
+            // A meeting that exists only in memory: dropping it would free nothing and lose it.
+            var saved = Persists ? Meetings.Where(meeting => !Unsaved.Contains(meeting.Id) && !SessionOnly.Contains(meeting.Id)) : [];
             var result = MeetingCap.Enforce(entries, saved, history.Directory, store, retention, id => history.Delete(entries.First(entry => entry.Id == id)), capBytes);
             Forget(result.Dropped.Where(item => item.IsMeeting).Select(item => item.Id).ToHashSet());
             status = result.Status;
@@ -747,7 +751,7 @@ public sealed class MeetingRecorder
     public MeetingQuit.Warning? QuitWarning()
     {
         RetryUnsaved();
-        return MeetingQuit.Check(Live is not null, Unsaved.Count);
+        return MeetingQuit.Check(Live is not null, Unsaved.Count, SessionOnly.Count);
     }
 
     /// <summary>Murmur is quitting: never keep recording. Untranscribed chunks stay for <see cref="RetryWindow.Text"/>.</summary>

@@ -105,7 +105,7 @@ public partial class App : Application
 
         // Open at login is opt-in: launch never registers Murmur, and the Settings → Updates toggle decides. A login item an
         // existing user already has stays in the registry and keeps showing as on.
-        Updater = new Updater(Updater.ProductionSource(), () => services.Settings.Get(Prefs.UpdateChecks), () => controller.IsBusy, instance.RunsInAnotherSession);
+        Updater = new Updater(Updater.ProductionSource(), () => services.Settings.Get(Prefs.UpdateChecks), () => controller.IsBusy, instance.RunsInAnotherSession, MayQuit);
         Updater.UpdateReady += version => TestEvents.Emit("update-ready", ("version", version));
         Updater.Start();
 
@@ -225,11 +225,13 @@ public partial class App : Application
 
     void OpenHistory() => Main().ShowHistory();
 
+    /// <summary>A meeting being recorded, or one that is not on disk, is at risk: ask first (MeetingRecorder.quitWarning on the Mac).</summary>
+    bool MayQuit() => controller?.Meetings.QuitWarning() is not { } warning ||
+        Native.MessageBoxW(IntPtr.Zero, warning.Detail + $"\n\nChoose Yes to {warning.Confirm.ToLowerInvariant()}, or No to go back.", warning.Title, 0x34 | 0x40000) == 6;
+
     void Quit()
     {
-        // A meeting being recorded, or one that could not be saved, is at risk: ask first (MeetingRecorder.quitWarning on the Mac).
-        if (controller?.Meetings.QuitWarning() is { } warning &&
-            Native.MessageBoxW(IntPtr.Zero, warning.Detail + $"\n\nChoose Yes to {warning.Confirm.ToLowerInvariant()}, or No to go back.", warning.Title, 0x34 | 0x40000) != 6) return;
+        if (!MayQuit()) return;
         controller?.Dispose();
         Updater?.ApplyOnExit();
         services?.Paste.FlushRestore();

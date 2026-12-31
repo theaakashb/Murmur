@@ -447,6 +447,69 @@ public sealed class MeetingRecorderTests : IDisposable
         Assert.True(new MeetingStore(Path.Combine(root, "meetings")).Meetings().Single().Finished);
     }
 
+    [Fact]
+    public void AMeetingRecordedWithHistoryOffStaysMarkedAndUnsavedAfterHistoryIsTurnedOnAndQuittingWarns()
+    {
+        var store = new MeetingStore(Path.Combine(root, "meetings"));
+        string Record(MeetingRecorder recorder)
+        {
+            Assert.True(recorder.Start(MeetingSource.MicrophoneOnly));
+            audio.Mics[^1].Samples(Tone(2));
+            clock += 5;
+            recorder.Stop();
+            Drain(() => recorder.Meetings[0].Lines.Count == 1 && recorder.Finishing.Count == 0);
+            return recorder.Meetings[0].Id;
+        }
+        var recorder = Make(persists: false);
+        var id = Record(recorder);
+        Assert.Empty(recorder.SessionOnly); // History off: the screen says it for all of them, and quitting does not ask
+        Assert.Null(recorder.QuitWarning());
+
+        recorder.SetPersists(true);
+        Assert.Equal([id], recorder.SessionOnly);
+        Assert.Equal("A meeting is kept only until Murmur quits", recorder.QuitWarning()?.Title);
+
+        // Neither an edit, a retry, a reload nor the size limit saves or drops it.
+        recorder.SetNotes("mine", id);
+        clock += 5;
+        recorder.Tick();
+        recorder.Reload();
+        var history = new HistoryStore(root);
+        history.Save(Dictation(0));
+        recorder.EnforceHistoryCap(history, HistoryRetention.SixMonths, 10);
+        Assert.Equal("mine", Assert.Single(recorder.Meetings).MyNotes);
+        Assert.False(store.Exists(id));
+        Assert.NotNull(recorder.QuitWarning());
+
+        // A meeting recorded now is saved, and is not marked.
+        var saved = Record(recorder);
+        Assert.True(store.Exists(saved));
+        Assert.Equal([id], recorder.SessionOnly);
+
+        recorder.SetPersists(false);
+        Assert.Null(recorder.QuitWarning());
+        recorder.SetPersists(true);
+        Assert.Equal([id], recorder.SessionOnly);
+
+        recorder.Shutdown();
+        Assert.Equal([saved], store.Ids());
+        recorder.Delete(id);
+        Assert.Null(recorder.QuitWarning());
+    }
+
+    [Fact]
+    public void AMeetingThatExpiresIsNoLongerCountedAtQuit()
+    {
+        var recorder = Make(persists: false);
+        recorder.Start(MeetingSource.MicrophoneOnly);
+        recorder.Stop();
+        recorder.SetPersists(true);
+        Assert.Single(recorder.SessionOnly);
+        recorder.Purge(DateTime.UtcNow.AddMinutes(1));
+        Assert.Empty(recorder.Meetings);
+        Assert.Null(recorder.QuitWarning());
+    }
+
 
     [Fact]
     public void SpeakersAreSeparatedAfterStopThenNotesAreWrittenWithTheirLabels()

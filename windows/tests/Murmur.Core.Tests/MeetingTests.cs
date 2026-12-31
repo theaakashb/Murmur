@@ -207,6 +207,12 @@ public sealed class MeetingTests : IDisposable
         Assert.Null(MeetingQuit.Check(false, 0));
         Assert.Equal("Stop and Quit", MeetingQuit.Check(true, 0)?.Confirm);
         Assert.Equal("Quit and Lose Them", MeetingQuit.Check(true, 2)?.Confirm);
+        Assert.Equal("Quit and Lose It", MeetingQuit.Check(false, 0, 1)?.Confirm);
+        Assert.StartsWith("2 meetings are kept only until", MeetingQuit.Check(false, 0, 2)?.Title);
+        Assert.Contains("would also stop", MeetingQuit.Check(true, 0, 1)?.Detail);
+        var both = MeetingQuit.Check(false, 1, 1);
+        Assert.Contains("recorded while History was off would also be lost", both?.Detail);
+        Assert.Equal("Quit and Lose Them", both?.Confirm);
     }
 
     /// <summary>Ports the consent text checks of app/check_meetings.swift: the sheet and the pasted notice say where audio and transcript go, and when audio is kept.</summary>
