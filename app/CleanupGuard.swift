@@ -507,7 +507,9 @@ enum CleanupGuard {
                 spoken += mark ?? (afterMark ? "" : " ?") + (digit ?? NSRegularExpression.escapedPattern(for: String(c)))
                 afterMark = mark != nil
             }
-            let pattern = try! NSRegularExpression(pattern: "(?i)(?<![\\w./-])(?<!at the rate )(?<!at sign )" + spoken + "(?![\\w/-])")
+            // Never a part of a longer name: "docs dot example dot com" is not "docs dot example.com".
+            let before = name.hasPrefix(".") ? "" : "(?<!\\bdot )", after = name.hasPrefix(".") ? "" : "(?! dot )"
+            let pattern = try! NSRegularExpression(pattern: "(?i)(?<![\\w./-])(?<!at the rate )(?<!at sign )" + before + spoken + "(?![\\w/-])" + after)
             var out = text
             for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
                 let range = Range(match.range, in: text)!, said = String(text[range])

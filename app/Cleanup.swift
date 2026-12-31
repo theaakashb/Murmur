@@ -103,7 +103,7 @@ enum CleanupPipeline {
         if output == raw.trimmingCharacters(in: .whitespacesAndNewlines) { return .cleaned(output) }
         let kept = Set(CleanupText.tokenize(output).map(\.text)), keptLower = Set(kept.map { $0.lowercased() })
         // On both sides: the output may write one mention of a name and leave another as words.
-        let raw = CleanupGuard.writingNames(raw, as: output), said = CleanupGuard.writingNames(output, as: output)
+        let raw = CleanupGuard.writingNames(RuleCleaner.sayingDoubtfulNames(raw), as: output), said = CleanupGuard.writingNames(output, as: output)
         // Sites and ".js" names ignore case, and a model may add "www.". Other file names and paths must come through exactly.
         func preserved(_ word: CleanupToken) -> Bool {
             kept.contains(word.text) || (SpokenNames.ignoresCase(word.lower) && (keptLower.contains(word.lower) || keptLower.contains("www." + word.lower)))

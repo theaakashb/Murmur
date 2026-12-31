@@ -1242,6 +1242,8 @@ struct ThrowingCleaner: Cleaner {
             ("run check dot sh new line then stop", "run check.sh new line then stop"),
             ("the logo is at cedar dot com slash images slash logo dot png", "the logo is at cedar dot com slash images slash logo dot png"),
             ("source slash user underscore settings dot test dot ts", "source slash user underscore settings dot test dot ts"),
+            ("open swift dot md because .swift dot md", "open swift.md because .swift dot md"),
+            ("visit cedar dot com and docs dot cedar dot com slash about us", "visit cedar.com and docs dot cedar dot com slash about us"),
             // Written whole or not at all: a longer name, a number, a folder or a page of several words.
             ("open two dot pdf", "open two dot pdf"),
             ("the file is report five dot xlsx", "the file is report five dot xlsx"),

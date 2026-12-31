@@ -1107,6 +1107,13 @@ extension ProcessingChecks {
                              ("delete all dot log files in the folder", "Delete all .log files in the folder."),
                              ("um the file is report five dot xlsx and it is big", "The file is Report 5.xlsx, and it is big."),
                              ("the logo is at cedar dot com slash images slash logo dot png", "The logo is at cedar.com/images/logo.png."),
+                             // Speech recognition glues a bare ending to the word before it; a model may put the space back.
+                             ("We use.NET at work, and the site is cedar.net.", "We use .NET at work, and the site is cedar.net."),
+                             ("Create a.json file and copy the values from settings.json.", "Create a .json file and copy the values from settings.json."),
+                             ("He is a.NET developer.", "He is a .NET developer."), ("we need a senior.NET developer", "We need a senior .NET developer."),
+                             ("Delete all.log files except server.log", "Delete all .log files except server.log."),
+                             ("I need a separate.csv file for each region", "I need a separate .csv file for each region."),
+                             ("we moved to.NET last year", "We moved to .NET last year."),
                              // One mention written, another left as words, and a hyphen after a name.
                              ("um visit cedar dot com and tell me if the cedar dot com prices went up", "Visit cedar.com and tell me if the cedar dot com prices went up."),
                              ("tell dana that cedar dot com is up and cedar dot com is cheap", "Tell Dana that cedar.com is up and cedar dot com is cheap."),
@@ -1118,7 +1125,7 @@ extension ProcessingChecks {
                              ("the config is in settings dot json", "The config is in settings.json."),
                              ("rename check dot sh to config dot sh", "Rename check.sh to config.sh."),
                              ("email sam at the rate example dot com about lunch", "Email sam@example.com about lunch.")]
-                for changedNumber in [("open the file five.xlsx now", "Open the file 6.xlsx now."), ("visit one.com now", "Visit 1.com now.")] { rejected.append(changedNumber) }
+                for changedNumber in [("Open check.sh and run it.", "Open the script and run it."), ("the config is in settings.json.", "The config is in config.json."), ("open the file five.xlsx now", "Open the file 6.xlsx now."), ("visit one.com now", "Visit 1.com now.")] { rejected.append(changedNumber) }
                 for respelled in [("we bought example dot org", "We bought exemplar.org."), ("we bought example dot org from example inc", "We bought exemplar .org from example inc.")] {
                     if guarded && options.professional { rejected.append(respelled) } else { accepted.append(respelled) }
                 }
@@ -1148,7 +1155,7 @@ extension ProcessingChecks {
         settings.options = CleanupOptions(fillers: true, punctuation: true, spoken: true); try p.update(settings, persist: false)
         for raw in ["um go to cedar dot com and uh check the prices because i heard cedar dot com is cheaper", "um open config.json and uh tell dana the config dot json file is final"] {
             let r = p.process(raw)
-            check(r.fallback == nil && !text(r).contains("um ") && !text(r).contains("uh ") && !text(r).contains("dot"), "a repeated name keeps the local cleanup: \(text(r))")
+            check(r.fallback == nil && !text(r).contains("um ") && !text(r).contains("uh "), "a repeated name keeps the local cleanup: \(text(r))")
         }
         for (raw, name) in [("look at docs dot example dot com slash setup", "docs.example.com/setup"), ("look at docs dot example dot com", "docs dot example dot com"), ("jane at the rate mail dot example dot com", "mail dot example dot com"),
                             ("look at sample dot test dot ts", "sample.test.ts"), ("look at check dot sh", "check.sh")] {

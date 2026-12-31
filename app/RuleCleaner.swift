@@ -853,7 +853,22 @@ extension RuleCleaner {
         var out = t
         for e in edits.reversed() { out.replaceSubrange(ws[e.from]...ws[e.to], with: [CleanupToken(kind: .word, text: e.text)]) }
         // Another mention of a written name is the same name: "go to example dot com, I heard example dot com is cheaper".
-        let written = CleanupText.render(out)
-        return CleanupGuard.writingNames(written, as: written)
+        return CleanupGuard.writingNames(CleanupText.render(out), as: edits.map(\.text).joined(separator: " "))
+    }
+
+    /// The transcript with each doubtful written name said as words, for the guard only. Speech recognition glues a bare ending to the
+    /// word before it: "We use.NET", "a.json file", "all.log files". No model has to keep that "name", as it has to keep "check.sh".
+    static func sayingDoubtfulNames(_ text: String) -> String {
+        var t = CleanupText.tokenize(text)
+        for i in t.indices where t[i].kind == .word && SpokenNames.isWritten(t[i].text) && !t[i].text.contains("/") {
+            let parts = t[i].text.components(separatedBy: "."), stem = parts[0].lowercased()
+            guard parts.count == 2, !stem.isEmpty else { continue }
+            let next = i + 2 < t.count && t[i + 1].kind == .space && t[i + 2].kind == .word ? t[i + 2].lower : nil
+            if parts[1].lowercased() == "net" || CleanupLexicon.grammarWords.contains(stem) || nameModifiers.contains(stem)
+                || (nameStops.contains(stem) && !SpokenNames.fileExtensions.contains(parts[1].lowercased())) || next.map({ !afterName.contains($0) }) == true {
+                t[i].text = parts.joined(separator: " dot ")
+            }
+        }
+        return CleanupText.render(t)
     }
 }
