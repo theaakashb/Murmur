@@ -184,6 +184,7 @@ final class KeyboardModel: ObservableObject {
         // A fieldless recording this keyboard adopted (Control Center, app cold start) keeps its own rule: with the switch
         // off it is never taken while processing or after it finished, unless the go-back screen started it.
         guard r.adopted != true || r.goBack == true || coldStartEnabled() else { return }
+        guard stillStored(r, in: store) else { return }
         let s = store.session
         let fresh = s.updatedAt.map { now.timeIntervalSince($0) < Self.sessionFreshness } ?? false
         let inFlight = s.listening && s.request == r.id && fresh
@@ -454,6 +455,7 @@ final class KeyboardModel: ObservableObject {
             noteAdoptionBlock(reason, id: r.id, store: store)
             return
         }
+        guard stillStored(r, in: store) else { return }
         clearAdoptionBlock()
         guard let field = host?.documentIdentifier else { return }
         r.field = field
@@ -488,6 +490,14 @@ final class KeyboardModel: ObservableObject {
             guard r.goBack == true || coldStartEnabled() else { return "Control Center recording is off" }
         }
         return nil
+    }
+
+    /// Whether the shared request is still the one read before the Control Center switch. Reading the switch can wait
+    /// seconds on the system; a recording that started meanwhile keeps its request, and its own notes bring it in.
+    private func stillStored(_ r: KeyboardRequest, in store: SharedStore) -> Bool {
+        if store.request == r { return true }
+        noteAdoptionBlock("the request changed meanwhile", id: r.id, store: store)
+        return false
     }
 
     /// Writes a "not adopted" line once per distinct reason and request: state notes repeat while the reason stays.
@@ -546,7 +556,7 @@ final class KeyboardModel: ObservableObject {
                 return
             }
             // A recording started from a system Control or the go-back screen while no field was known: adopt this field and ask before inserting.
-            guard let field = host.documentIdentifier else { return }
+            guard let field = host.documentIdentifier, stillStored(req, in: store) else { return }
             clearAdoptionBlock()
             req.field = field
             req.adopted = true
