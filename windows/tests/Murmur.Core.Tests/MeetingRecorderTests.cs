@@ -97,6 +97,54 @@ public sealed class MeetingRecorderTests : IDisposable
         Assert.True(File.Exists(Path.Combine(recordings, "a.wav")));
     }
 
+    /// <summary>The minute timer's purge: what expired leaves the list, the disk and the screen, and a later question does not count it again.</summary>
+    [Theory, InlineData(true), InlineData(false)]
+    public void APurgeWhileRunningRemovesExpiredMeetingsOnce(bool persists)
+    {
+        var store = new MeetingStore(Path.Combine(root, "meetings"));
+        Meeting old = MeetingTests.NewMeeting(DateTime.UtcNow.AddDays(-31)), recent = MeetingTests.NewMeeting(DateTime.UtcNow.AddDays(-29));
+        store.Save(old); store.Save(recent);
+        var recorder = Make(persists);
+        int changes = 0;
+        recorder.Changed += () => changes++;
+        var cutoff = HistoryRetention.ThirtyDays.Cutoff(DateTime.UtcNow)!.Value;
+
+        recorder.Purge(HistoryRetention.Forever.Cutoff(DateTime.UtcNow));
+        Assert.Equal([old.Id], recorder.Expired(cutoff));
+        Assert.True(store.Exists(old.Id)); // asking deletes nothing
+        recorder.Purge(cutoff);
+        recorder.Purge(cutoff);
+
+        Assert.Equal([recent.Id], store.Meetings().Select(meeting => meeting.Id));
+        Assert.Empty(recorder.Expired(cutoff));
+        Assert.Equal(persists ? [recent.Id] : [], recorder.Meetings.Select(meeting => meeting.Id));
+        Assert.Equal(persists ? 1 : 0, changes); // with History off the list did not change
+    }
+
+    [Fact]
+    public void AMeetingWhoseFileCannotBeDeletedIsTriedAgain()
+    {
+        var folder = Path.Combine(root, "meetings");
+        var store = new MeetingStore(folder);
+        var old = MeetingTests.NewMeeting(DateTime.UtcNow.AddDays(-31));
+        store.Save(old);
+        var recorder = Make();
+        var cutoff = HistoryRetention.ThirtyDays.Cutoff(DateTime.UtcNow)!.Value;
+        if (OperatingSystem.IsWindows())
+            using (File.Open(Path.Combine(folder, old.Id + ".json"), FileMode.Open, FileAccess.Read, FileShare.Read)) recorder.Purge(cutoff);
+        else
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            try { recorder.Purge(cutoff); }
+            finally { File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); }
+        }
+        Assert.True(store.Exists(old.Id));
+        Assert.Single(recorder.Meetings);
+        recorder.Purge(cutoff);
+        Assert.False(store.Exists(old.Id));
+        Assert.Empty(recorder.Meetings);
+    }
+
     static float[] Tone(double seconds) => Enumerable.Range(0, (int)(seconds * AudioFormat.SampleRate)).Select(i => (float)(0.3 * Math.Sin(i * 0.05))).ToArray();
 
     void Drain(Func<bool> until)

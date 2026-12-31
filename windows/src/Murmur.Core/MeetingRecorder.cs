@@ -76,6 +76,7 @@ public sealed class MeetingRecorder
     readonly HashSet<string> compressing = [];
     /// <summary>With History off the saved meetings are not in <see cref="Meetings"/>, but they still expire. Read once per reload.</summary>
     Dictionary<string, DateTime>? savedDates;
+    int reportedUndeleted;
 
     public MeetingRecorder() => Player = new(file => w.OpenAudio?.Invoke(file));
     /// <summary>Plays kept audio; it stops when that audio goes or a meeting starts.</summary>
@@ -666,22 +667,25 @@ public sealed class MeetingRecorder
     /// <summary>Expires meetings with History's retention, and chunk audio after <see cref="RetryWindow.Text"/>.</summary>
     public void Purge(DateTime? cutoff)
     {
+        bool any = false;
         if (cutoff is { } at)
         {
-            var expired = Expired(at);
+            var expired = Safe(() => Expired(at)) ?? [];
             foreach (var id in expired) { StopWork(id); Erase(id); }
-            Meetings.RemoveAll(meeting => expired.Contains(meeting.Id));
+            // A file that could not be deleted keeps its meeting, so the next purge tries it again.
+            any = Meetings.RemoveAll(meeting => expired.Contains(meeting.Id) && w.Store?.Exists(meeting.Id) != true) > 0;
             try { w.Store?.PurgeUnreadable(at); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
         PurgeAudio();
+        if (any) Notify();
     }
 
     /// <summary>The finished meetings a cutoff removes, the saved ones that History off does not list included.</summary>
-    HashSet<string> Expired(DateTime cutoff)
+    public HashSet<string> Expired(DateTime cutoff)
     {
-        if (!Persists && w.Store is { } store) savedDates ??= Safe(store.Meetings)?.ToDictionary(meeting => meeting.Id, meeting => meeting.RecordedAt);
+        if (!Persists && w.Store is { } store) savedDates ??= store.Meetings().ToDictionary(meeting => meeting.Id, meeting => meeting.RecordedAt);
         return Meetings.Where(meeting => meeting.RecordedAt <= cutoff).Select(meeting => meeting.Id)
-            .Concat((savedDates ?? []).Where(saved => saved.Value <= cutoff && saved.Key != Live?.Id).Select(saved => saved.Key)).ToHashSet();
+            .Concat((savedDates ?? []).Where(saved => saved.Value <= cutoff && saved.Key != Live?.Id && w.Store?.Exists(saved.Key) == true).Select(saved => saved.Key)).ToHashSet();
     }
 
     void PurgeAudio()
@@ -708,7 +712,9 @@ public sealed class MeetingRecorder
             undeleted += KeptAudio.Purge(keptRoot, keep);
         }
         RefreshKept();
-        if (undeleted > 0) Message = $"Murmur could not delete {undeleted} expired meeting audio {(undeleted == 1 ? "file" : "files")}. It will try again; you can also remove everything with Delete All Data.";
+        // Said once, not at every purge: they run each minute.
+        if (undeleted > 0 && undeleted != reportedUndeleted) Message = $"Murmur could not delete {undeleted} expired meeting audio {(undeleted == 1 ? "file" : "files")}. It will try again; you can also remove everything with Delete All Data.";
+        reportedUndeleted = undeleted;
     }
 
     /// <summary>Asked before quitting. Tries the unsaved meetings once more first.</summary>

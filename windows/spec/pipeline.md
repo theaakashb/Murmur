@@ -88,7 +88,7 @@ The raw transcript is written to History before cleanup (Controller.swift:970-97
 
 - Fields (History.swift:12-70): id, recordedAt, rawText, finalText, insertionStatus, cleanupFallback, cleanupRejectedOutput, seconds, app, cleanupOptions, mode id and name, transcription and cleanup provider and model, appVersion, contextUsed, cleanupOutcome, edited, cues, transcription detail, cleanup detail, afterPaste, timing, recordingFile, editOriginal.
 - Statuses (History.swift:6-8): `saved-not-inserted, insertion-pending, held-cleanup, held-transcript, copied, failed, verified, unverified, edited`.
-- Three writes per dictation: raw, pending, final. Created exclusively, private (History.swift:189-200). History off keeps entries in memory only (Retention.swift:198-201). Retention purge at launch (Controller.swift:361).
+- Three writes per dictation: raw, pending, final. Created exclusively, private (History.swift:189-200). History off keeps entries in memory only (Retention.swift:198-201). Retention purge at launch, once a minute and when the retention changes (Controller+History.swift purgeExpired); a change that deletes something asks first.
 - The Windows History JSON uses the same field names, so the two apps' files and backups match.
 
 ## 12. Learning

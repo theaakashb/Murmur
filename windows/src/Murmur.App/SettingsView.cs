@@ -674,7 +674,12 @@ internal sealed partial class SettingsView
             s.Settings.Get(Prefs.HistoryMode) == HistoryMode.On ? 0 : 1,
             i => { s.Settings.Set(Prefs.HistoryMode, i == 0 ? HistoryMode.On : HistoryMode.Off); s.ApplyHistoryMode(); controller.Meetings.SetPersists(i == 0); }, visible: true);
         var retentions = Enum.GetValues<HistoryRetention>();
-        Choice("Keep transcripts for", null, retentions.Select(r => r.Label()).ToArray(), Array.IndexOf(retentions, s.Settings.Get(Prefs.Retention)), i => { s.Settings.Set(Prefs.Retention, retentions[i]); controller.EnforceHistoryCap(); });
+        ComboBox keepFor = null!;
+        keepFor = Picker("Keep transcripts for", retentions.Select(r => r.Label()).ToArray(), Array.IndexOf(retentions, s.Settings.Get(Prefs.Retention)), async i =>
+        {
+            if (!await ChooseRetention(retentions[i])) keepFor.SelectedIndex = Array.IndexOf(retentions, s.Settings.Get(Prefs.Retention));
+        });
+        Row("Keep transcripts for", null, keepFor);
         historyCapWarning.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
         page.Children.Add(historyCapWarning);
         RefreshHistoryCapWarning();
@@ -692,6 +697,28 @@ internal sealed partial class SettingsView
         }, visible: true);
         Row("Delete all data", "Deletes History, settings and credentials from this PC. Downloaded models stay.", delete, visible: true);
         page.Children.Add(status);
+    }
+
+    /// <summary>Asks first when the new period would delete something (app/Controller.swift applySettings). False: nothing changed.</summary>
+    async Task<bool> ChooseRetention(HistoryRetention next)
+    {
+        if (next == s.Settings.Get(Prefs.Retention)) return true; // also the picker going back after Cancel
+        int transcripts, expiredMeetings;
+        try
+        {
+            transcripts = s.Store.Expired(next).Count;
+            expiredMeetings = next.Cutoff(DateTime.UtcNow) is { } cutoff ? controller.Meetings.Expired(cutoff).Count : 0;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or RetentionError or StoreError)
+        {
+            ShowStatus("Could not review History. The retention period was not changed.", false);
+            await Task.Yield(); // the picker is still reporting this choice
+            return false;
+        }
+        if (transcripts + expiredMeetings > 0 && !await Confirm(HistoryText.ExpiryQuestion(transcripts, expiredMeetings), HistoryText.ExpiryDetail, "Apply and Delete")) return false;
+        s.Settings.Set(Prefs.Retention, next);
+        controller.PurgeExpired();
+        return true;
     }
 
     void RefreshHistoryCapWarning()

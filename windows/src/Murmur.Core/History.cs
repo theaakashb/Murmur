@@ -553,14 +553,15 @@ public sealed class HistoryStore
     });
 
     /// <summary>Expires entries, and unreadable files by their modification date: their text still counts as history. Skips a linked
-    /// <c>unreadable</c> folder and any linked file in it.</summary>
-    public void Purge(HistoryRetention retention, DateTime? now = null, TimeZoneInfo? zone = null)
+    /// <c>unreadable</c> folder and any linked file in it. Returns how many entries expired.</summary>
+    public int Purge(HistoryRetention retention, DateTime? now = null, TimeZoneInfo? zone = null)
     {
         var current = now ?? DateTime.UtcNow;
-        foreach (var entry in Expired(retention, current, zone)) Delete(entry);
+        var expired = Expired(retention, current, zone);
+        foreach (var entry in expired) Delete(entry);
         RemovePendingFiles();
-        if (retention.Cutoff(current, zone) is not { } cutoff) return;
-        if (FileLinks.IsLink(UnreadableDirectory) || !System.IO.Directory.Exists(UnreadableDirectory)) return;
+        if (retention.Cutoff(current, zone) is not { } cutoff) return expired.Count;
+        if (FileLinks.IsLink(UnreadableDirectory) || !System.IO.Directory.Exists(UnreadableDirectory)) return expired.Count;
         foreach (var file in System.IO.Directory.EnumerateFileSystemEntries(UnreadableDirectory).ToList())
         {
             if (FileLinks.IsLink(file)) continue;
@@ -569,6 +570,7 @@ public sealed class HistoryStore
             try { modified = File.GetLastWriteTimeUtc(file); } catch (IOException) { continue; }
             if (modified <= cutoff) FileLinks.DeleteTree(file);
         }
+        return expired.Count;
     }
 }
 

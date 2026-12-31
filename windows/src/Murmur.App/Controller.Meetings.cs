@@ -33,8 +33,7 @@ internal sealed partial class Controller
         sheets = new MeetingSheets(s);
         WireMeetings();
         meetings.Changed += OnMeetingChanged;
-        meetings.Purge(s.Settings.Get(Prefs.Retention).Cutoff(DateTime.UtcNow));
-        InitHistoryCap();
+        InitHistoryExpiry();
         meetings.RecoverLeftovers();
         meetingTick = ui.CreateTimer();
         meetingTick.Interval = TimeSpan.FromSeconds(MeetingLimits.TickInterval);
@@ -62,7 +61,7 @@ internal sealed partial class Controller
     void ShutdownMeetings()
     {
         meetingTick?.Stop();
-        historyCapTimer?.Stop();
+        expiryTimer?.Stop();
         meetings.Shutdown();
     }
 
