@@ -362,6 +362,8 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             check(!MeetingConsent.needed(defaults, custom: true, keepsAudio: true), "acknowledging kept audio asks once")
             check(MeetingConsent.body(transcription: .local, notes: nil, keepsAudio: true).contains("The audio is kept on this Mac") && !MeetingConsent.body(transcription: .local, notes: nil).contains("kept"), "the sheet says when audio is kept")
             check(MeetingConsent.notice(transcription: .local, notes: nil, keepsAudio: true).contains("recording of the audio is kept") && !MeetingConsent.notice(transcription: .local, notes: nil).contains("kept"), "the pasted notice says when audio is kept")
+            let page = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("MeetingsUI.swift"), encoding: .utf8)) ?? ""
+            check(KeptAudio.explanation.contains(KeptAudio.damaged) && page.contains("or until the meeting is deleted or expires. \\(KeptAudio.damaged)"), "Settings and the Meetings page say how long a damaged meeting's audio stays")
             check(MeetingConsent.sendsToCustom(transcription: .custom, notes: nil) && MeetingConsent.sendsToCustom(transcription: .local, notes: .customAPI) && !MeetingConsent.sendsToCustom(transcription: .local, notes: .appleIntelligence), "which routes send to the Custom Provider")
             let local = MeetingConsent.body(transcription: .local, notes: .appleIntelligence), plain = MeetingConsent.body(transcription: .local, notes: nil)
             check(local == plain && local.contains("transcribes both on this Mac") && !local.contains("custom API"), "local routes say the audio stays on this Mac")

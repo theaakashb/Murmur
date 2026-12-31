@@ -6,7 +6,9 @@ import Foundation
 /// WAV, which plays too and is compressed at the next launch. The file lives as long as its meeting,
 /// or as long as the damaged meeting file in `unreadable/`.
 enum KeptAudio {
-    static let explanation = "Off: audio is deleted once it is transcribed. On: each meeting you start from now on keeps its audio on this Mac, about 14 MB an hour, for as long as the meeting itself: until you delete either one, or History’s retention period or size limit removes the meeting. Let participants know. Murmur’s own backups do not include audio."
+    /// Part of both on-screen texts: the app does not list a damaged meeting, and the size limit never removes one.
+    static let damaged = "If Murmur can no longer read a meeting, its audio stays until History’s retention period ends, or until Delete All Data."
+    static let explanation = "Off: audio is deleted once it is transcribed. On: each meeting you start from now on keeps its audio on this Mac, about 14 MB an hour, for as long as the meeting itself: until you delete either one, or History’s retention period or size limit removes the meeting. \(damaged) Let participants know. Murmur’s own backups do not include audio."
 
     static func wav(_ root: URL, meeting id: String) -> URL { root.appendingPathComponent(id + ".wav") }
     static func compressed(_ root: URL, meeting id: String) -> URL { root.appendingPathComponent(id + ".m4a") }
