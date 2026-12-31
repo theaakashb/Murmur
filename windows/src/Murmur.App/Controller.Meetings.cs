@@ -15,7 +15,7 @@ internal sealed partial class Controller
     readonly Stopwatch meetingClock = Stopwatch.StartNew();
     Microsoft.UI.Dispatching.DispatcherQueueTimer? meetingTick;
     MeetingSheets? sheets;
-    bool notesSheetOpen;
+    bool notesSheetOpen, startSheetOpen;
     int detectionBusy;
     double lastDetection;
     bool testing => Environment.GetEnvironmentVariable("MURMUR_DATA_DIR") is { Length: > 0 };
@@ -187,10 +187,13 @@ internal sealed partial class Controller
             bool custom = SendsToCustom, keeps = meetings.KeepsAudio;
             sheets!.Consent(MeetingConsent.Body(MeetingRoute.Load(s.Settings), LoadNotesRoute(), keeps), yes =>
             {
+                startSheetOpen = false;
+                ui.TryEnqueue(OnMeetingChanged); // a notes consent may have waited for this answer
                 if (!yes) return;
                 MeetingConsent.Acknowledge(s.Settings, custom, keeps);
                 StartMeeting(pending);
             });
+            startSheetOpen = true; // only now: opening it closes, and so answers, a sheet that was open before
             return false;
         }
         TestEvents.Emit(meetings.Live is null ? "meeting-not-started" : "meeting-started", ("callAudioProblem", meetings.SystemAudioProblem is not null), ("cloud", cloud is not null), ("speakers", meetings.Live?.Speakers is not null));
@@ -208,6 +211,22 @@ internal sealed partial class Controller
     void OnMeetingChanged()
     {
         if (meetings.NotesChoicePending is not null) AskNotesRoute();
+        // A second sheet closes the first, which would decline the meeting being started: the notes wait for that answer.
+        if (!startSheetOpen && meetings.NotesConsentPending is { } notes) { meetings.NotesConsentPending = null; AskNotesConsent(notes.Id, notes.Lecture); }
+    }
+
+    /// <summary>The Custom Provider was chosen for notes after the meeting's start: the same sheet, naming it, comes before the transcript is sent.</summary>
+    void AskNotesConsent(string id, bool lecture)
+    {
+        if (LoadNotesRoute() != MeetingNotesRoute.CustomProvider || meetings.Meetings.FirstOrDefault(m => m.Id == id) is not { } meeting) return;
+        var transcription = meeting.TranscribedBy is null ? MeetingTranscription.Local : MeetingTranscription.Cloud;
+        sheets!.Consent(MeetingConsent.Body(transcription, MeetingNotesRoute.CustomProvider), yes =>
+        {
+            // Notes turned off while the sheet was open: writing now would replace the meeting's notes with empty ones.
+            if (!yes || LoadNotesRoute() is null or MeetingNotesRoute.None) return;
+            MeetingConsent.Acknowledge(s.Settings, custom: true);
+            meetings.WriteNotes(id, lecture);
+        });
     }
 
     /// <summary>The first-Stop question as the Mac's sheet; the chosen route is saved and handed to the recorder.</summary>

@@ -9,7 +9,7 @@ public sealed class MeetingRecorderTests : IDisposable
     readonly ConcurrentQueue<Action> posted = new();
     readonly FakeAudio audio = new();
     double clock = 1000;
-    bool consent;
+    Func<bool> needsConsent = () => false;
     MeetingNotesRoute? route = MeetingNotesRoute.None;
     Func<Meeting, bool, CancellationToken, Task<MeetingNotesWriter.Outcome>>? notes;
     readonly List<string> transcribed = [];
@@ -53,7 +53,7 @@ public sealed class MeetingRecorderTests : IDisposable
         var recorder = new MeetingRecorder();
         recorder.Wire(new(new MeetingStore(Path.Combine(root, "meetings")), Path.Combine(root, "audio"), persists, audio,
             (path, _) => { lock (transcribed) transcribed.Add(Path.GetFileName(path)); return Task.FromResult<ChunkText?>(new("hello there")); },
-            () => clock, posted.Enqueue, text => text, () => route, (meeting, lecture, _) => notes!(meeting, lecture, default), _ => consent,
+            () => clock, posted.Enqueue, text => text, () => route, (meeting, lecture, _) => notes!(meeting, lecture, default), _ => needsConsent(),
             Path.Combine(root, "speakers"), (path, _) => { lock (timedCalls) timedCalls.Add(Path.GetFileName(path)); return Task.FromResult<ChunkText?>(new("hello there")); },
             (audio, threshold, token) => diarize!(audio, threshold, token)));
         return recorder;
@@ -158,12 +158,12 @@ public sealed class MeetingRecorderTests : IDisposable
     [Fact]
     public void ConsentComesFirstAndNothingStartsWithoutIt()
     {
-        consent = true;
+        needsConsent = () => true;
         var recorder = Make();
         Assert.False(recorder.Start(MeetingSource.Everything));
         Assert.Equal(MeetingSource.Everything, recorder.ConsentPending);
         Assert.Empty(audio.Mics);
-        consent = false;
+        needsConsent = () => false;
         Assert.True(recorder.Start(MeetingSource.Everything));
     }
 
@@ -357,6 +357,57 @@ public sealed class MeetingRecorderTests : IDisposable
         Drain(() => recorder.NotesProblem.ContainsKey(id));
         Assert.Contains("The transcript is saved.", recorder.NotesProblem[id]);
         Assert.Single(recorder.Meetings[0].Lines);
+    }
+
+    /// <summary>Ports the consent cases of app/check_meeting_reload.swift.</summary>
+    [Fact]
+    public void CustomNotesChosenAfterTheStartWaitForTheConsentThatNamesIt()
+    {
+        var settings = new InMemorySettingsStore();
+        MeetingConsent.Acknowledge(settings); // at the start: transcription and notes on this PC
+        needsConsent = () => MeetingConsent.Needed(settings, MeetingConsent.SendsToCustom(MeetingTranscription.Local, route));
+        var sent = new ConcurrentQueue<bool>();
+        notes = (_, lecture, _) => { sent.Enqueue(lecture); return Task.FromResult(new MeetingNotesWriter.Outcome(new MeetingNotes("R", DateTime.UtcNow) { Title = "T" }, new Dictionary<NotesGrounding.Reason, int>())); };
+        route = MeetingNotesRoute.LocalModel;
+        var recorder = Make();
+        int changes = 0;
+        recorder.Changed += () => { if (recorder.NotesConsentPending is not null) changes++; };
+        Assert.True(recorder.Start(MeetingSource.MicrophoneOnly));
+        audio.Mics[0].Samples(Tone(2));
+        route = MeetingNotesRoute.CustomProvider; // in Settings, while it records
+        recorder.Stop();
+        Drain(() => recorder.NotesConsentPending is not null);
+        var id = recorder.Meetings[0].Id;
+        Assert.Equal((id, false), recorder.NotesConsentPending);
+        Assert.True(changes > 0); // the app is told, so it can show the sheet
+
+        // Declined, then asked for by hand: it asks again, for the notes that were asked for.
+        recorder.NotesConsentPending = null;
+        recorder.WriteNotes(id, lecture: true);
+        Assert.Equal((id, true), recorder.NotesConsentPending);
+        Assert.Empty(recorder.NotesWriting);
+        Assert.Empty(sent);
+
+        recorder.NotesConsentPending = null;
+        MeetingConsent.Acknowledge(settings, custom: true);
+        recorder.WriteNotes(id, lecture: true);
+        Drain(() => recorder.Meetings[0].LectureNotes is not null);
+        Assert.Null(recorder.NotesConsentPending);
+        Assert.Equal([true], sent);
+    }
+
+    [Fact]
+    public void NotesOnThisPCNeverAskForTheCustomConsent()
+    {
+        route = MeetingNotesRoute.LocalModel;
+        notes = (_, _, _) => Task.FromResult(new MeetingNotesWriter.Outcome(new MeetingNotes("R", DateTime.UtcNow) { Title = "T" }, new Dictionary<NotesGrounding.Reason, int>()));
+        var recorder = Make();
+        recorder.Start(MeetingSource.MicrophoneOnly);
+        audio.Mics[0].Samples(Tone(2));
+        needsConsent = () => true;
+        recorder.Stop();
+        Drain(() => recorder.Meetings[0].Notes is not null);
+        Assert.Null(recorder.NotesConsentPending);
     }
 
     [Fact]
