@@ -96,6 +96,8 @@ public sealed class MeetingRecorder
 
     public Meeting? Live { get; private set; }
     public List<Meeting> Meetings { get; private set; } = [];
+    /// <summary>True while the last read of the meetings store failed: <see cref="Meetings"/> is then not the full list, so nothing may purge or cap against it.</summary>
+    public bool LoadFailed { get; private set; }
     public double MeLevel { get; private set; }
     public double ThemLevel { get; private set; }
     public double Elapsed { get; private set; }
@@ -149,12 +151,16 @@ public sealed class MeetingRecorder
         savedDates = null;
         if (Persists)
         {
-            var onDisk = (w.Store is { } store ? Safe(store.Meetings) ?? [] : []).Where(meeting => meeting.Id != Live?.Id && !Unsaved.Contains(meeting.Id));
+            var read = w.Store is { } store ? Safe(store.Meetings) : [];
+            LoadFailed = read is null;
+            // A failed read says nothing about which meetings exist: the list stays, and no audio is deleted against it.
+            if (read is null) return;
+            var onDisk = read.Where(meeting => meeting.Id != Live?.Id && !Unsaved.Contains(meeting.Id));
             // Those of this session made while History was off stay in the list, like its dictations.
             var waiting = Meetings.Where(meeting => Unsaved.Contains(meeting.Id) || w.Store?.Exists(meeting.Id) != true);
             Meetings = waiting.Concat(onDisk).OrderByDescending(meeting => meeting.RecordedAt).ToList();
         }
-        else Unsaved.RemoveWhere(id => id == Live?.Id || w.Store?.Exists(id) != true);
+        else { Unsaved.RemoveWhere(id => id == Live?.Id || w.Store?.Exists(id) != true); LoadFailed = false; }
         PurgeAudio();
     }
 
@@ -640,6 +646,8 @@ public sealed class MeetingRecorder
     /// share one oldest-first list with the dictations. Returns the warning to show, which only Forever has.</summary>
     public string? EnforceHistoryCap(HistoryStore history, HistoryRetention retention, long capBytes = HistoryCap.DefaultCapBytes)
     {
+        // Every unread meeting would count as other bytes, and dictations would be dropped to make room for them.
+        if (LoadFailed) return null;
         var entries = history.Entries();
         HistoryCapStatus status;
         if (w.Store is { } store)
@@ -690,7 +698,7 @@ public sealed class MeetingRecorder
 
     void PurgeAudio()
     {
-        if (w.AudioRoot is not { } root) return;
+        if (LoadFailed || w.AudioRoot is not { } root) return;
         var active = pumps.Keys.ToHashSet();
         if (Live is { } live) active.Add(live.Id);
         int undeleted = MeetingAudio.Purge(root, Meetings.Select(meeting => meeting.Id).ToHashSet(), active);
