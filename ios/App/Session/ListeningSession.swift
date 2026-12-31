@@ -36,9 +36,9 @@ final class BackgroundHold {
     }
 }
 
-/// A recording without text, as Home lists it.
+/// A recording without text, or one whose text is missing from History, as Home lists it.
 struct SavedRecording: Identifiable {
-    let id: UUID, at: Date, seconds: Double, incomplete: Bool
+    let id: UUID, at: Date, seconds: Double, incomplete: Bool, notInHistory: Bool
 }
 
 /// Owns the microphone while "listening" is on. The keyboard extension cannot record, so it signals this object over Darwin notes.
@@ -89,6 +89,8 @@ final class ListeningSession: ObservableObject {
     private var settledRequest: UUID?        // the last keyboard request answered; a late start note for it is not a new tap
     private var processingRecording: UUID?   // the recording the pipeline is working on; never offered for recovery meanwhile
     @Published private(set) var recoverable: [UUID] = []
+    /// Those of `recoverable` that did give their text; only their History entry is missing.
+    @Published private(set) var notInHistory: Set<UUID> = []
     private let live: any LiveActivityDriving
     private var expiresAt: Date?
     private var armedKeep: KeepListening?        // the Keep listening choice the current expiry was computed from
@@ -563,6 +565,8 @@ final class ListeningSession: ObservableObject {
                 // Without a saved History entry there is no record, so the audio stays on Home for Recover instead.
                 store.writeDeliveryRecord(DeliveryAck(request: request, result: recording))
             }
+            // Only the wording on Home depends on this mark, so failing to write it must not fail the delivery.
+            if let recording, !saved { try? archive.markNotInHistory(recording) }
             deliver(r, source: source)
             if let recording {
                 if volatileRecording?.id == recording { volatileRecording = nil }
@@ -632,6 +636,7 @@ final class ListeningSession: ObservableObject {
                     // they must not be counted on Home as recordings without text or be re-run by Recover into a duplicate History entry.
                     // Nor do the recording being captured and the one being processed.
                     let busy = [self.recordingID, self.processingRecording].compactMap { $0 }
+                    self.notInHistory = result.notInHistory
                     self.recoverable = result.recoverable.filter { !busy.contains($0) }
                     if let error = result.error { self.lastError = error }
                 }
@@ -687,7 +692,8 @@ final class ListeningSession: ObservableObject {
         recoverable.compactMap { id in
             guard let file = archive.info(id) else { return nil }
             let samples = volatileRecording.flatMap { $0.id == id ? $0.samples.count : nil } ?? file.samples
-            return SavedRecording(id: id, at: file.at, seconds: Double(samples) / MicCapture.sampleRate, incomplete: archive.isIncomplete(id))
+            return SavedRecording(id: id, at: file.at, seconds: Double(samples) / MicCapture.sampleRate, incomplete: archive.isIncomplete(id),
+                                  notInHistory: notInHistory.contains(id))
         }.sorted { $0.at > $1.at }
     }
 

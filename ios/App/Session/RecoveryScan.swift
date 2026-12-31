@@ -7,7 +7,7 @@ struct RecoveryScan: @unchecked Sendable {
     let store: SharedStore
     let archive: RecordingArchive
 
-    struct Result { var all: [UUID] = []; var recoverable: [UUID] = []; var error: String? }
+    struct Result { var all: [UUID] = []; var recoverable: [UUID] = []; var notInHistory: Set<UUID> = []; var error: String? }
     /// Test seam: told, for each scan, whether it ran on the main thread.
     static var onRun: ((Bool) -> Void)?
 
@@ -19,6 +19,7 @@ struct RecoveryScan: @unchecked Sendable {
         if let cutoff = retentionCutoff { try? archive.purge(olderThan: cutoff) }
         do { result.all = try archive.recordings() } catch { result.error = error.localizedDescription }
         result.recoverable = result.all.filter { store.readDeliveryRecord(recording: $0) == nil }
+        result.notInHistory = Set(result.recoverable.filter(archive.isNotInHistory))
         purgeDeliveryFiles(keeping: result.all)
         return result
     }
