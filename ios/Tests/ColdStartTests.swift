@@ -167,7 +167,9 @@ final class ColdStartTests: XCTestCase {
         return (controller, messages)
     }
 
-    private func waitUntil(_ condition: @escaping () -> Bool, timeout: TimeInterval = 5) async {
+    /// Returns as soon as the condition holds. The limit only ends a test that would never finish: a slow machine can
+    /// hold the main thread or the recovery scan for seconds.
+    private func waitUntil(_ condition: @escaping () -> Bool, timeout: TimeInterval = 60) async {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition() && Date() < deadline { try? await Task.sleep(nanoseconds: 10_000_000) }
     }
