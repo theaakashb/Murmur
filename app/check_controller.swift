@@ -51,6 +51,9 @@ import Carbon.HIToolbox
     }
 
     static func main() throws {
+        let settingsSuite = "murmur-check-controller-\(UUID())"
+        useOwnSettings(UserDefaults(suiteName: settingsSuite)!)
+        defer { UserDefaults.standard.removePersistentDomain(forName: settingsSuite) }
         runInsertionChecks()
         // A 14-inch notched display (points): 1512x982 with a 32 pt band and a 200 pt notch, and a display without one.
         let notched = BubbleGeometry(screenFrame: NSRect(x: 0, y: 0, width: 1512, height: 982), visibleFrame: NSRect(x: 0, y: 0, width: 1512, height: 950),
@@ -141,6 +144,11 @@ import Carbon.HIToolbox
         precondition(AppController.samples16k(URL(fileURLWithPath: "/nonexistent.wav")) == nil, "an unreadable file holds nothing")
         print("Controller probe ownership checks passed (multi-buffer copy, private mode, original preserved, failed-copy cleanup).")
     }
+    /// Every run of this binary shares the "controller" settings, so a second run would change them under this one: `.standard` becomes `own`.
+    static func useOwnSettings(_ own: UserDefaults) {
+        let standard: @convention(block) (AnyObject) -> UserDefaults = { _ in own }
+        method_setImplementation(class_getClassMethod(UserDefaults.self, #selector(getter: UserDefaults.standard))!, imp_implementationWithBlock(standard))
+    }
     @MainActor static func checkDismissal() throws {
         let warning = AppController(environment: .fixture())
         warning.recordCleanup(outcome: .localRules, fallback: .cleanerFailed)
@@ -180,8 +188,6 @@ import Carbon.HIToolbox
         precondition(spaced("word", "Hello", 99) == "word")
         _ = NSApplication.shared
         let manager = FileManager.default
-        let temp = manager.temporaryDirectory
-        let before = Set(try manager.contentsOfDirectory(atPath: temp.path))
         let controller = AppController(environment: .fixture())
         defer { controller.shutdown() }
         controller.cleanupStyle = .tidy
@@ -480,9 +486,8 @@ import Carbon.HIToolbox
         precondition(controller.guideDownloadBytes == (controller.transcriptionRoute == .local && !controller.requiredSpeechSlot.row.isReady ? speechSize : nil), "no cleanup bytes on a Custom Provider route")
         controller.cleanupChoice = .localModel
 
-        let created = Set(try manager.contentsOfDirectory(atPath: temp.path)).subtracting(before)
-        guard let name = created.first(where: { $0.hasPrefix("Dictation-preview-") }) else { preconditionFailure("Preview storage missing") }
-        let retry = try RetryAudio(directory: temp.appendingPathComponent(name).appendingPathComponent("retry-audio"))
+        guard let storage = controller.dataDirectory else { preconditionFailure("Preview storage missing") }
+        let retry = try RetryAudio(directory: storage.appendingPathComponent("retry-audio"))
         let recovery = try retry.create()
         try Data([1, 2, 3]).write(to: recovery)
         let entry = HistoryEntry(id: UUID().uuidString, recordedAt: Date(), rawText: "retained", finalText: "retained", insertionStatus: InsertionStatus.savedNotInserted.rawValue)
@@ -575,7 +580,7 @@ import Carbon.HIToolbox
         controller.setupResult = AppController.SetupResult(text: entry.finalText, raw: entry.finalText, seconds: 4)
         controller.deleteEntry(entry)
         precondition(controller.lastDictationText == entry.finalText && controller.recoveryEntryID == entry.id, "failed deletion preserves recovery")
-        let historyStore = try HistoryStore(directory: temp.appendingPathComponent(name).appendingPathComponent("history"))
+        let historyStore = try HistoryStore(directory: storage.appendingPathComponent("history"))
         try historyStore.save(entry)
         controller.deleteEntry(entry)
         precondition(controller.lastDictationText == nil && controller.setupResult == nil && controller.recoveryEntryID == nil, "deleting the transcript clears recovery buffers")
@@ -634,6 +639,7 @@ import Carbon.HIToolbox
         precondition(!controller.canCancelRequest)
         controller.cancelProviderRequest()
         precondition(controller.phase == .saved)
+        controller.customAPIBaseURL = "http://localhost:11434/v1"
         precondition(!controller.saveKey(.customCleanup, "sk bad 99") && controller.keyMessages[.customCleanup] == KeyText.invalid && !controller.savedKeys.contains(.customCleanup))
         precondition(controller.saveKey(.customCleanup, "test-key-123") && controller.savedKeys.contains(.customCleanup) && controller.keyMessages[.customCleanup] == KeyText.saved)
         controller.removeKey(.customCleanup)
@@ -671,7 +677,7 @@ import Carbon.HIToolbox
         precondition(controller.speechModelSatisfied, "a custom transcription route needs no local speech model")
         controller.transcriptionRoute = keptRoute
         controller.lastDictationText = "held synthetic text"; controller.setupResult = AppController.SetupResult(text: "setup synthetic text", raw: "setup synthetic raw", seconds: 3)
-        let chunk = temp.appendingPathComponent(name).appendingPathComponent("chunks/abandoned.wav")
+        let chunk = storage.appendingPathComponent("chunks/abandoned.wav")
         try Data([4, 5, 6]).write(to: chunk)
         let dismissedKey = Prefs.dismissedSuggestions.key, keptDismissed = UserDefaults.standard.object(forKey: dismissedKey)
         UserDefaults.standard[Prefs.dismissedSuggestions] = ["synthetic"]
