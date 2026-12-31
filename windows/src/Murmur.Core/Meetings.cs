@@ -317,16 +317,24 @@ public static class MeetingConsent
 public static class MeetingQuit
 {
     public sealed record Warning(string Title, string Detail, string Confirm);
-    public static Warning? Check(bool recording, int unsaved)
+    /// <param name="sessionOnly">Meetings recorded while History was off, after it was turned on (<see cref="MeetingRecorder.SessionOnly"/>).</param>
+    public static Warning? Check(bool recording, int unsaved, int sessionOnly = 0)
     {
+        var stops = recording ? " The meeting recording now would also stop." : "";
+        var confirm = unsaved + sessionOnly > 1 ? "Quit and Lose Them" : "Quit and Lose It";
         if (unsaved > 0)
         {
             var many = unsaved > 1;
             var pronoun = many ? "them" : "it";
             return new(many ? $"{unsaved} meetings have not been saved" : "A meeting has not been saved",
                 $"Murmur could not write {pronoun} to disk, so quitting now loses {pronoun}. Go back to copy the notes or transcript from Meetings, or free up disk space and let Murmur try again."
-                + (recording ? " The meeting recording now would also stop." : ""), many ? "Quit and Lose Them" : "Quit and Lose It");
+                + sessionOnly switch { 0 => "", 1 => " A meeting recorded while History was off would also be lost.", _ => $" {sessionOnly} meetings recorded while History was off would also be lost." }
+                + stops, confirm);
         }
+        if (sessionOnly > 0)
+            return sessionOnly > 1
+                ? new($"{sessionOnly} meetings are kept only until Murmur quits", "They were recorded while History was off, so quitting now loses them. Go back to export them from Meetings." + stops, confirm)
+                : new("A meeting is kept only until Murmur quits", "It was recorded while History was off, so quitting now loses it. Go back to export it from Meetings." + stops, confirm);
         return recording ? new("A meeting is still recording",
             $"Quitting stops the recording. What was recorded so far is saved, and any part not yet transcribed is kept for {RetryWindow.Text}.",
             "Stop and Quit") : null;

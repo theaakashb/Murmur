@@ -51,7 +51,7 @@ internal sealed partial class MeetingsView
     {
         var r = Recorder;
         var picked = r.Meetings.FirstOrDefault(m => m.Id == selectedId);
-        return string.Join('|', r.Meetings.Count, r.Live?.Id, r.Finishing.Count, r.NotesWriting.Count, r.NotesProblem.Count, r.Unsaved.Count, r.Leftovers.Count,
+        return string.Join('|', r.Meetings.Count, r.Live?.Id, r.Finishing.Count, r.NotesWriting.Count, r.NotesProblem.Count, r.Unsaved.Count, r.SessionOnly.Count, r.Leftovers.Count,
             picked?.Notes?.WrittenAt.Ticks, picked?.LectureNotes?.WrittenAt.Ticks, picked?.LectureNotes?.Outdated, picked?.Notes?.Outdated, picked?.Lines.Count, picked?.Finished, r.Message,
             r.KeepsAudio, selectedId is not null && r.Kept.ContainsKey(selectedId));
     }
@@ -183,6 +183,10 @@ internal sealed partial class MeetingsView
         if (r.Unsaved.Count > 0) banners.Children.Add(Banner(MeetingRecorder.UnsavedWarning));
         if (s.Settings.Get(Prefs.HistoryMode) == HistoryMode.Off)
             banners.Children.Add(new Border { Padding = new Thickness(40, 0, 40, 8), Child = Lede("History is off, so meetings are kept only until Murmur quits. Export one to keep it.") });
+        else if (r.SessionOnly.Count is > 0 and var only)
+            banners.Children.Add(new Border { Padding = new Thickness(40, 0, 40, 8), Child = Lede(only == 1
+                ? "A meeting recorded while History was off is kept only until Murmur quits. Export it to keep it."
+                : $"{only} meetings recorded while History was off are kept only until Murmur quits. Export one to keep it.") });
         var top = new StackPanel { Children = { head, banners } };
         view.Children.Add(top);
 
@@ -289,18 +293,20 @@ internal sealed partial class MeetingsView
         if (Recorder.Finishing.Contains(m.Id)) meta.Children.Add(Mono("Finishing", 11, true));
         else if (Recorder.Leftovers.TryGetValue(m.Id, out var left)) meta.Children.Add(Mono($"{left} parts left", 11, true));
         details.Children.Add(meta);
+        var label = m.Title;
+        if (Recorder.SessionOnly.Contains(m.Id)) { details.Children.Add(Mono("Kept only until Murmur quits", 11, true)); label += ", kept only until Murmur quits"; }
         FrameworkElement content = details;
         if (selecting)
         {
             var check = new CheckBox { IsChecked = chosen.Contains(m.Id), IsEnabled = m.Id != Recorder.Live?.Id, Content = details, MinWidth = 0 };
-            AutomationProperties.SetName(check, m.Title);
+            AutomationProperties.SetName(check, label);
             check.Checked += (_, _) => chosen.Add(m.Id);
             check.Unchecked += (_, _) => chosen.Remove(m.Id);
             content = check;
         }
         var button = new Button { Content = content, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(12), CornerRadius = new CornerRadius(0), BorderThickness = new Thickness(0) };
         button.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        AutomationProperties.SetName(button, m.Title);
+        AutomationProperties.SetName(button, label);
         if (!selecting) button.Click += (_, _) => { selectedId = m.Id; tabName = "Notes"; Render(); };
         var wrap = new Border { Child = button, Style = MurmurStyle.Style(m.Id == selectedId && !selecting ? "MurmurNavOn" : "MurmurNavOff") };
         return new StackPanel { Children = { wrap, new Border { Height = 1, Style = MurmurStyle.Style("MurmurRuleLine") } } };

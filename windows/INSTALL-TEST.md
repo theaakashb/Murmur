@@ -117,6 +117,7 @@ Needs a PC with a speaker or headset and a microphone, and a Teams or Zoom call 
 - Kill Murmur right after Stop while "Separating speakers" shows: on the next launch the separation resumes from the kept audio (or fails and the audio is deleted after 24 hours).
 - Cloud: set `meetingTranscription` to cloud with a Custom Provider transcriber configured. Chunks go to the provider; a failed chunk is transcribed here and marked. With the cloud route, speaker separation still splits the whole lines by speaker but without word times.
 - Quit during a meeting: a confirmation appears; Yes stops and saves it.
+- Record a meeting with History off, then turn History on: Meetings says it is kept only until Murmur quits, and quitting asks first.
 
 ## Uninstall
 
