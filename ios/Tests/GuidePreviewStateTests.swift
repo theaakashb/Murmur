@@ -78,12 +78,13 @@ final class GuidePreviewStateTests: XCTestCase {
             let all = GuidePreviews.sample(other)
             XCTAssertEqual(Set(all.keys), Set(Style.allCases), "\(other.key) has all four styles")
             XCTAssertNotNil(all[.tidy]); XCTAssertNotNil(all[.strict]); XCTAssertNotNil(all[.polish]); XCTAssertNotNil(all[.professional])
+            XCTAssertEqual(Set(all.values).count, Style.allCases.count, "\(other.key): no two styles read the same")
         }
         // Tidy's output for the sample reads as clean English (no stray punctuation around a removed filler).
         XCTAssertEqual(GuidePreviews.tidy(use.samples[0]), "Hey Sam, so I’m running like ten minutes late, no wait, fifteen, can you start without me?")
         XCTAssertEqual(GuidePreviews.tidy(GuideText.use("email").samples[0]), "Thanks, so I read the proposal and I think it’s good, I mean mostly good, can we talk Thursday?")
-        XCTAssertEqual(GuidePreviews.tidy(GuideText.use("notes").samples[0]), "Idea, what if the onboarding just asks one question first?")
-        XCTAssertEqual(GuidePreviews.tidy(GuideText.use("prompts").samples[0]), "Can you look at the login bug, the one where the session expires early, and find the cause.")
+        XCTAssertEqual(GuidePreviews.tidy(GuideText.use("notes").samples[0]), "Idea, what if the onboarding just asks two questions, no wait, one question first?")
+        XCTAssertEqual(GuidePreviews.tidy(GuideText.use("prompts").samples[0]), "Can you look at the login bug, the one where the session expires late, I mean early, and find the cause.")
         var s = GuidePreviewState()
         s.useSample()
         s.begin(rules: styles)
