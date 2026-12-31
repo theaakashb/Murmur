@@ -498,18 +498,20 @@ struct MeetingsPage: View {
         let numbers = MeetingSpeakers.numbers(meeting)
         if meeting.speakers?.state == .done, !numbers.isEmpty {
             monoLabel("Speakers", size: 11, color: Palette.accentInk).padding(.top, 6)
-            FlowRow(numbers.map { number in
-                AnyView(Menu(MeetingSpeakers.label(number, in: meeting)) {
-                    Button("Rename…") { nameDraft = meeting.speakers?.names[number] ?? ""; renaming = number }
-                    if numbers.count > 1 {
-                        Menu("Merge into") {
-                            ForEach(numbers.filter { $0 != number }, id: \.self) { other in
-                                Button(MeetingSpeakers.label(other, in: meeting)) { recorder.mergeSpeaker(number, into: other, in: meeting.id) }
+            FlowRow {
+                ForEach(numbers, id: \.self) { number in
+                    Menu(MeetingSpeakers.label(number, in: meeting)) {
+                        Button("Rename…") { nameDraft = meeting.speakers?.names[number] ?? ""; renaming = number }
+                        if numbers.count > 1 {
+                            Menu("Merge into") {
+                                ForEach(numbers.filter { $0 != number }, id: \.self) { other in
+                                    Button(MeetingSpeakers.label(other, in: meeting)) { recorder.mergeSpeaker(number, into: other, in: meeting.id) }
+                                }
                             }
                         }
-                    }
-                }.menuStyle(.button).fixedSize())
-            })
+                    }.menuStyle(.button).fixedSize()
+                }
+            }
             lede("Names stay with this meeting. To move one line, use its speaker label.", color: Palette.ink64)
         }
     }
@@ -528,20 +530,33 @@ struct MeetingsPage: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(item.text).font(WindowType.body(14)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                                 .strikethrough(item.done == true)
-                            HStack(spacing: 8) {
-                                if let owner = item.owner { monoLabel(owner, size: 11, color: Palette.ink70) }
-                                if let due = item.due { monoLabel("Due \(due)", size: 11, color: Palette.ink70) }
-                                ForEach(item.lines, id: \.self) { id in
-                                    if let line = meeting.lines.first(where: { $0.id == id }) {
-                                        if recorder.kept[meeting.id] != nil { LinePlayButton(player: recorder.player, recorder: recorder, meeting: meeting.id, line: line) }
-                                        Button { tab = .transcript; jump = id } label: { monoLabel(MeetingExport.clock(line.start), size: 11, color: Palette.accentInk).underline() }
-                                            .buttonStyle(.plain).help("Show this line in the transcript")
-                                            .accessibilityLabel("Cited line at \(MeetingExport.clock(line.start))")
-                                    }
-                                }
-                            }
+                            NoteSources(recorder: recorder, meeting: meeting, item: item) { tab = .transcript; jump = $0 }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/// Under a note: its owner, due date and the times it cites, on as many rows as they need.
+struct NoteSources: View {
+    @ObservedObject var recorder: MeetingRecorder
+    let meeting: Meeting
+    let item: NoteItem
+    let open: (Int) -> Void
+    var body: some View {
+        FlowRow {
+            if let owner = item.owner { monoLabel(owner, size: 11, color: Palette.ink70) }
+            if let due = item.due { monoLabel("Due \(due)", size: 11, color: Palette.ink70) }
+            ForEach(item.lines, id: \.self) { id in
+                if let line = meeting.lines.first(where: { $0.id == id }) {
+                    HStack(spacing: 8) {
+                        if recorder.kept[meeting.id] != nil { LinePlayButton(player: recorder.player, recorder: recorder, meeting: meeting.id, line: line) }
+                        Button { open(id) } label: { monoLabel(MeetingExport.clock(line.start), size: 11, color: Palette.accentInk).underline() }
+                            .buttonStyle(.plain).help("Show this line in the transcript")
+                            .accessibilityLabel("Cited line at \(MeetingExport.clock(line.start))")
+                    }.fixedSize()
                 }
             }
         }
@@ -633,14 +648,32 @@ struct MeetingLineRow: View {
     }
 }
 
-/// Lays chips out left to right; SwiftUI's HStack would not wrap on a narrow window.
-private struct FlowRow: View {
-    let items: [AnyView]
-    init(_ items: [AnyView]) { self.items = items }
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { ForEach(items.indices, id: \.self) { items[$0] } }
-            VStack(alignment: .leading, spacing: 6) { ForEach(items.indices, id: \.self) { items[$0] } }
+/// Lays items out left to right and starts a new row when one is full; an HStack would not wrap.
+private struct FlowRow: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { arrange(subviews, width: proposal.width).size }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        // The proposal, not the bounds: those are only as wide as the widest row.
+        for (subview, frame) in zip(subviews, arrange(subviews, width: proposal.width).frames) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
         }
+    }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat?) -> (size: CGSize, frames: [CGRect]) {
+        let spacing: CGFloat = 8, rowSpacing: CGFloat = 6
+        var frames: [CGRect] = [], row = 0, size = CGSize.zero
+        func centerRow() { for i in row..<frames.count { frames[i].origin.y += (size.height - frames[i].maxY) / 2 } }
+        for subview in subviews {
+            let item = subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            var origin = CGPoint(x: frames.last.map { $0.maxX + spacing } ?? 0, y: frames.last?.minY ?? 0)
+            if frames.count > row, origin.x + item.width > width ?? .infinity {
+                centerRow(); row = frames.count
+                origin = CGPoint(x: 0, y: size.height + rowSpacing)
+            }
+            frames.append(CGRect(origin: origin, size: item))
+            size = CGSize(width: max(size.width, origin.x + item.width), height: max(size.height, origin.y + item.height))
+        }
+        centerRow()
+        return (size, frames)
     }
 }

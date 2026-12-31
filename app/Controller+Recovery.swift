@@ -134,15 +134,19 @@ extension AppController {
         case .verified, .unverified: setPhase(.ready, idleMessage, announcement: "Dictation finished.")
         case .failed:
             if let app = result.blockedApp {
-                setPhase(.error, Self.blockedAppMessage(app.name), pasteFailure: PasteFailure(entryID: entryID, text: text, title: "Not allowed in \(app.name)", allowApp: app))
+                setPhase(.error, Self.blockedAppMessage(app), pasteFailure: PasteFailure(entryID: entryID, text: text, title: "Not allowed in \(app.name)"), blockedApp: app)
                 return
             }
             setPhase(.error, "Could not paste the dictation. Copy it here, select a text field and press ⌃⌘V, or copy it from History. Check the field first to avoid a duplicate.",
                                pasteFailure: PasteFailure(entryID: entryID, text: text))
         }
     }
-    nonisolated static func blockedAppMessage(_ name: String) -> String {
-        "Murmur is not allowed to control \(name), so nothing was pasted. Copy the text here, or choose Allow to let Murmur paste into \(name). You can also allow it in System Settings → Privacy & Security → Accessibility."
+    nonisolated static func blockedAppMessage(_ app: AccessibilityBlockedApp) -> String {
+        let name = app.name
+        guard app.bundleID != nil else {
+            return "Murmur is not allowed to control \(name), so nothing was pasted. Copy the text here. macOS cannot allow \(name) by itself: allow all apps in System Settings → Privacy & Security → Accessibility."
+        }
+        return "Murmur is not allowed to control \(name), so nothing was pasted. Copy the text here, or choose Allow to let Murmur paste into \(name). You can also allow it in System Settings → Privacy & Security → Accessibility."
     }
     enum NotPasted { case insertionOff, unsaved }
     /// Murmur deliberately did not paste: the card shows the text with Copy.

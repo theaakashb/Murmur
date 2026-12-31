@@ -119,10 +119,11 @@ enum DataBackup {
 
     /// Settings that describe this Mac, not the user: paths, devices, window frames, updater state,
     /// which host each Keychain key was approved for (restoring that could send a key elsewhere),
-    /// and where dictations are sent: a backup from someone else must never change the destination.
+    /// where dictations are sent: a backup from someone else must never change the destination,
+    /// and the meeting consent: only whoever uses this Mac can give it.
     static func isMachineSetting(_ key: String) -> Bool {
         ["modelDirectory", "inputDeviceUID"].contains(key) || destinationSettings.contains(key)
-            || key.hasPrefix("customAPIKeyEndpoint") || key.hasPrefix("SU") || key.hasPrefix("NSWindow Frame")
+            || key.hasPrefix("customAPIKeyEndpoint") || key.hasPrefix("SU") || key.hasPrefix("NSWindow Frame") || key.hasPrefix("meetingConsent")
     }
     /// Literal keys keep this file Foundation-only; check_routes ties them to `Prefs`.
     static let destinationSettings: Set<String> = [
@@ -153,9 +154,10 @@ enum DataBackup {
         return settings
     }
 
-    /// The backup's settings, keeping this Mac's machine settings.
+    /// The backup's settings, keeping this Mac's machine settings. The backup can turn "Keep meeting audio" on,
+    /// so the consent for kept audio is asked again even when this Mac had it.
     static func merged(backup: [String: Any], current: [String: Any]) -> [String: Any] {
-        backup.filter { !isMachineSetting($0.key) }.merging(current.filter { isMachineSetting($0.key) }) { _, mine in mine }
+        backup.filter { !isMachineSetting($0.key) }.merging(current.filter { isMachineSetting($0.key) && $0.key != "meetingConsentAudioVersion" }) { _, mine in mine }
     }
 
     /// A backup is someone else's folder: a link inside it could point purge or writes outside Murmur's storage.

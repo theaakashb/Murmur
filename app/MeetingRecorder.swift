@@ -19,6 +19,9 @@ struct MeetingTranscriber {
     @Published var meetings: [Meeting] = []
     /// True while the last read of the meetings store failed: `meetings` is then not the full list, so nothing may purge or cap against it.
     private(set) var loadFailed = false
+    /// With History off, the dates of the saved meetings, which `meetings` leaves out but which still expire.
+    /// Read once per `reload()`, as nothing is saved while History is off; nil until that read succeeds.
+    private var savedDates: [String: Date]?
     @Published private(set) var behind = false
     /// The `MeetingLimits.warning` warning, or a stream that stopped; shown in the live view.
     @Published private(set) var warning: String?
@@ -182,6 +185,7 @@ struct MeetingTranscriber {
     var consentNotice: String { MeetingConsent.notice(transcription: live?.transcribedBy == nil ? .local : .custom, notes: notesRoute(), keepsAudio: liveKeepsAudio) }
 
     func reload() {
+        savedDates = nil
         // With History off, finished meetings live only in memory, until Murmur quits.
         if persists {
             let waiting = meetings.filter { unsaved.contains($0.id) }
@@ -715,14 +719,23 @@ struct MeetingTranscriber {
         meetings.removeAll { ids.contains($0.id) }; purgeAudio()
     }
 
-    /// Uses the meetings in memory, so the minute timer never re-reads every file.
+    /// The finished meetings a cutoff removes, the saved ones that History Off does not list included.
+    func expired(cutoff: Date) throws -> Set<String> {
+        if !persists, savedDates == nil, let store {
+            savedDates = Dictionary(uniqueKeysWithValues: try store.meetings().map { ($0.id, $0.recordedAt) })
+        }
+        let saved = (savedDates ?? [:]).filter { $0.value <= cutoff && $0.key != live?.id && store?.exists($0.key) == true }
+        return Set(meetings.filter { $0.recordedAt <= cutoff }.map(\.id)).union(saved.keys)
+    }
+
+    /// Uses the meetings and dates in memory, so the minute timer never re-reads every file.
     func purge(cutoff: Date?) {
         if let cutoff {
-            for meeting in meetings where meeting.recordedAt <= cutoff {
-                forget(meeting.id)
-                if persists { erase(meeting.id) }
-            }
-            meetings.removeAll { $0.recordedAt <= cutoff }
+            do {
+                let expired = try expired(cutoff: cutoff)
+                for id in expired { forget(id); erase(id) }
+                meetings.removeAll { expired.contains($0.id) }
+            } catch { meetingLog.notice("meeting-purge-failed") }
             do { try store?.purgeUnreadable(cutoff: cutoff) } catch { meetingLog.notice("meeting-purge-failed") }
         }
         purgeAudio()

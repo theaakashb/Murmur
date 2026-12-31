@@ -81,7 +81,7 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             off.wire(.init(store: store, audioRoot: audioRoot, keptAudio: (keptRoot, { true }), persists: persists, applyDictionary: { $0 }, notesRoute: { nil },
                            notesWriter: { _, _ in throw NotesFailure.failed("unused") }, verifySpeakerModel: { false }, local: nil))
             let orphan = try keep(UUID().uuidString)
-            off.purge(cutoff: Date())
+            off.purge(cutoff: Date().addingTimeInterval(-30 * 86400))
             check(fm.fileExists(atPath: saved.path) && !off.keepsAudio, persists ? "without a store no kept audio is deleted or added" : "with History off a saved meeting's audio stays and none is added")
             check(fm.fileExists(atPath: orphan.path) == persists, persists ? "without a store audio without a meeting stays too" : "with History off audio without a meeting on disk is deleted")
             if !persists {
@@ -92,6 +92,70 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             }
         }
         try store.delete(kept.id)
+
+        // With History off saved meetings still expire on their date, with their kept audio: after a restart, when `meetings` does
+        // not list them, and when History was turned off since the launch. Turning it off deletes nothing.
+        let month = Date().addingTimeInterval(-30 * 86400)
+        for restarted in [true, false] {
+            func save(days: Double, wav: Bool = false) throws -> (id: String, files: [URL]) {
+                var meeting = Meeting(id: UUID().uuidString, recordedAt: Date().addingTimeInterval(-days * 86400), source: MeetingSource(name: "Zoom", bundleID: "us.zoom.xos"))
+                meeting.finished = true
+                try store.save(meeting)
+                let audio = try keep(meeting.id)
+                // What a crash leaves is still uncompressed.
+                if wav { try fm.moveItem(at: audio, to: KeptAudio.wav(keptRoot, meeting: meeting.id)) }
+                return (meeting.id, [dir.appendingPathComponent(meeting.id + ".json"), wav ? KeptAudio.wav(keptRoot, meeting: meeting.id) : audio])
+            }
+            func present(_ files: [URL]) -> Int { files.filter { fm.fileExists(atPath: $0.path) }.count }
+            // Only after a restart: with History on, launching compresses a WAV, and this one is no real audio.
+            let old = try save(days: 40), crashed = try save(days: 40, wav: restarted), recent = try save(days: 1)
+            let off = MeetingRecorder(defaults: UserDefaults(suiteName: "murmur-meeting-expiry-\(UUID().uuidString)")!)
+            off.wire(.init(store: store, audioRoot: audioRoot, keptAudio: (keptRoot, { true }), persists: !restarted, applyDictionary: { $0 }, notesRoute: { nil },
+                           notesWriter: { _, _ in throw NotesFailure.failed("unused") }, verifySpeakerModel: { false }, local: nil))
+            if !restarted { off.persists = false; off.reload() }
+            let name = restarted ? "after a restart with History off" : "after turning History off"
+            off.purge(cutoff: nil)
+            check(off.meetings.isEmpty == restarted && present(old.files + crashed.files + recent.files) == 6, "\(name) saved meetings and their audio stay until they expire")
+            check(try off.expired(cutoff: month) == [old.id, crashed.id], "\(name) the expired meetings are counted before they are deleted")
+            off.purge(cutoff: month)
+            check(present(old.files + crashed.files) == 0, "\(name) expired meetings and their audio are deleted")
+            check(present(recent.files) == 2, "\(name) a recent meeting and its audio stay")
+            check(try off.expired(cutoff: month).isEmpty, "\(name) deleted meetings are not counted again")
+            try store.delete(recent.id)
+        }
+
+        // A damaged meeting file moves to `unreadable/`; its kept audio stays until that file expires, also after a restart.
+        // With History off the file is moved when the expiry reads the dates, not on the reload.
+        for persists in [true, false] {
+            let name = persists ? "with History on" : "with History off"
+            func launch() -> MeetingRecorder {
+                let recorder = MeetingRecorder(defaults: UserDefaults(suiteName: "murmur-meeting-damaged-\(UUID().uuidString)")!)
+                recorder.wire(.init(store: store, audioRoot: audioRoot, keptAudio: (keptRoot, { true }), persists: persists, applyDictionary: { $0 }, notesRoute: { nil },
+                                    notesWriter: { _, _ in throw NotesFailure.failed("unused") }, verifySpeakerModel: { false }, local: nil))
+                return recorder
+            }
+            func aside(_ id: String) -> [URL] {
+                ((try? fm.contentsOfDirectory(at: store.unreadable, includingPropertiesForKeys: nil)) ?? []).filter { $0.lastPathComponent.hasPrefix(id) }
+            }
+            var meeting = Meeting(id: UUID().uuidString, recordedAt: Date(), source: .microphoneOnly)
+            meeting.finished = true
+            try store.save(meeting)
+            let id = meeting.id, file = dir.appendingPathComponent(id + ".json"), audio = try keep(id)
+            let recorder = launch()
+            // The same meeting damaged twice (a restored backup) must not stop the store from loading.
+            for round in 1...2 {
+                try Data("not json".utf8).write(to: file)
+                recorder.reload(); recorder.purge(cutoff: month)
+                check(!recorder.loadFailed && !fm.fileExists(atPath: file.path) && aside(id).count == round && fm.fileExists(atPath: audio.path),
+                      "\(name) a meeting file damaged \(round == 1 ? "once" : "twice") is moved aside and its kept audio stays")
+            }
+            let restarted = launch()
+            restarted.purge(cutoff: month)
+            check(fm.fileExists(atPath: audio.path), "\(name) the kept audio of a damaged meeting stays after a restart")
+            for url in aside(id) { try fm.setAttributes([.modificationDate: month.addingTimeInterval(-86400)], ofItemAtPath: url.path) }
+            restarted.purge(cutoff: month)
+            check(aside(id).isEmpty && !fm.fileExists(atPath: audio.path), "\(name) an expired damaged meeting file takes its kept audio with it")
+        }
 
         // Custom notes chosen after the meeting's start consent (at the first Stop, or in Settings mid-meeting) send nothing until consent.
         var spoken = Meeting(id: UUID().uuidString, recordedAt: Date(), source: MeetingSource(name: "Zoom", bundleID: "us.zoom.xos"))

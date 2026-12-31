@@ -43,6 +43,9 @@ extension AppController {
         switch state {
         case "custom": setPhase(.processing, "Editing with your Custom Provider (api.example.com)…", showsMessage: true)
         case "no-engine": setPhase(.error, "Apple Intelligence needs macOS 26. Voice edit works with Apple Intelligence (macOS 26) or your own API key.")
+        case "blocked":
+            let app = AccessibilityBlockedApp(bundleID: "com.apple.TextEdit", name: "TextEdit")
+            setPhase(.error, Self.voiceEditBlockedMessage(app), blockedApp: app)
         case "declined": setPhase(.error, "Apple Intelligence declined this text. The selection was not changed.")
         case "too-long": setPhase(.error, "The selection is too long for Apple Intelligence (3000 characters at most). Select less.")
         case "applied": setPhase(.ready, "Edited with Apple Intelligence. ⌘Z in the app undoes it.", pasteFailure: PasteFailure(entryID: nil, text: "Synthetic original selection.", title: "Original selection"))
@@ -305,9 +308,9 @@ let fixtureNow = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, 
                 controller.showVoiceEditFixture(args.indices.contains(i + 1) ? args[i + 1] : "")
                 if let path = ProcessInfo.processInfo.environment["MURMUR_PILL_PNG"] { controller.bubble.panel.writeSnapshot(to: URL(fileURLWithPath: path)) }
             }
-            if args.contains("--paste-blocked") {
+            if args.contains("--paste-blocked") || args.contains("--paste-blocked-no-id") {
                 var refused = InsertionResult(status: .failed, detail: "synthetic", snapshot: nil)
-                refused.blockedApp = AccessibilityBlockedApp(bundleID: "com.apple.TextEdit", name: "TextEdit")
+                refused.blockedApp = AccessibilityBlockedApp(bundleID: args.contains("--paste-blocked") ? "com.apple.TextEdit" : nil, name: "TextEdit")
                 controller.bubble.hide()
                 controller.showInsertionResult(refused, entryID: entries.first?.id, text: "Synthetic dictation that TextEdit refused.")
                 if let path = ProcessInfo.processInfo.environment["MURMUR_PILL_PNG"] { controller.bubble.panel.writeSnapshot(to: URL(fileURLWithPath: path)) }
@@ -349,7 +352,7 @@ let fixtureNow = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, 
             if args.contains("--report-issue") {
                 let synthetic = Diagnostics(
                     appVersion: "0.3.0", build: "12", macOS: "Version 26.1 (Build 25B1)", macModel: "Mac15,6", microphone: "authorized",
-                    accessibilityAllowed: true, inputMonitoringAllowed: false, transcription: .thisMac(model: "FluidInference/parakeet-unified-en-0.6b-coreml"),
+                    accessibility: "allowed", inputMonitoringAllowed: false, transcription: .thisMac(model: "FluidInference/parakeet-unified-en-0.6b-coreml"),
                     cleanup: .service(name: "Local model (this Mac)", model: "clouddevaakash/murmur-cleanup-1.2b@af5bdb6"), cleanupStyle: "Polish", historyOn: true, retention: "30 days",
                     models: [("Parakeet Unified English 0.6B", true), ("Local cleanup", false)],
                     lastResult: .init(insertionStatus: "verified", cleanupFailure: "lengthRatio", cleanupPath: "modelAccepted", totalSeconds: 2.3))
@@ -524,7 +527,8 @@ let fixtureFlags: [(flag: String, meaning: String)] = [
     ("--mode-recovery STAGE", "writing-mode recovery pill: offer, copy or reverted"),
     ("--used-mode", "with --mode-recovery: the dictation used a mode"),
     ("--paste-blocked", "paste card for an app not allowed under per-app Accessibility (Allow and Copy)"),
-    ("--voice-edit RESULT", "voice-edit pill: custom, no-engine, declined, too-long or applied"),
+    ("--paste-blocked-no-id", "the same card for an app without a bundle ID (Open Settings and Copy)"),
+    ("--voice-edit RESULT", "voice-edit pill: custom, no-engine, blocked, declined, too-long or applied"),
     ("--call-offer", "call-detection offer for Zoom"),
     ("--call-offer-browser", "call-detection offer for Arc"),
     ("--never", "seed the Never list shown in Meetings settings"),

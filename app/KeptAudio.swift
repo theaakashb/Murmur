@@ -3,7 +3,8 @@ import Foundation
 /// The audio of meetings started with "Keep meeting audio" on: one owner-only file per meeting in
 /// `meeting-audio/`, both streams mixed, so a transcript time is also the place in the file.
 /// `<id>.wav` while recording; after Stop it is compressed to `<id>.m4a`. A quit in between leaves the
-/// WAV, which plays too and is compressed at the next launch. The file lives as long as its meeting.
+/// WAV, which plays too and is compressed at the next launch. The file lives as long as its meeting,
+/// or as long as the damaged meeting file in `unreadable/`.
 enum KeptAudio {
     static let explanation = "Off: audio is deleted once it is transcribed. On: each meeting you start from now on keeps its audio on this Mac, about 14 MB an hour, for as long as the meeting itself: until you delete either one, or History’s retention period or size limit removes the meeting. Let participants know. Murmur’s own backups do not include audio."
 

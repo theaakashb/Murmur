@@ -3,7 +3,7 @@ import Foundation
 @main struct DiagnosticsChecks {
     static func sample(historyOn: Bool = true, cleanup: Diagnostics.Route = .service(name: "Local rules (this Mac)", model: nil)) -> Diagnostics {
         Diagnostics(appVersion: "0.3.0", build: "12", macOS: "Version 26.1 (Build 25B1)", macModel: "Mac15,6", microphone: "authorized",
-                    accessibilityAllowed: true, inputMonitoringAllowed: false, transcription: .thisMac(model: "FluidInference/parakeet"),
+                    accessibility: "allowed", inputMonitoringAllowed: false, transcription: .thisMac(model: "FluidInference/parakeet"),
                     cleanup: cleanup, cleanupStyle: "Strict", historyOn: historyOn, retention: "30 days",
                     models: [("Speech model", true), ("Local cleanup", false)],
                     lastResult: .init(insertionStatus: "verified", cleanupFailure: "lengthRatio", cleanupPath: "modelAccepted", totalSeconds: 2.34))
@@ -24,6 +24,10 @@ import Foundation
         for line in ["Murmur: 0.3.0 (12)", "Mac: Mac15,6", "Permissions: microphone authorized, accessibility allowed, input monitoring needed",
                      "Transcription: this Mac (FluidInference/parakeet)", "History: on, keeping 30 days", "Models: Speech model installed; Local cleanup not installed",
                      "Newest dictation: verified, cleanup fallback lengthRatio, cleanup modelAccepted, 2.3 s"] { assert(normal.contains(line), line) }
+
+        // macOS 27.3: access to some apps only is neither "allowed" nor "needed".
+        var some = sample(); some.accessibility = "some apps"
+        assert(some.details.contains("Permissions: microphone authorized, accessibility some apps, input monitoring needed"))
 
         let off = sample(historyOn: false).details
         assert(off.contains("History: off (this session only)") && off.contains("Newest dictation: not recorded (History is off)") && !off.contains("verified"))

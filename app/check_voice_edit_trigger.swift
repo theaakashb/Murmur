@@ -43,7 +43,8 @@ private func key(_ code: Int, down: Bool, flags: CGEventFlags, stamp: UInt64, re
         let listener = ShortcutListener(binding: .rightOption) { _, _ in }
         listener.editBinding = ctrlE
         listener.editSelectionProbe = { EditTrigger.capturesKey(secureInput: false, selection: selected ? "text" : nil) }
-        var presses = 0, releases = 0
+        var presses = 0, releases = 0, passed = 0
+        listener.onEditPassedThrough = { passed += 1 }
         listener.onEditPress = { presses += 1 }; listener.onEditRelease = { releases += 1 }
         let E = kVK_ANSI_E
 
@@ -51,6 +52,11 @@ private func key(_ code: Int, down: Bool, flags: CGEventFlags, stamp: UInt64, re
         check(!listener.consumes(.keyUp, key(E, down: false, flags: .maskControl, stamp: 2)), "and so does its release")
         listener.receive(type: .keyDown, event: key(E, down: true, flags: .maskControl, stamp: 1))
         check(presses == 0, "a passed-through ⌃E never reaches voice edit")
+        check(passed == 1, "but it is reported, so an app Murmur may not control can be named")
+        listener.receive(type: .keyDown, event: key(E, down: true, flags: .maskControl, stamp: 3, repeats: true))
+        listener.receive(type: .keyUp, event: key(E, down: false, flags: .maskControl, stamp: 4))
+        listener.receive(type: .keyDown, event: key(E, down: true, flags: [.maskControl, .maskAlternate], stamp: 5))
+        check(passed == 1, "an autorepeat, a release and another chord are not")
 
         selected = true
         check(listener.consumes(.keyDown, key(E, down: true, flags: .maskControl, stamp: 10)), "⌃E with a selection is captured")
@@ -59,7 +65,7 @@ private func key(_ code: Int, down: Bool, flags: CGEventFlags, stamp: UInt64, re
         listener.receive(type: .keyDown, event: key(E, down: true, flags: .maskControl, stamp: 10))
         listener.receive(type: .keyDown, event: key(E, down: true, flags: .maskControl, stamp: 11, repeats: true))
         listener.receive(type: .keyUp, event: key(E, down: false, flags: [], stamp: 12))
-        check(presses == 1 && releases == 1, "voice edit sees one press and one release: \(presses) \(releases)")
+        check(presses == 1 && releases == 1 && passed == 1, "voice edit sees one press and one release: \(presses) \(releases)")
         check(!listener.consumes(.keyUp, key(E, down: false, flags: [], stamp: 13)), "a later release with nothing captured passes")
 
         check(!listener.consumes(.keyDown, key(E, down: true, flags: [.maskControl, .maskAlternate], stamp: 20)), "⌃⌥E is not ⌃E and passes through")

@@ -55,7 +55,17 @@ enum ScreenRequest: Equatable {
     @Published var hasRecoveryAudio = false
     var microphoneAuthorized: Bool { permission() == .authorized }
     /// Every app: Murmur dictates wherever the cursor is. On macOS 27.3 a grant for some apps only reads as needed.
-    var accessibilityAuthorized: Bool { accessibilityAllowedForAllApps() }
+    var accessibilityAuthorized: Bool { accessibilityAccess == .allowed }
+    var accessibilityAccess: AccessibilityAccess { accessibilityOverride?.access ?? currentAccessibilityAccess() }
+    /// The checks set these instead of reading this Mac's grants and frontmost app.
+    var accessibilityOverride: (access: AccessibilityAccess, blockedApp: AccessibilityBlockedApp?)?
+    var blockedAppInFront: AccessibilityBlockedApp? {
+        if let accessibilityOverride { return accessibilityOverride.blockedApp }
+        return blockedFrontmostApp()
+    }
+    /// Enough for Home's Start Dictation: with some apps allowed it works in those, and elsewhere the paste card offers Allow.
+    /// Then it also needs the shortcut listener, which starts and ends that dictation and may not run without all apps.
+    var accessibilityStartsDictation: Bool { accessibilityAccess == .allowed || (accessibilityAccess == .someApps && listener != nil) }
     var inputMonitoringAuthorized: Bool { CGPreflightListenEventAccess() }
     var modelAvailable: Bool { modelFilesAvailable() }
     @Published var intelligentLeadingSpace = Prefs.intelligentLeadingSpace.fallback
@@ -448,7 +458,7 @@ enum ScreenRequest: Equatable {
     func refreshPermissions() {
         // Login Items can be changed in System Settings; this runs whenever Murmur is reactivated.
         if environment.managesLoginItem { openAtLogin = SMAppService.mainApp.status == .enabled }
-        permissionsSummary = "Microphone: \(permission().rawValue) · Accessibility: \(accessibilityAllowedForAllApps() ? "allowed" : AXIsProcessTrusted() ? "some apps" : "needed") · Input Monitoring: \(CGPreflightListenEventAccess() ? "allowed" : "needed")"
+        permissionsSummary = "Microphone: \(permission().rawValue) · Accessibility: \(accessibilityAccess.rawValue) · Input Monitoring: \(CGPreflightListenEventAccess() ? "allowed" : "needed")"
     }
     func requestMicrophone() {
         AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in DispatchQueue.main.async { self?.refreshPermissions() } }
@@ -469,10 +479,11 @@ enum ScreenRequest: Equatable {
         }
     }
 
-    /// The paste card's Allow button (macOS 27.3+): asks the user to let Murmur control the app that refused the paste.
-    func requestAccessibility(forApp bundleID: String) {
+    /// The button beside a refusal in an app Murmur may not control (macOS 27.3+): asks to allow that app. macOS cannot
+    /// ask for an app without a bundle identifier, so that opens System Settings.
+    func requestAccessibility(for app: AccessibilityBlockedApp) {
         guard environment.promptsForPermissions else { return }
-        if #available(macOS 27.3, *) {
+        if #available(macOS 27.3, *), let bundleID = app.bundleID {
             let options: [CFString: CFTypeRef] = [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): kCFBooleanTrue,
                                                   kAXTrustedCheckOptionTargetBundleIdentifier: bundleID as CFString]
             _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
@@ -510,11 +521,13 @@ enum ScreenRequest: Equatable {
         settingsPending = false
         let retentionChanged = retention != appliedRetention
         let historyChanged = historyMode != appliedHistoryMode
-        let expired: [HistoryEntry]
-        do { expired = retentionChanged ? try store?.expired(retention: retention) ?? [] : [] }
+        let expired: [HistoryEntry], expiredMeetings: Int
+        do {
+            expired = retentionChanged ? try store?.expired(retention: retention) ?? [] : []
+            expiredMeetings = retentionChanged ? try retention.cutoff().map { try meetingRecorder.expired(cutoff: $0).count } ?? 0 : 0
+        }
         catch { message = "Could not review history retention. Settings were not applied."; return }
-        let expiredMeetings = retention.cutoff().map { cutoff in meetingRecorder.meetings.filter { $0.recordedAt <= cutoff }.count } ?? 0
-        if retention != appliedRetention, !expired.isEmpty || expiredMeetings > 0 {
+        if !expired.isEmpty || expiredMeetings > 0 {
             let alert = NSAlert()
             alert.messageText = expiredMeetings == 0 ? "Delete \(expired.count) expired transcripts?" : "Delete \(expired.count) expired transcripts and \(expiredMeetings) \(expiredMeetings == 1 ? "meeting" : "meetings")?"
             alert.informativeText = "Applying this retention period permanently removes these older entries."
@@ -601,6 +614,7 @@ enum ScreenRequest: Equatable {
             next.editBinding = edit; next.editSelectionProbe = editSelectionReadable
             next.onEditPress = { [weak self] in self?.voiceEditPressed() }
             next.onEditRelease = { [weak self] in self?.voiceEditReleased() }
+            next.onEditPassedThrough = { [weak self] in self?.voiceEditPassedThrough() }
         }
         next.pressToToggle = pressToToggle
         // A press while the previous dictation processes records right away; its events replay
@@ -856,10 +870,10 @@ enum ScreenRequest: Equatable {
     }
     /// A canceled recording kept for Undo: 16 kHz mono samples in memory, never on disk,
     /// plus what its start captured, so Undo processes it as if it had finished normally.
-    private struct Canceled {
+    struct Canceled {
         let session: DictationSession, samples: [Float]
     }
-    private let undo = UndoWindow<Canceled>()
+    let undo = UndoWindow<Canceled>()
     /// Only a cancel the user asked for (Escape, the menu) can be undone; a lone tap records nothing.
     private func holdForUndo(_ url: URL) {
         guard listener?.cancelIsExplicit == true, let samples = Self.samples16k(url), !samples.isEmpty else { return }
@@ -917,16 +931,16 @@ enum ScreenRequest: Equatable {
     /// `title` names why: a failed paste, or a paste Murmur did not attempt.
     struct PasteFailure: Equatable {
         let entryID: String?; let text: String; var title = "Couldn’t paste here"
-        /// macOS 27.3+: the app Murmur is not allowed to control; the card offers to allow it.
-        var allowApp: AccessibilityBlockedApp? = nil
     }
+    /// macOS 27.3+: the status shown is a refusal in this app; the bubble offers the way to allow it.
+    @Published private(set) var blockedApp: AccessibilityBlockedApp?
     @Published private(set) var pasteFailure: PasteFailure?
     /// Voice edit's processing bubble shows where the text goes; other processing bubbles stay as dots.
     private(set) var processingLabel: String?
     /// `quick`: a status that needs no action ("No speech") goes after 2 s instead of 8.
-    func setPhase(_ phase: Phase, _ message: String, announcement: String? = nil, pasteFailure: PasteFailure? = nil, quick: Bool = false, showsMessage: Bool = false) {
+    func setPhase(_ phase: Phase, _ message: String, announcement: String? = nil, pasteFailure: PasteFailure? = nil, blockedApp: AccessibilityBlockedApp? = nil, quick: Bool = false, showsMessage: Bool = false) {
         processingLabel = showsMessage && phase == .processing ? message : nil
-        self.phase = phase; self.message = message; self.pasteFailure = pasteFailure
+        self.phase = phase; self.message = message; self.pasteFailure = pasteFailure; self.blockedApp = blockedApp
         if phase == .listening || phase == .processing { clearModeRecovery() }
         // Every finished status leaves on its own unless replaced: text stays in History and retry audio
         // stays on disk. "No speech" needs no action (2 s); errors get longer to read (8 s); a text to
