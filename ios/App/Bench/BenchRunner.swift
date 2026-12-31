@@ -69,9 +69,9 @@ final class BenchRunner: ObservableObject {
         let watcher = host.map { h in Task { @MainActor in
             while !Task.isCancelled { if deadAt == nil, !h.sessionAlive { deadAt = Date() }; try? await Task.sleep(for: .seconds(1)) } } }
 
-        let asr = ParakeetTranscriber()
+        let asr = ParakeetTranscriber(cache: .assumedWarm)
         await step("parakeet cold load") { let t = Date(); try await asr.load(); return ["loadSec": -t.timeIntervalSinceNow] }
-        await step("parakeet warm load") { let t = Date(); try await ParakeetTranscriber().load(); return ["loadSec": -t.timeIntervalSinceNow] }
+        await step("parakeet warm load") { let t = Date(); try await ParakeetTranscriber(cache: .assumedWarm).load(); return ["loadSec": -t.timeIntervalSinceNow] }
         for clip in ["clip04s", "clip12s", "clip26s"] {
             await step("parakeet \(clip)") {
                 let s = try Self.samples(clip); let audio = Double(s.count) / 16_000
@@ -97,11 +97,11 @@ final class BenchRunner: ObservableObject {
     /// Load times only, for `-loadbench` launches from the Mac: a fresh process gives the true cold numbers.
     func runLoads() async {
         report = Self.blank("loads")
-        let asr = ParakeetTranscriber()
+        let asr = ParakeetTranscriber(cache: .assumedWarm)
         await step("parakeet cold load") { let t = Date(); try await asr.load(); return ["loadSec": -t.timeIntervalSinceNow] }
         await step("parakeet first transcribe") { let s = try Self.samples("clip04s"); let t = Date(); _ = try await asr.transcribe(s); return ["transcribeSec": -t.timeIntervalSinceNow] }
         await step("parakeet second transcribe") { let s = try Self.samples("clip04s"); let t = Date(); _ = try await asr.transcribe(s); return ["transcribeSec": -t.timeIntervalSinceNow] }
-        await step("parakeet warm load") { let t = Date(); try await ParakeetTranscriber().load(); return ["loadSec": -t.timeIntervalSinceNow] }
+        await step("parakeet warm load") { let t = Date(); try await ParakeetTranscriber(cache: .assumedWarm).load(); return ["loadSec": -t.timeIntervalSinceNow] }
         await step("cleanup q8 cpu load") {
             guard let url = ModelStore.shared.localURL(.murmurCleanupQ8) else { throw CocoaError(.fileNoSuchFile) }
             let c = LlamaCleaner(); defer { c.unload() }
