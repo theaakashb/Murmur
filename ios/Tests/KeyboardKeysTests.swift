@@ -168,7 +168,7 @@ final class KeyboardKeysTests: XCTestCase {
         KeepListening.fifteen.store(defaults)
         let audio = FakeSessionAudio(); audio.samples = [Float](repeating: 0.1, count: 8_000)
         let archive = RecordingArchive(directory: s.dir.appendingPathComponent("audio"))
-        let session = ListeningSession(store: s, archive: archive, copy: { _ in }, pipeline: { StylePipeline() }, audio: audio, defaults: defaults)
+        let session = ListeningSession(store: s, archive: archive, copy: { _ in }, pipeline: { StylePipeline() }, audio: audio, defaults: defaults, live: RecordingLiveActivity())
         try await session.start()
         let model = KeyboardModel(coldStartEnabled: { false }, cleanupSupported: { true })
         model.attach(host: FakeKeyboardHost(documentIdentifier: UUID()), store: s)

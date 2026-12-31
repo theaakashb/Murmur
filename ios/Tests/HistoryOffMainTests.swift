@@ -166,7 +166,7 @@ private struct EchoPipeline: DictationPipeline {
     func testRecoveryScanRunsOffTheMainThread() async throws {
         let (store, defaults, dir) = temp()
         let archive = RecordingArchive(directory: dir.appendingPathComponent("audio"))
-        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { nil }, audio: FakeSessionAudio(), defaults: defaults)
+        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { nil }, audio: FakeSessionAudio(), defaults: defaults, live: RecordingLiveActivity())
         await session.recoveryScanned()
         XCTAssertEqual(session.recoverable, [])
         var threads: [Bool] = []
@@ -197,7 +197,7 @@ private struct EchoPipeline: DictationPipeline {
         var scans = 0
         RecoveryScan.onRun = { _ in DispatchQueue.main.async { scans += 1 } }
         defer { RecoveryScan.onRun = nil }
-        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { nil }, audio: FakeSessionAudio(), defaults: defaults)
+        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { nil }, audio: FakeSessionAudio(), defaults: defaults, live: RecordingLiveActivity())
         await session.recoveryScanned()
         XCTAssertEqual(try archive.recordings(), [saved])
         XCTAssertEqual(session.recoverable, [saved])
@@ -210,7 +210,7 @@ private struct EchoPipeline: DictationPipeline {
         let archive = RecordingArchive(directory: dir.appendingPathComponent("audio"))
         let history = HistoryManager(store: store, defaults: defaults)
         let session = ListeningSession(store: store, archive: archive, history: history, copy: { _ in }, pipeline: { EchoPipeline() },
-                                       audio: FakeSessionAudio(), defaults: defaults)
+                                       audio: FakeSessionAudio(), defaults: defaults, live: RecordingLiveActivity())
         let (id, handle) = try archive.create()
         let samples = [Float](repeating: 0.1, count: 8_000)
         try samples.withUnsafeBufferPointer { try handle.write(contentsOf: Data(buffer: $0)) }
@@ -229,7 +229,7 @@ private struct EchoPipeline: DictationPipeline {
         let archive = RecordingArchive(directory: dir.appendingPathComponent("audio"))
         let history = HistoryManager(store: store, defaults: defaults)
         let session = ListeningSession(store: store, archive: archive, history: history, copy: { _ in }, pipeline: { EchoPipeline() },
-                                       audio: FakeSessionAudio(), defaults: defaults)
+                                       audio: FakeSessionAudio(), defaults: defaults, live: RecordingLiveActivity())
         let (id, handle) = try archive.create(); try handle.close(); try archive.markComplete(id)
         store.writeDeliveryRecord(DeliveryAck(request: UUID(), result: id))
         session.retryRecording(id)
@@ -246,7 +246,7 @@ private struct EchoPipeline: DictationPipeline {
         let history = HistoryManager(store: store, defaults: defaults)
         var copied: [String] = []
         let session = ListeningSession(store: store, archive: archive, history: history, copy: { copied.append($0) }, pipeline: { EchoPipeline() },
-                                       audio: FakeSessionAudio(), defaults: defaults)
+                                       audio: FakeSessionAudio(), defaults: defaults, live: RecordingLiveActivity())
         let (id, handle) = try archive.create(); try handle.close(); try archive.markComplete(id)
         await session.process(samples: [Float](repeating: 0.1, count: 8_000), source: .app, recording: id)
         XCTAssertEqual(copied, ["Test."])
@@ -265,7 +265,7 @@ private struct EchoPipeline: DictationPipeline {
         let audio = FakeSessionAudio(); audio.samples = [Float](repeating: 0.1, count: 8_000)
         let ran = ManagedFlag()
         let session = ListeningSession(store: store, archive: archive, history: history, copy: { _ in }, pipeline: { EchoPipeline(ran: ran) },
-                                       audio: audio, defaults: defaults)
+                                       audio: audio, defaults: defaults, live: RecordingLiveActivity())
         try await session.start()
         let request = UUID()
         store.request = KeyboardRequest(id: request, field: UUID())
@@ -310,7 +310,7 @@ private struct EchoPipeline: DictationPipeline {
         let archive = RecordingArchive(directory: dir.appendingPathComponent("audio"))
         let history = HistoryManager(store: store, defaults: defaults)
         let session = ListeningSession(store: store, archive: archive, history: history, copy: { _ in }, pipeline: { EchoPipeline() },
-                                       audio: FakeSessionAudio(), defaults: defaults)
+                                       audio: FakeSessionAudio(), defaults: defaults, live: RecordingLiveActivity())
         let (id, handle) = try archive.create(); try handle.close(); try archive.markComplete(id)
         let request = UUID()
         await session.process(samples: [Float](repeating: 0.1, count: 8_000), source: .keyboard, recording: id, request: request)
@@ -340,7 +340,7 @@ private struct EchoPipeline: DictationPipeline {
             }
             func launch(_ pipeline: DictationPipeline?) -> ListeningSession {
                 ListeningSession(store: store, archive: archive, history: HistoryManager(store: store, defaults: defaults), copy: { _ in },
-                                 pipeline: { pipeline }, audio: FakeSessionAudio(), defaults: defaults)
+                                 pipeline: { pipeline }, audio: FakeSessionAudio(), defaults: defaults, live: RecordingLiveActivity())
             }
             func line(_ s: ListeningSession) -> String { RecordingsWording.line(s.recoverable, notInHistory: s.notInHistory) }
 
@@ -379,7 +379,7 @@ private struct EchoPipeline: DictationPipeline {
         let archive = RecordingArchive(directory: dir.appendingPathComponent("audio"))
         let audio = FakeSessionAudio(); audio.samples = [Float](repeating: 0.1, count: 8_000)
         let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { EchoPipeline() },
-                                       audio: audio, defaults: defaults)
+                                       audio: audio, defaults: defaults, live: RecordingLiveActivity())
         await session.beginDictation(source: .app)
         await session.recoveryScanned()
         XCTAssertEqual(try archive.recordings().count, 1)
@@ -397,7 +397,7 @@ private struct EchoPipeline: DictationPipeline {
         KeepListening.fifteen.store(defaults)
         let archive = RecordingArchive(directory: dir.appendingPathComponent("audio"))
         let audio = FakeSessionAudio(); audio.samples = [Float](repeating: 0.1, count: 8_000)
-        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { EchoPipeline() }, audio: audio, defaults: defaults)
+        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { EchoPipeline() }, audio: audio, defaults: defaults, live: RecordingLiveActivity())
         try await session.start()
         let request = UUID()
         store.request = KeyboardRequest(id: request, field: UUID())

@@ -57,7 +57,7 @@ final class DeliveryReliabilityTests: XCTestCase {
     }
 
     private func session(store: SharedStore, archive: RecordingArchive, audio: FakeSessionAudio, defaults: UserDefaults) -> ListeningSession {
-        ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { FixedPipeline() }, audio: audio, defaults: defaults)
+        ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { FixedPipeline() }, audio: audio, defaults: defaults, live: RecordingLiveActivity())
     }
 
     private func waitUntil(_ condition: @escaping () -> Bool, timeout: TimeInterval = 5) async {
@@ -291,7 +291,7 @@ final class DeliveryReliabilityTests: XCTestCase {
         let store = SharedStore(dir: root.appendingPathComponent("shared"))
         let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
         let audio = FakeSessionAudio(); audio.samples = speech
-        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: pipeline, audio: audio, defaults: defaults)
+        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: pipeline, audio: audio, defaults: defaults, live: RecordingLiveActivity())
         var s = store.session; s.listening = true; store.session = s
         await session.beginForKeyboard()
         let req = try XCTUnwrap(store.request)
@@ -455,7 +455,7 @@ final class DeliveryReliabilityTests: XCTestCase {
         try backdateDeliveryRecord(recording, store: store, by: DeliveryContract.pendingLifetime + 1)
 
         _ = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { FixedPipeline() },
-                             audio: FakeSessionAudio(), defaults: defaults)
+                             audio: FakeSessionAudio(), defaults: defaults, live: RecordingLiveActivity())
         XCTAssertEqual(try archive.recordings(), [], "expired keyboard audio survived app launch")
         XCTAssertNil(store.readDeliveryRecord(recording: recording))
         session.stop()
@@ -472,7 +472,7 @@ final class DeliveryReliabilityTests: XCTestCase {
         let req = UUID()
         store.request = KeyboardRequest(id: req, field: UUID())
         let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { FixedPipeline() },
-                                       audio: audio, defaults: defaults, deliveryLifetime: 0.1)
+                                       audio: audio, defaults: defaults, deliveryLifetime: 0.1, live: RecordingLiveActivity())
         await session.beginDictation(source: .keyboard)
         session.finishDictation()
         await waitUntil { session.state != .processing }
@@ -604,7 +604,7 @@ final class DeliveryReliabilityTests: XCTestCase {
         let store = SharedStore(dir: root.appendingPathComponent("shared"))
         let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
         let audio = FakeSessionAudio(); audio.samples = speech
-        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { nil }, audio: audio, defaults: defaults)
+        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { nil }, audio: audio, defaults: defaults, live: RecordingLiveActivity())
         store.request = KeyboardRequest(id: UUID(), field: UUID())
         await session.beginDictation(source: .keyboard)
         session.finishDictation()
@@ -625,7 +625,7 @@ final class DeliveryReliabilityTests: XCTestCase {
         let store = SharedStore(dir: root.appendingPathComponent("shared"))
         let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
         let audio = FakeSessionAudio(); audio.samples = speech
-        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { BrokenPipeline() }, audio: audio, defaults: defaults)
+        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { BrokenPipeline() }, audio: audio, defaults: defaults, live: RecordingLiveActivity())
         store.request = KeyboardRequest(id: UUID(), field: UUID())
         await session.beginDictation(source: .keyboard)
         session.finishDictation()
@@ -668,7 +668,7 @@ final class DeliveryReliabilityTests: XCTestCase {
         let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
         let audio = FakeSessionAudio(); audio.samples = [Float](repeating: 0, count: count); audio.writeFailed = writeFailed
         let session = ListeningSession(store: SharedStore(dir: root.appendingPathComponent("shared")), archive: archive, copy: { _ in },
-                                       pipeline: { FixedPipeline(cleaned: "") }, audio: audio, defaults: defaults)
+                                       pipeline: { FixedPipeline(cleaned: "") }, audio: audio, defaults: defaults, live: RecordingLiveActivity())
         await session.beginDictation(source: .app)
         XCTAssertEqual(try archive.recordings().count, 1)
         end(session, audio)
@@ -750,7 +750,7 @@ final class DeliveryReliabilityTests: XCTestCase {
         let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
         let audio = FakeSessionAudio(); audio.samples = speech
         let first = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { SlowPipeline(delay: 60_000_000_000) },
-                                     audio: audio, defaults: defaults)
+                                     audio: audio, defaults: defaults, live: RecordingLiveActivity())
         store.request = KeyboardRequest(id: UUID(), field: UUID())
         await first.beginDictation(source: .keyboard)
         first.finishDictation()
@@ -799,7 +799,7 @@ final class DeliveryReliabilityTests: XCTestCase {
         let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
         let audio = FakeSessionAudio(); audio.samples = speech
         let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { SlowPipeline(delay: 9_000_000_000) },
-                                       audio: audio, defaults: defaults)
+                                       audio: audio, defaults: defaults, live: RecordingLiveActivity())
         store.request = KeyboardRequest(id: UUID(), field: UUID())
         await session.beginDictation(source: .keyboard)
         session.finishDictation()
@@ -852,7 +852,7 @@ final class DeliveryReliabilityTests: XCTestCase {
         let defaults = UserDefaults(suiteName: UUID().uuidString)!
         let store = SharedStore(dir: root.appendingPathComponent("shared"))
         let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
-        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { nil }, defaults: defaults)
+        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { nil }, defaults: defaults, live: RecordingLiveActivity())
         await session.recoveryScanned()   // the launch scan would release the acknowledged recording written below
         let live = try addRecording(archive), req = UUID()
         store.writeDeliveryRecord(DeliveryAck(request: req, result: live))
@@ -1269,7 +1269,7 @@ final class ListeningStateTests: XCTestCase {
         let store = SharedStore(dir: root.appendingPathComponent("shared"))
         let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
         let audio = FakeSessionAudio(); audio.samples = speech
-        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: pipeline, audio: audio, defaults: defaults)
+        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: pipeline, audio: audio, defaults: defaults, live: RecordingLiveActivity())
         addTeardownBlock { @MainActor in session.stop() }
         return Rig(store: store, archive: archive, audio: audio, defaults: defaults, session: session)
     }
