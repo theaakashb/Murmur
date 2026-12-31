@@ -102,10 +102,11 @@ enum CleanupPipeline {
         let output = CleanupGuard.restoringNames(cleaned.replacingOccurrences(of: #"[ \t]+\n"#, with: "\n", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines), from: raw)
         if output == raw.trimmingCharacters(in: .whitespacesAndNewlines) { return .cleaned(output) }
         let kept = Set(CleanupText.tokenize(output).map(\.text)), keptLower = Set(kept.map { $0.lowercased() })
-        let raw = CleanupGuard.writingNames(raw, as: output)
-        // Sites and ".js" names ignore case. Other file names and paths must come through exactly.
+        // On both sides: the output may write one mention of a name and leave another as words.
+        let raw = CleanupGuard.writingNames(raw, as: output), said = CleanupGuard.writingNames(output, as: output)
+        // Sites and ".js" names ignore case, and a model may add "www.". Other file names and paths must come through exactly.
         func preserved(_ word: CleanupToken) -> Bool {
-            kept.contains(word.text) || (SpokenNames.ignoresCase(word.lower) && keptLower.contains(word.lower))
+            kept.contains(word.text) || (SpokenNames.ignoresCase(word.lower) && (keptLower.contains(word.lower) || keptLower.contains("www." + word.lower)))
         }
         let rawWords = CleanupText.tokenize(raw).filter { $0.kind == .word }
         // A name a correction takes back ("run check.sh, no wait, run config.sh") may go, as a person's name may;
@@ -127,7 +128,7 @@ enum CleanupPipeline {
         let trusted = trusted && (options.polish || options.professional)
         // Trusted: only a malfunction is held, not an edit. Names are compared word by word: the check above already protects the written ones.
         if trusted {
-            let raw = CleanupGuard.sayingNames(raw, emails: true), judged = CleanupGuard.sayingNames(output, emails: true)
+            let raw = CleanupGuard.sayingNames(raw, emails: true), judged = CleanupGuard.sayingNames(said, emails: true)
             let reason: CleanupFailureReason? = CleanupGuard.words(judged).isEmpty ? .emptyOutput
                 : CleanupGuard.answers(raw: raw, cleaned: judged) ? .answerPattern
                 : Double(output.count) > Double(raw.count) * 2 + 10 ? .lengthRatio
@@ -135,7 +136,7 @@ enum CleanupPipeline {
                 : checksProfessional && options.professional ? CleanupGuard.professionalDrift(raw: raw, cleaned: judged, terms: allowedTerms) : nil
             return reason.map { .rejected(reason: $0) } ?? .cleaned(output)
         }
-        switch CleanupGuard.check(raw: raw, cleaned: CleanupGuard.sayingNames(output, except: raw), options: options, allowedTerms: allowedTerms, soundsLike: soundsLike) {
+        switch CleanupGuard.check(raw: raw, cleaned: CleanupGuard.sayingNames(said, except: raw), options: options, allowedTerms: allowedTerms, soundsLike: soundsLike) {
         case .pass: return .cleaned(output)
         case .fail(let reason): return .rejected(reason: reason)
         }

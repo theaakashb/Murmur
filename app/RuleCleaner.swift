@@ -836,8 +836,8 @@ extension RuleCleaner {
             while !file, lower(last + 1) == "slash", joined(last), joined(last + 1), let w = lower(last + 2), nameWord(w) {
                 name += "/" + t[ws[last + 2]].text; last += 2; path = true
             }
-            // Part of a path that can't be written whole ("slash about us").
-            if joined(start - 1), lower(start - 1) == "slash" { continue }
+            // Part of a longer name that can't be written whole: "slash config dot json", "dot com slash images slash logo dot png", "user underscore settings dot test dot ts".
+            if joined(start - 1), let w = lower(start - 1), ["slash", "dot", "underscore", "dash", "hyphen"].contains(w) { continue }
             // "name at the rate gmail dot com" is an email address. With a path it is a site: "look at example dot com slash pricing".
             if site, ["rate", "sign"].contains(before) || (before == "at" && !path) { continue }
             let led = before.map { (file && fileVerbs.contains($0)) || (site && siteVerbs.contains($0)) } == true
@@ -846,11 +846,14 @@ extension RuleCleaner {
             // Without a verb, a content word before it may belong to the name: "cedar lake dot com slash docs" is not "lake.com/docs".
             let whole = lower(start - 1).map { !joined(start - 1) || CleanupLexicon.grammarWords.contains($0) || CleanupText.hesitations.contains($0) || nameStops.contains($0) } ?? true
             guard led || named || (whole && (several || (path && segs.last != "net"))) else { continue }
-            if !named, joined(last), let next = lower(last + 1), !afterName.contains(next) { continue }
+            if !named, joined(last), let next = lower(last + 1), !afterName.contains(next),
+               !(next == "new" && ["line", "paragraph"].contains(lower(last + 2))) { continue }
             edits.append((start, last, name)); k = last + 1
         }
         var out = t
         for e in edits.reversed() { out.replaceSubrange(ws[e.from]...ws[e.to], with: [CleanupToken(kind: .word, text: e.text)]) }
-        return CleanupText.render(out)
+        // Another mention of a written name is the same name: "go to example dot com, I heard example dot com is cheaper".
+        let written = CleanupText.render(out)
+        return CleanupGuard.writingNames(written, as: written)
     }
 }

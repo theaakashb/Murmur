@@ -1097,6 +1097,7 @@ extension ProcessingChecks {
                 if !guarded {
                     accepted += [("she runs three sixty dot com", "She runs 360.com."), ("the coupon is on macy's dot com", "The coupon is on macys.com."),
                                  ("open the file called budget twenty twenty six dot xlsx", "Open the file called Budget 2026.xlsx."),
+                                 ("visit cedar dot com today", "Visit www.cedar.com today."),
                                  ("the config lives in ts config dot json", "The configuration lives in ts config.json."),
                                  ("my email is jane at the rate example dot com", "My email is jane@example.com.")]
                 }
@@ -1105,6 +1106,13 @@ extension ProcessingChecks {
                              ("please create a new dot swift file for the settings", "Please create a new .swift file for the settings."),
                              ("delete all dot log files in the folder", "Delete all .log files in the folder."),
                              ("um the file is report five dot xlsx and it is big", "The file is Report 5.xlsx, and it is big."),
+                             ("the logo is at cedar dot com slash images slash logo dot png", "The logo is at cedar.com/images/logo.png."),
+                             // One mention written, another left as words, and a hyphen after a name.
+                             ("um visit cedar dot com and tell me if the cedar dot com prices went up", "Visit cedar.com and tell me if the cedar dot com prices went up."),
+                             ("tell dana that cedar dot com is up and cedar dot com is cheap", "Tell Dana that cedar.com is up and cedar dot com is cheap."),
+                             ("we have a node dot js based server and it is slow", "We have a Node.js-based server, and it is slow."),
+                             ("we have a Node.js based server and it is slow", "We have a Node.js-based server, and it is slow."),
+                             ("visit cedar dot com or email sam at the rate cedar dot com", "Visit cedar.com or email sam@cedar.com."),
                              ("open two dot pdf and read it", "Open 2.pdf and read it."), ("the file is five.xlsx now", "The file is 5.xlsx now."),
                              ("open logs slash five slash server dot log", "Open logs/5/server.log."),
                              ("the config is in settings dot json", "The config is in settings.json."),
@@ -1138,6 +1146,10 @@ extension ProcessingChecks {
         }
         try p.deleteEntry(id: boost.id)
         settings.options = CleanupOptions(fillers: true, punctuation: true, spoken: true); try p.update(settings, persist: false)
+        for raw in ["um go to cedar dot com and uh check the prices because i heard cedar dot com is cheaper", "um open config.json and uh tell dana the config dot json file is final"] {
+            let r = p.process(raw)
+            check(r.fallback == nil && !text(r).contains("um ") && !text(r).contains("uh ") && !text(r).contains("dot"), "a repeated name keeps the local cleanup: \(text(r))")
+        }
         for (raw, name) in [("look at docs dot example dot com slash setup", "docs.example.com/setup"), ("look at docs dot example dot com", "docs dot example dot com"), ("jane at the rate mail dot example dot com", "mail dot example dot com"),
                             ("look at sample dot test dot ts", "sample.test.ts"), ("look at check dot sh", "check.sh")] {
             check(text(p.process(raw)).contains(name), "after at, a name is written whole or not at all: \(raw) -> \(text(p.process(raw)))")

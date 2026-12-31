@@ -1236,6 +1236,12 @@ struct ThrowingCleaner: Cleaner {
             ("the logo is in assets slash logo dot svg", "the logo is in assets/logo.svg"),
             ("the page is example dot com slash pricing", "the page is example.com/pricing"),
             ("um app slash check dot sh is broken", "um app/check.sh is broken"),
+            // A name written once is written every time, but never inside an email address.
+            ("go to example dot com because example dot com is cheaper", "go to example.com because example.com is cheaper"),
+            ("visit example dot com or mail sam at the rate example dot com", "visit example.com or mail sam at the rate example dot com"),
+            ("run check dot sh new line then stop", "run check.sh new line then stop"),
+            ("the logo is at cedar dot com slash images slash logo dot png", "the logo is at cedar dot com slash images slash logo dot png"),
+            ("source slash user underscore settings dot test dot ts", "source slash user underscore settings dot test dot ts"),
             // Written whole or not at all: a longer name, a number, a folder or a page of several words.
             ("open two dot pdf", "open two dot pdf"),
             ("the file is report five dot xlsx", "the file is report five dot xlsx"),
@@ -1392,6 +1398,8 @@ struct ThrowingCleaner: Cleaner {
         if CleanupText.render(dottedTokens) != dotted { failures.append("file name: tokenizer round trip \(CleanupText.render(dottedTokens))") }
         let written = dottedTokens.filter { $0.kind == .word && SpokenNames.isWritten($0.text) }.map(\.text)
         if written != ["Node.js", "gmail.com", "www.example.com"] { failures.append("file name: tokenizer written words \(written)") }
+        for (joined, name) in [("Node.js-based", "Node.js"), ("Node.js/Express", "Node.js"), ("example.com/docs-old", "example.com/docs-old"), ("cedar-lake.com", "cedar-lake.com")]
+        where CleanupText.tokenize("a \(joined) b").filter({ $0.kind == .word })[1].text != name { failures.append("file name: \(joined) is not read as \(name)") }
         // Local rules keep a written name's case at a sentence start and pass their own guard.
         let local = CleanupOptions(fillers: true, corrections: true, punctuation: true, spoken: true)
         for (raw, want) in [("check.sh is broken", "check.sh is broken"), ("um check.sh is broken", "check.sh is broken"), (".env is missing", ".env is missing"),

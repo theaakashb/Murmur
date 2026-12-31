@@ -483,7 +483,7 @@ enum CleanupGuard {
 
     private static let endings = SpokenNames.endings.sorted().joined(separator: "|")
     /// A written file name, path or site ("app/check.sh", "example.com/pricing", "example.com.au", ".net").
-    private static let namePattern = try! NSRegularExpression(pattern: "(?i)(?<![\\w.])(?:[\\w-]+/)*[\\w-]*(?:\\.[\\w-]+)*\\.(?:\(endings))\\b(?:\\.[a-z]{2}\\b)?(?:/[\\w-]+)*")
+    private static let namePattern = try! NSRegularExpression(pattern: "(?i)(?<![\\w.])(?:[\\w-]+/)*[\\w-]*(?:\\.[\\w-]+)*\\.(?:\(endings))\\b(?:\\.[a-z]{2}\\b)?(?:/[\\w-]+(?:\\.[\\w-]+)*)*")
     private static let nameMark = try! NSRegularExpression(pattern: "(?i) ?\\b(?:dot|slash|dash|hyphen|underscore) |[./_-]")
 
     /// The names in `s` from last to first. An email's domain counts only with `emails`.
@@ -507,7 +507,7 @@ enum CleanupGuard {
                 spoken += mark ?? (afterMark ? "" : " ?") + (digit ?? NSRegularExpression.escapedPattern(for: String(c)))
                 afterMark = mark != nil
             }
-            let pattern = try! NSRegularExpression(pattern: "(?i)(?<![\\w./-])" + spoken + "(?![\\w/-])")
+            let pattern = try! NSRegularExpression(pattern: "(?i)(?<![\\w./-])(?<!at the rate )(?<!at sign )" + spoken + "(?![\\w/-])")
             var out = text
             for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
                 let range = Range(match.range, in: text)!, said = String(text[range])

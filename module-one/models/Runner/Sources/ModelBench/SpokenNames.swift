@@ -26,7 +26,12 @@ enum SpokenNames {
     static func nameEnd(_ chars: [Character], _ i: Int) -> Int? {
         var j = i
         while j < chars.count, isNameChar(chars[j]) || ((chars[j] == "." || chars[j] == "/") && j + 1 < chars.count && isNameChar(chars[j + 1])) { j += 1 }
-        return j > i && isWritten(String(chars[i..<j])) ? j : nil
+        // What a "-" or "/" adds after the ending is not part of the name: "Node.js-based", "Node.js/Express".
+        while j > i, !isWritten(String(chars[i..<j])) {
+            guard let cut = chars[i..<j].lastIndex(where: { $0 == "-" || $0 == "/" }) else { return nil }
+            j = cut
+        }
+        return j > i ? j : nil
     }
 
     /// "check.sh", "app/check.sh", "example.com/pricing", ".gitignore".
@@ -36,6 +41,8 @@ enum SpokenNames {
         if lower.hasPrefix("."), dotFiles.contains(where: { $0.joined() == lower.dropFirst() }) { return true }
         guard let host = lower.split(separator: "/").last(where: { $0.contains(".") }), host.first != "." || host.dropFirst().contains(".") else { return false }
         guard let last = host.split(separator: ".").last, host.split(separator: ".").count >= 2 else { return false }
+        // Only a site has a path after it.
+        guard lower.hasSuffix(host) || domainEndings.contains(String(last)) else { return false }
         return endings.contains(String(last)) && !host.split(separator: ".").contains(where: \.isEmpty)
     }
 }
