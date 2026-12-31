@@ -30,7 +30,7 @@ final class LockInsertTests: XCTestCase {
         let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
         let audio = FakeSessionAudio(); audio.samples = speech
         let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { LockPipeline(delay: delay) },
-                                       audio: audio, defaults: defaults)
+                                       audio: audio, defaults: defaults, live: RecordingLiveActivity())
         addTeardownBlock { @MainActor in session.stop() }
         try await session.start()
         return Rig(store: store, archive: archive, audio: audio, session: session)

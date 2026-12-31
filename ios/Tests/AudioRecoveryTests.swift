@@ -57,7 +57,7 @@ final class WaveformIPCTests: XCTestCase {
         let audio = SpySessionAudio()
         let box = NoteBox()
         let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { AudioFakePipeline() },
-                                       audio: audio, defaults: defaults, postNote: { box.notes.append($0) })
+                                       audio: audio, defaults: defaults, live: RecordingLiveActivity(), postNote: { box.notes.append($0) })
         addTeardownBlock { @MainActor in session.stop() }
         return Rig(store: store, audio: audio, session: session, noteBox: box)
     }

@@ -46,7 +46,7 @@ struct SavedRecording: Identifiable {
 final class ListeningSession: ObservableObject {
     enum State: Equatable { case off, listening, dictating, processing }
 
-    static let shared = ListeningSession(store: SharedStore(), archive: RecordingArchive(directory: AppEnv.recordings), history: HistoryManager.shared, speech: .shared)
+    static let shared = ListeningSession(store: SharedStore(), archive: RecordingArchive(directory: AppEnv.recordings), history: HistoryManager.shared, live: LiveActivityController(), speech: .shared)
     /// 0.3 seconds. A recording with fewer samples is too short to turn into text.
     static let minimumSamples = 4_800
 
@@ -126,7 +126,7 @@ final class ListeningSession: ObservableObject {
          audio: (any SessionAudio)? = nil,
          defaults: UserDefaults = .standard,
          deliveryLifetime: TimeInterval = DeliveryContract.pendingLifetime,
-         live: (any LiveActivityDriving)? = nil,
+         live: any LiveActivityDriving,   // no default: a test that forgets its double would wait on ActivityKit
          coldStartEnabled: @escaping () -> Bool = { ColdStartFeature.isEnabled() },
          postNote: @escaping (String) -> Void = Darwin.post,
          background: BackgroundActivity = .app,
@@ -140,7 +140,7 @@ final class ListeningSession: ObservableObject {
         self.controlCheckGrace = controlCheckGrace
         let wasRecording = store.session.dictating
         self.archive = archive
-        self.live = live ?? LiveActivityController()
+        self.live = live
         self.speech = speech
         self.speechReadiness = speech?.state.readiness ?? .unavailable
         self.defaults = defaults

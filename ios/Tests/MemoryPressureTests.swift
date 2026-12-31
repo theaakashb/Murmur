@@ -207,7 +207,7 @@ final class MemoryPressureTests: XCTestCase {
         let store = SharedStore(dir: root.appendingPathComponent("shared"))
         let archive = RecordingArchive(directory: root.appendingPathComponent("audio"))
         let audio = FakeSessionAudio(); audio.samples = [Float](repeating: 0.1, count: 8_000)
-        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { CancelledLoadPipeline() }, audio: audio, defaults: defaults)
+        let session = ListeningSession(store: store, archive: archive, copy: { _ in }, pipeline: { CancelledLoadPipeline() }, audio: audio, defaults: defaults, live: RecordingLiveActivity())
         store.request = KeyboardRequest(id: UUID(), field: UUID())
         await session.beginDictation(source: .keyboard)
         session.finishDictation()
