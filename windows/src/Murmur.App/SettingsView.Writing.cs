@@ -282,45 +282,10 @@ internal sealed partial class SettingsView
             page.Children.Add(new Border { Height = 1, Style = MurmurStyle.Style("MurmurRuleLine") });
         }
 
-        IReadOnlyList<DictionarySuggestion> suggestions = [];
-        try
-        {
-            suggestions = DictionarySuggestions.Find((List<(string, string)>)[.. s.History.Entries().Where(h => h.EditOriginal == null).Select(h => (h.RawText, h.FinalText))],
-                processing.Dictionary.Entries, new HashSet<string>(s.Settings.Get(Prefs.DismissedSuggestions)), Lexicon.English.IsCommonWord);
-        }
-        catch (Exception) { /* History unreadable: no suggestions */ }
-        if (suggestions.Count > 0)
-        {
-            Heading("Suggested");
-            page.Children.Add(Caption("Words Murmur keeps hearing that aren't in your dictionary. Fix the spelling if needed, then add it.", 0));
-            page.Children.Add(new Border { Height = 1, Margin = new Thickness(0, 8, 0, 0), Style = MurmurStyle.Style("MurmurRuleLine") });
-            foreach (var item in suggestions)
-            {
-                var it = item;
-                var spelling = Box("Spelling", it.Preferred, "", _ => { });
-                var detail = MurmurStyle.Text($"Heard as {string.Join(", ", it.Heard)} · {it.Dictations} dictations", "MurmurCaption");
-                var addSuggestion = Btn("Add", () =>
-                {
-                    var word = spelling.Text.Trim();
-                    if (word.Length == 0) return;
-                    try
-                    {
-                        var heardForms = DictionarySuggestions.StoredHeard(it.Heard.Where(h => TermText.Fold(h) != TermText.Fold(word)), word, Lexicon.English.IsKnownName);
-                        if (processing.Dictionary.Entries.FirstOrDefault(e => TermText.Fold(e.Preferred) == TermText.Fold(word)) is { } existing)
-                            processing.UpdateEntry(existing.Id, existing.Preferred, string.Join(", ", existing.Variants.Concat(heardForms.Where(h => !existing.Variants.Any(v => TermText.Fold(v) == TermText.Fold(h))))), existing.Enabled);
-                        else processing.AddEntry(word, string.Join(", ", heardForms));
-                        Render(dictionaryPage, RenderDictionary);
-                    }
-                    catch (StoreError ex) { message.Text = ex.Message; }
-                }, "Add " + it.Preferred);
-                var dismiss = Btn("Dismiss", () => { s.Settings.Set(Prefs.DismissedSuggestions, (List<string>)[.. s.Settings.Get(Prefs.DismissedSuggestions), .. it.Heard.Select(TermText.Fold)]); Render(dictionaryPage, RenderDictionary); }, "Dismiss " + it.Heard[0], plain: true);
-                var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center, Children = { addSuggestion, dismiss } };
-                var row = new Grid { MinHeight = 72, ColumnSpacing = 12, ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } }, Children = { new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center, Children = { spelling, detail } }, buttons } };
-                Grid.SetColumn(buttons, 1);
-                page.Children.Add(row);
-                page.Children.Add(new Border { Height = 1, Style = MurmurStyle.Style("MurmurRuleLine") });
-            }
-        }
+        suggestionsAt = page.Children.Count; suggestionRows = 0; spellingTyped = false;
+        if (suggestionsFrom != s.History) suggestions = []; // Delete All or Restore replaced History
+        ShowSuggestions(processing, message);
+        FindSuggestions(processing, message);
 
         var blocked = processing.Ledger.Blocked;
         if (blocked.Count > 0)
@@ -350,6 +315,98 @@ internal sealed partial class SettingsView
         reset.Margin = new Thickness(0, 16, 0, 0); reset.HorizontalAlignment = HorizontalAlignment.Left;
         page.Children.Add(Caption("“Heard as” forms are always replaced. With cleanup on, sound-alikes get fixed too. Edits save immediately.", 16));
         page.Children.Add(reset);
+    }
+
+    // ---- Dictionary suggestions ----
+
+    IReadOnlyList<DictionarySuggestion> suggestions = [];
+    HistoryRouter<HistoryEntry>? suggestionsFrom;
+    int suggestionsAt, suggestionRows;
+    bool spellingTyped;
+    volatile int suggestionCheck;
+    readonly Lock suggestionGate = new();
+
+    /// <summary>Compares all of History off the UI thread, which takes seconds when it is long, and shows what it found once it is ready.</summary>
+    void FindSuggestions(ProcessingCoordinator processing, TextBlock message)
+    {
+        int check = ++suggestionCheck;
+        var history = s.History;
+        List<(string, string)> said = [];
+        // Read here, as every page does: a read beside a save can fail and move a good entry to "unreadable".
+        try { said = [.. history.Entries().Where(h => h.EditOriginal == null).Select(h => (h.RawText, h.FinalText))]; }
+        catch (Exception) { /* History unreadable: no suggestions */ }
+        var entries = processing.Dictionary.Entries;
+        var dismissed = new HashSet<string>(s.Settings.Get(Prefs.DismissedSuggestions));
+        _ = Task.Run(() =>
+        {
+            IReadOnlyList<DictionarySuggestion> found = [];
+            lock (suggestionGate) // one at a time: each change to the dictionary starts another
+            {
+                if (check != suggestionCheck) return;
+                try { found = DictionarySuggestions.Find(said, entries, dismissed, Lexicon.English.IsCommonWord); }
+                catch (Exception) { /* no suggestions */ }
+            }
+            s.UI.TryEnqueue(() =>
+            {
+                // A spelling being typed stays: the next change to the page brings the new list.
+                if (check != suggestionCheck || history != s.History || spellingTyped || found.SequenceEqual(suggestions)) return;
+                suggestions = found;
+                suggestionsFrom = history;
+                ShowSuggestions(processing, message);
+            });
+        });
+    }
+
+    /// <summary>Added or dismissed: it goes at once, before History has been compared again.</summary>
+    void Drop(DictionarySuggestion item)
+    {
+        suggestions = [.. suggestions.Where(x => !x.Equals(item))];
+        Render(dictionaryPage, RenderDictionary);
+    }
+
+    /// <summary>Replaces only the suggestion rows, so text typed elsewhere on the page stays.</summary>
+    void ShowSuggestions(ProcessingCoordinator processing, TextBlock message)
+    {
+        for (; suggestionRows > 0; suggestionRows--) dictionaryPage.Children.RemoveAt(suggestionsAt);
+        if (suggestions.Count == 0) return;
+        var saved = page;
+        page = dictionaryPage;
+        int end = page.Children.Count;
+        try
+        {
+            Heading("Suggested");
+            page.Children.Add(Caption("Words Murmur keeps hearing that aren't in your dictionary. Fix the spelling if needed, then add it.", 0));
+            page.Children.Add(new Border { Height = 1, Margin = new Thickness(0, 8, 0, 0), Style = MurmurStyle.Style("MurmurRuleLine") });
+            foreach (var item in suggestions)
+            {
+                var it = item;
+                var spelling = Box("Spelling", it.Preferred, "", v => spellingTyped |= v != it.Preferred);
+                var detail = MurmurStyle.Text($"Heard as {string.Join(", ", it.Heard)} · {it.Dictations} dictations", "MurmurCaption");
+                var addSuggestion = Btn("Add", () =>
+                {
+                    var word = spelling.Text.Trim();
+                    if (word.Length == 0) return;
+                    try
+                    {
+                        var heardForms = DictionarySuggestions.StoredHeard(it.Heard.Where(h => TermText.Fold(h) != TermText.Fold(word)), word, Lexicon.English.IsKnownName);
+                        if (processing.Dictionary.Entries.FirstOrDefault(e => TermText.Fold(e.Preferred) == TermText.Fold(word)) is { } existing)
+                            processing.UpdateEntry(existing.Id, existing.Preferred, string.Join(", ", existing.Variants.Concat(heardForms.Where(h => !existing.Variants.Any(v => TermText.Fold(v) == TermText.Fold(h))))), existing.Enabled);
+                        else processing.AddEntry(word, string.Join(", ", heardForms));
+                        Drop(it);
+                    }
+                    catch (StoreError ex) { message.Text = ex.Message; }
+                }, "Add " + it.Preferred);
+                var dismiss = Btn("Dismiss", () => { s.Settings.Set(Prefs.DismissedSuggestions, (List<string>)[.. s.Settings.Get(Prefs.DismissedSuggestions), .. it.Heard.Select(TermText.Fold)]); Drop(it); }, "Dismiss " + it.Heard[0], plain: true);
+                var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center, Children = { addSuggestion, dismiss } };
+                var row = new Grid { MinHeight = 72, ColumnSpacing = 12, ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } }, Children = { new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center, Children = { spelling, detail } }, buttons } };
+                Grid.SetColumn(buttons, 1);
+                page.Children.Add(row);
+                page.Children.Add(new Border { Height = 1, Style = MurmurStyle.Style("MurmurRuleLine") });
+            }
+            suggestionRows = page.Children.Count - end;
+            for (int i = 0; i < suggestionRows; i++) page.Children.Move((uint)(end + i), (uint)(suggestionsAt + i));
+        }
+        finally { page = saved; }
     }
 
     async Task ResetLearned(ProcessingCoordinator processing, TextBlock message)
