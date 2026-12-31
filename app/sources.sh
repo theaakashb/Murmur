@@ -1,11 +1,6 @@
-# Source lists for build.sh, check_ui.sh and check.sh. Source this file; it sets project_root, SDKROOT and app_sources.
+# Source lists for build.sh, check_ui.sh and check.sh. Source this file; it sets project_root, swift_target and app_sources.
 project_root="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && pwd)"
-# The Command Line Tools' macOS 27 SDK needs a SwiftUI macro plugin they do not ship; use their
-# macOS 26 SDK when it is installed. Set SDKROOT to choose another SDK.
-if command -v xcrun >/dev/null 2>&1; then
-  sdk26="$(dirname "$(xcrun --show-sdk-path)")/MacOSX26.sdk"
-  if [ -z "${SDKROOT:-}" ] && [ -d "$sdk26" ]; then export SDKROOT="$sdk26"; fi
-fi
+# The app needs the macOS 27.3 SDK from Xcode 27.3 or later: the Command Line Tools ship no SwiftUI macro plugin.
 # The deployment target for build.sh and check_ui.sh (Info.plist's LSMinimumSystemVersion states it too).
 swift_target="arm64-apple-macos14.0"
 # The app is every Swift file in app/ except entry points: main.swift and the standalone check_*.swift.

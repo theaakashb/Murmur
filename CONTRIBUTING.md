@@ -4,7 +4,7 @@ This guide is for working on Murmur's source. To install the app, download it fr
 
 ## Requirements
 
-- An Apple Silicon Mac running macOS 14 or later (building needs the macOS 26 SDK), with Xcode Command Line Tools or Xcode and Swift 6.0 or later for the pinned helper package. The app compiles in Swift 5 language mode.
+- An Apple Silicon Mac with Xcode 27.3 or later, which has the macOS 27.3 SDK the app needs and itself needs macOS 26.6 or later. The Command Line Tools alone cannot build the app: they lack a SwiftUI macro plugin. The app still runs on macOS 14 and compiles in Swift 5 language mode.
 - Python 3 for the corpus and model scripts.
 
 ## Build
@@ -62,7 +62,7 @@ app/check.sh cleanup providers    # only these
 app/check.sh --list               # names
 ```
 
-`app/check.sh` holds each check's source list in one table, which is that module's whole dependency set: add a source file there only when a check really needs it, and keep Foundation-only checks free of UI and controller files. Checks whose list includes `app` or files that use AppKit, SwiftUI, CryptoKit or `os` need macOS. `app_updater` needs the Sparkle archive from the app build and prints SKIP without it. The app itself is every `app/*.swift` except `main.swift` and `check_*.swift` (`app/sources.sh`), so a new source file needs no build-script edit. When using Command Line Tools with its macOS 27 SDK, the scripts select its macOS 26 SDK if installed; set `SDKROOT` to choose another.
+`app/check.sh` holds each check's source list in one table, which is that module's whole dependency set: add a source file there only when a check really needs it, and keep Foundation-only checks free of UI and controller files. Checks whose list includes `app` or files that use AppKit, SwiftUI, CryptoKit or `os` need macOS. `app_updater` needs the Sparkle archive from the app build and prints SKIP without it. The app itself is every `app/*.swift` except `main.swift` and `check_*.swift` (`app/sources.sh`), so a new source file needs no build-script edit. The scripts use the selected Xcode's SDK. If `xcode-select -p` prints the Command Line Tools, set `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
 
 Visual fixture (macOS, temporary storage, no capture or insertion). `app/check_ui.sh --help` lists every flag. Always pass `--snapshot PATH` for unattended runs, or the window stays open. Before a release, inspect at least:
 

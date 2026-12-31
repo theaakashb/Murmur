@@ -39,7 +39,6 @@ Cold start (one process launch or first request; n is small):
 ## Reproduce
 
 ```
-export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
 app/tools/build.sh measure_latency   # prints the executable path
 [ML_N=20] [ML_COLD=3] <executable> HELPER_EXECUTABLE PARAKEET_MODEL_DIR [local,apple]
 ```
