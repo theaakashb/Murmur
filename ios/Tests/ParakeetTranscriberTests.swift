@@ -17,13 +17,25 @@ final class ParakeetTranscriberTests: XCTestCase {
         var failNeuralEngineRun = false
         var stallNeuralEngineRun = false
         var failCPULoad = false
+        var failCPURun = false
         var cpuLoadDelay: Duration = .zero
+        private var _neuralEngineLoadHeld = false
+        /// Keeps a Neural Engine load going, as the first one after an install does, until it is set back to false,
+        /// or for 5 s, so that a test fails instead of hanging.
+        var neuralEngineLoadHeld: Bool {
+            get { lock.lock(); defer { lock.unlock() }; return _neuralEngineLoadHeld }
+            set { lock.lock(); _neuralEngineLoadHeld = newValue; lock.unlock() }
+        }
         var loads: [SpeechCompute] { lock.lock(); defer { lock.unlock() }; return _loads }
         var runs: [SpeechCompute] { lock.lock(); defer { lock.unlock() }; return _runs }
 
         func load(_ compute: SpeechCompute) async throws -> ParakeetTranscriber.Recognize {
             lock.lock(); _loads.append(compute); lock.unlock()
-            if compute == .neuralEngine, failNeuralEngineLoad { throw ANEDenied() }
+            if compute == .neuralEngine {
+                let limit = Date().addingTimeInterval(5)
+                while neuralEngineLoadHeld, Date() < limit { try await Task.sleep(for: .milliseconds(2)) }
+                if failNeuralEngineLoad { throw ANEDenied() }
+            }
             if compute == .cpu {
                 try await Task.sleep(for: cpuLoadDelay)
                 if failCPULoad { throw CPULoadFailed() }
@@ -32,6 +44,7 @@ final class ParakeetTranscriberTests: XCTestCase {
                 lock.lock(); _runs.append(compute); lock.unlock()
                 if compute == .neuralEngine, stallNeuralEngineRun { try await Task.sleep(for: .seconds(3600)) }
                 if compute == .neuralEngine, failNeuralEngineRun { throw ANEDenied() }
+                if compute == .cpu, failCPURun { throw CPULoadFailed() }
                 return "text on \(compute.rawValue)"
             }
         }
@@ -54,8 +67,10 @@ final class ParakeetTranscriberTests: XCTestCase {
         }
     }
 
-    private func make(_ engines: FakeEngines, _ app: AppState, _ lines: Lines, deadline: Double = 60) -> ParakeetTranscriber {
-        ParakeetTranscriber(loadEngine: engines.load, isBackground: { app.background }, log: lines.add, deadline: { _ in deadline })
+    /// `cache` is warm unless a test is about the first load of an install.
+    private func make(_ engines: FakeEngines, _ app: AppState, _ lines: Lines, deadline: Double = 60,
+                      cache: NeuralEngineCache = .assumedWarm) -> ParakeetTranscriber {
+        ParakeetTranscriber(cache: cache, loadEngine: engines.load, isBackground: { app.background }, log: lines.add, deadline: { _ in deadline })
     }
 
     func testComputeUnitsPerProcessor() {
@@ -190,7 +205,7 @@ final class ParakeetTranscriberTests: XCTestCase {
     func testCPUFailureIsNotRetried() async throws {
         let engines = FakeEngines(), lines = Lines()
         engines.failNeuralEngineLoad = true
-        let failing = ParakeetTranscriber(loadEngine: { compute in
+        let failing = ParakeetTranscriber(cache: .assumedWarm, loadEngine: { compute in
             _ = try await engines.load(compute)
             return { _ in throw ANEDenied() }
         }, isBackground: { false }, log: lines.add)
@@ -210,5 +225,123 @@ final class ParakeetTranscriberTests: XCTestCase {
         try await t.load()
         t.unload()
         XCTAssertNil(t.compute)
+    }
+
+    // MARK: The first load of an install
+
+    private func defaults() -> UserDefaults { UserDefaults(suiteName: "ParakeetTranscriberTests-\(UUID().uuidString)")! }
+
+    private func waitUntil(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async {
+        let deadline = Date().addingTimeInterval(10)
+        while !condition() {
+            guard Date() < deadline else { return XCTFail("timed out", file: file, line: line) }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    /// The first Neural Engine load after an install takes 23 s: a dictation finished meanwhile gets its text from the
+    /// CPU before that load ends, and the next one runs on the Neural Engine.
+    @MainActor
+    func testADictationDuringTheFirstLoadGetsItsTextBeforeTheNeuralEngineIsReady() async throws {
+        let engines = FakeEngines(), lines = Lines(), defaults = defaults()
+        engines.neuralEngineLoadHeld = true
+        let cache = NeuralEngineCache.stored(defaults, install: "build 2")
+        let t = make(engines, AppState(background: false), lines, cache: cache)
+        let speech = SpeechModel(loader: SpeechModelLoader(transcriber: t), filesPresent: { true }, downloader: { _ in })
+        let pipeline = LocalDictationPipeline(speech: speech, cleanup: DictationCleanup(cleaner: LlamaCleaner(), modelURL: { nil }))
+
+        let firstText = try await pipeline.run(samples: [Float](repeating: 0, count: 32_000), style: .tidy).raw
+        XCTAssertEqual(firstText, "text on CPU", "the dictation waited for the Neural Engine load")
+        XCTAssertEqual(speech.state, .ready, "a loaded CPU model is ready")
+        XCTAssertFalse(cache.isWarm(), "the Neural Engine load has not finished")
+
+        engines.neuralEngineLoadHeld = false
+        await waitUntil { t.compute == .neuralEngine }
+        let secondText = try await pipeline.run(samples: [0.1], style: .tidy).raw
+        XCTAssertEqual(secondText, "text on Neural Engine")
+        XCTAssertEqual(engines.loads, [.cpu, .neuralEngine])
+        XCTAssertEqual(engines.runs, [.cpu, .neuralEngine], "each dictation ran once")
+        XCTAssertTrue(cache.isWarm())
+        for start in ["speech model: loaded on CPU in ", "speech model: transcribed 2.0 s of audio on CPU in ",
+                      "speech model: loaded on Neural Engine in ", "speech model: transcribed 0.0 s of audio on Neural Engine in "] {
+            XCTAssertEqual(lines.all.filter { $0.hasPrefix(start) }.count, 1, "\(start): \(lines.all)")
+        }
+    }
+
+    /// Later loads of the same install go straight to the Neural Engine; an update or an iOS update starts over.
+    func testOnlyTheFirstLoadOfAnInstallUsesTheCPU() async throws {
+        let defaults = defaults()
+        let first = FakeEngines()
+        let t = make(first, AppState(background: false), Lines(), cache: .stored(defaults, install: "build 1"))
+        try await t.load()
+        await waitUntil { t.compute == .neuralEngine }
+
+        let relaunched = FakeEngines()
+        try await make(relaunched, AppState(background: false), Lines(), cache: .stored(defaults, install: "build 1")).load()
+        XCTAssertEqual(relaunched.loads, [.neuralEngine])
+
+        XCTAssertFalse(NeuralEngineCache.stored(defaults, install: "build 2").isWarm())
+    }
+
+    /// Memory pressure frees the CPU model during the first Neural Engine load: that load does not bring a model back,
+    /// and a dictation started meanwhile waits for it instead of starting another one.
+    func testUnloadDuringTheFirstNeuralEngineLoad() async throws {
+        let engines = FakeEngines(), lines = Lines()
+        engines.neuralEngineLoadHeld = true
+        let t = make(engines, AppState(background: false), lines, cache: .stored(defaults(), install: "build 1"))
+        try await t.load()
+        await waitUntil { engines.loads == [.cpu, .neuralEngine] }
+        t.unload()
+        engines.neuralEngineLoadHeld = false
+        await waitUntil { lines.all.contains { $0.hasSuffix("after the model was freed") } }
+        XCTAssertNil(t.compute, "the late load put a freed model back")
+
+        let other = FakeEngines()
+        other.neuralEngineLoadHeld = true
+        let u = make(other, AppState(background: false), Lines(), cache: .stored(defaults(), install: "build 1"))
+        try await u.load()
+        await waitUntil { other.loads.count == 2 }
+        u.unload()
+        async let reload: Void = u.load()
+        try await Task.sleep(for: .milliseconds(500))
+        other.neuralEngineLoadHeld = false
+        try await reload
+        XCTAssertEqual(u.compute, .neuralEngine)
+        XCTAssertEqual(other.loads, [.cpu, .neuralEngine], "the reload started another load")
+    }
+
+    /// The Neural Engine is refused on the first load: dictations stay on the CPU and the next launch tries again.
+    func testFailedFirstNeuralEngineLoadStaysOnTheCPU() async throws {
+        let engines = FakeEngines(), lines = Lines()
+        engines.failNeuralEngineLoad = true
+        let cache = NeuralEngineCache.stored(defaults(), install: "build 1")
+        let t = make(engines, AppState(background: true), lines, cache: cache)
+        try await t.load()
+        await waitUntil { lines.all.contains { $0.hasPrefix("speech model: Neural Engine load failed (app background): ") && $0.hasSuffix("; staying on CPU") } }
+        let text = try await t.transcribe([0])
+        XCTAssertEqual(text, "text on CPU")
+        XCTAssertFalse(cache.isWarm())
+    }
+
+    /// The CPU cannot load or cannot transcribe on the first load: the dictation still gets its text, from the Neural Engine.
+    func testCPUFailureDuringTheFirstLoadWaitsForTheNeuralEngine() async throws {
+        let noLoad = FakeEngines()
+        noLoad.failCPULoad = true
+        let t = make(noLoad, AppState(background: false), Lines(), cache: .stored(defaults(), install: "build 1"))
+        try await t.load()
+        XCTAssertEqual(noLoad.loads, [.cpu, .neuralEngine])
+        XCTAssertEqual(t.compute, .neuralEngine)
+
+        let noRun = FakeEngines()
+        noRun.failCPURun = true
+        noRun.neuralEngineLoadHeld = true
+        let u = make(noRun, AppState(background: false), Lines(), cache: .stored(defaults(), install: "build 1"))
+        try await u.load()
+        async let text = u.transcribe([0])
+        await waitUntil { noRun.runs == [.cpu] }
+        noRun.neuralEngineLoadHeld = false
+        let result = try await text
+        XCTAssertEqual(result, "text on Neural Engine")
+        XCTAssertEqual(noRun.runs, [.cpu, .neuralEngine])
     }
 }

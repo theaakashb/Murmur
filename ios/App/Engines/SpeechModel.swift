@@ -101,6 +101,7 @@ final class SpeechModel: ObservableObject {
          filesPresent: @escaping () -> Bool = { AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory()) },
          downloader: @escaping @MainActor (_ progress: @escaping @MainActor (Double?) -> Void) async throws -> Void = { progress in
              try await ModelStore.shared.downloadParakeet(onProgress: progress)
+             NeuralEngineCache.stored().noteWarm()   // the download ends by loading each part on the Neural Engine
          }) {
         self.loader = loader
         self.filesPresent = filesPresent
