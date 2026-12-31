@@ -390,8 +390,12 @@ public class WelcomeGuideTests
             Assert.Equal(5, t.Sample.Length); // raw, then Tidy, Natural, Polish, Professional
             // The stored Tidy sample is what Tidy's rules really write.
             Assert.Equal(t.Sample[1], ProcessingCoordinator.LocalRules(t.Sample[0], [], CleanupStyle.Tidy.Options()).Text);
+            // Page three compares the styles, so no two of a sample may read the same.
+            Assert.False(WelcomeGuide.PreviewsMatch(t.Sample[1..]));
             Assert.All(t.Apps, a => Assert.DoesNotContain("iMessage", a));
         }
+        // Tidy keeps the commas and the spoken correction, which Natural resolves.
+        Assert.Equal("Idea, what if the onboarding just asks two questions, no wait, one question first?", GuideText.For(GuideUse.Notes).Sample[1]);
         Assert.DoesNotContain("Mac", GuideText.SayMore);
         Assert.DoesNotContain("macOS", GuideText.MicDenied);
     }
