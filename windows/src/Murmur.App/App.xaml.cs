@@ -105,7 +105,7 @@ public partial class App : Application
 
         // Open at login is opt-in: launch never registers Murmur, and the Settings → Updates toggle decides. A login item an
         // existing user already has stays in the registry and keeps showing as on.
-        Updater = new Updater(Updater.ProductionSource(), () => services.Settings.Get(Prefs.UpdateChecks), () => controller.IsBusy, instance.RunsInAnotherSession, MayQuit);
+        Updater = new Updater(Updater.ProductionSource(), () => services.Settings.Get(Prefs.UpdateChecks), () => controller.IsBusy, instance.RunsInAnotherSession, MayQuit, () => controller.Meetings.Shutdown());
         Updater.UpdateReady += version => TestEvents.Emit("update-ready", ("version", version));
         Updater.Start();
 

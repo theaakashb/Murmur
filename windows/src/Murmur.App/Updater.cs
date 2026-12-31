@@ -14,6 +14,7 @@ internal sealed class Updater : IDisposable
 
     readonly UpdateManager manager;
     readonly Func<bool> enabled, busy, runsElsewhere, mayQuit;
+    readonly Action beforeRestart;
     readonly Timer timer;
     readonly SemaphoreSlim gate = new(1, 1);
     VelopackAsset? ready;
@@ -26,10 +27,11 @@ internal sealed class Updater : IDisposable
     /// <param name="source">GitHub in production; a local folder in tests (MURMUR_UPDATE_FEED).</param>
     /// <param name="runsElsewhere">Whether this user runs Murmur in another Windows session: applying an update would end that one too.</param>
     /// <param name="mayQuit">Asks when a restart would lose a meeting, as Quit does.</param>
-    public Updater(IUpdateSource source, Func<bool> enabled, Func<bool> busy, Func<bool> runsElsewhere, Func<bool> mayQuit)
+    /// <param name="beforeRestart">Stops and saves a meeting being recorded: the restart ends the process without the app's own quit.</param>
+    public Updater(IUpdateSource source, Func<bool> enabled, Func<bool> busy, Func<bool> runsElsewhere, Func<bool> mayQuit, Action beforeRestart)
     {
         manager = new UpdateManager(source);
-        this.enabled = enabled; this.busy = busy; this.runsElsewhere = runsElsewhere; this.mayQuit = mayQuit;
+        this.enabled = enabled; this.busy = busy; this.runsElsewhere = runsElsewhere; this.mayQuit = mayQuit; this.beforeRestart = beforeRestart;
         timer = new Timer(_ => _ = CheckAsync(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
@@ -70,6 +72,7 @@ internal sealed class Updater : IDisposable
         if (busy()) return "Finish dictation or meeting recording before updating.";
         if (runsElsewhere()) return "Murmur is also open in another Windows session. Quit it there before updating.";
         if (!mayQuit()) return null;
+        beforeRestart();
         manager.ApplyUpdatesAndRestart(ready);
         return null;
     }
