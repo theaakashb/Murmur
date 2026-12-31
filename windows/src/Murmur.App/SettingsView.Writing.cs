@@ -360,7 +360,7 @@ internal sealed partial class SettingsView
     /// <summary>Added or dismissed: it goes at once, before History has been compared again.</summary>
     void Drop(DictionarySuggestion item)
     {
-        suggestions = [.. suggestions.Where(x => !x.Equals(item))];
+        suggestions = suggestions.Where(x => !x.Equals(item)).ToList();
         Render(dictionaryPage, RenderDictionary);
     }
 
