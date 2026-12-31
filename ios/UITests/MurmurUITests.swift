@@ -256,6 +256,27 @@ final class MurmurUITests: XCTestCase {
         }
     }
 
+    /// A dictation that gave its text but is missing from History is not called a recording without text, on Home or in the list.
+    func testHomeTellsDictationsMissingFromHistoryApart() {
+        for size in ["L", "AccessibilityXXXL"] {
+            for (missing, label) in [("1", "1 recording without text, 1 not in History"), ("2", "2 dictations not in History")] {
+                let app = launch(onboarded: true, extra: ["-recordings", "2", "-notinhistory", missing, "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory" + size])
+                let line = app.buttons["recordingsWithoutText"]
+                let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: line)
+                XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 10), .completed, "\(size): \(label)")
+                shot("home-not-in-history-\(missing)-\(size)")
+                for _ in 0..<4 where !line.isHittable || line.frame.maxY > app.tabBars.firstMatch.frame.minY { app.swipeUp() }
+                line.tap()
+                let first = app.descendants(matching: .any).matching(identifier: "recording").firstMatch
+                XCTAssertTrue(first.waitForExistence(timeout: 5))
+                XCTAssertTrue(first.label.contains("4 seconds, not in History"), first.label)
+                XCTAssertFalse(app.staticTexts["Recordings without text"].exists)
+                shot("recordings-not-in-history-\(missing)-\(size)")
+                app.terminate()
+            }
+        }
+    }
+
     /// The line is gone while a dictation is recorded or written down, and never shown with nothing to recover.
     func testHomeHidesTheRecordingsLineWhileBusy() {
         for state in ["recording", "processing"] {

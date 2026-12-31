@@ -117,7 +117,7 @@ struct HomeView: View {
                     if !session.recoverable.isEmpty {
                         Button { showingRecordings = true } label: {
                             HStack(spacing: 6) {
-                                Text(RecordingsWording.line(session.recoverable.count)).font(Fonts.body(14)).multilineTextAlignment(.center)
+                                Text(RecordingsWording.line(session.recoverable, notInHistory: session.notInHistory)).font(Fonts.body(14)).multilineTextAlignment(.center)
                                 Image(systemName: "chevron.right").font(.caption2).accessibilityHidden(true)
                             }.foregroundStyle(Palette.muted).frame(minHeight: 44).contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityIdentifier("recordingsWithoutText")
@@ -169,6 +169,16 @@ struct HomeView: View {
 
 enum RecordingsWording {
     static func line(_ count: Int) -> String { "\(count) \(count == 1 ? "recording" : "recordings") without text" }
+    /// Home's one line. A dictation missing from History did give its text, so it is never counted as without text.
+    static func line(_ recordings: [UUID], notInHistory: Set<UUID>) -> String {
+        let missing = recordings.filter(notInHistory.contains).count, withoutText = recordings.count - missing
+        if missing == 0 { return line(withoutText) }
+        if withoutText == 0 { return "\(missing) \(missing == 1 ? "dictation" : "dictations") not in History" }
+        return line(withoutText) + ", \(missing) not in History"
+    }
+    static func detail(_ r: SavedRecording) -> String {
+        length(r.seconds) + (r.incomplete ? ", incomplete" : "") + (r.notInHistory ? ", not in History" : "")
+    }
     static func length(_ seconds: Double) -> String {
         seconds < 1 ? "Under 1 second" : Duration.seconds(seconds.rounded()).formatted(.units(allowed: [.minutes, .seconds], width: .wide))
     }
@@ -182,13 +192,13 @@ private struct RecordingsView: View {
         let busy = session.state == .dictating || session.state == .processing
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Header("Recordings without text").padding(.bottom, 12)
+                Header(session.notInHistory.isEmpty ? "Recordings without text" : "Recordings").padding(.bottom, 12)
                 ForEach(session.savedRecordings()) { recording in
                     let time = recording.at.formatted(date: .abbreviated, time: .shortened)
                     VStack(alignment: .leading, spacing: 6) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(time).font(Fonts.body(16)).foregroundStyle(Palette.ink)
-                            Text(RecordingsWording.length(recording.seconds) + (recording.incomplete ? ", incomplete" : "")).font(Fonts.body(13)).foregroundStyle(Palette.muted)
+                            Text(RecordingsWording.detail(recording)).font(Fonts.body(13)).foregroundStyle(Palette.muted)
                         }.accessibilityElement(children: .combine).accessibilityIdentifier("recording")
                         HStack(spacing: 24) {
                             Button("Recover") { session.retryRecording(recording.id); dismiss() }

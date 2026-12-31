@@ -27,9 +27,11 @@ enum KeyboardSeed {
             }
         }
         // `-recordings N`: N recordings without text, newest first 4, 8, 12… seconds long, and an engine that gives them text.
+        // `-notinhistory M`: the newest M of them did give their text, but History could not be saved.
         try? FileManager.default.removeItem(at: AppEnv.recordings)
         if let i = args.firstIndex(of: "-recordings"), args.indices.contains(i + 1), let count = Int(args[i + 1]) {
-            seedRecordings(count)
+            let missing = args.firstIndex(of: "-notinhistory").flatMap { args.indices.contains($0 + 1) ? Int(args[$0 + 1]) : nil } ?? 0
+            seedRecordings(count, notInHistory: missing)
             DictationPipelines.current = RecoveredPipeline()
         }
         guard let i = args.firstIndex(of: "-kbseed"), args.indices.contains(i + 1) else { return }
@@ -44,13 +46,14 @@ enum KeyboardSeed {
         func run(samples: [Float], style: Style) async throws -> DictationResult { DictationResult(raw: shortText, cleaned: shortText, style: style) }
     }
 
-    @MainActor private static func seedRecordings(_ count: Int) {
+    @MainActor private static func seedRecordings(_ count: Int, notInHistory: Int) {
         let archive = RecordingArchive(directory: AppEnv.recordings)
         for n in 0..<count {
             guard let (id, file) = try? archive.create() else { continue }
             try? file.write(contentsOf: Data(count: (n + 1) * 4 * Int(MicCapture.sampleRate) * MemoryLayout<Float>.size))
             try? file.close()
             try? archive.markComplete(id)
+            if n < notInHistory { try? archive.markNotInHistory(id) }
             try? FileManager.default.setAttributes([.creationDate: Date().addingTimeInterval(Double(-n) * 3_600)], ofItemAtPath: archive.path(id).path)
         }
         ListeningSession.shared.refreshRecovery()

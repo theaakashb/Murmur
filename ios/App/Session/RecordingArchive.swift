@@ -27,6 +27,10 @@ final class RecordingArchive {
     func markComplete(_ id: UUID) throws {
         if isIncomplete(id) { try FileManager.default.removeItem(at: marker(id)) }
     }
+    private func historyMarker(_ id: UUID) -> URL { directory.appendingPathComponent(id.uuidString).appendingPathExtension("not-in-history") }
+    /// The recording's text was handed over, but its History entry could not be written: the audio stays so Recover can add it.
+    func isNotInHistory(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: historyMarker(id).path) }
+    func markNotInHistory(_ id: UUID) throws { try Data().write(to: historyMarker(id)) }
     func path(_ id: UUID) -> URL { directory.appendingPathComponent(id.uuidString).appendingPathExtension("pcm") }
     func recordings() throws -> [UUID] {
         guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
@@ -56,6 +60,7 @@ final class RecordingArchive {
     }
     func discard(_ id: UUID) throws {
         try FileManager.default.removeItem(at: path(id))
+        try? FileManager.default.removeItem(at: historyMarker(id))
         try markComplete(id)
     }
 }

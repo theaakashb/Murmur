@@ -323,6 +323,55 @@ private struct EchoPipeline: DictationPipeline {
         XCTAssertEqual(session.recoverable, [id])
     }
 
+    /// A dictation that was delivered while History could not be saved is not "without text", also after a relaunch,
+    /// and Recover adds its missing entry once History works again.
+    func testDeliveredButUnsavedDictationIsNotCountedAsWithoutText() async throws {
+        for source in [DictationSource.app, .keyboard] {
+            let (store, defaults, dir) = temp()
+            let historyFile = dir.appendingPathComponent("history.json")
+            try Data("not valid json".utf8).write(to: historyFile)
+            let archive = RecordingArchive(directory: dir.appendingPathComponent("audio"))
+            let samples = [Float](repeating: 0.1, count: 8_000)
+            func record() throws -> UUID {
+                let (id, handle) = try archive.create()
+                try samples.withUnsafeBufferPointer { try handle.write(contentsOf: Data(buffer: $0)) }
+                try handle.close(); try archive.markComplete(id)
+                return id
+            }
+            func launch(_ pipeline: DictationPipeline?) -> ListeningSession {
+                ListeningSession(store: store, archive: archive, history: HistoryManager(store: store, defaults: defaults), copy: { _ in },
+                                 pipeline: { pipeline }, audio: FakeSessionAudio(), defaults: defaults)
+            }
+            func line(_ s: ListeningSession) -> String { RecordingsWording.line(s.recoverable, notInHistory: s.notInHistory) }
+
+            let delivered = try record()
+            let first = launch(EchoPipeline())
+            await first.process(samples: samples, source: source, recording: delivered, request: source == .keyboard ? UUID() : nil)
+            XCTAssertEqual(first.lastResult?.cleaned, "Test.")
+            XCTAssertEqual(first.recoverable, [delivered])
+            XCTAssertEqual(line(first), "1 dictation not in History")
+
+            let failed = try record()   // no engine: this one really has no text
+            let second = launch(nil)
+            await second.process(samples: samples, source: source, recording: failed, request: source == .keyboard ? UUID() : nil)
+            XCTAssertEqual(Set(second.recoverable), [delivered, failed])
+            XCTAssertEqual(line(second), "1 recording without text, 1 not in History")
+            XCTAssertEqual(Set(second.savedRecordings().filter(\.notInHistory).map(\.id)), [delivered])
+
+            try FileManager.default.removeItem(at: historyFile)
+            let third = launch(EchoPipeline())
+            await third.recoveryScanned()
+            third.retryRecording(delivered)
+            let deadline = Date().addingTimeInterval(5)
+            while third.state == .processing, Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+            await third.recoveryScanned()
+            XCTAssertEqual(try store.readHistoryChecked().map(\.id), [delivered])
+            XCTAssertEqual(third.recoverable, [failed])
+            XCTAssertEqual(line(third), "1 recording without text")
+            XCTAssertFalse(archive.isNotInHistory(delivered), "the mark outlived its recording")
+        }
+    }
+
     /// The recording being captured is not offered for recovery while it is still being recorded.
     func testRecordingInProgressIsNotOfferedForRecovery() async throws {
         let (store, defaults, dir) = temp()
