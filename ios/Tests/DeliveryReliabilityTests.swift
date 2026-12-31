@@ -1059,6 +1059,52 @@ final class KeyboardDeliveryTests: XCTestCase {
         }
     }
 
+    /// Regression: a Control Center recording that starts while the keyboard waits for the switch keeps its request,
+    /// and is taken over by its own state note.
+    func testARecordingStartedDuringASlowSwitchReadKeepsItsRequest() {
+        let store = tempStore()
+        let old = KeyboardRequest(id: UUID(), field: nil), newer = KeyboardRequest(id: UUID(), field: nil)
+        store.request = old
+        var s = SessionState(); s.listening = true; s.request = old.id; s.updatedAt = Date()
+        store.session = s
+        var reads = 0
+        let model = KeyboardModel(coldStartEnabled: { reads += 1; store.request = newer; return true })
+        let host = FakeKeyboardHost(documentIdentifier: UUID())
+        model.attach(host: host, store: store)
+        XCTAssertEqual(reads, 1)
+        XCTAssertEqual(store.request?.id, newer.id, store.keyboardLog)
+        XCTAssertNil(store.request?.field, store.keyboardLog)
+        XCTAssertEqual(model.phase, .keys, store.keyboardLog)
+        s.request = newer.id; s.dictating = true; s.updatedAt = Date(); store.session = s
+        model.sessionChanged()
+        XCTAssertEqual(model.phase, .talking, store.keyboardLog)
+        XCTAssertEqual(store.request?.id, newer.id)
+        XCTAssertEqual(store.request?.field, host.documentIdentifier)
+    }
+
+    /// The same wait on the way to a saved text: a recording that finished without a field, and one that another
+    /// field took over.
+    func testARecordingStartedWhileSavedTextIsOfferedKeepsItsRequest() {
+        for field in [nil, UUID()] {
+            let store = tempStore()
+            var old = KeyboardRequest(id: UUID(), field: field)
+            if field != nil { old.adopted = true }
+            let newer = KeyboardRequest(id: UUID(), field: nil)
+            store.request = old
+            var answer = DictationResult(raw: "saved words", cleaned: "Saved words.", style: .polish)
+            answer.request = old.id
+            store.pending = answer
+            var reads = 0
+            let model = KeyboardModel(coldStartEnabled: { reads += 1; store.request = newer; return true })
+            let host = FakeKeyboardHost(documentIdentifier: UUID())
+            model.attach(host: host, store: store)
+            XCTAssertEqual(reads, 1, "field \(field != nil)")
+            XCTAssertEqual(store.request?.id, newer.id, "field \(field != nil): \(store.keyboardLog)")
+            XCTAssertNil(store.request?.field, "field \(field != nil): \(store.keyboardLog)")
+            XCTAssertEqual(model.phase, .keys, "field \(field != nil): \(store.keyboardLog)")
+        }
+    }
+
     /// Regression: Undo restores the raw words with the same leading space it removes.
     func testUndoRestoresRawWordsWithLeadingSpace() {
         let store = tempStore(); listeningSession(store)
