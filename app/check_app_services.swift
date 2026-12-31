@@ -379,6 +379,7 @@ func checkWelcomeGuide() {
     check(!GuideText.sayInShort(app: "Notion").before.contains("Open") && (GuideText.sayInShort(app: "Notion").before + " Right Option " + GuideText.sayInShort(app: "Notion").after).count < 60, "page 4's one line stays short enough for one line")
     check(!GuideText.termsBody.contains { $0.1.contains("Settings > About") } && GuideText.termsBody.contains { $0.1.contains("murmurdictation.com/terms") }, "terms point to the website, not an About pane")
     check(GuideText.uses.allSatisfy { $0.samples.count == GuideText.tone.count + 1 }, "every use has the raw sample and one in every style")
+    check(GuideText.uses.allSatisfy { !WelcomeGuide.previewsMatch(Array($0.samples.dropFirst())) }, "no two styles of a stored sample read the same")
     // An already-clean sentence comes out the same in the styles' previews; page 3 then shows the sample sentence instead.
     check(WelcomeGuide.readAlike("  Hi, Sam, how are you? ") == "hi, sam, how are you" && WelcomeGuide.readAlike("Really?!") == "really", "a preview reads trimmed, lowercased, without final punctuation")
     check(WelcomeGuide.previewsMatch(["Hi, Sam, how are you?", "hi, sam, how are you.", "HI SAM, HOW ARE YOU?"]), "previews the same in every style, whatever the case or final punctuation, are one")
