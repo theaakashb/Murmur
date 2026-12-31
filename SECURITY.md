@@ -28,6 +28,6 @@ The app is a desktop client, with no repository-hosted backend or account servic
 
 ## Windows
 
-The Windows app (in development on the `windows` branch) keeps settings, History, the dictionary, downloaded models and retry audio in `%LOCALAPPDATA%\Murmur`, not the roaming profile, so transcripts do not sync. Uninstalling keeps this folder; **Delete All Data** in Settings removes History and meeting notes, the dictionary and learned entries, retry audio and saved API keys; settings and downloaded models stay. Provider keys are stored in Windows Credential Manager, encrypted per user, rather than in a file.
+The Windows app (its code is on the `windows` branch) keeps settings, History, the dictionary, downloaded models and retry audio in `%LOCALAPPDATA%\Murmur`, not the roaming profile, so transcripts do not sync. Uninstalling keeps this folder; **Delete All Data** in Settings removes History and meeting notes, the dictionary and learned entries, retry audio and saved API keys; settings and downloaded models stay. Provider keys are stored in Windows Credential Manager, encrypted per user, rather than in a file.
 
 Windows builds are not code-signed yet; signing comes later. Until then Microsoft Defender or SmartScreen may warn about the installer, and some antivirus tools may flag the global keyboard hook and clipboard paste that dictation uses. Check that you got the build from this repository's releases.
