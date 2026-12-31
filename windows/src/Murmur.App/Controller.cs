@@ -415,6 +415,7 @@ internal sealed partial class Controller : IDisposable
         if (session is not { } ss) return;
         generation++;
         session = null;
+        machine.ProcessingFinished(); // a late password answer comes after the key was released, and RunAsync leaves a stale session's state alone
         tick.Stop();
         ss.StopLive();
         ss.Cts.Cancel();
