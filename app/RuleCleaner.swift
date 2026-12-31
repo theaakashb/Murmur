@@ -737,39 +737,48 @@ extension RuleCleaner {
 }
 
 extension RuleCleaner {
-    /// Verbs that come before a spoken file name: "edit the config dot json", "open check dot sh".
-    static let fileNameVerbs: Set<String> = [
-        "open", "edit", "run", "check", "look", "change", "changed", "rename", "copy", "move", "add", "bump", "send", "update",
-        "delete", "remove", "fix", "see", "read", "write", "create", "make", "save", "load", "call", "called", "named", "file",
-        "visit", "go", "review", "push", "upload", "download", "commit", "test", "build", "deploy", "install", "import", "use",
-    ]
-    /// Words that never name a file or folder: verbs, auxiliaries ("I need dot env") and joins.
-    static let fileNameStops: Set<String> = fileNameVerbs.union(CleanupLexicon.modals).union([
-        "need", "needs", "want", "wants", "is", "are", "was", "were", "be", "been", "has", "have", "had", "do", "does", "did",
-        "am", "get", "got", "let", "try", "not", "all", "now", "what", "which", "who", "where", "when", "why", "how",
-        "slash", "dot", "underscore", "dash", "hyphen", "please", "then", "and", "or", "also", "rate", "sign",
+    /// A name said right after one of these is a file: "edit config dot json". Verbs that also take ordinary words
+    /// ("use new dot net", "create a new dot swift file") are left out: a name left as words can still be written by the model.
+    static let fileVerbs: Set<String> = ["open", "edit", "run", "check", "rename", "delete", "upload", "commit", "review", "visit"]
+    static let siteVerbs: Set<String> = ["visit", "open"]
+    /// Verbs and joins that never name a folder or a site ("go install dot net", "called dot dev").
+    static let nameStops: Set<String> = fileVerbs.union(CleanupLexicon.modals).union([
+        "look", "change", "changed", "copy", "move", "add", "bump", "send", "update", "remove", "fix", "see", "read", "write",
+        "create", "make", "save", "load", "call", "called", "named", "file", "go", "push", "download", "test", "build", "deploy", "install", "import", "use",
+        "need", "needs", "want", "wants", "get", "got", "let", "try", "now", "who", "where", "when", "why", "how",
+        "slash", "dot", "underscore", "dash", "hyphen", "please", "also", "rate", "sign",
+    ])
+    /// Words that count or describe what follows, never a name before "dot": "delete all dot log", "polka dot", "red dot".
+    static let nameModifiers: Set<String> = CleanupText.negationWords.union([
+        "all", "any", "every", "each", "some", "many", "multiple", "several", "few", "both", "other", "another", "which", "what",
+        "new", "old", "custom", "last", "same", "polka", "red", "green", "blue", "yellow", "orange", "black", "white",
+    ])
+    /// Words that may follow a name. Any other word makes it a description: "custom dot net applications", "dot log files".
+    static let afterName: Set<String> = CleanupLexicon.grammarWords.union(CleanupLexicon.modals).union(CleanupText.hesitations).union(CleanupText.negationWords).union([
+        "now", "please", "again", "first", "second", "third", "next", "finally", "today", "tomorrow", "before", "after", "when", "while", "because", "instead", "actually",
+        "sorry", "wait", "scratch", "still", "throws", "fails", "failed", "works", "crashes", "crashed", "shows", "says",
+        "i'll", "we'll", "period", "comma", "colon", "semicolon", "question", "exclamation",
     ])
 
-    /// Words before a verb, never before a site's name: "I mean dot io".
-    static let siteSubjects: Set<String> = ["i", "we", "you", "they", "he", "she", "i'll", "we'll", "you'll", "they'll", "let's"]
-
-    /// Spoken file names, paths and websites in written form, in every style and before any model:
-    /// "check dot sh" -> "check.sh", "app slash check dot sh" ->
-    /// "app/check.sh", "murmur dot com" -> "murmur.com", "dot env" -> ".env", "report dot p d f" -> "report.pdf".
-    /// Only a known ending (SpokenNames) after "dot" counts, so "a dot on the map" stays. A name is the one word before "dot";
-    /// multi-word names come from dictionary entries, which run first. Email ("at") is left to `spokenCommands`.
-    /// Keep track of sites inferred solely from the word before "dot". Once written, they
-    /// look identical to literal sites and sites introduced by a file verb.
-    static func spokenFileNames(_ text: String) -> (text: String, guessedSites: Set<String>) {
-        guard text.range(of: "dot", options: .caseInsensitive) != nil else { return (text, []) }
+    /// Spoken file names, paths and websites in written form, in every style and before any model, but only on clear evidence:
+    /// right after a verb ("run check dot sh", "visit example dot com"), in a path ("app slash check dot sh") or with several
+    /// dots ("docs dot example dot com"). Any other name stays as said ("an open source dot net library"); the cleanup model
+    /// may write it, which `CleanupGuard.writingNames` accepts. A name is the one word before "dot"; names of several words
+    /// come from dictionary entries, which run first. Email ("at") is left to `spokenCommands`.
+    static func spokenFileNames(_ text: String) -> String {
+        guard text.range(of: "dot", options: .caseInsensitive) != nil else { return text }
         let t = CleanupText.tokenize(text)
         let mask = CleanupText.quotedMask(t)
         let ws = t.indices.filter { t[$0].kind == .word }
         func lower(_ k: Int) -> String? { k >= 0 && k < ws.count && !mask[ws[k]] ? t[ws[k]].lower : nil }
         /// Words k and k + 1 are separated by one plain space.
         func joined(_ k: Int) -> Bool { k >= 0 && k + 1 < ws.count && ws[k + 1] == ws[k] + 2 && t[ws[k] + 1].kind == .space && !t[ws[k] + 1].text.contains("\n") }
-        func plain(_ w: String) -> Bool { w.allSatisfy { $0.isLetter || $0.isNumber } && !w.isEmpty }
-        func nameWord(_ w: String) -> Bool { plain(w) && !CleanupLexicon.grammarWords.contains(w) && !fileNameStops.contains(w) }
+        /// A word that can be part of a name. Numbers are left to the model, which writes them as digits ("Report 5.xlsx").
+        func namePart(_ w: String) -> Bool {
+            !w.isEmpty && w != "dot" && w.allSatisfy { $0.isLetter || $0.isNumber } && !w.allSatisfy(\.isNumber)
+                && CleanupText.cardinals[w] == nil && CleanupText.ordinals[w] == nil && !CleanupLexicon.grammarWords.contains(w) && !nameModifiers.contains(w)
+        }
+        func nameWord(_ w: String) -> Bool { namePart(w) && !nameStops.contains(w) }
         /// An ending at word k: a known word, or spelled letters ("p d f"). Returns the ending and its last word.
         func ending(_ k: Int) -> (String, Int)? {
             var letters = "", best: (String, Int)? = nil, j = k
@@ -782,71 +791,66 @@ extension RuleCleaner {
             if let w = lower(k), SpokenNames.endings.contains(w) { return (w, k) }
             return nil
         }
-        var edits: [(from: Int, to: Int, text: String, guessed: Bool)] = []
+        var edits: [(from: Int, to: Int, text: String)] = []
         var k = 0
         while k < ws.count {
             guard lower(k) == "dot", joined(k), !(t[ws[k]].text == "Dot" && joined(k - 1)) else { k += 1; continue }
             // A dotfile after a function word or at the start: "the dot env file", "dot git ignore".
-            if k == 0 || !joined(k - 1) || CleanupLexicon.grammarWords.contains(lower(k - 1) ?? "") || fileNameStops.contains(lower(k - 1) ?? "") {
+            if k == 0 || !joined(k - 1) || CleanupLexicon.grammarWords.contains(lower(k - 1) ?? "") || nameStops.contains(lower(k - 1) ?? "") {
                 if let f = SpokenNames.dotFiles.first(where: { f in f.indices.allSatisfy { lower(k + 1 + $0) == f[$0] && ($0 == f.count - 1 || joined(k + 1 + $0)) } }) {
-                    edits.append((k, k + f.count, "." + f.joined(), false)); k += f.count + 1; continue
+                    // "dot env dot local" stays whole.
+                    if lower(k + f.count + 1) != "dot" { edits.append((k, k + f.count, "." + f.joined())) }
+                    k += f.count + 1; continue
                 }
             }
             // Segments after the name: "dot test dot ts" -> ".test.ts".
             var segs: [String] = [], j = k, end: Int? = nil
             while lower(j) == "dot", joined(j) {
                 if let (e, last) = ending(j + 1), !(lower(last + 1) == "dot" && joined(last)) { segs.append(e); end = last; break }
-                guard let w = lower(j + 1), plain(w), joined(j + 1), lower(j + 2) == "dot" else { break }
+                guard let w = lower(j + 1), joined(j + 1), lower(j + 2) == "dot" else { break }
                 segs.append(w); j += 2
             }
             guard let end else { k += 1; continue }
-            // From here on a skip goes to `end + 1`: a run of "dot" words is written whole or left whole, never its tail alone.
-            let domain = SpokenNames.domainEndings.contains(segs.last!) && !SpokenNames.fileExtensions.contains(segs.last!)
-            // "dot dev" or "dot com dot net": only endings, so the word before them need not be a name.
-            let onlyEndings = segs.dropLast().allSatisfy(SpokenNames.domainEndings.contains)
-            var start = k
+            // A run of "dot" words is written whole or left whole, never its tail alone.
+            var start = k; k = end + 1
+            let site = SpokenNames.domainEndings.contains(segs.last!), file = SpokenNames.fileExtensions.contains(segs.last!) || segs.last == "app"
             // "read me dot md" and "readme dot md" -> "README.md".
-            let readMe = SpokenNames.fileExtensions.contains(segs.last!) && k >= 2 && lower(k - 2) == "read" && lower(k - 1) == "me" && joined(k - 2) && joined(k - 1)
-            if readMe { start = k - 2 }
-            // The word right before "dot" is the name, even a verb ("check dot sh").
-            else if k >= 1, joined(k - 1), let w = lower(k - 1), plain(w), w != "slash",
-                    !CleanupLexicon.grammarWords.contains(w) || (domain && !onlyEndings && !["a", "an", "the"].contains(w)) { start = k - 1 }
-            if start == k { k = end + 1; continue }
-            // "name at the rate gmail dot com" is an email address: all of it stays, never a part ("at docs dot example.com").
-            // With a path it is a site: "look at example dot com slash pricing".
-            if domain, let at = lower(start - 1), ["rate", "sign"].contains(at) || (at == "at" && lower(end + 1) != "slash") { k = end + 1; continue }
-            // An everyday ending ("the red dot app icon") counts only in a path or after a file verb: "open murmur dot app".
-            // "dot net" and "dot com" are everyday too ("we use dot net core", "I mean dot com"); "go to" or "check out" leads to a site ("at" is an email).
-            let before = start >= 1 && joined(start - 1) ? lower(start - 1) : nil, before2 = start >= 2 && joined(start - 2) ? lower(start - 2) : nil
-            let led = before.map { fileNameVerbs.contains($0) || (["to", "out"].contains($0) && before2.map(fileNameVerbs.contains) == true) } == true
-            if SpokenNames.everydayEndings.contains(segs.last!), segs.count == 1, lower(start - 1) != "slash", lower(end + 1) != "slash", !led { k = end + 1; continue }
-            // A site is never named by a verb or by the word after "I" or "we": "go install dot net", "called dot dev", "I mean dot io" stay words.
-            // With a subdomain it is a name: "test dot cedar dot io".
-            if domain, onlyEndings, !readMe, lower(start - 1) != "slash", let w = lower(start),
-               fileNameStops.contains(w) || (before.map { siteSubjects.contains($0) || CleanupLexicon.modals.contains($0) } ?? false) { k = end + 1; continue }
-            var name = readMe ? "README" : t[ws[start]].text.lowercased() == "readme" ? "README" : t[ws[start]].text
+            let text = ["md", "txt"].contains(segs.last!) && segs.count == 1 && joined(start - 1)
+            let readMe = text && lower(start - 1) == "me" && lower(start - 2) == "read" && joined(start - 2)
+            let named = readMe || (text && lower(start - 1) == "readme")
+            start -= readMe ? 2 : 1
+            // A subdomain may be any word ("my dot example dot com"), the other names not.
+            let several = segs.dropLast().contains { !SpokenNames.endings.contains($0) }
+            guard start >= 0, let first = lower(start), readMe || joined(start), segs.dropLast().allSatisfy(namePart),
+                  readMe || (file ? namePart(first) : nameWord(first) || (several && (namePart(first) || first == "my"))) else { continue }
+            let before = joined(start - 1) ? lower(start - 1) : nil, before2 = joined(start - 1) && joined(start - 2) ? lower(start - 2) : nil
+            // "open source dot net" is about source code; "w w w dot" is spelled out.
+            if (before == "open" && first == "source") || first.count == 1 { continue }
+            var name = named ? "README" : t[ws[start]].text
             name += segs.map { "." + $0 }.joined()
-            // "app slash check dot sh" -> "app/check.sh": one word per folder.
-            while start - 2 >= 0, lower(start - 1) == "slash", joined(start - 1), joined(start - 2), let w = lower(start - 2), nameWord(w) {
-                name = t[ws[start - 2]].text + "/" + name; start -= 2
+            var last = end, path = false
+            // "app slash check dot sh" -> "app/check.sh": one word per folder. A site has no folder before it.
+            while file, lower(start - 1) == "slash", joined(start - 1), joined(start - 2), let w = lower(start - 2), nameWord(w) {
+                name = t[ws[start - 2]].text + "/" + name; start -= 2; path = true
             }
-            var last = end
-            while domain, lower(last + 1) == "slash", joined(last), joined(last + 1), let w = lower(last + 2), nameWord(w) {
-                name += "/" + t[ws[last + 2]].text; last += 2
+            while !file, lower(last + 1) == "slash", joined(last), joined(last + 1), let w = lower(last + 2), nameWord(w) {
+                name += "/" + t[ws[last + 2]].text; last += 2; path = true
             }
-            edits.removeAll { $0.to >= start }
-            let guessed = domain && !led && segs.count == 1 && start == k - 1 && last == end
-            edits.append((start, last, name, guessed)); k = last + 1
+            // Part of a path that can't be written whole ("slash about us").
+            if joined(start - 1), lower(start - 1) == "slash" { continue }
+            // "name at the rate gmail dot com" is an email address. With a path it is a site: "look at example dot com slash pricing".
+            if site, ["rate", "sign"].contains(before) || (before == "at" && !path) { continue }
+            let led = before.map { (file && fileVerbs.contains($0)) || (site && siteVerbs.contains($0)) } == true
+                || (before == "to" && before2 == "go") || (before == "out" && before2 == "check") || (before == "at" && before2 == "look")
+            // ".NET" is a product: "the custom dot net slash java team".
+            // Without a verb, a content word before it may belong to the name: "cedar lake dot com slash docs" is not "lake.com/docs".
+            let whole = lower(start - 1).map { !joined(start - 1) || CleanupLexicon.grammarWords.contains($0) || CleanupText.hesitations.contains($0) || nameStops.contains($0) } ?? true
+            guard led || named || (whole && (several || (path && segs.last != "net"))) else { continue }
+            if !named, joined(last), let next = lower(last + 1), !afterName.contains(next) { continue }
+            edits.append((start, last, name)); k = last + 1
         }
-        guard !edits.isEmpty else { return (text, []) }
         var out = t
         for e in edits.reversed() { out.replaceSubrange(ws[e.from]...ws[e.to], with: [CleanupToken(kind: .word, text: e.text)]) }
-        var guesses = Set(edits.filter(\.guessed).map { $0.text.lowercased() })
-        // A literal or independently backed occurrence of the same site still requires it.
-        if !guesses.isEmpty {
-            guesses.subtract(t.map(\.lower))
-            guesses.subtract(edits.filter { !$0.guessed }.map { $0.text.lowercased() })
-        }
-        return (CleanupText.render(out), guesses)
+        return CleanupText.render(out)
     }
 }

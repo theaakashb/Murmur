@@ -13,8 +13,6 @@ enum SpokenNames {
     /// Spoken dotfiles, said as "dot" plus these words: "dot git ignore" -> ".gitignore".
     static let dotFiles: [[String]] = [["env"], ["git", "ignore"], ["gitignore"], ["zshrc"], ["bashrc"], ["npmrc"]]
     static let endings = fileExtensions.union(domainEndings)
-    /// Endings that are also everyday words ("the red dot app icon"): spoken, they need more evidence (`RuleCleaner.spokenFileNames`).
-    static let everydayEndings: Set<String> = ["app", "co", "ai", "log", "net", "com"]
 
     /// A site or ".js" name without a path, whose capitals are the writer's choice: "Cedar.io", "Node.js".
     static func ignoresCase(_ lower: String) -> Bool {

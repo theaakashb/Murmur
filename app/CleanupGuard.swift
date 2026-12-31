@@ -486,9 +486,12 @@ enum CleanupGuard {
     private static let namePattern = try! NSRegularExpression(pattern: "(?i)(?<![\\w.])(?:[\\w-]+/)*[\\w-]*(?:\\.[\\w-]+)*\\.(?:\(endings))\\b(?:\\.[a-z]{2}\\b)?(?:/[\\w-]+)*")
     private static let nameMark = try! NSRegularExpression(pattern: "(?i) ?\\b(?:dot|slash|dash|hyphen|underscore) |[./_-]")
 
-    private static func writtenNames(_ s: String) -> Set<String> {
-        Set(namePattern.matches(in: s, range: NSRange(s.startIndex..., in: s)).map { String(s[Range($0.range, in: s)!]) })
+    /// The names in `s` from last to first. An email's domain counts only with `emails`.
+    private static func nameRanges(_ s: String, emails: Bool = false) -> [Range<String.Index>] {
+        namePattern.matches(in: s, range: NSRange(s.startIndex..., in: s)).reversed().map { Range($0.range, in: s)! }
+            .filter { emails || $0.lowerBound == s.startIndex || s[s.index(before: $0.lowerBound)] != "@" }
     }
+    private static func writtenNames(_ s: String) -> Set<String> { Set(nameRanges(s).map { String(s[$0]) }) }
 
     /// The transcript with each name the output writes ("example.com", ".NET", "user_settings.py") written the same way
     /// where it was said as words ("example dot com", "user underscore settings.py"), so comparing words sees a spelling,
@@ -508,8 +511,8 @@ enum CleanupGuard {
             var out = text
             for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
                 let range = Range(match.range, in: text)!, said = String(text[range])
-                // Already one word: nothing was said as words. Case is `restoringNames`' work.
-                guard said.contains(" ") else { continue }
+                // Already one word: only a file's number may be written as a digit ("two.pdf" -> "2.pdf"). Case is `restoringNames`' work.
+                guard said.contains(" ") || (said.lowercased() != name.lowercased() && !SpokenNames.ignoresCase(name.lowercased())) else { continue }
                 // A joined word never swallows a negation: "no table dot com" is not "notable.com".
                 let parts = nameMark.stringByReplacingMatches(in: said, range: NSRange(said.startIndex..., in: said), withTemplate: "|").split(separator: "|").map { $0.lowercased().split(separator: " ") }
                 if parts.contains(where: { $0.count > 1 && $0.contains { CleanupText.isNegation(String($0)) || $0 == "without" } }) { continue }
@@ -517,6 +520,18 @@ enum CleanupGuard {
             }
             return out
         }
+    }
+
+    /// The text with its names said as words ("lowes.com" -> "lowes dot com"), so a name the model spelled its own way
+    /// ("lowe's dot com", "twenty four seven dot com" -> "247.com") is judged word by word. The full guard compares a name
+    /// the transcript has (`except`) whole, and an email address too, as `spokenCommands` writes it (`emails` false).
+    static func sayingNames(_ cleaned: String, except raw: String = "", emails: Bool = false) -> String {
+        let known = Set(writtenNames(raw).map { $0.lowercased() })
+        var out = cleaned
+        for range in nameRanges(cleaned, emails: emails) where !known.contains(cleaned[range].lowercased()) {
+            out.replaceSubrange(range, with: cleaned[range].replacingOccurrences(of: ".", with: " dot ").replacingOccurrences(of: "/", with: " slash "))
+        }
+        return out
     }
 
     /// The output with the transcript's case for each file name and path that differs only in case ("Check.sh" for
@@ -531,35 +546,6 @@ enum CleanupGuard {
                   !SpokenNames.ignoresCase(token.lower) || (token.lower.hasSuffix(".js") && CleanupText.isSentenceStart(tokens, i)) else { return token }
             return CleanupToken(kind: .word, text: names[0])
         })
-    }
-
-    /// A trusted rewrite may drop a guessed site entirely, but substituting a different site
-    /// or domain ending still counts as an insertion. Include sites the rules left as words.
-    static func introducesSite(raw: String, cleaned: String) -> Bool {
-        func names(_ s: String) -> Set<String> { Set(writtenNames(s).map { $0.lowercased() }) }
-        return !names(cleaned).isSubset(of: names(writingNames(raw, as: cleaned)))
-    }
-
-    /// Compare a missing guess with the spoken words. Literal sites, led sites, files and
-    /// paths never enter this set. All ordinary guard checks still run on the result.
-    static func expandGuesses(_ raw: String, missing: Set<String>, output: [CleanupToken], trusted: Bool) -> String {
-        guard !missing.isEmpty else { return raw }
-        let words = trusted ? [] : output.filter { $0.kind == .word }.map(\.lower)
-        var input = CleanupText.tokenize(raw)
-        for i in input.indices where missing.contains(input[i].lower) {
-            let parts = input[i].text.components(separatedBy: ".")
-            guard parts.count == 2 else { continue }
-            var separator = " dot "
-            if !trusted {
-                // Require both words. In "play the io" they are independent words, as on main.
-                // An adjacent "play io" still has to account for the missing dot.
-                guard let base = words.firstIndex(of: parts[0].lowercased()),
-                      let end = words.firstIndex(of: parts[1].lowercased()) else { continue }
-                if end > base + 1 && words[end - 1] != "dot" { separator = " " }
-            }
-            input[i].text = parts.joined(separator: separator)
-        }
-        return CleanupText.render(input)
     }
 
     /// `soundsLike(heard, term)` (lowercased letters only) lets a term replace 1–3 raw words that

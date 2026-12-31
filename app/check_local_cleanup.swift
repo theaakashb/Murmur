@@ -219,7 +219,7 @@ private func alive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
                 guard case .insert(let text) = p.process(raw).outcome else { check(false, "\(style): inserts \(raw)"); continue }
                 check(!text.contains(".net") && !text.contains(".com"), "\(style): \(raw) stays words: \(text)")
             }
-            for (raw, want) in [("visit cedar dot com", "cedar.com"), ("cedar dot io is live", "cedar.io")] {
+            for (raw, want) in [("visit cedar dot com", "cedar.com"), ("cedar dot io slash docs is live", "cedar.io/docs")] {
                 if case .insert(let text) = p.process(raw).outcome { check(text.contains(want), "\(style): \(raw) -> \(text)") } else { check(false, "inserts") }
             }
             for (raw, out) in [("we use dot net core for the backend", "We use .NET Core for the backend."), ("our team uses dot net", "Our team uses .NET."), ("I adore dot net", "I adore .NET.")] {
