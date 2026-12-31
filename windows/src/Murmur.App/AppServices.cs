@@ -107,10 +107,9 @@ internal sealed class AppServices
         DataReopened?.Invoke();
     }
 
-    /// <summary>Retention purge, retry audio older than 24 hours, and the transient chunks folder (spec/settings.md).</summary>
+    /// <summary>Retry audio older than 24 hours and the transient chunks folder (spec/settings.md). The retention is <c>Controller.PurgeExpired</c>'s.</summary>
     void PurgeAtLaunch()
     {
-        try { Store.Purge(Settings.Get(Prefs.Retention)); } catch (Exception) { /* a purge problem must not stop the app */ }
         try
         {
             foreach (var file in Directory.EnumerateFiles(Locations.RetryAudio))

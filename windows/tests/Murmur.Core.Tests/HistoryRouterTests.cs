@@ -17,6 +17,13 @@ public class HistoryRouterTests
             item => { if (!Items.Remove(item.Id)) throw new RetentionError("missing"); });
     }
 
+    [Theory]
+    [InlineData(1, 0, "Delete 1 expired transcript?")]
+    [InlineData(2, 1, "Delete 2 expired transcripts and 1 meeting?")]
+    [InlineData(0, 2, "Delete 2 expired meetings?")]
+    public void TheExpiryQuestionNamesOnlyWhatGoes(int transcripts, int meetings, string question) =>
+        Assert.Equal(question, HistoryText.ExpiryQuestion(transcripts, meetings));
+
     static Item MakeItem(double secondsAgo, string text = "t", DateTime? now = null) =>
         new(Guid.NewGuid().ToString().ToUpperInvariant(), (now ?? DateTime.UtcNow).AddSeconds(-secondsAgo), text);
 
@@ -72,7 +79,7 @@ public class HistoryRouterTests
         var olds = Enumerable.Range(0, 5).Select(i => MakeItem(50 - i * 10, $"n{i}", now)).ToList();
         foreach (var entry in olds) small.Save(entry);
         c.Check(small.SessionOnlyIDs.SetEquals(olds.TakeLast(3).Select(e => e.Id)), "memory keeps the newest entries within its limit");
-        small.PurgeSessionOnly(now.AddSeconds(-25));
+        c.Check(small.PurgeSessionOnly(now.AddSeconds(-25)) == 1, "memory retention says how many entries went");
         c.Check(small.SessionOnlyIDs.SetEquals(olds.TakeLast(2).Select(e => e.Id)), "memory retention drops entries at or before the cutoff");
         small.ClearSessionOnly();
         c.Check(small.Entries().Count == 0, "clear empties memory");
