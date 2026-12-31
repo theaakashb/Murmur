@@ -134,12 +134,19 @@ public sealed class MeetingRecorder
         CompressKept();
     }
 
-    /// <summary>History was turned on or off. A meeting that is recording follows it too.</summary>
+    /// <summary>History was turned on or off. A meeting that is recording follows it too: turned off, what it saved so far goes now, so a crash leaves nothing;
+    /// turned on again, its whole transcript is saved, but its audio is not kept.</summary>
     public void SetPersists(bool persists)
     {
         if (persists == Persists) return;
         w = w with { Persists = persists };
         Reload();
+        if (!persists && Live is { } meeting)
+        {
+            // Stopped first: the capture threads would otherwise start the file again.
+            keptWriter?.Stop(); keptWriter = null;
+            DropSaved(meeting.Id);
+        }
         Notify();
     }
 
@@ -275,8 +282,8 @@ public sealed class MeetingRecorder
         Live = null;
         Meetings.Insert(0, meeting);
         if (Persists) Write(meeting);
-        // History turned off while it recorded: this meeting is gone when Murmur quits, and so are the part saved before that and its audio.
-        else { Erase(meeting.Id); DeleteAudio(meeting.Id); if (w.Store?.Exists(meeting.Id) == true) Message = "Could not delete the part of this meeting that was saved before History was turned off."; }
+        // History turned off while it recorded: SetPersists deleted the part saved before that and its audio; this tries again what it could not delete.
+        else DropSaved(meeting.Id);
         if (Persists && keptWriter?.Incomplete == true) Message = "Part of this meeting's audio could not be kept. The transcript is not affected.";
         keptWriter = null; RefreshKept(); CompressKept();
         if (manual) askOnDone.Add(meeting.Id);
@@ -440,6 +447,13 @@ public sealed class MeetingRecorder
     {
         if (w.Store is not { } store || !store.Exists(id)) return;
         try { store.Delete(id); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>Deletes what a meeting saved before History was turned off, and says so when a file is left.</summary>
+    void DropSaved(string id)
+    {
+        Erase(id); DeleteAudio(id);
+        if (w.Store?.Exists(id) == true) Message = "Could not delete the part of this meeting that was saved before History was turned off.";
     }
 
     public void SetNotes(string text, string id) => Update(id, meeting =>

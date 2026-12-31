@@ -66,15 +66,21 @@ public static class KeptAudio
 public sealed class KeptAudioWriter(string path)
 {
     readonly Lock gate = new();
-    bool failed;
+    bool failed, stopped;
 
     /// <summary>True when a chunk is missing from the file.</summary>
     public bool Incomplete { get { lock (gate) return failed; } }
 
+    /// <summary>Nothing is written once this returns, so the file can be deleted.</summary>
+    public void Stop() { lock (gate) stopped = true; }
+
     public void Add(MeetingPump.Job job)
     {
         lock (gate)
+        {
+            if (stopped) return;
             try { SpeakerAudio.Write(File.ReadAllBytes(job.Path), job.Start, path, mixing: true); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or RetentionError or StoreError) { failed = true; }
+        }
     }
 }

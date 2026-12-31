@@ -278,6 +278,46 @@ public sealed class KeptAudioTests : IDisposable
     }
 
     [Fact]
+    public void ACrashAfterHistoryGoesOffDuringAMeetingLeavesNothingOfItAndKeepsFinishedMeetings()
+    {
+        var finished = Finished();
+        var recorder = Make();
+        Drain(() => KeptAudio.Uncompressed(Kept).Count == 0);
+        Assert.True(recorder.Start(new MeetingSource("Zoom", "zoom")));
+        var id = recorder.Live!.Id;
+        void Talk() { for (int i = 0; i < 20; i++) { audio.Mic!.Samples(Flat(0.25f, 1)); audio.Call!.Samples(Flat(0.5f, 1)); } } // long enough for a chunk before Stop
+        Talk();
+        Assert.True(File.Exists(Path.Combine(Saved, id + ".json")));
+        Assert.NotEmpty(Files(id));
+
+        recorder.SetPersists(false);
+        Talk(); // the streams opened before the switch go on
+        clock += 5;
+        recorder.Tick();
+        Assert.False(File.Exists(Path.Combine(Saved, id + ".json")));
+        Assert.Empty(Files(id));
+
+        posted.Clear(); // the crash: no Stop, and nothing more is delivered
+        recorder = Make(persists: false);
+        Assert.False(File.Exists(Path.Combine(Saved, id + ".json")));
+        Assert.Empty(Files(id));
+        Assert.False(Directory.Exists(MeetingAudio.Folder(Path.Combine(root, "chunks"), id)));
+        Assert.True(File.Exists(Path.Combine(Saved, finished + ".json")));
+        Assert.NotEmpty(Files(finished));
+    }
+
+    [Fact]
+    public void HistoryTurnedOffAndOnAgainDuringAMeetingSavesTheWholeTranscriptWithoutAudio()
+    {
+        var recorder = Make();
+        var id = Record(recorder, () => { recorder.SetPersists(false); recorder.SetPersists(true); Assert.False(recorder.LiveKeepsAudio); });
+        Drain(() => recorder.Meetings[0].Lines.Count == 2);
+        Assert.Equal(2, new MeetingStore(Saved).Meetings().Single(meeting => meeting.Id == id).Lines.Count);
+        Assert.Empty(Files(id));
+        Assert.Null(recorder.Message);
+    }
+
+    [Fact]
     public void ConsentIsAskedForTheSwitchAndAMissingPartIsReported()
     {
         consent = keeps => keeps;
