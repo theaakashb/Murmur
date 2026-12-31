@@ -648,7 +648,7 @@ struct MeetingTranscriber {
 
     func delete(_ id: String) {
         guard live?.id != id else { message = "Stop the meeting before deleting it."; return }
-        if persists, let store, store.exists(id) {
+        if let store, store.exists(id) {
             do { try store.delete(id) } catch { message = "Could not delete this meeting."; return }
         }
         forget(id); notesProblem[id] = nil

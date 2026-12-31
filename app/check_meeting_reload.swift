@@ -124,6 +124,34 @@ func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
             try store.delete(recent.id)
         }
 
+        // Deleting a meeting deletes its file with History off too, or it is back when History is turned on again.
+        do {
+            func save() throws -> Meeting {
+                var meeting = Meeting(id: UUID().uuidString, recordedAt: Date(), source: .microphoneOnly)
+                meeting.finished = true
+                try store.save(meeting)
+                return meeting
+            }
+            let listed = try save(), other = try save()
+            // History was turned off while this one recorded: what was saved before that is still a live record.
+            let recording = Meeting(id: UUID().uuidString, recordedAt: Date(), source: .microphoneOnly)
+            let recorder = MeetingRecorder(defaults: UserDefaults(suiteName: "murmur-meeting-delete-\(UUID().uuidString)")!)
+            recorder.wire(.init(store: store, audioRoot: audioRoot, keptAudio: (keptRoot, { false }), persists: true, applyDictionary: { $0 }, notesRoute: { nil },
+                                notesWriter: { _, _ in throw NotesFailure.failed("unused") }, verifySpeakerModel: { false }, local: nil))
+            try store.save(recording)
+            recorder.live = recording
+            recorder.persists = false; recorder.reload()
+            check(try store.ids().isSuperset(of: [listed.id, other.id, recording.id]), "turning History off deletes no meeting")
+            recorder.stop()
+            check(Set(recorder.meetings.map(\.id)).isSuperset(of: [listed.id, other.id, recording.id]), "the saved meetings and the one just stopped are listed with History off")
+            recorder.delete(listed.id)
+            check(!store.exists(listed.id) && store.exists(other.id), "with History off deleting a saved meeting deletes its file, and only its file")
+            check(recorder.delete([recording.id]).isEmpty && !store.exists(recording.id), "with History off deleting a meeting deletes what was saved while History was on")
+            recorder.persists = true; recorder.reload()
+            check(recorder.meetings.map(\.id) == [other.id], "deleted meetings do not come back when History is turned on")
+            try store.delete(other.id)
+        }
+
         // A damaged meeting file moves to `unreadable/`; its kept audio stays until that file expires, also after a restart.
         // With History off the file is moved when the expiry reads the dates, not on the reload.
         for persists in [true, false] {
