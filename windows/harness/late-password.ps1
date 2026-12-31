@@ -37,7 +37,8 @@ function Test-PasswordFocus {
 
 try {
     $null = New-Item -ItemType Directory -Force $synthetic
-    [IO.File]::WriteAllText("$root\settings.json", '{"transcriptionRoute":"cloud","cleanupChoice":"custom-api","customAPIBaseURL":"http://127.0.0.1:9/v1","customTranscriptionAPIBaseURL":"http://127.0.0.1:9/v1","customAPIModel":"x","customTranscriptionModel":"x","shortcut":"right-ctrl"}')
+    # Voice Edit is off: on the dictation key it would refuse the press, because a window that does not answer cannot say what is selected.
+    [IO.File]::WriteAllText("$root\settings.json", '{"transcriptionRoute":"cloud","cleanupChoice":"custom-api","customAPIBaseURL":"http://127.0.0.1:9/v1","customTranscriptionAPIBaseURL":"http://127.0.0.1:9/v1","customAPIModel":"x","customTranscriptionModel":"x","shortcut":"right-ctrl","voiceEditShortcut":"off"}')
     $wav = [byte[]]::new(44 + 32000) # one second of silence, 16 kHz mono PCM16
     $header = [IO.BinaryWriter]::new([IO.MemoryStream]::new($wav))
     $header.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $header.Write([int]($wav.Length - 8)); $header.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt ')); $header.Write([int]16); $header.Write([int16]1); $header.Write([int16]1)
