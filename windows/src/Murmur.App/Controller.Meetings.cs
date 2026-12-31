@@ -208,6 +208,20 @@ internal sealed partial class Controller
     void OnMeetingChanged()
     {
         if (meetings.NotesChoicePending is not null) AskNotesRoute();
+        if (meetings.NotesConsentPending is { } notes) { meetings.NotesConsentPending = null; AskNotesConsent(notes.Id, notes.Lecture); }
+    }
+
+    /// <summary>The Custom Provider was chosen for notes after the meeting's start: the same sheet, naming it, comes before the transcript is sent.</summary>
+    void AskNotesConsent(string id, bool lecture)
+    {
+        if (meetings.Meetings.FirstOrDefault(m => m.Id == id) is not { } meeting) return;
+        var transcription = meeting.TranscribedBy is null ? MeetingTranscription.Local : MeetingTranscription.Cloud;
+        sheets!.Consent(MeetingConsent.Body(transcription, MeetingNotesRoute.CustomProvider), yes =>
+        {
+            if (!yes) return;
+            MeetingConsent.Acknowledge(s.Settings, custom: true);
+            meetings.WriteNotes(id, lecture);
+        });
     }
 
     /// <summary>The first-Stop question as the Mac's sheet; the chosen route is saved and handed to the recorder.</summary>

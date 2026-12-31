@@ -116,6 +116,8 @@ public sealed class MeetingRecorder
     public string? SystemAudioProblem { get; set; }
     public string? Message { get; set; }
     public string? NotesChoicePending { get; set; }
+    /// <summary>Notes that would go to the Custom Provider before the consent that names it was given; nothing is sent until <see cref="WriteNotes"/> is called again after it.</summary>
+    public (string Id, bool Lecture)? NotesConsentPending { get; set; }
     public event Action? Changed;
     public bool HasPendingUpdateWork => Live is not null || Finishing.Count > 0 || NotesWriting.Count > 0 || Separating.Count > 0;
 
@@ -359,6 +361,8 @@ public sealed class MeetingRecorder
     {
         if (w.NotesWriter is not { } writer || NotesWriting.Contains(id) || Finishing.Contains(id) || Meetings.FirstOrDefault(m => m.Id == id) is not { } meeting || meeting.Speakers?.State == SpeakerState.Pending) return;
         if (!meeting.Lines.Any(line => !line.IsHidden)) { NotesProblem[id] = "There is no transcript to write notes from."; return; }
+        // The route can become Custom after the consent at the meeting's start: ask before sending.
+        if (w.NotesRoute() == MeetingNotesRoute.CustomProvider && w.ConsentNeeded(false)) { NotesConsentPending = (id, lecture); Notify(); return; }
         NotesWriting.Add(id); NotesProblem.Remove(id);
         _ = Task.Run(async () =>
         {
