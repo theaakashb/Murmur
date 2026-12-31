@@ -102,6 +102,18 @@ jobs:
         shell: pwsh
         timeout-minutes: 5
         run: windows/harness/kept-audio.ps1 -Exe out/Murmur/Murmur.exe -Screenshots out/kept-audio
+      - name: Settings opens at once over a long History
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 8
+        run: windows/harness/settings-history.ps1 -Exe out/Murmur/Murmur.exe -Screenshots out/settings-history
+      - name: Upload the long History screenshots
+        if: runner.os == 'Windows' && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: settings-history
+          path: out/settings-history
+          retention-days: 14
       - name: Upload the kept audio screenshots
         if: runner.os == 'Windows' && !cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
