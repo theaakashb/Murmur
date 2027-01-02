@@ -50,7 +50,8 @@ extension AppController {
         } else { axMiss = insertion.snapshot == nil ? "no-readback" : "unreadable" }
         if axMiss.isEmpty {
             timingLog.notice("watch route=ax")
-        } else if !learningRequiresReadableField, !IsSecureEventInputEnabled(),
+        // A check or preview that listens to no shortcut must not follow the keys typed on this Mac either.
+        } else if environment.listensForShortcut, !learningRequiresReadableField, !IsSecureEventInputEnabled(),
                   let pid, CGPreflightListenEventAccess(), startKeyTap(),
                   let observation = DictationObservation(value: text, insertedRange: NSRange(location: 0, length: length), now: now) {
             var keys = KeystrokeSpan(text)

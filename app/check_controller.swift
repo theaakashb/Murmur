@@ -373,6 +373,7 @@ import Carbon.HIToolbox
         controller.complete(ProcessingResult(outcome: .insert("Synthetic real words here."), cleanupPath: .off), entry: realEntry, store: guideStore, done: {})
         let realSaved = try guideStore.entries().first { $0.id == realEntry.id }
         precondition(controller.insertionAttempts == 1 && controller.lastDictationText == "Synthetic real words here." && realSaved?.finalText == "Synthetic real words here.", "a shortcut dictation completes, inserts and is saved after the guide closes")
+        precondition(controller.watch == nil && controller.keyTap == nil, "a check never follows the keys typed on this Mac")
         controller.insertionOverride = nil; release(); controller.setPhase(.ready, "")
         controller.setupResult = nil; controller.lastDictationText = nil
         // 3. A guide dictation, processing, closed: complete() and deliver() both stop before any insert, and its entry is deleted.
