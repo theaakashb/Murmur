@@ -275,7 +275,8 @@ final class DictionaryStore {
                     CorrectionFilter.evaluate(source: words[i].text, target: term.preferred, isCommonWord: common)
                         == .accepted(source: words[i].text, target: term.preferred)
                 } : exact
-                return candidates.count == 1 ? (length, candidates[0]) : nil
+                // Two learned entries can have one spelling after a fix; that is still one answer.
+                return Set(candidates.map(\.preferred)).count == 1 ? (length, candidates[0]) : nil
             }
             guard let (length, entry) = spans.first(where: { Self.isCommandTarget($0.1) }) ?? spans.first else { i += 1; continue }
             let start = words[i].start, end = words[i + length - 1].end

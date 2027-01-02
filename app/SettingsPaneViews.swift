@@ -531,7 +531,7 @@ extension SettingsView {
             }
             if !controller.blockedWords.isEmpty {
                 eyebrow("Not learned").padding(.top, 24)
-                help("Skipped because your fixes conflicted or were undone.").padding(.top, 4)
+                help("Murmur skips these until you unblock them.").padding(.top, 4)
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(controller.blockedWords, id: \.self) { item in blockedRow(item).overlay(alignment: .bottom) { softRule } }
                 }

@@ -99,7 +99,7 @@
       "csharp": [
         "windows/src/Murmur.Core/Dictionary.cs"
       ],
-      "sha256": "5fa8acd85e31d08f9580a4ad7d67bc1c400cabbf3cb269261723d3365c9aef78"
+      "sha256": "05344e83863adfa8905455e4907208f3a9434750fb53122c99aafa606c08a7d5"
     },
     "app/Digests.swift": {
       "csharp": [
@@ -165,7 +165,7 @@
       "csharp": [
         "windows/src/Murmur.Core/Learning.cs"
       ],
-      "sha256": "baa038c82ec1fe6f845600085d17757ac828ce994e6d210e9fc6d9bdbb748fbb"
+      "sha256": "597ceef7740f578cbd2015c0548f5e1f7507bf1198492c4021fec43ba41cf227"
     },
     "app/LocalCleanup.swift": {
       "csharp": [
@@ -435,7 +435,7 @@
         "windows/tests/Murmur.Core.Tests/LearningTests.cs",
         "windows/tests/Murmur.Core.Tests/PrivateFilesTests.cs"
       ],
-      "sha256": "f327133052e7ff0e06b9f4e3590f0c60f0e205b9246851e4ead00e8a97f496fb"
+      "sha256": "a2292ea577e43c3bd2aca0a57421b6ffb75eb0fec7d75ff0a3e16ca8a32967dc"
     },
     "app/check_history.swift": {
       "csharp": [

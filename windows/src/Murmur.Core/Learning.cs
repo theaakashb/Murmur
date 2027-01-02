@@ -348,9 +348,11 @@ public static class CorrectionFilter
 /// is open, then <c>Settle</c> when it closes; <c>Revert</c> removes the session's evidence at any time
 /// (and withdraws a promotion it supported). One settled fix is enough: it adds the target with the source as a variant,
 /// so the source is replaced from the next dictation on, or adds the source as another variant of
-/// the learned entry for that spelling. A conflicting settled target suppresses the source until <c>Reset</c>.
-/// A learned entry the user deletes is tombstoned with its evidence cleared, and a tombstoned target is never learned again
-/// from any source; <c>Reset</c> clears tombstones.
+/// the learned entry for that spelling. The newest fix counts: a second fix of a misheard form, or of the
+/// spelling learned for it, replaces the first. Undo blocks nothing. Changing a learned word back
+/// suppresses that misheard form until it is unblocked. A learned entry the user deletes is
+/// tombstoned with its evidence cleared, and a tombstoned target is never learned again from any
+/// source until it is unblocked.
 /// </summary>
 public sealed class CorrectionLedger
 {
@@ -368,15 +370,11 @@ public sealed class CorrectionLedger
 
     public enum RecordKind { LearningDisabled, SessionClosed, Provisional, Suppressed, Tombstoned, Rejected }
 
-    /// <summary>Folded source and target, except that a case-only fix keeps the target's casing
-    /// (jira -> Jira), since folding would make it identical to its source.</summary>
+    /// <summary>Folded source and the target as typed: two fixes that differ only in capitals are two fixes.
+    /// Ledgers written before January 2027 hold folded targets.</summary>
     public readonly record struct Pair([property: JsonPropertyName("source")] string Source, [property: JsonPropertyName("target")] string Target) : IComparable<Pair>
     {
-        public static Pair Of(string source, string target)
-        {
-            var folded = TermText.Fold(source);
-            return new(folded, TermText.Fold(target) == folded ? target : TermText.Fold(target));
-        }
+        public static Pair Of(string source, string target) => new(TermText.Fold(source), target);
 
         /// <summary>The target as other keys see it (preferred spellings and tombstones compare folded).</summary>
         [JsonIgnore] public string Folded => TermText.Fold(Target);
@@ -394,16 +392,20 @@ public sealed class CorrectionLedger
     [JsonConverter(typeof(CamelCaseEnumConverter<PromotionKind>))]
     enum PromotionKind { Hint, Variant }
 
-    sealed class Promotion
+    sealed record Promotion
     {
-        [JsonPropertyName("entryID"), JsonConverter(typeof(UuidConverter))] public Guid EntryId { get; set; }
+        [JsonPropertyName("entryID"), JsonConverter(typeof(UuidConverter))] public Guid EntryId { get; init; }
         /// <summary>Null: created the entry with <c>Pair.Source</c> as its variant (also every version-1 promotion written before tiers).
         /// Hint: created the entry with no variant (old first tier, read only; no longer written).
         /// Variant: added <c>Pair.Source</c> to an entry another promotion created.</summary>
-        [JsonPropertyName("kind")] public PromotionKind? Kind { get; set; }
-        [JsonPropertyName("pair")] public Pair Pair { get; set; }
-        [JsonPropertyName("sessions")] public List<Guid> Sessions { get; set; } = [];
-        [JsonIgnore] public bool Replaces => Kind != PromotionKind.Hint;
+        [JsonPropertyName("kind")] public PromotionKind? Kind { get; init; }
+        [JsonPropertyName("pair")] public Pair Pair { get; init; }
+        [JsonPropertyName("sessions")] public IReadOnlyList<Guid> Sessions { get; init; } = [];
+        /// <summary>The entry's spelling before this fix respelled it; withdrawing the fix restores it.</summary>
+        [JsonPropertyName("was")] public string? Was { get; init; }
+
+        /// <summary><c>Kind</c> can change while the entry loses other misheard forms.</summary>
+        public bool IsSame(Promotion other) => EntryId == other.EntryId && Pair == other.Pair && Sessions.SequenceEqual(other.Sessions);
     }
 
     sealed class StateFile
@@ -416,8 +418,9 @@ public sealed class CorrectionLedger
         [JsonPropertyName("version")] public int Version { get; set; } = 1;
     }
 
-    /// <summary>What learning will not touch, for Settings: a misheard form whose fixes conflicted or
-    /// that a fix reversed (<c>Heard</c>), and a spelling the user deleted, undid or reversed (<c>Spelling</c>).</summary>
+    /// <summary>What learning will not touch, for Settings: a misheard form whose learned word the user
+    /// changed back (<c>Heard</c>), and a spelling the user deleted (<c>Spelling</c>). Older ledgers also hold
+    /// conflicting and undone fixes here.</summary>
     public abstract record BlockedItem
     {
         BlockedItem() { }
@@ -436,6 +439,17 @@ public sealed class CorrectionLedger
     HashSet<Pair> tombstones = [];
     List<Promotion> promotions = [];
 
+    /// <summary>A learned word the session's text changed back, as it was before: later typing in the same watch
+    /// can show that the misheard form was only a half-typed word.</summary>
+    sealed record ChangedBack(Pair Pair, string Heard, DictionaryEntry Entry, IReadOnlyList<Promotion> Promotions) { public Guid EntryId { get; set; } = Entry.Id; }
+    // In memory, like the watch and the notice.
+    Dictionary<Guid, List<ChangedBack>> changedBack = [];
+    /// <summary>Fixes a session's text still shows but that no longer count there: undone, or replaced by a
+    /// newer one. Later edits in the same watch do not add them again.</summary>
+    Dictionary<Guid, HashSet<Pair>> passedOver = [];
+    /// <summary>The fix the learned notice announced last, the only one its Undo takes away.</summary>
+    Promotion? announced;
+
     string StorePath => Path.Combine(Directory, FileName);
 
     public CorrectionLedger(string directory, DictionaryStore dictionary)
@@ -447,6 +461,7 @@ public sealed class CorrectionLedger
 
     public void Reload()
     {
+        changedBack = []; passedOver = []; announced = null;
         PrivateFiles.PrepareDirectory(Directory);
         var data = PrivateFiles.Read(StorePath);
         if (data is null) { Clear(); return; }
@@ -516,15 +531,22 @@ public sealed class CorrectionLedger
         // A promotion consumes its evidence, so its session list also marks a settled pair.
         var settled = evidence.Where(e => e.Correction.SessionId == session && e.Settled).Select(e => e.Pair).ToHashSet();
         settled.UnionWith(promotions.Where(p => p.Sessions.Contains(session)).Select(p => p.Pair));
+        settled.UnionWith(changedBack.GetValueOrDefault(session, []).Select(c => c.Pair));
         var gone = settled.Except(fresh.Select(f => Pair.Of(f.Source, f.Target))).ToHashSet();
         // shortcut: withdrawing a promotion that several old (two-tier) sessions supported loses the
         // others' consumed evidence (as Revert always has); keep promotion evidence if that proves common.
-        foreach (var promotion in promotions.Where(p => p.Sessions.Contains(session) && gone.Contains(p.Pair)).ToList()) Withdraw(promotion, tombstone: false);
+        foreach (var promotion in promotions.AsEnumerable().Reverse().Where(p => p.Sessions.Contains(session) && gone.Contains(p.Pair)).ToList()) Withdraw(promotion);
+        Restore(session, gone.Contains);
+        // A form that was blocked a moment ago can be fixed again.
+        if (gone.Count > 0) (fresh, outcome) = Candidates(observed);
+        // The fix that replaced another one is gone, so the other one counts again.
+        var passed = passedOver.GetValueOrDefault(session, []);
+        passed.RemoveWhere(pair => gone.Any(g => g.Source == pair.Source));
         evidence.RemoveAll(e => e.Correction.SessionId == session && (!e.Settled || gone.Contains(e.Pair)));
-        var added = fresh.Where(f => !settled.Contains(Pair.Of(f.Source, f.Target))).ToList();
+        var added = fresh.Where(f => Pair.Of(f.Source, f.Target) is var pair && !settled.Contains(pair) && !passed.Contains(pair)).ToList();
         evidence.AddRange(added.Select(c => new EvidenceItem { Correction = c, Settled = false }));
         Save();
-        return settled.Count > 0 && gone.Count == 0 && added.Count == 0 ? RecordOutcome.SessionClosed : outcome;
+        return fresh.Count > 0 && gone.Count == 0 && added.Count == 0 ? RecordOutcome.SessionClosed : outcome;
     }
 
     /// <summary>The filter's accepted, reduced replacements for one snapshot, and the outcome to report.</summary>
@@ -555,7 +577,7 @@ public sealed class CorrectionLedger
                     case CandidateVerdict.Accepted a:
                         var pair = Pair.Of(a.Source, a.Target);
                         if (tombstones.Any(t => t.Folded == pair.Folded)) { outcome ??= RecordOutcome.Tombstoned; }
-                        else if (suppressed.Contains(pair.Source)) { outcome ??= RecordOutcome.Suppressed; }
+                        else if (suppressed.Contains(pair.Source) && !changedBack.GetValueOrDefault(observed.SessionId, []).Any(c => c.Pair == pair)) { outcome ??= RecordOutcome.Suppressed; }
                         else
                         {
                             fresh.Add(new ObservedCorrection { SessionId = observed.SessionId, Source = a.Source, Target = a.Target, ObservedAt = observed.ObservedAt });
@@ -569,7 +591,7 @@ public sealed class CorrectionLedger
     }
 
     /// <summary>The session's observation window closed, or its text has been stable long enough:
-    /// commit its evidence and promote if consistent. Settling again without new evidence does nothing.
+    /// commit its evidence and promote it. Settling again without new evidence does nothing.
     /// Returns the entries that gained a replacement: new ones, and existing ones given a variant.</summary>
     public IReadOnlyList<DictionaryEntry> Settle(Guid sessionId)
     {
@@ -581,9 +603,12 @@ public sealed class CorrectionLedger
             return [];
         }
         var pairs = new List<Pair>();
-        foreach (var e in evidence.Where(e => e.Correction.SessionId == sessionId && !e.Settled).ToList())
+        foreach (var e in evidence.Where(e => e.Correction.SessionId == sessionId && !e.Settled))
         {
             e.Settled = true;
+            // One text can fix the same misheard word in two ways: the last one counts.
+            int other = pairs.FindIndex(p => p.Source == e.Pair.Source && p != e.Pair);
+            if (other >= 0) { PassOver(pairs[other], [sessionId]); pairs.RemoveAt(other); }
             if (!pairs.Contains(e.Pair)) pairs.Add(e.Pair);
         }
         if (pairs.Count == 0) return [];
@@ -591,74 +616,110 @@ public sealed class CorrectionLedger
 
         foreach (var pair in pairs)
         {
-            var reversed = promotions.FirstOrDefault(p => p.Pair != pair && p.Pair.Source == pair.Folded && p.Pair.Folded == pair.Source);
-            if (reversed is not null)
+            if (evidence.LastOrDefault(e => e.Correction.SessionId == sessionId && e.Pair == pair)?.Correction is not { } fix) continue;
+            // Evidence is consumed; a promotion keeps only session IDs for revert.
+            evidence.RemoveAll(e => e.Settled && e.Pair.Source == pair.Source);
+            if (Reversal(pair) is var (reversed, entry))
             {
-                // The user changed a learned replacement back: withdraw it and never re-learn it.
-                Withdraw(reversed, tombstone: true);
-                suppressed.Add(pair.Source);
-                evidence.RemoveAll(e => e.Correction.SessionId == sessionId && e.Pair == pair);
+                // The user changed a learned word back: stop replacing that misheard form and leave it alone.
+                var back = reversed.Pair.Source;
+                if (!changedBack.TryGetValue(sessionId, out var list)) changedBack[sessionId] = list = [];
+                list.Add(new ChangedBack(pair, back, entry, promotions.Where(p => p.EntryId == entry.Id).ToList()));
+                Release(back, entry);
+                suppressed.Add(back);
+                evidence.RemoveAll(e => e.Pair.Source == back);
                 continue;
             }
-            var settled = evidence.Where(e => e.Settled && e.Pair.Source == pair.Source).ToList();
-            var targets = settled.Select(e => e.Pair.Target).Concat(promotions.Where(p => p.Pair.Source == pair.Source).Select(p => p.Pair.Target)).ToHashSet();
-            if (targets.Count > 1)
+            if (CorrectionFilter.Evaluate(fix.Source, fix.Target, ManualPreferredKeys(), IsCommonWord) is CandidateVerdict.Rejected) continue;
+            var heard = Dictionary.EntryForVariant(fix.Source);
+            // A learned spelling fixed in turn: the text showed it because Murmur put it there, so the
+            // entry itself is respelled. Not one this same text just confirmed.
+            var confirmed = promotions.Where(p => p.Sessions.Contains(sessionId)).Select(p => p.Pair.Target).ToHashSet();
+            var misspelled = Dictionary.Entries.FirstOrDefault(e =>
+                e.Source == EntrySource.Learned && e.Enabled && TermText.Fold(e.Preferred) == pair.Source && e.Preferred != fix.Target && !confirmed.Contains(e.Preferred));
+            // The newest fix counts: take the misheard form from the learned entry that has it under another
+            // spelling. A respelling takes nothing: that entry did not put this word in the text.
+            if (misspelled is null && heard is { Source: EntrySource.Learned } && TermText.Fold(heard.Preferred) != pair.Folded)
             {
-                suppressed.Add(pair.Source);
-                evidence.RemoveAll(e => e.Pair.Source == pair.Source);
-                foreach (var promotion in promotions.Where(p => p.Pair.Source == pair.Source).ToList()) Withdraw(promotion, tombstone: false);
+                foreach (var older in promotions.Where(p => p.EntryId == heard.Id && p.Pair.Source == pair.Source)) PassOver(older.Pair, older.Sessions);
+                Release(pair.Source, heard);
             }
-            else if (promotions.Any(p => p.Pair == pair && p.Replaces))
+            // Already replaced, or an entry added by hand owns this form: nothing to add.
+            if (misspelled is null && heard is not null && (heard.Source == EntrySource.Manual || heard.Preferred == fix.Target)) continue;
+            // shortcut: respelling to a word another learned entry has leaves two entries with that spelling (Apply and DeleteLearned treat them as one), merge them if the double row in Settings bothers people.
+            if ((misspelled ?? Dictionary.Entries.FirstOrDefault(e => e.Source == EntrySource.Learned && TermText.Fold(e.Preferred) == pair.Folded)) is { } owner)
             {
-                // Already replaced: a repeat fix confirms it and adds nothing.
-                evidence.RemoveAll(e => e.Pair == pair);
+                // Another misheard form joins the entry and keeps its capitals.
+                bool respell = misspelled is not null || owner.Id == heard?.Id;
+                var was = respell ? owner.Preferred : null;
+                if (respell) owner = owner with { Preferred = fix.Target };
+                if (Dictionary.EntryForVariant(fix.Source) is null) owner = owner with { Variants = [.. owner.Variants, fix.Source] };
+                Dictionary.Update(owner);
+                announced = new Promotion { EntryId = owner.Id, Pair = pair, Sessions = [sessionId], Kind = PromotionKind.Variant, Was = was };
+                promoted.Add(owner);
             }
-            else if (settled.Count > 0)
+            else
             {
-                var latest = settled[0];
-                foreach (var e in settled.Skip(1)) if (latest.Correction.ObservedAt < e.Correction.ObservedAt) latest = e; // the first of equal dates
-                if (CorrectionFilter.Evaluate(latest.Correction.Source, latest.Correction.Target, ManualPreferredKeys(), IsCommonWord) is CandidateVerdict.Rejected)
-                {
-                    evidence.RemoveAll(e => e.Pair.Source == pair.Source);
-                    continue;
-                }
-                var sessions = settled.Select(e => e.Correction.SessionId).Distinct().ToList();
-                var existing = Dictionary.EntryForVariant(latest.Correction.Source);
-                if (existing is not null)
-                {
-                    // A manual or other entry already owns this form; consume matching evidence only.
-                    if (TermText.Fold(existing.Preferred) == pair.Folded) evidence.RemoveAll(e => e.Pair.Source == pair.Source);
-                }
-                else
-                {
-                    // One fix: the misheard form is replaced from now on, as another variant of
-                    // the learned entry for this spelling when there is one (including an old hint).
-                    var owner = Dictionary.Entries.FirstOrDefault(e => e.Source == EntrySource.Learned && TermText.Fold(e.Preferred) == pair.Folded);
-                    if (owner is not null)
-                    {
-                        owner = owner with { Variants = [.. owner.Variants, latest.Correction.Source] };
-                        Dictionary.Update(owner);
-                        promotions.Add(new Promotion { EntryId = owner.Id, Pair = pair, Sessions = sessions, Kind = PromotionKind.Variant });
-                        promoted.Add(owner);
-                    }
-                    else
-                    {
-                        var entry = Dictionary.Add(latest.Correction.Target, [latest.Correction.Source], EntrySource.Learned);
-                        promotions.Add(new Promotion { EntryId = entry.Id, Pair = pair, Sessions = sessions });
-                        promoted.Add(entry);
-                    }
-                    // Evidence is consumed; the promotion keeps only session IDs for revert.
-                    evidence.RemoveAll(e => e.Pair.Source == pair.Source);
-                }
+                var added = Dictionary.Add(fix.Target, [fix.Source], EntrySource.Learned);
+                announced = new Promotion { EntryId = added.Id, Pair = pair, Sessions = [sessionId] };
+                promoted.Add(added);
             }
+            promotions.Add(announced);
         }
         Save();
         return promoted;
     }
 
+    /// <summary>The fix <paramref name="pair"/> turns back into the misheard form it replaces, with its entry. Only the form as
+    /// it was heard counts: other capitals (heard aakash, fixed to Aakash) are a new fix, and so is a
+    /// spelling the entry had before.</summary>
+    (Promotion, DictionaryEntry)? Reversal(Pair pair)
+    {
+        foreach (var promotion in promotions.AsEnumerable().Reverse().Where(p => p.Pair.Source == pair.Folded && (p.Was is null || TermText.Fold(p.Was) != pair.Folded)))
+            if (Dictionary.Entries.FirstOrDefault(e => e.Id == promotion.EntryId) is { } entry && TermText.Fold(entry.Preferred) == pair.Source
+                && entry.Variants.Contains(pair.Target) && !promotions.Any(p => p.EntryId == entry.Id && p.Was == pair.Target)) return (promotion, entry);
+        return null;
+    }
+
+    /// <summary>Takes back what changing a word back did, for the pairs the session's text no longer shows.
+    /// A word deleted since then stays deleted.</summary>
+    void Restore(Guid session, Func<Pair, bool> gone)
+    {
+        if (!changedBack.TryGetValue(session, out var list)) return;
+        // Another form changed back in the same text stays away.
+        bool IsBack(string source) => !suppressed.Contains(source);
+        foreach (var item in list.AsEnumerable().Reverse().Where(c => gone(c.Pair)))
+        {
+            suppressed.Remove(item.Heard);
+            if (tombstones.Any(t => t.Folded == TermText.Fold(item.Entry.Preferred))) continue;
+            var id = item.EntryId;
+            if (Dictionary.Entries.FirstOrDefault(e => e.Id == id) is { } kept)
+                Dictionary.Update(kept with { Variants = [.. kept.Variants, .. item.Entry.Variants.Where(v => TermText.Fold(v) == item.Heard)] });
+            else
+            {
+                id = Dictionary.Add(item.Entry.Preferred, item.Entry.Variants.Where(v => IsBack(TermText.Fold(v))), EntrySource.Learned, item.Entry.Enabled, item.Entry.CreatedAt).Id;
+                // The entry has a new ID, also for the other forms it lost.
+                var lost = item.EntryId;
+                foreach (var other in list.Where(c => c.EntryId == lost)) other.EntryId = id;
+            }
+            var restored = item.Promotions.Where(p => IsBack(p.Pair.Source)).Select(p => p with { EntryId = id });
+            promotions.AddRange(restored.Where(old => !promotions.Any(p => p.IsSame(old))).ToList());
+        }
+        list.RemoveAll(c => gone(c.Pair));
+    }
+
+    void PassOver(Pair pair, IEnumerable<Guid> sessions)
+    {
+        foreach (var session in sessions)
+        {
+            if (!passedOver.TryGetValue(session, out var passed)) passedOver[session] = passed = [];
+            passed.Add(pair);
+        }
+    }
+
     /// <summary>The user corrected a dictation's final text in History. The edit is one more
-    /// observation (a fresh session, settled at once) through the same filter, ledger, thresholds,
-    /// tombstones and conflicts; it adds to automatic learning and never replaces it.
+    /// observation (a fresh session, settled at once) through the same filter, ledger and
+    /// tombstones; it adds to automatic learning and never replaces it.
     /// Returns the entries that gained a replacement.</summary>
     public IReadOnlyList<DictionaryEntry> LearnFromEdit(string original, string edited, DateTime? at = null)
     {
@@ -674,18 +735,21 @@ public sealed class CorrectionLedger
     {
         Reconcile();
         evidence.RemoveAll(e => e.Correction.SessionId == sessionId);
-        foreach (var promotion in promotions.Where(p => p.Sessions.Contains(sessionId)).ToList()) Withdraw(promotion, tombstone: false);
+        passedOver.Remove(sessionId);
+        foreach (var promotion in promotions.AsEnumerable().Reverse().Where(p => p.Sessions.Contains(sessionId)).ToList()) Withdraw(promotion);
+        Restore(sessionId, _ => true);
         Save();
     }
 
-    /// <summary>The notice's Undo: withdraws the latest promotion on the entry (its variant, or the entry it
-    /// created) and tombstones it. Does nothing if that was already withdrawn or deleted.</summary>
+    /// <summary>The notice's Undo: withdraws the fix it announced on the entry (its variant, its
+    /// respelling, or the entry it created). Nothing is blocked; only the same watch does not add the
+    /// same fix again by itself. Does nothing if that was already withdrawn or deleted.</summary>
     public void UndoLearned(Guid entryId)
     {
         Reconcile();
-        var promotion = promotions.LastOrDefault(p => p.EntryId == entryId);
-        if (promotion is null) return;
-        Withdraw(promotion, tombstone: true);
+        if (announced is not { } promotion || promotion.EntryId != entryId || !promotions.Any(promotion.IsSame)) return;
+        Withdraw(promotion);
+        PassOver(promotion.Pair, promotion.Sessions);
         Save();
     }
 
@@ -696,10 +760,17 @@ public sealed class CorrectionLedger
     {
         var entry = Dictionary.Entries.FirstOrDefault(e => e.Id == id);
         if (entry is null || entry.Source != EntrySource.Learned) throw new StoreError("Not a learned entry");
-        Dictionary.Delete(id);
+        // The word goes as a whole, also when a fix gave a second learned entry its spelling.
+        var same = Dictionary.Entries.Where(e => e.Source == EntrySource.Learned && TermText.Fold(e.Preferred) == TermText.Fold(entry.Preferred)).ToList();
+        foreach (var e in same)
+        {
+            Dictionary.Delete(e.Id);
+            // Only the spelling it had is blocked, not ones a newer fix replaced; an entry without a
+            // ledger promotion (e.g. ledger file lost) is blocked too.
+            promotions.RemoveAll(p => p.EntryId == e.Id);
+        }
         Reconcile();
-        // Learned entries without a ledger promotion (e.g. ledger file lost) still get tombstones.
-        foreach (var variant in entry.Variants)
+        foreach (var variant in same.SelectMany(e => e.Variants).Append(entry.Preferred))
         {
             tombstones.Add(new Pair(TermText.Fold(variant), TermText.Fold(entry.Preferred)));
             evidence.RemoveAll(e => e.Pair.Source == TermText.Fold(variant));
@@ -714,6 +785,7 @@ public sealed class CorrectionLedger
         var enabled = learningEnabled;
         Clear();
         learningEnabled = enabled;
+        changedBack = [];
         Dictionary.ResetLearned();
         Save();
     }
@@ -725,35 +797,53 @@ public sealed class CorrectionLedger
         foreach (var promotion in promotions.ToList())
         {
             if (Dictionary.Entries.Any(e => e.Id == promotion.EntryId)) continue;
-            Forget(promotion, tombstone: true);
+            promotions.RemoveAll(p => p.EntryId == promotion.EntryId && p.Pair == promotion.Pair);
+            tombstones.Add(promotion.Pair);
+            evidence.RemoveAll(e => e.Pair.Source == promotion.Pair.Source);
             changed = true;
         }
         if (changed) Save();
     }
 
-    /// <summary>Undoes what a promotion added: its variant, or its whole entry (and every promotion on it).
+    /// <summary>Undoes one fix: its respelling, and its variant unless an earlier fix on the entry has it too.
     /// Throws when the dictionary cannot be saved: the promotion is then kept, so the word is never left applying with no record of why.</summary>
-    void Withdraw(Promotion promotion, bool tombstone)
+    void Withdraw(Promotion promotion)
     {
-        if (promotion.Kind == PromotionKind.Variant)
-        {
-            if (Dictionary.Entries.FirstOrDefault(e => e.Id == promotion.EntryId) is { } entry)
-                Dictionary.Update(entry with { Variants = entry.Variants.Where(v => TermText.Fold(v) != promotion.Pair.Source).ToList() });
-            Forget(promotion, tombstone);
-        }
-        else
-        {
-            if (Dictionary.Entries.Any(e => e.Id == promotion.EntryId)) Dictionary.Delete(promotion.EntryId);
-            foreach (var other in promotions.Where(p => p.EntryId == promotion.EntryId).ToList()) Forget(other, tombstone);
-        }
+        if (Dictionary.Entries.FirstOrDefault(e => e.Id == promotion.EntryId) is not { } entry) { promotions.RemoveAll(promotion.IsSame); return; }
+        if (promotion.Was is { } was && entry.Preferred == promotion.Pair.Target) entry = entry with { Preferred = was };
+        // An old hint never had the variant.
+        if (!promotions.Any(p => p.EntryId == entry.Id && p.Pair.Source == promotion.Pair.Source && p.Kind != PromotionKind.Hint && !p.IsSame(promotion)))
+            entry = Without(entry, promotion.Pair.Source);
+        Keep(entry, promotions.Where(promotion.IsSame).ToList());
     }
 
-    void Forget(Promotion promotion, bool tombstone)
+    /// <summary>Stops replacing one misheard form; the entry keeps its spelling for the others.</summary>
+    void Release(string source, DictionaryEntry entry) =>
+        Keep(Without(entry, source), promotions.Where(p => p.EntryId == entry.Id && p.Pair.Source == source).ToList());
+
+    static DictionaryEntry Without(DictionaryEntry entry, string source) => entry with { Variants = entry.Variants.Where(v => TermText.Fold(v) != source).ToList() };
+
+    /// <summary>Saves an entry that lost <paramref name="removed"/>. It goes when learning created it and no misheard form is
+    /// left, only spellings it had before.</summary>
+    void Keep(DictionaryEntry entry, IReadOnlyList<Promotion> removed)
     {
-        promotions.RemoveAll(p => p.EntryId == promotion.EntryId && p.Pair == promotion.Pair);
-        if (!tombstone) return;
-        tombstones.Add(promotion.Pair);
-        evidence.RemoveAll(e => e.Pair.Source == promotion.Pair.Source);
+        bool created = removed.Count == 0 || removed.Any(p => p.Kind != PromotionKind.Variant);
+        var left = promotions.Where(p => p.EntryId == entry.Id && !removed.Any(p.IsSame)).ToList();
+        bool misheard = entry.Variants.Any(variant =>
+        {
+            var fixes = left.Where(p => p.Pair.Source == TermText.Fold(variant)).ToList();
+            return fixes.Count == 0 || fixes.Any(p => p.Was is null || TermText.Fold(p.Was) != p.Pair.Source);
+        });
+        if (created && !misheard)
+        {
+            Dictionary.Delete(entry.Id);
+            promotions.RemoveAll(p => p.EntryId == entry.Id);
+            return;
+        }
+        Dictionary.Update(entry);
+        promotions.RemoveAll(p => removed.Any(p.IsSame));
+        // The entry lives on for its other misheard forms; the last of them takes it along.
+        if (created) promotions = promotions.Select(p => p.EntryId == entry.Id ? p with { Kind = null } : p).ToList();
     }
 
     IReadOnlySet<string> ManualPreferredKeys() => Dictionary.Entries.Where(e => e.Enabled && e.Source == EntrySource.Manual)
