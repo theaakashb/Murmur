@@ -121,7 +121,7 @@ public class BackupTests
     {
         Assert.Contains("Your time limit is 30 days: older transcripts and meetings in the backup are deleted", HistoryText.RestoreDetail(HistoryRetention.ThirtyDays));
         Assert.Contains("Your time limit is six months:", HistoryText.RestoreDetail(HistoryRetention.SixMonths));
-        Assert.EndsWith("this PC's settings stay as they are.", HistoryText.RestoreDetail(HistoryRetention.Forever));
+        Assert.EndsWith("Other settings come from the backup.", HistoryText.RestoreDetail(HistoryRetention.Forever));
     }
 
     [Fact]
