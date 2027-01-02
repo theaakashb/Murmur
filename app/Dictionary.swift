@@ -291,7 +291,7 @@ final class DictionaryStore {
     }
 
     /// Enabled learned spellings with their misheard forms, all folded, for the learning filter.
-    var learnedForms: [String: [String]] {
+    static func learnedForms(_ entries: [DictionaryEntry]) -> [String: [String]] {
         Dictionary(entries.filter { $0.enabled && $0.source == .learned }.map { (TermText.fold($0.preferred), $0.variants.map(TermText.fold)) }, uniquingKeysWith: +)
     }
 
@@ -409,9 +409,14 @@ final class DictionaryStore {
         let key = said.map(TermText.fold).joined(separator: " ")
         guard entry.source == .learned, words.count > 1, said.count > 1,
               let heard = entry.variants.first(where: { TermText.phraseKey($0) == key })?.split(separator: " ").map(String.init), heard.count == said.count else { return entry.preferred }
-        func unchanged(_ word: String, _ heard: String) -> Bool { word == heard || word == TermText.fold(heard) }
-        if unchanged(words[0], heard[0]) { words[0] = said[0] }
-        if unchanged(words.last!, heard.last!) { words[words.count - 1] = said.last! }
+        // A lowercase word is a fix of its capitals ("Kube Ctl" -> "kube ctl"), unless another misheard form has it too.
+        func unchanged(_ word: String, _ heard: String, _ place: (String) -> String) -> Bool {
+            word == heard || word == TermText.fold(heard) && entry.variants.contains { place($0) == word }
+        }
+        func first(_ phrase: String) -> String { String(phrase.prefix { $0 != " " }) }
+        func last(_ phrase: String) -> String { String(phrase.reversed().prefix { $0 != " " }.reversed()) }
+        if unchanged(words[0], heard[0], first) { words[0] = said[0] }
+        if unchanged(words.last!, heard.last!, last) { words[words.count - 1] = said.last! }
         return words.joined(separator: " ")
     }
 

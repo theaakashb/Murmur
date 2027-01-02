@@ -108,7 +108,7 @@ enum CorrectionFilter {
     private static let inflectionSuffixes = ["s", "es", "ed", "d", "ing", "er", "ers", "est", "ly", "'s", "s'", "ies", "ied"]
 
     /// `isCommonWord` receives one folded word and returns true for an ordinary dictionary word.
-    /// `learned`: learned spellings with their misheard forms, all folded (`DictionaryStore.learnedForms`).
+    /// `learned`: learned spellings with their misheard forms, all folded (`DictionaryStore.learnedForms`), as they were when the text was written.
     static func evaluate(source: String, target: String, manualPreferred: Set<String> = [], learned: [String: [String]] = [:],
                          isCommonWord: ((String) -> Bool)? = nil) -> CandidateVerdict {
         let s = TermText.collapseWhitespace(source)
@@ -532,6 +532,9 @@ final class CorrectionLedger {
     /// Fixes a session's text still shows but that no longer count there: undone, or replaced by a
     /// newer one. Later edits in the same watch do not add them again.
     private var passedOver: [UUID: Set<Pair>] = [:]
+    /// The dictionary at a session's first reading, which wrote the text: what the session itself teaches
+    /// must not change how its later readings are judged.
+    private var writtenWith: [UUID: [DictionaryEntry]] = [:]
     /// The fix the learned notice announced last, the only one its Undo takes away.
     private var announced: Promotion?
     private var file: URL { directory.appendingPathComponent(Self.fileName) }
@@ -544,7 +547,7 @@ final class CorrectionLedger {
 
     func reload() throws {
         state = try PrivateFiles.readVersioned(State.self, in: directory, file: file, unsupported: "Unsupported ledger version") ?? State()
-        changedBack = [:]; passedOver = [:]; announced = nil
+        changedBack = [:]; passedOver = [:]; writtenWith = [:]; announced = nil
     }
 
     private func save() throws {
@@ -595,6 +598,7 @@ final class CorrectionLedger {
         guard state.learningEnabled else { return .learningDisabled }
         try reconcile()
         let session = observed.sessionID
+        if writtenWith[session] == nil { writtenWith[session] = dictionary.entries }
         var (fresh, outcome) = candidates(observed)
         // A promotion consumes its evidence, so its session list also marks a settled pair.
         let settled = Set(state.evidence.filter { $0.correction.sessionID == session && $0.settled }.map(\.pair))
@@ -634,7 +638,7 @@ final class CorrectionLedger {
                 var verdict = CandidateVerdict.rejected(.notRespelling)
                 for target in change.targets {
                     let (source, target) = change.inContext(target)
-                    verdict = evaluate(source, target)
+                    verdict = evaluate(source, target, in: observed.sessionID)
                     if case .accepted = verdict { break }
                 }
                 switch verdict {
@@ -689,7 +693,7 @@ final class CorrectionLedger {
                 state.evidence.removeAll { $0.pair.source == heard }
                 continue
             }
-            if case .rejected = evaluate(fix.source, fix.target) { continue }
+            if case .rejected = evaluate(fix.source, fix.target, in: sessionID) { continue }
             let heard = dictionary.entry(forVariant: fix.source)
             // A learned spelling fixed in turn: the text showed it because Murmur put it there, so the
             // entry itself is respelled. Not one this same text just confirmed.
@@ -838,7 +842,7 @@ final class CorrectionLedger {
         let enabled = state.learningEnabled
         state = State()
         state.learningEnabled = enabled
-        changedBack = [:]
+        changedBack = [:]; writtenWith = [:]
         try dictionary.resetLearned()
         try save()
     }
@@ -893,9 +897,9 @@ final class CorrectionLedger {
         }
     }
 
-    private func evaluate(_ source: String, _ target: String) -> CandidateVerdict {
+    private func evaluate(_ source: String, _ target: String, in session: UUID) -> CandidateVerdict {
         CorrectionFilter.evaluate(source: source, target: target, manualPreferred: manualPreferredKeys(),
-                                  learned: dictionary.learnedForms, isCommonWord: dictionary.isCommonWord)
+                                  learned: DictionaryStore.learnedForms(writtenWith[session] ?? dictionary.entries), isCommonWord: dictionary.isCommonWord)
     }
 
     private func manualPreferredKeys() -> Set<String> {

@@ -350,6 +350,46 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
             try check(fix(ledger, "ask acme about it", "ask Akme about it") == ["ask Akme"], "a word like about is no neighbour")
             check(!dict.transcriptionTerms.contains { $0.contains("4471") }, "no number reaches a transcriber")
         }
+        // A fix that settled stays when typing goes on beside it, also after one more reading only.
+        for (name, before, shown, fixed, said, then) in [
+            ("back", ("open cloud code now", "open Claude Code now"), "open Claude Code now", "open cloud code now", "open cloud code now", "open cloud code now"),
+            ("respelled", ("ask the crystal team", "ask the Krystl team"), "ask the Krystl team", "ask the Krystal team", "ask the crystal team", "ask the Krystal team"),
+            ("finished", ("the Kubernettes setup", "the Kubernete setup"), "the Kubernete setup", "the Kubernetes setup", "the Kubernettes setup", "the Kubernetes setup"),
+        ] {
+            for more in [".", " please"] {
+                let (dict, ledger) = try fresh("typing-\(name)-\(more.count)"), s = UUID()
+                try fix(ledger, before.0, before.1)
+                try ledger.record(ObservedCorrection(sessionID: s, source: shown, target: fixed, observedAt: t0))
+                try ledger.settle(sessionID: s)
+                let blocked = ledger.blocked
+                try check(ledger.record(ObservedCorrection(sessionID: s, source: shown, target: fixed + more, observedAt: t0)) == .sessionClosed, "\(name): typing\(more) after a settled fix is nothing new")
+                try check(ledger.settle(sessionID: s).isEmpty && ledger.blocked == blocked, "\(name): and announces nothing again")
+                check(dict.apply(to: said) == then, "\(name): the fix stays after typing\(more)")
+            }
+        }
+        do {
+            // One ordinary word learned alone by an older version, and a phrase with the same name.
+            let (dict, ledger) = try fresh("typing-old"), s = UUID()
+            dict.isCommonWord = { _ in false }
+            try check(fix(ledger, "the cloud is up", "the Claude is up") == ["Claude"], "an older version learned the word alone")
+            dict.isCommonWord = EnglishLexicon.shared.isCommonWord
+            try fix(ledger, "start cloud opus now", "start Claude opus now")
+            for more in ["", " please"] {
+                try ledger.record(ObservedCorrection(sessionID: s, source: "ask Claude team now", target: "ask cloud team now" + more, observedAt: t0))
+                try ledger.settle(sessionID: s)
+            }
+            check(dict.apply(to: "the cloud is down") == "the cloud is down" && ledger.blocked == [.heard("cloud")], "changing it back stays after typing on")
+        }
+        do {
+            let (dict, ledger) = try fresh("lowercase")
+            try fix(ledger, "run Kube Ctl now", "run kube ctl now")
+            check(dict.apply(to: "run Kube Ctl now") == "run kube ctl now", "a term fixed to lower case is used")
+            try dict.add(preferred: "kube cuttle", variants: ["Cube Cuttle"], source: .learned)
+            check(dict.apply(to: "run Cube Cuttle now") == "run kube cuttle now", "also one learned before")
+            try fix(ledger, "Open acme, please", "Open Akmee, please")
+            try fix(ledger, "then open Akmee", "then open Akme")
+            check(dict.apply(to: "Open acme. Then open acme.") == "Open Akme. Then open Akme.", "a respelled phrase keeps the capitals the text has")
+        }
         for edited in ["open Claude Code now", "open Claude, code now"] {
             let (dict, ledger) = try fresh("undo-\(edited.count)"), s = UUID()
             try ledger.record(ObservedCorrection(sessionID: s, source: "open cloud code now", target: "open Claude code now", observedAt: t0))
