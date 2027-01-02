@@ -659,13 +659,14 @@ import Carbon.HIToolbox
         EnglishLexicon.location = URL(fileURLWithPath: "windows/shared/lexicon/english-scowl-60.txt.gz")
         EnglishLexicon.namesLocation = URL(fileURLWithPath: "windows/shared/lexicon/english-names-60.txt.gz")
         precondition(isCommonEnglishWord("lunch") && isCommonEnglishWord("launch") && !isCommonEnglishWord("akmeq"))
-        // With the real lexicon: one History edit learns the replacement, the notice's Undo
+        // With the real lexicon: one History edit learns the replacement ("acme" is an ordinary word
+        // in it, so with the word beside it), the notice's Undo
         // removes it and blocks nothing, and an ordinary-word swap is never learned.
         let edited = HistoryEntry(id: UUID().uuidString, recordedAt: Date(), rawText: "Ask Acme today", finalText: "Ask Acme today", insertionStatus: InsertionStatus.savedNotInserted.rawValue)
         controller.history = [edited]
         precondition(controller.editEntryText(edited, to: "Ask Akme today"), "history edit saves")
-        guard let akme = controller.dictionaryEntries.first(where: { $0.source == .learned && $0.preferred == "Akme" }) else { preconditionFailure("one history edit learns") }
-        precondition(akme.variants == ["Acme"], "one history edit adds the misheard form")
+        guard let akme = controller.dictionaryEntries.first(where: { $0.source == .learned && $0.preferred == "Akme today" }) else { preconditionFailure("one history edit learns") }
+        precondition(akme.variants == ["Acme today"], "one history edit adds the misheard form")
         controller.undoLearned(akme.id)
         precondition(!controller.dictionaryEntries.contains { $0.source == .learned } && controller.blockedWords.isEmpty, "notice Undo removes and blocks nothing")
         let lunch = HistoryEntry(id: UUID().uuidString, recordedAt: Date(), rawText: "Go to lunch", finalText: "Go to lunch", insertionStatus: InsertionStatus.savedNotInserted.rawValue)
