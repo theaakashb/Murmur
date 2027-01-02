@@ -193,6 +193,29 @@ final class SpeechModelTests: XCTestCase {
         XCTAssertEqual(model.state, .ready)
     }
 
+    /// The files count as missing until the last one lands. A dictation or Turn on meanwhile must not show the running
+    /// download as not downloaded, which would offer a second one that writes the same files.
+    func testPrepareAndRetryDuringADownloadDoNotStartAnother() async throws {
+        let gate = Gate()
+        var files = false, downloads = 0
+        let model = makeModel(FakeTranscriber(), filesPresent: { files }) { progress in
+            downloads += 1
+            progress(0.5)
+            await gate.wait()
+            files = true
+        }
+        let download = Task { try await model.downloadIfNeeded() }
+        while model.state != .downloading(progress: 0.5) { await Task.yield() }
+        do { try await model.prepare(); XCTFail("prepared a missing model") } catch SpeechModelError.notDownloaded {}
+        XCTAssertEqual(model.state, .downloading(progress: 0.5))
+        gate.open()
+        try await model.retryDownload()
+        try await download.value
+        XCTAssertEqual(downloads, 1)
+        try await model.prepare()
+        XCTAssertEqual(model.state, .ready)
+    }
+
     func testRetryDownloadKeepsFilesThatLoadNow() async throws {
         let fake = FakeTranscriber()
         fake.loadError = FakeError()
