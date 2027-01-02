@@ -92,6 +92,38 @@ public class BackupTests
         Assert.Equal(["keepMeetingAudio", "meetingConsentCustomVersion", "meetingConsentVersion"], DataBackup.Merged(new Dictionary<string, object?> { ["keepMeetingAudio"] = true }, consents).Keys.Order(StringComparer.Ordinal));
     }
 
+    /// <summary>A backup made under 30 days, or holding no limit (read as 30 days), must not delete its own older entries on a PC that keeps them forever.</summary>
+    [Theory, InlineData("30-days"), InlineData(null)]
+    public void RestoreKeepsThisPCsHistoryTimeLimit(string? backupLimit)
+    {
+        var root = Fresh();
+        var live = MurmurDataLocations.Standard(Path.Combine(root, "live"));
+        var folder = Path.Combine(root, "backup");
+        var old = new HistoryEntry { Id = "00000000-0000-0000-0000-000000000001", RecordedAt = DateTime.UtcNow.AddDays(-40), RawText = "Invented", FinalText = "Invented", InsertionStatusRaw = "saved-not-inserted" };
+        new HistoryStore(live.History).Save(old);
+        DataBackup.Export(live, backupLimit is null ? new Dictionary<string, object?>() : new Dictionary<string, object?> { ["retention"] = backupLimit }, folder);
+        var backup = DataBackup.ReadSettings(folder);
+        Assert.Equal(backupLimit, backup.GetValueOrDefault("retention")); // the backup format still holds it
+
+        var settings = new InMemorySettingsStore();
+        foreach (var (key, value) in DataBackup.Merged(backup, new Dictionary<string, object?> { ["retention"] = "forever" })) settings.Set(key, value);
+        DataBackup.Restore(folder, live);
+        var store = new HistoryStore(live.History);
+        store.Purge(settings.Get(Prefs.Retention));
+        Assert.Equal([old.Id], store.Entries().Select(e => e.Id));
+        // Never set on this PC: its default stays, also against a longer limit in the backup.
+        Assert.Empty(DataBackup.Merged(new Dictionary<string, object?> { ["retention"] = "forever" }, new Dictionary<string, object?>()));
+    }
+
+    /// <summary>The restore question says so when this PC's limit will delete older restored entries.</summary>
+    [Fact]
+    public void RestoreQuestionNamesALimitThatDeletes()
+    {
+        Assert.Contains("Your time limit is 30 days: older transcripts and meetings in the backup are deleted", HistoryText.RestoreDetail(HistoryRetention.ThirtyDays));
+        Assert.Contains("Your time limit is six months:", HistoryText.RestoreDetail(HistoryRetention.SixMonths));
+        Assert.EndsWith("Other settings come from the backup.", HistoryText.RestoreDetail(HistoryRetention.Forever));
+    }
+
     [Fact]
     public void BackupsFromAnotherMachineNeverRedirect()
     {

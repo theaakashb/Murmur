@@ -444,11 +444,13 @@ public static class DataBackup
     }
 
     /// <summary>The backup's settings, keeping this PC's machine settings (and dropping the backup's value for one this PC has not set).
-    /// The backup can turn "Keep meeting audio" on, so the consent for kept audio is asked again even when this PC had it.</summary>
+    /// The backup can turn "Keep meeting audio" on, so the consent for kept audio is asked again even when this PC had it.
+    /// The History time limit stays this PC's too (the Mac takes the backup's): a shorter one would delete restored entries unasked. The backup still holds it.</summary>
     public static Dictionary<string, object?> Merged(IReadOnlyDictionary<string, object?> backup, IReadOnlyDictionary<string, object?> current)
     {
-        var merged = backup.Where(s => !IsMachineSetting(s.Key)).ToDictionary(s => s.Key, s => s.Value);
-        foreach (var (key, value) in current.Where(s => IsMachineSetting(s.Key) && s.Key != MeetingConsent.AudioKey)) merged[key] = value;
+        static bool Keeps(string key) => IsMachineSetting(key) || key == Prefs.Retention.Key;
+        var merged = backup.Where(s => !Keeps(s.Key)).ToDictionary(s => s.Key, s => s.Value);
+        foreach (var (key, value) in current.Where(s => Keeps(s.Key) && s.Key != MeetingConsent.AudioKey)) merged[key] = value;
         return merged;
     }
 

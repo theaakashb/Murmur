@@ -56,7 +56,11 @@ public class RetentionGoldenTests
         Assert.NotNull(label);
         var c = Case("merges", i);
         Dictionary<string, object?> Read(string name) => c.GetProperty(name).EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value.GetString());
-        Assert.Equal(Read("merged").OrderBy(p => p.Key), DataBackup.Merged(Read("backup"), Read("current")).OrderBy(p => p.Key));
+        var expected = Read("merged");
+        // On purpose not the Mac's: Windows keeps this PC's History time limit.
+        expected.Remove("retention");
+        if (Read("current").TryGetValue("retention", out var mine)) expected["retention"] = mine;
+        Assert.Equal(expected.OrderBy(p => p.Key), DataBackup.Merged(Read("backup"), Read("current")).OrderBy(p => p.Key));
     }
 
     [Theory, MemberData(nameof(Machine))]
