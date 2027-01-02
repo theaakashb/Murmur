@@ -345,6 +345,19 @@ public class ClipboardPasteTests
     }
 
     [Fact]
+    public void AFieldThatCannotSayWhetherItIsAPasswordFieldIsStillPastedInto()
+    {
+        lock (ClipboardLock)
+        {
+            Seed();
+            var unknown = new FocusInfo(Environment.ProcessId, "app", 0, [1], 50004, null, null, null, false);
+            var paster = Paster(() => true, () => unknown);
+            Assert.True(paster.Paste("synthetic dictation").Pasted);
+            paster.FlushRestore();
+        }
+    }
+
+    [Fact]
     public void RefusalsLeaveTheClipboardAsItWas()
     {
         lock (ClipboardLock)
@@ -385,6 +398,63 @@ public class FocusProbeTests
     [Fact]
     public void CaptureDoesNotThrowWithoutADesktop() => _ = FocusProbe.Capture();
 
+    /// <summary>A focused text field whose password reads give these answers in turn; null is a read that fails.</summary>
+    static (FocusProbe.IUIAutomation Automation, Func<int> Asked) Field(params bool?[] answers)
+    {
+        int asked = 0;
+        var element = Fake.Of<FocusProbe.IUIAutomationElement>((method, args) =>
+        {
+            if (method == "GetRuntimeId") { args[0] = new[] { 1, 2 }; return 0; }
+            if (method != "GetCurrentPropertyValue") return Fake.Fails;
+            var answer = args[0] switch
+            {
+                30002 => Environment.ProcessId,
+                30003 => 50004,
+                30020 => 7,
+                30045 => "synthetic words",
+                30019 => (object?)answers[asked++],
+                _ => null,
+            };
+            args[1] = answer;
+            return answer is null ? Fake.Fails : 0;
+        });
+        return (Fake.Of<FocusProbe.IUIAutomation>((method, args) =>
+        {
+            if (method != "GetFocusedElement") return Fake.Fails;
+            args[0] = element;
+            return 0;
+        }), () => asked);
+    }
+
+    [Fact]
+    public void AFailedPasswordReadIsUnknownAndTheTextIsNotRead()
+    {
+        var (automation, asked) = Field(null, null);
+        var info = FocusProbe.Capture(automation, readText: true);
+        Assert.NotNull(info);
+        Assert.Null(info!.IsPassword);
+        Assert.Null(info.Value);
+        Assert.Equal(2, asked());
+    }
+
+    [Theory]
+    [InlineData(true, null)]
+    [InlineData(false, "synthetic words")]
+    public void AFailedPasswordReadIsAskedOnceMore(bool answer, string? value)
+    {
+        var info = FocusProbe.Capture(Field(null, answer).Automation, readText: true);
+        Assert.Equal(answer, info?.IsPassword);
+        Assert.Equal(value, info?.Value);
+    }
+
+    [Fact]
+    public void AnAnsweredPasswordReadIsNotAskedAgain()
+    {
+        var (automation, asked) = Field(false);
+        Assert.False(FocusProbe.Capture(automation, readText: false)!.IsPassword);
+        Assert.Equal(1, asked());
+    }
+
     [SessionFact]
     public void NotepadIsFocusedNotPasswordAndNotMurmur()
     {
@@ -399,6 +469,22 @@ public class FocusProbeTests
         Assert.True(info.SameElement(FocusProbe.Capture()));
         Assert.NotNull(info.Value); // empty document reads as ""
     }
+}
+
+/// <summary>A stand-in for a UI Automation interface: every call goes to one function (method name, arguments; out values are set in the array).</summary>
+public class Fake : System.Reflection.DispatchProxy
+{
+    public const int Fails = unchecked((int)0x80040201); // UIA_E_ELEMENTNOTAVAILABLE
+    Func<string, object?[], int> answer = null!;
+
+    public static T Of<T>(Func<string, object?[], int> answer) where T : class
+    {
+        var fake = Create<T, Fake>();
+        ((Fake)(object)fake).answer = answer;
+        return fake;
+    }
+
+    protected override object? Invoke(System.Reflection.MethodInfo? method, object?[]? args) => answer(method!.Name, args!);
 }
 
 static class Injector

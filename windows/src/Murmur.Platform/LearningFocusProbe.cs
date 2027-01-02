@@ -81,7 +81,7 @@ public static partial class FocusProbe
             {
                 var window = GetForegroundWindow();
                 if (window == 0 || Automation.Value is not { } uia || uia.GetFocusedElement(out var element) != 0 || element is null) return null;
-                isPassword = Prop<bool>(element, IsPasswordProp);
+                isPassword = IsPassword(element) == true;
                 var threadId = GetWindowThreadProcessId(window, out var pid);
                 var info = new GuiThreadInfo { Size = Marshal.SizeOf<GuiThreadInfo>() };
                 if (isPassword || !ExplicitlyNonPassword(element) || threadId == 0 || pid == (uint)Environment.ProcessId

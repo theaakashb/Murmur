@@ -16,7 +16,7 @@ Order of one dictation: **trigger → record → transcribe → save raw → dic
 
 In order (Controller.swift:619-662): refuse on secure input; refuse if the microphone is not allowed; refuse on a route-plan refusal or missing local model files (an unconfigured cloud route never falls back to local); refuse if the focused element is a password field; no destination if Murmur itself has focus. The route, destination, mode and settings are snapshotted at start; changes mid-dictation don't apply to it.
 
-**Windows:** there is no global Secure Input; the password check is UI Automation `IsPassword` on the focused element. The microphone check is the Windows privacy setting (capture activation fails with access denied).
+**Windows:** there is no global Secure Input; the password check is UI Automation `IsPassword` on the focused element; a failed read is asked once more, then counts as unknown: the dictation goes on and the check before pasting asks again. The microphone check is the Windows privacy setting (capture activation fails with access denied).
 
 ## 3. Record
 
