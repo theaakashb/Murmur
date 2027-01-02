@@ -64,7 +64,7 @@ final class ParakeetTranscriber: Transcriber {
     var compute: SpeechCompute? { lock.withLock { loaded?.compute } }
 
     init(cache: NeuralEngineCache = .stored(),
-         loadEngine: @escaping (SpeechCompute) async throws -> Recognize = ParakeetTranscriber.loadParakeet,
+         loadEngine: @escaping (SpeechCompute) async throws -> Recognize = { try await ParakeetTranscriber.loadParakeet($0) },
          isBackground: @escaping () async -> Bool = { await MainActor.run { UIApplication.shared.applicationState == .background } },
          log: @escaping (String) -> Void = AudioLog.add,
          deadline: @escaping (_ audioSeconds: Double) -> Double = ParakeetTranscriber.neuralEngineDeadline) {
@@ -244,18 +244,12 @@ final class ParakeetTranscriber: Transcriber {
     private static func seconds(_ value: Double) -> String { String(format: "%.2f", value) }
 
     /// FluidAudio applies the configuration's units to the decoder and joint and `encoderComputeUnits` to the
-    /// encoder, so both are set; the split v3 preprocessor stays on the CPU either way. The CPU load only reads the
-    /// files: `downloadAndLoad` answers a failed load by deleting the model and downloading it again.
-    static func loadParakeet(_ target: SpeechCompute) async throws -> Recognize {
+    /// encoder, so both are set; the split v3 preprocessor stays on the CPU either way. A load only reads the files:
+    /// FluidAudio's `downloadAndLoad` answers a failed load by deleting the model and downloading it again, which
+    /// would leave the CPU nothing to take over from. Damaged files are replaced by `SpeechModel.retryDownload`.
+    static func loadParakeet(_ target: SpeechCompute, from directory: URL = AsrModels.defaultCacheDirectory()) async throws -> Recognize {
         let configuration = MLModelConfigurationUtils.defaultConfiguration(computeUnits: target.units)
-        let models: AsrModels
-        if target == .cpu {
-            models = try AsrModels.loadLocal(from: AsrModels.defaultCacheDirectory(), version: .v3, configuration: configuration,
-                                             encoderComputeUnits: target.units)
-        } else {
-            models = try await AsrModels.downloadAndLoad(configuration: configuration, version: .v3,
-                                                         encoderComputeUnits: target.units)
-        }
+        let models = try AsrModels.loadLocal(from: directory, version: .v3, configuration: configuration, encoderComputeUnits: target.units)
         let manager = AsrManager(models: models)
         return { samples in
             var state = try TdtDecoderState()

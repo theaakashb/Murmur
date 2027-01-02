@@ -70,7 +70,7 @@ final class BenchRunner: ObservableObject {
             while !Task.isCancelled { if deadAt == nil, !h.sessionAlive { deadAt = Date() }; try? await Task.sleep(for: .seconds(1)) } } }
 
         let asr = ParakeetTranscriber(cache: .assumedWarm)
-        await step("parakeet cold load") { let t = Date(); try await asr.load(); return ["loadSec": -t.timeIntervalSinceNow] }
+        await step("parakeet cold load") { try await ModelStore.shared.downloadParakeet(); let t = Date(); try await asr.load(); return ["loadSec": -t.timeIntervalSinceNow] }
         await step("parakeet warm load") { let t = Date(); try await ParakeetTranscriber(cache: .assumedWarm).load(); return ["loadSec": -t.timeIntervalSinceNow] }
         for clip in ["clip04s", "clip12s", "clip26s"] {
             await step("parakeet \(clip)") {
@@ -98,7 +98,7 @@ final class BenchRunner: ObservableObject {
     func runLoads() async {
         report = Self.blank("loads")
         let asr = ParakeetTranscriber(cache: .assumedWarm)
-        await step("parakeet cold load") { let t = Date(); try await asr.load(); return ["loadSec": -t.timeIntervalSinceNow] }
+        await step("parakeet cold load") { try await ModelStore.shared.downloadParakeet(); let t = Date(); try await asr.load(); return ["loadSec": -t.timeIntervalSinceNow] }
         await step("parakeet first transcribe") { let s = try Self.samples("clip04s"); let t = Date(); _ = try await asr.transcribe(s); return ["transcribeSec": -t.timeIntervalSinceNow] }
         await step("parakeet second transcribe") { let s = try Self.samples("clip04s"); let t = Date(); _ = try await asr.transcribe(s); return ["transcribeSec": -t.timeIntervalSinceNow] }
         await step("parakeet warm load") { let t = Date(); try await ParakeetTranscriber(cache: .assumedWarm).load(); return ["loadSec": -t.timeIntervalSinceNow] }

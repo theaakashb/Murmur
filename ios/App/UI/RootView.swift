@@ -54,8 +54,8 @@ enum ReadyWording {
             case .ready: return "Nothing is recorded until you tap the record button."
             case .preparing, .downloading: return "The speech model is loading. You can record now, but the text will take longer."
             case .unloaded: return "The speech model reloads when you dictate."
-            case .failed: return "The speech model couldn't load. Record again to retry."
-            case .notDownloaded: return "Download the speech model in the guide to dictate."
+            case .failed: return "The speech model couldn't load. Record again, or download it again in Settings."
+            case .notDownloaded: return "Download the speech model in Settings to dictate."
             }
         case .dictating: return speech.readiness == .loading ? "The speech model is loading, so the text will take longer. Tap Finish here, in the keyboard or in the Live Activity." : "Tap Finish here, in the keyboard or in the Live Activity."
         case .processing: return speech.readiness == .loading ? "The speech model is loading, so the text will take longer." : "Your text is on its way."
@@ -411,6 +411,13 @@ struct SettingsView: View {
         case .failed: return "Stopped"
         }
     }
+    private var speechCanRetry: Bool {
+        if AppEnv.uitest { return false }
+        switch speech.state {
+        case .failed, .notDownloaded: return true
+        case .downloading, .preparing, .ready, .unloaded: return false
+        }
+    }
     private var keepLabel: String { keep == 0 ? "Off" : keep < 0 ? "Until I turn it off" : "\(keep) minutes" }
     private var retentionLabel: String { PhoneHistoryRetention(rawValue: historyRetention)?.label ?? "" }
     private var keyboardValue: String { !kb.seen ? "Not added" : kb.fullAccess ? "On" : "Full Access off" }
@@ -458,7 +465,13 @@ struct SettingsView: View {
                         Picker("Keep history for", selection: $historyRetention) { ForEach(PhoneHistoryRetention.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) } }
                     } label: { SettingRow(label: "Keep history for", value: retentionLabel, chevron: "chevron.up.chevron.down") }.ruledRow()
                 }
-                SettingRow(label: "Speech model", value: speechValue, chevron: nil).ruledRow()
+                if speechCanRetry {
+                    Menu {
+                        Button("Download again") { Task { try? await speech.retryDownload() } }   // a failure shows as "Stopped"
+                    } label: { SettingRow(label: "Speech model", value: speechValue, chevron: "chevron.up.chevron.down") }.ruledRow()
+                } else {
+                    SettingRow(label: "Speech model", value: speechValue, chevron: nil).ruledRow()
+                }
                 if cleanupSupported {
                     Menu {
                         Button("Download again") { redownload() }

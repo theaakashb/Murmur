@@ -94,17 +94,21 @@ final class SpeechModel: ObservableObject {
     @Published private(set) var state: SpeechModelState
     let loader: SpeechModelLoader
     private let filesPresent: () -> Bool
+    private let removeFiles: () throws -> Void
     private let downloader: @MainActor (_ progress: @escaping @MainActor (Double?) -> Void) async throws -> Void
     private var preparing: Task<Void, Error>?
+    private var retrying = false
 
     init(loader: SpeechModelLoader = SpeechModelLoader(),
          filesPresent: @escaping () -> Bool = { AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory()) },
+         removeFiles: @escaping () throws -> Void = { try FileManager.default.removeItem(at: AsrModels.defaultCacheDirectory()) },
          downloader: @escaping @MainActor (_ progress: @escaping @MainActor (Double?) -> Void) async throws -> Void = { progress in
              try await ModelStore.shared.downloadParakeet(onProgress: progress)
              NeuralEngineCache.stored().noteWarm()   // the download ends by loading each part on the Neural Engine
          }) {
         self.loader = loader
         self.filesPresent = filesPresent
+        self.removeFiles = removeFiles
         self.downloader = downloader
         let present = filesPresent()
         state = present ? .preparing : .notDownloaded
@@ -128,6 +132,22 @@ final class SpeechModel: ObservableObject {
         startPreparing()
     }
 
+    /// The user asked for the download again. Files on disk get one more load, and only when that fails too are they
+    /// taken for damaged and replaced. Nothing else deletes them: a refused load says nothing about the files.
+    func retryDownload() async throws {
+        if retrying { return }
+        if case .downloading = state { return }
+        retrying = true   // a second tap must not delete what the first one downloads
+        defer { retrying = false }
+        if filesPresent() {
+            do { return try await prepare() } catch {
+                guard case .failed = state, !(error is CancellationError) else { throw error }
+                try removeFiles()
+            }
+        }
+        try await downloadIfNeeded()
+    }
+
     /// Loads the model into memory. Concurrent callers share one load.
     func prepare() async throws {
         guard filesPresent() else { set(.notDownloaded); throw SpeechModelError.notDownloaded }
@@ -149,7 +169,8 @@ final class SpeechModel: ObservableObject {
             if await loader.isLoaded { set(.ready) } else { preparing = nil; set(.unloaded) }
         } catch {
             preparing = nil
-            set(.failed(error.localizedDescription))
+            // Another caller of this same load may already be downloading the files again.
+            if case .downloading = state {} else { set(.failed(error.localizedDescription)) }
             throw error
         }
     }

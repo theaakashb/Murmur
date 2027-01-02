@@ -1,3 +1,4 @@
+import FluidAudio
 import XCTest
 @testable import Murmur
 
@@ -321,6 +322,45 @@ final class ParakeetTranscriberTests: XCTestCase {
         let text = try await t.transcribe([0])
         XCTAssertEqual(text, "text on CPU")
         XCTAssertFalse(cache.isWarm())
+    }
+
+    /// The app's own Neural Engine load on files Core ML refuses. FluidAudio's `downloadAndLoad` answers that by deleting
+    /// the folder and downloading it again, so the CPU had nothing left to load. Both on the first load of an install
+    /// (the CPU is already transcribing) and on a later one (the CPU takes over).
+    @MainActor
+    func testAFailedNeuralEngineLoadKeepsTheFilesAndTheCPUTranscribes() async throws {
+        for firstLoad in [true, false] {
+            // FluidAudio finds the files by the folder's name.
+            let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+            let folder = root.appending(path: AsrModels.defaultCacheDirectory().lastPathComponent)
+            defer { try? FileManager.default.removeItem(at: root) }
+            for model in ModelNames.ASR.requiredModelsV3() {
+                let bundle = folder.appending(path: model)
+                try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+                try Data("not a model".utf8).write(to: bundle.appending(path: "coremldata.bin"))
+            }
+            let words = Dictionary(uniqueKeysWithValues: (0..<AsrModelVersion.v3.blankId).map { (String($0), "w\($0)") })
+            try JSONEncoder().encode(words).write(to: folder.appending(path: ModelNames.ASR.vocabularyFile))
+            let before = try FileManager.default.subpathsOfDirectory(atPath: folder.path).sorted()
+
+            let lines = Lines(), filesPresent = { AsrModels.modelsExist(at: folder) }
+            XCTAssertTrue(filesPresent())
+            let t = ParakeetTranscriber(cache: firstLoad ? .stored(defaults(), install: "build 1") : .assumedWarm, loadEngine: { compute in
+                if compute == .neuralEngine { return try await ParakeetTranscriber.loadParakeet(.neuralEngine, from: folder) }
+                guard filesPresent() else { throw CPULoadFailed() }
+                return { _ in "text on CPU" }
+            }, isBackground: { false }, log: lines.add)
+            let speech = SpeechModel(loader: SpeechModelLoader(transcriber: t), filesPresent: filesPresent,
+                                     removeFiles: { XCTFail("deleted the files") }, downloader: { _ in XCTFail("downloaded") })
+
+            let first = try await speech.transcribe([0])
+            XCTAssertEqual(first, "text on CPU")
+            await waitUntil { lines.all.contains { $0.hasPrefix("speech model: Neural Engine load failed") } }
+            XCTAssertEqual(try? FileManager.default.subpathsOfDirectory(atPath: folder.path).sorted(), before, "the failed load touched the files")
+            let second = try await speech.transcribe([0])
+            XCTAssertEqual(second, "text on CPU")
+            XCTAssertEqual(speech.state, .ready)
+        }
     }
 
     /// The CPU cannot load or cannot transcribe on the first load: the dictation still gets its text, from the Neural Engine.
