@@ -607,8 +607,9 @@ final class CorrectionLedger {
             let misspelled = dictionary.entries.first {
                 $0.source == .learned && $0.enabled && TermText.fold($0.preferred) == pair.source && $0.preferred != fix.target && !confirmed.contains($0.preferred)
             }
-            // The newest fix counts: take the misheard form from the learned entry that has it under another spelling.
-            if let heard, heard.source == .learned, heard.id != misspelled?.id, TermText.fold(heard.preferred) != pair.folded {
+            // The newest fix counts: take the misheard form from the learned entry that has it under another
+            // spelling. A respelling takes nothing: that entry did not put this word in the text.
+            if misspelled == nil, let heard, heard.source == .learned, TermText.fold(heard.preferred) != pair.folded {
                 for older in state.promotions where older.entryID == heard.id && older.pair.source == pair.source { passOver(older.pair, in: older.sessions) }
                 try release(pair.source, from: heard)
             }

@@ -484,6 +484,13 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
             try old.add(preferred: "Akmee", variants: ["Acme"], source: .learned); try old.add(preferred: "Akme", variants: ["Akmee"], source: .learned)
             let t = UUID(); try oldLedger.record(obs(t, "Akmee", "Akme")); try oldLedger.settle(sessionID: t)
             check(old.apply(to: "Acme") == "Akme", "a pair of entries from before is fixed too")
+            // The spelling is also a misheard form of another word: that word keeps it, before and after Undo.
+            let (two, twoLedger) = try fresh("respell-shared")
+            for (source, target) in [("Acme", "Akme"), ("Ackme", "Acme")] { let s = UUID(); try twoLedger.record(obs(s, source, target)); try twoLedger.settle(sessionID: s) }
+            let v = UUID(); try twoLedger.record(obs(v, two.apply(to: "Ackme"), "Akmee")); let fixed = try twoLedger.settle(sessionID: v)
+            check(two.apply(to: "Ackme met Acme") == "Akmee met Akme", "only the word that was fixed changes")
+            try twoLedger.undoLearned(entryID: fixed[0].id)
+            check(two.apply(to: "Ackme met Acme") == "Acme met Akme", "Undo leaves both words as they were")
             // An entry added by hand is never respelled.
             let (manual, manualLedger) = try fresh("respell-manual")
             try manual.add(preferred: "Akmee", variants: ["Acme"])
