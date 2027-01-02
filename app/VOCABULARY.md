@@ -16,6 +16,8 @@ Sending terms to OpenAI is a data flow the user opts into by choosing that provi
 
 Raw provider text is saved before processing. Explicit dictionary variants apply first in every mode, including Tidy. With the English lexicon (the shipped SCOWL word list, the same file and rules Windows uses, so both give the same answer; names and brands are never in it), unfamiliar single words can use a unique enabled spelling with matching phonetic and semantic guards. A narrow exception permits one adjacent doubled-letter expansion for a recognized title-case name when its lowercase form is unrecognized. Already-correct preferred spellings take priority.
 
+Learning from a fix does not make an ordinary word alone a variant, except for an all-capitals term ("rest" fixed to "REST"): "cloud" fixed to "Claude" is learned with the word beside it ("cloud code" becomes "Claude Code"), so "the cloud" stays. The entry's preferred spelling then holds that word too, also where preferred spellings go to a transcriber. A number or a word like "the" is never that word, and without a usable one the fix is not learned.
+
 Recognized ordinary words, ambiguous matches, disabled entries and unlisted phrases remain protected. Optional model cleanup can use relevant preferred spellings; its guard rejects unrelated edits, and a provider failure falls back to local processing.
 
 Without ASR prompts, unusual spellings can be recognized less accurately. The local name exception can replace an intended alternate name with a stored spelling. Explicit variants remain necessary for other short or ambiguous forms and unlisted phrases; synthetic checks do not establish real-speech accuracy.

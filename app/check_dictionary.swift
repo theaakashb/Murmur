@@ -18,6 +18,7 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
         try dictionaryChecks(root.appendingPathComponent("dict"))
         try filterChecks()
         try suggestionChecks()
+        try phraseChecks(root.appendingPathComponent("phrases"))
         try learningChecks(root.appendingPathComponent("learn"))
         try retentionChecks(root.appendingPathComponent("retention"))
         print("\(passes) checks passed, \(failures) failed")
@@ -192,7 +193,7 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
         check(CorrectionFilter.evaluate(source: "casual", target: "causal") == .accepted(source: "casual", target: "causal"), "without lexicon a real-word swap passes (known limit)")
         check(CorrectionFilter.evaluate(source: "casual", target: "causal", isCommonWord: common) == .rejected(.ordinaryWords), "lexicon rejects real-word swap")
         check(CorrectionFilter.evaluate(source: "lunch", target: "launch", isCommonWord: common) == .rejected(.ordinaryWords), "lunch -> launch")
-        check(CorrectionFilter.evaluate(source: "Acme", target: "Akme", isCommonWord: common) == .accepted(source: "Acme", target: "Akme"), "lexicon keeps Acme -> Akme")
+        check(CorrectionFilter.evaluate(source: "Zacme", target: "Zakme", isCommonWord: common) == .accepted(source: "Zacme", target: "Zakme"), "lexicon keeps an unfamiliar word alone")
         check(CorrectionFilter.evaluate(source: "Cloud", target: "Claude", manualPreferred: ["claude"], isCommonWord: { lexicon.contains($0) || $0 == "claude" }) == .rejected(.ordinaryWords), "manual term does not waive lexicon guard")
         // Common word -> manual rare term is contextual, not learned; unfamiliar respelling still is.
         let cd: (String) -> Bool = { ["cloud", "zero", "cipher"].contains($0) }
@@ -201,7 +202,7 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
         check(CorrectionFilter.evaluate(source: "Akmee", target: "Akme", manualPreferred: ["akme"], isCommonWord: cd) == .accepted(source: "Akmee", target: "Akme"), "unfamiliar misspelling still learned")
         check(CorrectionFilter.evaluate(source: "cloud zero", target: "clouddev zero", manualPreferred: ["clouddev zero"], isCommonWord: cd) == .rejected(.ordinaryWords), "two-word ordinary source extended is not learned")
         for (src, dst) in [("Cloud", "clouddev"), ("Acme", "Akme")] {
-            let learned: Bool = { if case .accepted = CorrectionFilter.evaluate(source: src, target: dst, isCommonWord: { ["cloud", "acme", "cloud's"].contains($0) }) { return true }; return false }()
+            let learned: Bool = { if case .accepted = CorrectionFilter.evaluate(source: "\(src) team", target: "\(dst) team", isCommonWord: { ["cloud", "acme", "cloud's"].contains($0) }) { return true }; return false }()
             let skipped = CorrectionFilter.embedsOrdinary(TermText.fold(src), TermText.fold(dst))
             check(learned != skipped, "learning and apply agree for \(src) -> \(dst)")
         }
@@ -252,6 +253,154 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
         check(CorrectionFilter.evaluate(source: "codecs", target: "Codex", isCommonWord: names) == .rejected(.ordinaryWords), "codecs -> Codex stays unlearned")
         check(CorrectionFilter.evaluate(source: "claud", target: "Claude", isCommonWord: names) == .rejected(.ordinaryWords), "claud -> Claude stays unlearned")
         check(CorrectionFilter.evaluate(source: "Quorbix", target: "Fredlin", isCommonWord: names) == .rejected(.notRespelling), "dissimilar unfamiliar words skipped")
+    }
+
+    /// Ordinary heard words, with the shipped word list: learned with the word beside them, never alone.
+    static func phraseChecks(_ dir: URL) throws {
+        let t0 = Date(timeIntervalSince1970: 1_790_000_000)
+        func fresh(_ name: String) throws -> (DictionaryStore, CorrectionLedger) {
+            let d = dir.appendingPathComponent(name)
+            let dict = try DictionaryStore(directory: d, isCommonWord: EnglishLexicon.shared.isCommonWord, isKnownName: EnglishLexicon.shared.isKnownName)
+            return (dict, try CorrectionLedger(directory: d, dictionary: dict))
+        }
+        @discardableResult func fix(_ ledger: CorrectionLedger, _ heard: String, _ fixed: String) throws -> [String] {
+            let s = UUID()
+            try ledger.record(ObservedCorrection(sessionID: s, source: heard, target: fixed, observedAt: t0))
+            return try ledger.settle(sessionID: s).map(\.preferred)
+        }
+        do {
+            let (dict, ledger) = try fresh("phrase")
+            try check(fix(ledger, "I opened cloud code again", "I opened Claude Code again") == ["Claude Code"], "one fix of two ordinary words learns the phrase")
+            check(dict.entries.map(\.variants) == [["cloud code"]], "the heard form is the phrase")
+            check(dict.apply(to: "Cloud code is open, the cloud is down and code is code") == "Claude Code is open, the cloud is down and code is code", "the ordinary words alone stay")
+            try check(fix(ledger, "ask Claude Code now", "ask cloud code now").isEmpty && dict.entries.isEmpty, "changing the phrase back removes it")
+            check(ledger.blocked == [.heard("cloud code")], "and blocks only that heard phrase")
+        }
+        do {
+            let (dict, ledger) = try fresh("one-word")
+            try check(fix(ledger, "then start cloud opus today", "then start Claude opus today") == ["Claude opus"], "the word after is kept with the fix")
+            try check(fix(ledger, "Open cloud, please", "Open Claude, please") == ["Open Claude"], "else the word before")
+            check(dict.apply(to: "Open cloud. Then open cloud.") == "Open Claude. Then open Claude.", "which keeps the capitals the text has")
+            check(dict.apply(to: "Start cloud Opus") == "Start Claude Opus", "also the word after")
+            try check(fix(ledger, "the cloud is down", "the Claude is down").isEmpty && fix(ledger, "cloud", "Claude").isEmpty, "no usable word beside it: not learned")
+            check(dict.apply(to: "the cloud is down") == "the cloud is down", "the cloud stays")
+        }
+        do {
+            let (dict, ledger) = try fresh("function-words")
+            try check(fix(ledger, "open are bit rum wallet", "open Arbitrum wallet") == ["Arbitrum wallet"], "a name heard with a function word is learned with its neighbour")
+            check(dict.apply(to: "they are bit rum, open are bit rum wallet") == "they are bit rum, open Arbitrum wallet", "the heard words alone stay")
+        }
+        do {
+            let (dict, ledger) = try fresh("meaning")
+            for (heard, fixed) in [("the lunch party", "the launch party"), ("we accept that", "we decline that"), ("room seven today", "room eleven today"),
+                                   ("it is able today", "it is unable today"), ("see there house", "see their house"), ("send report today", "send reports today")] {
+                try check(fix(ledger, heard, fixed).isEmpty, "\(heard) -> \(fixed) is never learned")
+            }
+            check(dict.entries.isEmpty, "a change of meaning leaves the dictionary empty")
+        }
+        do {
+            let (dict, ledger) = try fresh("half-typed")
+            try fix(ledger, "the Kubernettes setup", "the Kubernete setup")
+            check(dict.entries.map(\.preferred) == ["Kubernete"], "a half-typed word is learned")
+            try check(fix(ledger, "the Kubernete setup", "the Kubernetes setup") == ["Kubernetes"], "and can be finished")
+            check(dict.apply(to: "the Kubernettes setup") == "the Kubernetes setup", "the finished word is used")
+            try fix(ledger, "ask Zorblat first", "ask Zorblatt first")
+            try check(fix(ledger, "two Zorblatt here", "two Zorblatts here").isEmpty, "a plural of a learned word is still an inflection")
+        }
+        do {
+            let (dict, ledger) = try fresh("names")
+            try fix(ledger, "I met Mark reader.", "I met Mark Reeder.")
+            check(dict.apply(to: "I met Mark reader. Mark reader left.") == "I met Mark Reeder. Mark Reeder left.", "a name that is an ordinary word keeps its capital")
+            try dict.add(preferred: "npm Registry", variants: ["npm registree"])
+            check(dict.apply(to: "Npm registree is up") == "npm Registry is up", "an entry typed by hand is used as typed")
+        }
+        do {
+            // Only the name is changed back; the word beside it keeps the capital it got.
+            let (dict, ledger) = try fresh("back-capitals")
+            try fix(ledger, "open cloud code now", "open Claude Code now")
+            try check(fix(ledger, "open Claude Code now", "open cloud Code now").isEmpty && dict.entries.isEmpty, "changing only the name back removes the phrase")
+            check(dict.apply(to: "I like Claude Code a lot") == "I like Claude Code a lot" && ledger.blocked == [.heard("cloud code")], "and never turns the right name into the misheard one")
+            try fix(ledger, "start cloud opus now", "start Claude opus now")
+            try check(fix(ledger, "Claude opus is good", "Cloud opus is good").isEmpty && dict.entries.isEmpty, "an ordinary word is changed back also with a sentence capital")
+        }
+        do {
+            let (dict, ledger) = try fresh("typo")
+            try fix(ledger, "ask the crystal team", "ask the Krystl team")
+            try check(fix(ledger, "ask the Krystl team", "ask the Krystal team") == ["Krystal team"] && dict.entries.count == 1, "a typo in a learned phrase can be fixed")
+            check(dict.apply(to: "ask the crystal team") == "ask the Krystal team", "and the fixed phrase is used")
+            try fix(ledger, "open cloud code now", "open Claude code now")
+            try fix(ledger, "open Claude code now", "open Claude Code now")
+            check(dict.apply(to: "open cloud code now") == "open Claude Code now", "capitals of the last word too")
+        }
+        do {
+            let (dict, ledger) = try fresh("article")
+            for (heard, fixed) in [("use a Postgress today", "use Postgres today"), ("join a crystal team", "join Krystl team")] {
+                try check(fix(ledger, heard, fixed).isEmpty && dict.entries.isEmpty, "\(heard) -> \(fixed): a deleted article is not learned")
+            }
+        }
+        do {
+            let (dict, ledger) = try fresh("elsewhere")
+            try fix(ledger, "start cloud opus now", "start Claude opus now")
+            try fix(ledger, "ask the Claude team", "ask the cloud team")
+            check(dict.apply(to: "ask Claude about cloud opus") == "ask Claude about Claude opus", "a name from a learned phrase is not replaced everywhere")
+        }
+        do {
+            let (dict, ledger) = try fresh("neighbours")
+            try check(fix(ledger, "from acme 4471 today", "from Akme 4471 today").isEmpty, "a number is never learned beside a fix")
+            try check(fix(ledger, "ask acme about it", "ask Akme about it") == ["ask Akme"], "a word like about is no neighbour")
+            check(!dict.transcriptionTerms.contains { $0.contains("4471") }, "no number reaches a transcriber")
+        }
+        // A fix that settled stays when typing goes on beside it, also after one more reading only.
+        for (name, before, shown, fixed, said, then) in [
+            ("back", ("open cloud code now", "open Claude Code now"), "open Claude Code now", "open cloud code now", "open cloud code now", "open cloud code now"),
+            ("respelled", ("ask the crystal team", "ask the Krystl team"), "ask the Krystl team", "ask the Krystal team", "ask the crystal team", "ask the Krystal team"),
+            ("finished", ("the Kubernettes setup", "the Kubernete setup"), "the Kubernete setup", "the Kubernetes setup", "the Kubernettes setup", "the Kubernetes setup"),
+        ] {
+            for more in [".", " please"] {
+                let (dict, ledger) = try fresh("typing-\(name)-\(more.count)"), s = UUID()
+                try fix(ledger, before.0, before.1)
+                try ledger.record(ObservedCorrection(sessionID: s, source: shown, target: fixed, observedAt: t0))
+                try ledger.settle(sessionID: s)
+                let blocked = ledger.blocked
+                try check(ledger.record(ObservedCorrection(sessionID: s, source: shown, target: fixed + more, observedAt: t0)) == .sessionClosed, "\(name): typing\(more) after a settled fix is nothing new")
+                try check(ledger.settle(sessionID: s).isEmpty && ledger.blocked == blocked, "\(name): and announces nothing again")
+                check(dict.apply(to: said) == then, "\(name): the fix stays after typing\(more)")
+            }
+        }
+        do {
+            // One ordinary word learned alone by an older version, and a phrase with the same name.
+            let (dict, ledger) = try fresh("typing-old"), s = UUID()
+            dict.isCommonWord = { _ in false }
+            try check(fix(ledger, "the cloud is up", "the Claude is up") == ["Claude"], "an older version learned the word alone")
+            dict.isCommonWord = EnglishLexicon.shared.isCommonWord
+            try fix(ledger, "start cloud opus now", "start Claude opus now")
+            for more in ["", " please"] {
+                try ledger.record(ObservedCorrection(sessionID: s, source: "ask Claude team now", target: "ask cloud team now" + more, observedAt: t0))
+                try ledger.settle(sessionID: s)
+            }
+            check(dict.apply(to: "the cloud is down") == "the cloud is down" && ledger.blocked == [.heard("cloud")], "changing it back stays after typing on")
+        }
+        do {
+            let (dict, ledger) = try fresh("lowercase")
+            try fix(ledger, "run Kube Ctl now", "run kube ctl now")
+            check(dict.apply(to: "run Kube Ctl now") == "run kube ctl now", "a term fixed to lower case is used")
+            try dict.add(preferred: "kube cuttle", variants: ["Cube Cuttle"], source: .learned)
+            check(dict.apply(to: "run Cube Cuttle now") == "run kube cuttle now", "also one learned before")
+            try fix(ledger, "Open acme, please", "Open Akmee, please")
+            try fix(ledger, "then open Akmee", "then open Akme")
+            check(dict.apply(to: "Open acme. Then open acme.") == "Open Akme. Then open Akme.", "a respelled phrase keeps the capitals the text has")
+        }
+        for edited in ["open Claude Code now", "open Claude, code now"] {
+            let (dict, ledger) = try fresh("undo-\(edited.count)"), s = UUID()
+            try ledger.record(ObservedCorrection(sessionID: s, source: "open cloud code now", target: "open Claude code now", observedAt: t0))
+            try ledger.undoLearned(entryID: ledger.settle(sessionID: s)[0].id)
+            try ledger.record(ObservedCorrection(sessionID: s, source: "open cloud code now", target: edited, observedAt: t0))
+            try check(ledger.settle(sessionID: s).isEmpty && dict.entries.isEmpty, "after Undo, \(edited) in the same watch does not learn the fix again")
+        }
+        // After a click the caret is unknown: the reading is found with its neighbours too.
+        let common: (String) -> Bool = EnglishLexicon.shared.isCommonWord
+        check(CorrectionFilter.plausibleEdit(original: "open cloud code now", candidates: ["open Claude code now", "Claude cloud code now"], isCommonWord: common) == "open Claude code now", "click-to-fix finds an ordinary word with its neighbour")
+        check(CorrectionFilter.plausibleEdit(original: "cloud code or cloud opus", candidates: ["Claude code or cloud opus", "cloud code or Claude opus"], isCommonWord: common) == nil, "two places that would teach different phrases are unclear")
     }
 
     static func learningChecks(_ dir: URL) throws {
@@ -682,11 +831,12 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
         // Word diff: separate fixes, a fix followed by typing, rewrites and deletions.
         do {
             typealias C = CorrectionFilter.Change
-            try check(CorrectionFilter.replacements("call ACME about Gira", "call Akme about Jira").get() == [C(source: "ACME", targets: ["Akme"]), C(source: "Gira", targets: ["Jira"])], "two fixes are two changes")
-            try check(CorrectionFilter.replacements("pay Acme", "pay Akme and more").get() == [C(source: "Acme", targets: ["Akme", "Akme and", "Akme and more"])], "fix then typing: shortest reading first")
-            try check(CorrectionFilter.replacements("call Acme today", "call Akme today and more").get() == [C(source: "Acme", targets: ["Akme"])], "words added after the span are ignored")
+            try check(CorrectionFilter.replacements("call ACME about Gira", "call Akme about Jira").get() == [C(source: "ACME", targets: ["Akme"], before: "call", after: "about"), C(source: "Gira", targets: ["Jira"], before: "about")], "two fixes are two changes")
+            try check(CorrectionFilter.replacements("pay Acme", "pay Akme and more").get() == [C(source: "Acme", targets: ["Akme", "Akme and", "Akme and more"], before: "pay")], "fix then typing: shortest reading first")
+            try check(CorrectionFilter.replacements("call Acme today", "call Akme today and more").get() == [C(source: "Acme", targets: ["Akme"], before: "call", after: "today")], "words added after the span are ignored")
             check(CorrectionFilter.replacements("call Acme today", "call today") == .failure(.deletion), "deletion")
             check(CorrectionFilter.replacements("maybe the team wants a new plan", "I think we should ship old stuff") == .failure(.tooManyWords), "rewrite")
+            try check(CorrectionFilter.replacements("well, Acme. Today", "well, Akme. Today").get() == [C(source: "Acme", targets: ["Akme"])], "a word past punctuation is no neighbour")
             try check(CorrectionFilter.replacements("acme", "Acme").get() == [C(source: "acme", targets: ["Acme"])], "a case change is a change")
         }
 

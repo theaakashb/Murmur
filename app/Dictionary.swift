@@ -76,6 +76,7 @@ enum TermText {
 /// when the matched words start a sentence (text start, or after . ! ? or a newline,
 /// ignoring opening quotes/brackets), the original began with an uppercase letter, and the
 /// preferred spelling contains no uppercase letters at all, its first letter is capitalized.
+/// A learned phrase keeps the text's own capitals for the word it does not change.
 /// So "kubectl" stays "kubectl" mid-sentence and becomes "Kubectl" at a sentence start,
 /// while "iPhone" is never altered.
 final class DictionaryStore {
@@ -270,7 +271,7 @@ final class DictionaryStore {
             let start = words[i].start, end = words[i + length - 1].end
             output += String(chars[cursor..<start])
             output += Self.isCommandTarget(entry) ? entry.preferred
-                : Self.cased(entry.preferred, original: String(chars[start..<end]), sentenceStart: Self.atSentenceStart(start, chars))
+                : Self.cased(Self.keepingUnchanged(entry, words[i..<(i + length)].map(\.text)), original: String(chars[start..<end]), sentenceStart: Self.atSentenceStart(start, chars))
             cursor = end
             i += length
         }
@@ -287,6 +288,11 @@ final class DictionaryStore {
             if String(shorter) == source { return true }
         }
         return false
+    }
+
+    /// Enabled learned spellings with their misheard forms, all folded, for the learning filter.
+    static func learnedForms(_ entries: [DictionaryEntry]) -> [String: [String]] {
+        Dictionary(entries.filter { $0.enabled && $0.source == .learned }.map { (TermText.fold($0.preferred), $0.variants.map(TermText.fold)) }, uniquingKeysWith: +)
     }
 
     static let maxNearMatches = 10
@@ -394,6 +400,24 @@ final class DictionaryStore {
             return ".!?".contains(c)
         }
         return true
+    }
+
+    /// The spelling of a learned phrase, with the word that is only there beside the fix as the text has it:
+    /// "Open Claude" (heard "Open cloud") gives "open Claude" for "open cloud".
+    private static func keepingUnchanged(_ entry: DictionaryEntry, _ said: [String]) -> String {
+        var words = entry.preferred.split(separator: " ").map(String.init)
+        let key = said.map(TermText.fold).joined(separator: " ")
+        guard entry.source == .learned, words.count > 1, said.count > 1,
+              let heard = entry.variants.first(where: { TermText.phraseKey($0) == key })?.split(separator: " ").map(String.init), heard.count == said.count else { return entry.preferred }
+        // A lowercase word is a fix of its capitals ("Kube Ctl" -> "kube ctl"), unless another misheard form has it too.
+        func unchanged(_ word: String, _ heard: String, _ place: (String) -> String) -> Bool {
+            word == heard || word == TermText.fold(heard) && entry.variants.contains { place($0) == word }
+        }
+        func first(_ phrase: String) -> String { String(phrase.prefix { $0 != " " }) }
+        func last(_ phrase: String) -> String { String(phrase.reversed().prefix { $0 != " " }.reversed()) }
+        if unchanged(words[0], heard[0], first) { words[0] = said[0] }
+        if unchanged(words.last!, heard.last!, last) { words[words.count - 1] = said.last! }
+        return words.joined(separator: " ")
     }
 
     private static func cased(_ preferred: String, original: String, sentenceStart: Bool) -> String {
