@@ -9,6 +9,8 @@ public static class K {
     [DllImport("user32")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
     [DllImport("user32")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32")] public static extern void DisableProcessWindowsGhosting();
+    public static volatile bool Answer;
+    public static void Block() { while (!Answer) System.Threading.Thread.Sleep(20); } // a wait on an event would still answer UI Automation
 }
 '@
 $root = Join-Path ([IO.Path]::GetTempPath()) "murmur-late-password-$([guid]::NewGuid().ToString('N'))"
@@ -117,16 +119,14 @@ try {
     Assert ((Get-Entries).Count -eq 0) 'the dictation is dropped: no recording and no History entry stay'
 
     # The window answers nothing until cleanup runs, longer than Murmur waits for the focus.
-    $ui.answer = [Threading.ManualResetEvent]::new($false)
-    $wait = [Delegate]::CreateDelegate([Func[bool]], $ui.answer, [Threading.WaitHandle].GetMethod('WaitOne', [type[]]@()))
-    $null = $ui.form.BeginInvoke($wait)
+    $null = $ui.form.BeginInvoke([Delegate]::CreateDelegate([Action], [K].GetMethod('Block')))
     Start-Sleep -Milliseconds 200
     Send-Down $rightCtrl
     Start-Sleep -Milliseconds 1200
     Send-Up $rightCtrl
     Wait-For 'cleanup runs' { $ui.cleanups -eq 1 }
     Assert ((Get-Entries).Count -eq 1 -and (Get-Count 'error') -eq 1) 'without an answer the dictation goes on: its text is in History during cleanup'
-    $null = $ui.answer.Set()
+    [K]::Answer = $true
     Wait-For 'the password field is noticed during cleanup' { (Get-Count 'error') -eq 2 }
     Wait-For 'the text leaves History and the recording is deleted' { (Get-Entries).Count -eq 0 -and (Get-Recordings).Count -eq 0 } 10
     Start-Sleep 1
@@ -147,7 +147,7 @@ try {
     Send-Up $rightCtrl
     if (Test-Path $log) { Get-Content $log | Write-Host }
     if ($p -and !$p.HasExited) { $p | Stop-Process -Force }
-    if ($ui.answer) { $null = $ui.answer.Set() }
+    [K]::Answer = $true
     if ($ui.listener) { $ui.listener.Close() }
     if ($ui.form) { $null = $ui.form.BeginInvoke([Action]$ui.form.Close) }
     Remove-Item Env:MURMUR_DATA_DIR, Env:MURMUR_TEST_EVENTS, Env:MURMUR_SYNTHETIC_AUDIO
