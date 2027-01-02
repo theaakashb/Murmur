@@ -16,6 +16,8 @@ struct DictationObservation {
     /// The text around the span as last seen; an edit there moves the span and is never part of it.
     private var prefix: String
     private var suffix: String
+    /// Words typed since right before and after the span, between it and that text.
+    private var typedBefore = "", typedAfter = ""
     let start: TimeInterval
     private(set) var range: NSRange
     private(set) var stopped = false
@@ -23,7 +25,7 @@ struct DictationObservation {
     /// The span's current text, original casing; nil once attribution is lost. The app feeds
     /// `initial` -> `edited` to the ledger.
     private(set) var edited: String?
-    /// Earlier readings with no fewer words than were dictated, newest last: what is typed around one of them is not an edit of it.
+    /// Earlier whole readings (`isWhole`), newest last: what is typed around one of them is not an edit of it.
     private var readings: [(text: String, changedAt: TimeInterval)]
     /// When the span last changed, and the last look at it. A field is read a few times a second, so a word can be
     /// sent before its last letters were seen: an edit that changed less than `steadyAfter` before the end does not
@@ -57,7 +59,13 @@ struct DictationObservation {
         self.lookedAt = now
         self.readings = [(initial, -.infinity)]
     }
-    private static func wordCount(_ text: String) -> Int { text.split(whereSeparator: \.isWhitespace).count }
+    /// Whether no dictated word is missing at the end, where it may be about to be typed anew: as many words as were
+    /// dictated, or fewer that end in the same letters (git hub, GitHub).
+    private func isWhole(_ text: String) -> Bool {
+        func letters(_ s: some StringProtocol) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let words = text.split(whereSeparator: \.isWhitespace), last = letters(words.last ?? "")
+        return words.count >= initial.split(whereSeparator: \.isWhitespace).count || !last.isEmpty && letters(initial).hasSuffix(last)
+    }
 
     /// A field's value as observed: web fields show some spaces as no-break ones. Same length, so offsets hold.
     static func plain(_ value: String) -> String { value.replacingOccurrences(of: "\u{00A0}", with: " ") }
@@ -86,15 +94,17 @@ struct DictationObservation {
         if blank(value) { return stop(.spanCleared) }
         let text = value as NSString
         guard follow(text) else { return stop(.outsideAnchorsChanged) }
-        let prefixLength = (prefix as NSString).length
-        let updatedRange = NSRange(location: prefixLength, length: text.length - prefixLength - (suffix as NSString).length)
+        let start = ((prefix + typedBefore) as NSString).length
+        let updatedRange = NSRange(location: start, length: text.length - start - ((typedAfter + suffix) as NSString).length)
         guard Range(updatedRange, in: value) != nil, Self.validBoundaries(updatedRange, value) else { return stop(.outsideAnchorsChanged) }
         var current = text.substring(with: updatedRange)
+        // With the last dictated word gone, what stands after it may be that word typed anew.
+        if !isWhole(current) { current += typedAfter; typedAfter = "" }
         if blank(current) { return stop(.spanCleared) }
         if current != edited { current = leaveOutTyped(current) }
-        range = NSRange(location: (prefix as NSString).length, length: (current as NSString).length)
+        range = NSRange(location: ((prefix + typedBefore) as NSString).length, length: (current as NSString).length)
         if current == initial { changedAt = -.infinity; standing = nil } else if current != edited ?? initial { changedAt = now }
-        if current != readings.last?.text, Self.wordCount(current) >= Self.wordCount(initial) { readings = readings.suffix(50) + [(current, changedAt)] }
+        if current != readings.last?.text, isWhole(current) { readings = readings.suffix(50) + [(current, changedAt)] }
         edited = current
         lookedAt = now
         if changedAt.isFinite, now - changedAt >= Self.standsAfter { standing = current }
@@ -116,30 +126,49 @@ struct DictationObservation {
         var span = current
         if let last = readings.last?.text, last == edited ?? initial, span.hasPrefix(last) {
             let typed = span.dropFirst(last.count)
-            if typed.first?.isWhitespace == true { suffix = typed + suffix; span = last }
+            if typed.first?.isWhitespace == true { typedAfter = typed + typedAfter; span = last }
         }
         if let reading = readings.last(where: { span.count > $0.text.count && span.hasSuffix($0.text) }) {
             let typed = span.dropLast(reading.text.count)
-            if typed.contains(where: \.isWhitespace) { prefix += typed; span = reading.text; edited = span; changedAt = reading.changedAt }
+            if typed.contains(where: \.isWhitespace) { typedBefore += typed; span = reading.text; edited = span; changedAt = reading.changedAt }
         }
         return span
     }
 
-    /// Takes one changed stretch wholly before or after the span into the text around it. False when the
-    /// change reaches into the span and the text around it at once: what is there now is not an edit of the span.
+    /// Takes one changed stretch wholly before or after the span into the text around it. One that reaches from the
+    /// words typed there into the span makes them part of it again, as when the user deletes back to a wrong word.
+    /// False when it reaches into the field's other text too: what is there now is not an edit of the span.
     private mutating func follow(_ text: NSString) -> Bool {
-        let before = prefix as NSString, after = suffix as NSString
-        if text.length >= before.length + after.length, text.substring(to: before.length) == prefix,
-           text.substring(from: text.length - after.length) == suffix { return true }
-        let old = (prefix + (edited ?? initial) + suffix) as NSString
+        func holds(_ before: String, _ after: String) -> Bool {
+            let head = (before as NSString).length, tail = (after as NSString).length
+            return text.length >= head + tail && text.substring(to: head) == before && text.substring(from: text.length - tail) == after
+        }
+        let before = prefix + typedBefore, after = typedAfter + suffix
+        if holds(before, after) { return true }
+        let old = (before + (edited ?? initial) + after) as NSString
+        let start = (before as NSString).length, end = old.length - (after as NSString).length
         let shorter = min(old.length, text.length)
         var head = 0, tail = 0
         while head < shorter, old.character(at: head) == text.character(at: head) { head += 1 }
         while tail < shorter - head, old.character(at: old.length - 1 - tail) == text.character(at: text.length - 1 - tail) { tail += 1 }
-        let grown = text.length - old.length
-        if old.length - tail <= before.length { prefix = text.substring(to: before.length + grown); return true }
-        if head >= old.length - after.length { suffix = text.substring(from: old.length - after.length); return true }
-        return false
+        if old.length - tail <= start {
+            let now = text.substring(to: start + text.length - old.length)
+            if now.hasPrefix(prefix) { typedBefore = String(now.dropFirst(prefix.count)) }
+            else if now.hasSuffix(typedBefore) { prefix = String(now.dropLast(typedBefore.count)) }
+            else { prefix = now; typedBefore = "" }
+            return true
+        }
+        if head >= end {
+            let now = text.substring(from: end)
+            if now.hasSuffix(suffix) { typedAfter = String(now.dropLast(suffix.count)) }
+            else if now.hasPrefix(typedAfter) { suffix = String(now.dropFirst(typedAfter.count)) }
+            else { suffix = now; typedAfter = "" }
+            return true
+        }
+        guard holds(prefix, suffix) else { return false }
+        edited = typedBefore + (edited ?? initial) + typedAfter
+        typedBefore = ""; typedAfter = ""
+        return true
     }
 
     /// Finish after a final snapshot; evidence remains reversible by session ID in the ledger.

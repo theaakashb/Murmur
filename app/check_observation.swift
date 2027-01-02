@@ -158,6 +158,23 @@ extension DictationObservation {
         var anew = DictationObservation(value: "Call Acme", insertedRange: end, now: 0)!
         for (i, value) in ["Call", "Call Ak", "Call Akme", "Call Akme", "Call Akme pw", "Call Akme pw Acme"].enumerated() { anew.observe(value: value, now: Double(i + 1), sameFocusedField: true, readableNonsecure: true) }
         assert(anew.edited == "Call Akme" && anew.range == end)
+        // Typed on, then deleted back into the dictation to fix its last word; the same in front of it.
+        for (before, after) in [("", ""), ("Hi. ", " Bye")] {
+            func last(_ said: String, _ values: [String]) -> DictationObservation {
+                var o = DictationObservation(value: before + said + after, insertedRange: NSRange(location: (before as NSString).length, length: (said as NSString).length), now: 0)!
+                for (i, value) in values.enumerated() { for look in [0, 0.25] { o.observe(value: before + value + after, now: Double(i + 1) / 2 + look, sameFocusedField: true, readableNonsecure: true) } }
+                return o
+            }
+            for cut in [["Call Acm"], ["Call "], ["Call"], ["Call Acme and ", "Call Acme ", "Call "]] {
+                let back = last("Call Acme", ["Call Acme and", "Call Acme and then"] + cut + [ "Call Akm", "Call Akme"])
+                assert(!back.stopped && back.edited == "Call Akme")
+            }
+            assert(last("Call Acme", ["my Call Acme", "my old Call Acme", "my Ring Acme"]).edited?.hasSuffix("Ring Acme") == true)
+            // A spacing fix leaves fewer words; typing on after it is still not part of it, a missing last word is.
+            let spaced = last("open the git hub", ["open the GitHub", "open the GitHub 4411", "open the GitHub 4411 is"])
+            assert(spaced.edited == "open the GitHub")
+            assert(last("ship it to Acme", ["ship it to", "ship it to Ak", "ship it to Akme"]).edited == "ship it to Akme")
+        }
         // Other text in the same field is not an edit of the dictation; the fix before it stands, the new text is never taken.
         let replaced = watch([fixed, "Something else entirely"])
         assert(replaced.stopReason == .outsideAnchorsChanged && replaced.edited == span)
