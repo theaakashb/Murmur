@@ -14,7 +14,8 @@ extension DictationObservation {
     @discardableResult
     mutating func observeCandidate(value: String, now: TimeInterval,
                                    sameFocusedField: Bool, readableNonsecure: Bool) -> TermCorrection? {
-        observe(value: value, now: now, sameFocusedField: sameFocusedField, readableNonsecure: readableNonsecure)
+        // Two looks: a reading counts once it has stood for a moment.
+        for look in [now, now + 0.3] { observe(value: value, now: look, sameFocusedField: sameFocusedField, readableNonsecure: readableNonsecure) }
         return candidate
     }
 
@@ -129,10 +130,12 @@ extension DictationObservation {
 
     /// The field holds other text around the dictation.
     static func aroundTheSpan() {
-        /// A dictation between other text, then the field's values a quarter second apart.
+        /// A dictation between other text, then the field's values, each standing for half a second.
         func watch(_ values: [String]) -> DictationObservation {
             var o = DictationObservation(value: "Hi Sam. Call Acme today. Thanks", insertedRange: NSRange(location: 8, length: 16), now: 0)!
-            for (i, value) in values.enumerated() { o.observe(value: value, now: Double(i + 1) / 4, sameFocusedField: true, readableNonsecure: true) }
+            for (i, value) in values.enumerated() {
+                for look in [0, 0.25] { o.observe(value: value, now: Double(i + 1) / 2 + look, sameFocusedField: true, readableNonsecure: true) }
+            }
             return o
         }
         let fixed = "Hi Sam. Call Akme today. Thanks", span = "Call Akme today."
@@ -152,6 +155,8 @@ extension DictationObservation {
         assert(replaced.stopReason == .outsideAnchorsChanged && replaced.edited == span)
         assert(watch([fixed, "Hi Sam. Call Acme today. Thanks"]).edited == "Call Acme today.")  // undone in the field
 
+        halfTyped()
+
         // Where a dictation stands in the field.
         let value = "Call Acme, then Acme"
         assert(DictationObservation.span(of: "Acme", in: value, at: 16) == NSRange(location: 16, length: 4))
@@ -159,6 +164,31 @@ extension DictationObservation {
         assert(DictationObservation.span(of: "then", in: value, at: 0) == NSRange(location: 11, length: 4))
         assert(DictationObservation.span(of: "there", in: value, at: nil) == nil)
         assert(DictationObservation.plain("Call\u{00A0}Acme ") == "Call Acme ")
+    }
+
+    /// A field is read a few times a second, so the last letters and Return can both come after the last look.
+    static func halfTyped() {
+        /// The field's values and when each was seen, for a dictation at `at`.
+        func watch(_ value: String, _ at: NSRange, _ looks: [(Double, String)]) -> String? {
+            var o = DictationObservation(value: value, insertedRange: at, now: 0)!
+            for (now, value) in looks { o.observe(value: value, now: now, sameFocusedField: true, readableNonsecure: true) }
+            return o.edited
+        }
+        for (before, after) in [("", ""), ("Hi. ", ""), ("", " Bye"), ("Hi. ", " Bye")] {
+            func field(_ s: String) -> String { before + s + after }
+            let at = NSRange(location: (before as NSString).length, length: 9)
+            func sent(_ looks: [(Double, String)], _ last: String = "") -> String? { watch(field("Call Acme"), at, looks.map { ($0.0, field($0.1)) } + [(looks.last!.0 + 0.1, last)]) }
+            assert(sent([(1, "Call A"), (1.1, "Call Ak"), (1.2, "Call Akm")]) == nil)  // the "e" was never seen
+            assert(sent([(1, "Call Akm")], before.isEmpty && after.isEmpty ? "" : "Other") == nil)
+            assert(sent([(1, "Call Akm"), (1.1, "Call Akme"), (1.2, "Call Akme"), (1.35, "Call Akme")]) == "Call Akme")
+            assert(sent([(1, "Call Acme")]) == "Call Acme")
+            // Typing on after a fix does not make the fix fresh again.
+            if after.isEmpty { assert(sent([(1, "Call Akme"), (1.25, "Call Akme a"), (1.5, "Call Akme at no")]) == "Call Akme at no") }
+            // A fix that stood stays when a second one is cut off, unless it was undone.
+            assert(sent([(1, "Call Akme"), (3.1, "Call Akme"), (3.2, "Cal Akme")]) == "Call Akme")
+            assert(sent([(1, "Call Akme"), (3.1, "Call Akme"), (3.2, "Call Acme")]) == "Call Acme")
+            assert(sent([(1, "Call Akme"), (3.1, "Call Akme"), (3.2, "Call Acme"), (3.3, "Call Ac")]) == nil)
+        }
     }
 
     /// A field followed by the keys typed in it.

@@ -112,13 +112,15 @@ struct AfterPaste: Codable, Equatable {
     var route: String? = nil
     var endReason: String? = nil
 
-    /// The span as the user left it, minus words typed after the dictation. Those are not an edit of it
+    /// The span as the user left it, minus words typed before or after the dictation. Those are not an edit of it
     /// and can be anything, such as a password typed into the same composer, so History never keeps them.
     /// Replaced words stay, one for one; `changed` is by words, so whitespace alone is not an edit.
     /// ponytail: word alignment only; a dictation replaced wholesale is kept as typed.
     static func trimmingAppended(initial: String, edited: String) -> (text: String, changed: Bool) {
         let said = initial.split(whereSeparator: \.isWhitespace).map(String.init)
         let seen = edited.split(whereSeparator: \.isWhitespace).map(String.init)
+        // The whole dictation still stands there: a repeated word must not pull typed words in between.
+        if !said.isEmpty, seen.count >= said.count, (0...seen.count - said.count).contains(where: { Array(seen[$0..<$0 + said.count]) == said }) { return (said.joined(separator: " "), false) }
         var inserted = Set<Int>(), removed = Set<Int>()
         for change in seen.difference(from: said) {
             switch change {
@@ -130,7 +132,11 @@ struct AfterPaste: Codable, Equatable {
         let lastKeptSaid = said.indices.last { !removed.contains($0) } ?? -1
         // Dictated words after the last kept one were replaced; as many typed words stand in for them.
         let replacedTail = said.count - 1 - lastKeptSaid
-        let kept = Array(seen.prefix(lastKeptSeen + 1 + min(replacedTail, seen.count - lastKeptSeen - 1)))
+        // The same in front: as many typed words as were replaced, the ones nearest to the first kept word.
+        let firstKeptSeen = seen.indices.first { !inserted.contains($0) } ?? 0
+        let replacedHead = said.indices.first { !removed.contains($0) } ?? 0
+        let start = max(0, firstKeptSeen - replacedHead)
+        let kept = Array(seen[start..<lastKeptSeen + 1 + min(replacedTail, seen.count - lastKeptSeen - 1)])
         return (kept.joined(separator: " "), kept != said)
     }
 }

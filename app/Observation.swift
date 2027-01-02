@@ -23,6 +23,16 @@ struct DictationObservation {
     /// The span's current text, original casing; nil once attribution is lost. The app feeds
     /// `initial` -> `edited` to the ledger.
     private(set) var edited: String?
+    /// The dictation's words as last seen: as many as were dictated, so typing on after them changes nothing here.
+    private var words: [Substring]
+    /// When those words last changed, and the last look at them. A field is read a few times a second, so a word can be
+    /// sent before its last letters were seen: words that changed less than `steadyAfter` before the end do not count,
+    /// and the edit that stood for `standsAfter` before them, if any, does.
+    private var changedAt = -TimeInterval.infinity, lookedAt: TimeInterval
+    private var standing: String?
+    /// Followed by keys: every letter is seen.
+    private var exact = false
+    private static let steadyAfter: TimeInterval = 0.2, standsAfter: TimeInterval = 2
 
     init?(sessionID: UUID = UUID(), value: String, insertedRange: NSRange, now: TimeInterval) {
         let text = value as NSString
@@ -43,6 +53,11 @@ struct DictationObservation {
         self.suffix = text.substring(from: NSMaxRange(insertedRange))
         self.range = insertedRange
         self.start = now
+        self.lookedAt = now
+        self.words = Self.words(initial, initial)
+    }
+    private static func words(_ text: String, _ initial: String) -> [Substring] {
+        Array(text.split(whereSeparator: \.isWhitespace).prefix(initial.split(whereSeparator: \.isWhitespace).count))
     }
 
     /// A field's value as observed: web fields show some spaces as no-break ones. Same length, so offsets hold.
@@ -79,12 +94,20 @@ struct DictationObservation {
         let current = text.substring(with: updatedRange)
         if blank(current) { return stop(.spanCleared) }
         range = updatedRange
+        if current != edited {
+            let seen = Self.words(current, initial)
+            if seen == Self.words(initial, initial) { changedAt = -.infinity; standing = nil } else if seen != words { changedAt = now }
+            words = seen
+        }
         edited = current
+        lookedAt = now
+        if changedAt.isFinite, now - changedAt >= Self.standsAfter { standing = current }
     }
 
     /// The same for a field followed by keys. The app feeds keys only while the field is focused, so what
     /// was typed before the focus left, in the same quarter second too, still counts.
     mutating func observe(keys: KeystrokeSpan, now: TimeInterval, sameFocusedField: Bool, readableNonsecure: Bool) {
+        exact = true
         if keys.state == .undone, !stopped, readableNonsecure { return stop(.undone) }
         observe(value: keys.value, now: now, sameFocusedField: true, readableNonsecure: readableNonsecure)
         if !stopped, !sameFocusedField || keys.state == .departed { stop(.focusDeparted) }
@@ -113,7 +136,7 @@ struct DictationObservation {
     private mutating func stop(_ reason: StopReason) {
         stopped = true
         stopReason = reason
-        if !reason.keepsEdit { edited = nil }
+        if !reason.keepsEdit { edited = nil } else if !exact, lookedAt - changedAt < Self.steadyAfter { edited = standing }
     }
 
     private static func validBoundaries(_ range: NSRange, _ value: String) -> Bool {

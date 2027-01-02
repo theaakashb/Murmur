@@ -134,6 +134,8 @@ extension AppController {
                 if w.settledEarly && outcome != .sessionClosed { refreshDictionary() }
             }
             watch = w
+            // Look more often while the text changes, so a finished word is seen before it is sent.
+            if w.field != nil, now - w.changedAt < 0.5 { watchTimer?.fireDate = Date(timeIntervalSinceNow: 0.1) }
             if w.observation.stopped {
                 stopWatching()
                 recordAfterPaste(w)

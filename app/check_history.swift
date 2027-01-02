@@ -69,6 +69,10 @@ import Darwin
         precondition(AfterPaste.trimmingAppended(initial: said, edited: "Send it to Akme tomorrow. secret: x1") == ("Send it to Akme tomorrow.", true), "a fixed last word stays, the append goes")
         precondition(AfterPaste.trimmingAppended(initial: "TrueNASDOTCloud doesn't get that.", edited: "truenas.clouddev.dad") == ("truenas.clouddev.dad", true), "a wholesale replacement is kept")
         precondition(AfterPaste.trimmingAppended(initial: said, edited: said + "\n") == (said, false), "whitespace alone is no edit")
+        // Words typed in front of it are not kept either, such as after deleting the sentence before it.
+        precondition(AfterPaste.trimmingAppended(initial: said, edited: "my code is 4411. " + said) == (said, false), "typed in front is no edit")
+        precondition(AfterPaste.trimmingAppended(initial: "Call Acme today.", edited: "my code is 4411. Ring Akme today. pw x1") == ("Ring Akme today.", true), "a fixed first word stays, the words before it go")
+        precondition(AfterPaste.trimmingAppended(initial: "Call Acme", edited: "Call 4411 first. Call Acme") == ("Call Acme", false), "a repeated word keeps nothing typed in between")
         diagnosed.timing = StageTiming(transcription: 0.4, cleanup: 0.9, insertion: 0.1, total: 1.6, capture: 0.44, handoff: 0.01, insertionDone: 0.2)
         let olderTiming = try JSONDecoder().decode(StageTiming.self, from: Data(#"{"transcription":0.4,"cleanup":0.4,"insertion":0.51,"total":1.8}"#.utf8))
         precondition(olderTiming.capture == nil && olderTiming.handoff == nil && olderTiming.insertionDone == nil && olderTiming.total == 1.8, "timing from 0.2.3 decodes")
