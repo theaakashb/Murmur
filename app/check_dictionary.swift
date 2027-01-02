@@ -279,8 +279,9 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
         do {
             let (dict, ledger) = try fresh("one-word")
             try check(fix(ledger, "then start cloud opus today", "then start Claude opus today") == ["Claude opus"], "the word after is kept with the fix")
-            try check(fix(ledger, "Open cloud, please", "Open Claude, please") == ["open Claude"], "else the word before, without its sentence capital")
-            check(dict.apply(to: "Open cloud. Then open cloud.") == "Open Claude. Then open Claude.", "which comes back at a sentence start only")
+            try check(fix(ledger, "Open cloud, please", "Open Claude, please") == ["Open Claude"], "else the word before")
+            check(dict.apply(to: "Open cloud. Then open cloud.") == "Open Claude. Then open Claude.", "which keeps the capitals the text has")
+            check(dict.apply(to: "Start cloud Opus") == "Start Claude Opus", "also the word after")
             try check(fix(ledger, "the cloud is down", "the Claude is down").isEmpty && fix(ledger, "cloud", "Claude").isEmpty, "no usable word beside it: not learned")
             check(dict.apply(to: "the cloud is down") == "the cloud is down", "the cloud stays")
         }
@@ -305,6 +306,56 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
             check(dict.apply(to: "the Kubernettes setup") == "the Kubernetes setup", "the finished word is used")
             try fix(ledger, "ask Zorblat first", "ask Zorblatt first")
             try check(fix(ledger, "two Zorblatt here", "two Zorblatts here").isEmpty, "a plural of a learned word is still an inflection")
+        }
+        do {
+            let (dict, ledger) = try fresh("names")
+            try fix(ledger, "I met Mark reader.", "I met Mark Reeder.")
+            check(dict.apply(to: "I met Mark reader. Mark reader left.") == "I met Mark Reeder. Mark Reeder left.", "a name that is an ordinary word keeps its capital")
+            try dict.add(preferred: "npm Registry", variants: ["npm registree"])
+            check(dict.apply(to: "Npm registree is up") == "npm Registry is up", "an entry typed by hand is used as typed")
+        }
+        do {
+            // Only the name is changed back; the word beside it keeps the capital it got.
+            let (dict, ledger) = try fresh("back-capitals")
+            try fix(ledger, "open cloud code now", "open Claude Code now")
+            try check(fix(ledger, "open Claude Code now", "open cloud Code now").isEmpty && dict.entries.isEmpty, "changing only the name back removes the phrase")
+            check(dict.apply(to: "I like Claude Code a lot") == "I like Claude Code a lot" && ledger.blocked == [.heard("cloud code")], "and never turns the right name into the misheard one")
+            try fix(ledger, "start cloud opus now", "start Claude opus now")
+            try check(fix(ledger, "Claude opus is good", "Cloud opus is good").isEmpty && dict.entries.isEmpty, "an ordinary word is changed back also with a sentence capital")
+        }
+        do {
+            let (dict, ledger) = try fresh("typo")
+            try fix(ledger, "ask the crystal team", "ask the Krystl team")
+            try check(fix(ledger, "ask the Krystl team", "ask the Krystal team") == ["Krystal team"] && dict.entries.count == 1, "a typo in a learned phrase can be fixed")
+            check(dict.apply(to: "ask the crystal team") == "ask the Krystal team", "and the fixed phrase is used")
+            try fix(ledger, "open cloud code now", "open Claude code now")
+            try fix(ledger, "open Claude code now", "open Claude Code now")
+            check(dict.apply(to: "open cloud code now") == "open Claude Code now", "capitals of the last word too")
+        }
+        do {
+            let (dict, ledger) = try fresh("article")
+            for (heard, fixed) in [("use a Postgress today", "use Postgres today"), ("join a crystal team", "join Krystl team")] {
+                try check(fix(ledger, heard, fixed).isEmpty && dict.entries.isEmpty, "\(heard) -> \(fixed): a deleted article is not learned")
+            }
+        }
+        do {
+            let (dict, ledger) = try fresh("elsewhere")
+            try fix(ledger, "start cloud opus now", "start Claude opus now")
+            try fix(ledger, "ask the Claude team", "ask the cloud team")
+            check(dict.apply(to: "ask Claude about cloud opus") == "ask Claude about Claude opus", "a name from a learned phrase is not replaced everywhere")
+        }
+        do {
+            let (dict, ledger) = try fresh("neighbours")
+            try check(fix(ledger, "from acme 4471 today", "from Akme 4471 today").isEmpty, "a number is never learned beside a fix")
+            try check(fix(ledger, "ask acme about it", "ask Akme about it") == ["ask Akme"], "a word like about is no neighbour")
+            check(!dict.transcriptionTerms.contains { $0.contains("4471") }, "no number reaches a transcriber")
+        }
+        for edited in ["open Claude Code now", "open Claude, code now"] {
+            let (dict, ledger) = try fresh("undo-\(edited.count)"), s = UUID()
+            try ledger.record(ObservedCorrection(sessionID: s, source: "open cloud code now", target: "open Claude code now", observedAt: t0))
+            try ledger.undoLearned(entryID: ledger.settle(sessionID: s)[0].id)
+            try ledger.record(ObservedCorrection(sessionID: s, source: "open cloud code now", target: edited, observedAt: t0))
+            try check(ledger.settle(sessionID: s).isEmpty && dict.entries.isEmpty, "after Undo, \(edited) in the same watch does not learn the fix again")
         }
         // After a click the caret is unknown: the reading is found with its neighbours too.
         let common: (String) -> Bool = EnglishLexicon.shared.isCommonWord

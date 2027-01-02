@@ -75,8 +75,8 @@ enum TermText {
 /// because it is the user's chosen form ("iPhone", "Akme", "kubectl"). The only exception:
 /// when the matched words start a sentence (text start, or after . ! ? or a newline,
 /// ignoring opening quotes/brackets), the original began with an uppercase letter, and the
-/// preferred spelling contains no uppercase letters at all, or starts with the same lowercase
-/// word, its first letter is capitalized.
+/// preferred spelling contains no uppercase letters at all, its first letter is capitalized.
+/// A learned phrase keeps the text's own capitals for the word it does not change.
 /// So "kubectl" stays "kubectl" mid-sentence and becomes "Kubectl" at a sentence start,
 /// while "iPhone" is never altered.
 final class DictionaryStore {
@@ -271,7 +271,7 @@ final class DictionaryStore {
             let start = words[i].start, end = words[i + length - 1].end
             output += String(chars[cursor..<start])
             output += Self.isCommandTarget(entry) ? entry.preferred
-                : Self.cased(entry.preferred, original: String(chars[start..<end]), sentenceStart: Self.atSentenceStart(start, chars))
+                : Self.cased(Self.keepingUnchanged(entry, words[i..<(i + length)].map(\.text)), original: String(chars[start..<end]), sentenceStart: Self.atSentenceStart(start, chars))
             cursor = end
             i += length
         }
@@ -402,12 +402,22 @@ final class DictionaryStore {
         return true
     }
 
+    /// The spelling of a learned phrase, with the word that is only there beside the fix as the text has it:
+    /// "Open Claude" (heard "Open cloud") gives "open Claude" for "open cloud".
+    private static func keepingUnchanged(_ entry: DictionaryEntry, _ said: [String]) -> String {
+        var words = entry.preferred.split(separator: " ").map(String.init)
+        let key = said.map(TermText.fold).joined(separator: " ")
+        guard entry.source == .learned, words.count > 1, said.count > 1,
+              let heard = entry.variants.first(where: { TermText.phraseKey($0) == key })?.split(separator: " ").map(String.init), heard.count == said.count else { return entry.preferred }
+        func unchanged(_ word: String, _ heard: String) -> Bool { word == heard || word == TermText.fold(heard) }
+        if unchanged(words[0], heard[0]) { words[0] = said[0] }
+        if unchanged(words.last!, heard.last!) { words[words.count - 1] = said.last! }
+        return words.joined(separator: " ")
+    }
+
     private static func cased(_ preferred: String, original: String, sentenceStart: Bool) -> String {
-        // "Open cloud" -> "open Claude": a first word the entry does not change keeps its sentence capital.
-        func firstWord(_ text: String) -> String { String(text.prefix { $0 != " " }) }
-        let unchanged = firstWord(preferred) == firstWord(original).lowercased()
         guard sentenceStart, original.first?.isUppercase == true,
-              unchanged || !preferred.contains(where: { $0.isUppercase }), let first = preferred.first else { return preferred }
+              !preferred.contains(where: { $0.isUppercase }), let first = preferred.first else { return preferred }
         return first.uppercased() + preferred.dropFirst()
     }
 }
