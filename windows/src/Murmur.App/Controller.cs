@@ -425,7 +425,7 @@ internal sealed partial class Controller : IDisposable
         ss.StopLive();
         ss.Cts.Cancel();
         ss.Feed.Attach(null);
-        _ = Task.Run(() => { try { ss.Recorder?.Stop(); File.Delete(ss.WavPath); } catch (Exception) { } });
+        _ = Task.Run(() => { try { ss.Recorder?.Stop(); } catch (Exception) { } TryDelete(ss.WavPath); });
         if (error is null) { phase = Phase.Ready; bubble.Hide(); return; }
         phase = Phase.Error;
         TestEvents.Emit("error", ("stage", "start"), ("reason", reason));
@@ -465,7 +465,7 @@ internal sealed partial class Controller : IDisposable
         catch (Exception) { Fail(ss, "pipeline", "unexpected", "Something went wrong. The dictation was not pasted."); }
         finally
         {
-            if (ss.VoiceEdit is not null) TryDelete(ss.WavPath);
+            if (ss.VoiceEdit is not null || ss.Password) TryDelete(ss.WavPath); // Discard cannot delete it while the speech helper still reads it
             if (!Stale(ss)) { session = null; machine.ProcessingFinished(); }
             if (ss is { Password: true, Saved: { } saved }) DropSaved(saved); // here, not in Discard: a delivery under way would save the entry again
             EnforceHistoryCap();

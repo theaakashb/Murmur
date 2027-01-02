@@ -132,7 +132,7 @@ public sealed class AudioCapture : IDisposable
     readonly int blockAlign;
     readonly Thread thread;
     readonly List<float> samples = [];
-    readonly object gate = new();
+    readonly object gate = new(), closing = new();
     readonly Action<float[]>? onSamples;
     readonly Action<float>? onLevel;
     readonly bool retainSamples; // meetings stream the audio onward and must not keep hours of it in memory
@@ -259,14 +259,15 @@ public sealed class AudioCapture : IDisposable
     /// <summary>Stops the device, flushes the filter and closes the WAV. Returns everything captured as 16 kHz mono (no samples: the caller reports "No audio was captured").</summary>
     public AudioCaptureResult Stop()
     {
-        if (!disposed)
+        lock (closing) // a dropped dictation is stopped twice at once; neither call may return before the WAV is closed
         {
-            stopping = true;
-            client.Stop();
-            thread.Join(2000);
-            Deliver(converter.Flush());
-            wav?.Dispose();
-            disposed = true;
+            if (!disposed)
+            {
+                disposed = true;
+                stopping = true;
+                try { client.Stop(); thread.Join(2000); Deliver(converter.Flush()); }
+                finally { wav?.Dispose(); }
+            }
         }
         lock (gate) return new AudioCaptureResult([.. samples], samples.Count / (double)AudioConverter.TargetRate, wav?.Path);
     }
@@ -309,6 +310,6 @@ public sealed class AudioCapture : IDisposable
             if (dataBytes - lastPatch >= rate * channels * bits / 8) { Patch(); file.Flush(); }
         }
 
-        public void Dispose() { Patch(); file.Dispose(); }
+        public void Dispose() { try { Patch(); } finally { file.Dispose(); } }
     }
 }
