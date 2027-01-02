@@ -435,7 +435,7 @@ final class CorrectionLedger {
     private var state = State()
     /// A learned word the session's text changed back, as it was before: later typing in the same watch
     /// can show that the misheard form was only a half-typed word.
-    private struct ChangedBack { let pair: Pair, heard: String, entry: DictionaryEntry, promotions: [Promotion] }
+    private struct ChangedBack { let pair: Pair, heard: String, entry: DictionaryEntry, promotions: [Promotion]; var entryID: UUID }
     // In memory, like the watch and the notice.
     private var changedBack: [UUID: [ChangedBack]] = [:]
     /// Fixes a session's text still shows but that no longer count there: undone, or replaced by a
@@ -504,7 +504,7 @@ final class CorrectionLedger {
         guard state.learningEnabled else { return .learningDisabled }
         try reconcile()
         let session = observed.sessionID
-        let (fresh, outcome) = candidates(observed)
+        var (fresh, outcome) = candidates(observed)
         // A promotion consumes its evidence, so its session list also marks a settled pair.
         let settled = Set(state.evidence.filter { $0.correction.sessionID == session && $0.settled }.map(\.pair))
             .union(state.promotions.filter { $0.sessions.contains(session) }.map(\.pair))
@@ -516,6 +516,8 @@ final class CorrectionLedger {
             try withdraw(promotion)
         }
         try restore(in: session) { gone.contains($0) }
+        // A form that was blocked a moment ago can be fixed again.
+        if !gone.isEmpty { (fresh, outcome) = candidates(observed) }
         // The fix that replaced another one is gone, so the other one counts again.
         passedOver[session] = passedOver[session]?.filter { pair in !gone.contains { $0.source == pair.source } }
         state.evidence.removeAll { $0.correction.sessionID == session && (!$0.settled || gone.contains($0.pair)) }
@@ -550,7 +552,7 @@ final class CorrectionLedger {
                 case .accepted(let source, let target):
                     let pair = Pair(of: source, target)
                     if state.tombstones.contains(where: { $0.folded == pair.folded }) { if outcome == nil { outcome = .tombstoned } }
-                    else if state.suppressed.contains(pair.source) { if outcome == nil { outcome = .suppressed } }
+                    else if state.suppressed.contains(pair.source), changedBack[observed.sessionID]?.contains(where: { $0.pair == pair }) != true { if outcome == nil { outcome = .suppressed } }
                     else {
                         fresh.append(ObservedCorrection(sessionID: observed.sessionID, source: source, target: target, observedAt: observed.observedAt))
                         outcome = .provisional
@@ -590,7 +592,7 @@ final class CorrectionLedger {
             if let (reversed, entry) = reversal(pair) {
                 // The user changed a learned word back: stop replacing that misheard form and leave it alone.
                 let heard = reversed.pair.source
-                changedBack[sessionID, default: []].append(ChangedBack(pair: pair, heard: heard, entry: entry, promotions: state.promotions.filter { $0.entryID == entry.id }))
+                changedBack[sessionID, default: []].append(ChangedBack(pair: pair, heard: heard, entry: entry, promotions: state.promotions.filter { $0.entryID == entry.id }, entryID: entry.id))
                 try release(heard, from: entry)
                 state.suppressed.insert(heard)
                 state.evidence.removeAll { $0.pair.source == heard }
@@ -633,14 +635,14 @@ final class CorrectionLedger {
         return promoted
     }
 
-    /// The fix `pair` turns back into the misheard form it replaces, with its entry. A spelling the
-    /// entry had before is not a misheard form: going back to it is a new fix, and so are other
-    /// capitals (Jira -> JIRA) when only capitals separate the two.
+    /// The fix `pair` turns back into the misheard form it replaces, with its entry. Only the form as
+    /// it was heard counts: other capitals (heard aakash, fixed to Aakash) are a new fix, and so is a
+    /// spelling the entry had before.
     private func reversal(_ pair: Pair) -> (Promotion, DictionaryEntry)? {
         for promotion in state.promotions.reversed() where promotion.pair.source == pair.folded && promotion.was.map(TermText.fold) != pair.folded {
             if let entry = dictionary.entries.first(where: { $0.id == promotion.entryID }), TermText.fold(entry.preferred) == pair.source,
-               !state.promotions.contains(where: { $0.entryID == entry.id && $0.was == pair.target }),
-               pair.folded != pair.source || entry.variants.contains(pair.target) { return (promotion, entry) }
+               entry.variants.contains(pair.target),
+               !state.promotions.contains(where: { $0.entryID == entry.id && $0.was == pair.target }) { return (promotion, entry) }
         }
         return nil
     }
@@ -648,16 +650,25 @@ final class CorrectionLedger {
     /// Takes back what changing a word back did, for the pairs the session's text no longer shows.
     /// A word deleted since then stays deleted.
     private func restore(in session: UUID, where gone: (Pair) -> Bool) throws {
-        for item in (changedBack[session] ?? []).reversed() where gone(item.pair) {
+        for index in (changedBack[session] ?? []).indices.reversed() {
+            guard let item = changedBack[session]?[index], gone(item.pair) else { continue }
             state.suppressed.remove(item.heard)
             guard !state.tombstones.contains(where: { $0.folded == TermText.fold(item.entry.preferred) }) else { continue }
-            var entry = dictionary.entries.first { $0.id == item.entry.id }
-            if entry == nil { entry = try dictionary.add(preferred: item.entry.preferred, variants: item.entry.variants, source: .learned, enabled: item.entry.enabled, now: item.entry.createdAt) }
-            else if var kept = entry, let form = item.entry.variants.first(where: { TermText.fold($0) == item.heard }) { kept.variants.append(form); try dictionary.update(kept) }
-            guard let id = entry?.id else { continue }
-            let present = state.promotions.filter { $0.entryID == id }
-            state.promotions += item.promotions.filter { old in !present.contains { $0.isSame(as: old) } }
+            // Another form changed back in the same text stays away.
+            func isBack(_ source: String) -> Bool { !state.suppressed.contains(source) }
+            var id = item.entryID
+            if var kept = dictionary.entries.first(where: { $0.id == id }) {
+                kept.variants += item.entry.variants.filter { TermText.fold($0) == item.heard }
+                try dictionary.update(kept)
+            } else {
+                id = try dictionary.add(preferred: item.entry.preferred, variants: item.entry.variants.filter { isBack(TermText.fold($0)) },
+                                        source: .learned, enabled: item.entry.enabled, now: item.entry.createdAt).id
+                // The entry has a new ID, also for the other forms it lost.
+                for other in changedBack[session]!.indices where changedBack[session]![other].entryID == item.entryID { changedBack[session]![other].entryID = id }
+            }
+            let restored = item.promotions.filter { isBack($0.pair.source) }
                 .map { Promotion(entryID: id, pair: $0.pair, sessions: $0.sessions, kind: $0.kind, was: $0.was) }
+            state.promotions += restored.filter { old in !state.promotions.contains { $0.isSame(as: old) } }
         }
         changedBack[session]?.removeAll { gone($0.pair) }
     }

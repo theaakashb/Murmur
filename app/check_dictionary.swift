@@ -508,6 +508,19 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
             }
         }
 
+        // The right capitals of the misheard form are a fix, not a change back.
+        do {
+            for (heard, wrong, right) in [("aakash", "Aakesh", "Aakash"), ("jira", "Jirra", "Jira"), ("Acme", "Akme", "ACME")] {
+                let (dict, ledger) = try fresh("right-capitals-\(heard)")
+                dict.isCommonWord = { $0 == "ask" }
+                for target in [wrong, right] {
+                    let s = UUID(); try ledger.record(obs(s, dict.apply(to: "ask \(heard)"), "ask \(target)"))
+                    try check(ledger.settle(sessionID: s).map(\.preferred) == [target], "\(target) is learned with a notice")
+                }
+                check(dict.apply(to: "ask \(heard)") == "ask \(right)" && ledger.blocked.isEmpty, "\(heard) becomes \(right), nothing is blocked")
+            }
+        }
+
         // A half-typed word that looks like a change back is no change back once it is finished.
         do {
             for (name, final, expected) in [("finished", "Acmee", "Acmee"), ("retyped", "Akme", "Akme")] {
@@ -519,6 +532,26 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
                 check(dict.apply(to: "Acme") == "Acme" && ledger.blocked == [.heard("acme")], "a change back counts at once")
                 if final == "Akme" { try ledger.revert(sessionID: s) } else { try ledger.record(obs(s, "Akme", final, 1)); try ledger.settle(sessionID: s) }
                 check(dict.apply(to: "Acme") == expected && ledger.blocked.isEmpty && learned(dict).count == 1, "\(name): the word is learned and nothing is blocked")
+            }
+            // Finished in other capitals: the fix is not refused because its form was blocked a moment ago.
+            let (caps, capsLedger) = try fresh("half-back-capitals")
+            caps.isCommonWord = { $0 == "ask" }
+            let c = UUID(), e = UUID()
+            try capsLedger.record(obs(c, "ask akme", "ask AKME")); try capsLedger.settle(sessionID: c)
+            try capsLedger.record(obs(e, "ask AKME", "ask akme")); try capsLedger.settle(sessionID: e)
+            check(capsLedger.blocked == [.heard("akme")], "changed back to what was heard")
+            try check(capsLedger.record(obs(e, "ask AKME", "ask akme and more")) == .sessionClosed && capsLedger.blocked == [.heard("akme")], "typing on keeps the change back")
+            try capsLedger.record(obs(e, "ask AKME", "ask Akme", 1)); try capsLedger.settle(sessionID: e)
+            check(caps.apply(to: "ask akme") == "ask Akme" && capsLedger.blocked.isEmpty, "the finished capitals are learned")
+            // Two forms of one word changed back in one text come back together, or one of them alone.
+            for (name, last, blocked) in [("both", "Akme met Akme", []), ("one", "Acme met Akme", [CorrectionLedger.Blocked.heard("acme")])] {
+                let (dict, ledger) = try fresh("half-back-two-\(name)")
+                for source in ["Acme", "Ackme"] { let s = UUID(); try ledger.record(obs(s, source, "Akme")); try ledger.settle(sessionID: s) }
+                let s = UUID()
+                for (n, text) in ["Acme met Akme", "Acme met Ackme"].enumerated() { try ledger.record(obs(s, "Akme met Akme", text, Double(n))); try ledger.settle(sessionID: s) }
+                check(learned(dict).isEmpty && ledger.blocked.count == 2, "both forms are changed back")
+                if name == "both" { try ledger.revert(sessionID: s) } else { try ledger.record(obs(s, "Akme met Akme", last, 3)); try ledger.settle(sessionID: s) }
+                check(ledger.blocked == blocked && learned(dict).count == 1 && dict.apply(to: "Ackme") == "Akme" && dict.apply(to: "Acme") == (blocked.isEmpty ? "Akme" : "Acme"), "\(name): the word is back for the forms that are")
             }
             // A word deleted in Settings meanwhile stays deleted.
             let (dict, ledger) = try fresh("half-back-deleted")
