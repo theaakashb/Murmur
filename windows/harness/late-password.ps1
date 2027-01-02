@@ -105,13 +105,16 @@ try {
         (Test-PasswordFocus) -eq $true
     }
 
-    # The window answers nothing for 1.5 seconds; the key is down for 0.4 of them.
-    $sleep = [Delegate]::CreateDelegate([Action[int]], [Threading.Thread].GetMethod('Sleep', [type[]]@([int])))
-    $null = $ui.form.BeginInvoke($sleep, [object[]]@(1500))
+    # The window answers nothing until the key is released and the recording has stopped.
+    $block = [Delegate]::CreateDelegate([Action], [K].GetMethod('Block'))
+    $null = $ui.form.BeginInvoke($block)
     Start-Sleep -Milliseconds 200
     Send-Down $rightCtrl
+    Wait-For 'the recording starts' { (Get-Count 'recording-started') -eq 1 } 10
     Start-Sleep -Milliseconds 400
     Send-Up $rightCtrl
+    Wait-For 'the recording stops' { (Get-Count 'recording-stopped') -eq 1 } 10
+    [K]::Answer = $true
     Wait-For 'the password field is noticed' { (Get-Count 'error') -gt 0 }
     $order = @(Get-Events | Where-Object { $_.event -in 'recording-started', 'recording-stopped', 'transcribed', 'error' } | ForEach-Object { "$($_.event) $($_.reason)".Trim() }) -join ', '
     Assert ($order -eq 'recording-started, recording-stopped, error password-field') "the password field is noticed only while the dictation is processed ($order)"
@@ -119,7 +122,8 @@ try {
     Assert ((Get-Entries).Count -eq 0) 'the dictation is dropped: no recording and no History entry stay'
 
     # The window answers nothing until cleanup runs, longer than Murmur waits for the focus.
-    $null = $ui.form.BeginInvoke([Delegate]::CreateDelegate([Action], [K].GetMethod('Block')))
+    [K]::Answer = $false
+    $null = $ui.form.BeginInvoke($block)
     Start-Sleep -Milliseconds 200
     Send-Down $rightCtrl
     Start-Sleep -Milliseconds 1200
