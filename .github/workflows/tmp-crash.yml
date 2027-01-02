@@ -1,0 +1,42 @@
+# Temporary: finds the crash behind the Delete All check. Removed before the merge.
+name: Temporary crash analysis
+on:
+  push:
+    branches: ["fix/win-settings-after-delete-all"]
+permissions:
+  contents: read
+jobs:
+  crash:
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [fix, base]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - if: matrix.code == 'base'
+        run: git checkout e26b2aa -- windows/src
+      - run: dotnet publish windows/src/Murmur.App -c Release -r win-x64 -o out/Murmur
+      - name: Reproduce with a dump
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\Murmur.exe'
+          $null = New-Item -Force $key
+          $null = New-Item -ItemType Directory -Force C:\dumps
+          Set-ItemProperty $key DumpFolder C:\dumps
+          Set-ItemProperty $key DumpType 2 -Type DWord
+          try { windows/harness/delete-all.ps1 -Exe out/Murmur/Murmur.exe } catch { Write-Host "harness: $_" }
+          Start-Sleep 5
+          $dump = Get-ChildItem C:\dumps -Filter *.dmp | Select-Object -First 1
+          if (!$dump) { Write-Host 'no dump'; exit 0 }
+          $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
+          if (!(Test-Path $cdb)) { Write-Host 'no cdb'; exit 0 }
+          & $cdb -y 'srv*C:\symbols*https://msdl.microsoft.com/download/symbols' -z $dump.FullName -c '!analyze -v; .echo ALLSTACKS; ~*kc 40; q' | Select-Object -First 700
+          exit 0
