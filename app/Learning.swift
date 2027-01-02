@@ -615,7 +615,7 @@ final class CorrectionLedger {
             }
             // Already replaced, or an entry added by hand owns this form: nothing to add.
             if misspelled == nil, let heard, heard.source == .manual || heard.preferred == fix.target { continue }
-            // shortcut: respelling to a word another learned entry has leaves two entries with that spelling, merge them if that proves common.
+            // shortcut: respelling to a word another learned entry has leaves two entries with that spelling (apply and deleteLearned treat them as one), merge them if the double row in Settings bothers people.
             if var owner = misspelled ?? dictionary.entries.first(where: { $0.source == .learned && TermText.fold($0.preferred) == pair.folded }) {
                 // Another misheard form joins the entry and keeps its capitals.
                 let respell = misspelled != nil || owner.id == heard?.id
@@ -719,12 +719,16 @@ final class CorrectionLedger {
         guard let entry = dictionary.entries.first(where: { $0.id == id }), entry.source == .learned else {
             throw StoreError("Not a learned entry")
         }
-        try dictionary.delete(id: id)
-        // Only the spelling it had is blocked, not ones a newer fix replaced; an entry without a
-        // ledger promotion (e.g. ledger file lost) is blocked too.
-        state.promotions.removeAll { $0.entryID == id }
+        // The word goes as a whole, also when a fix gave a second learned entry its spelling.
+        let same = dictionary.entries.filter { $0.source == .learned && TermText.fold($0.preferred) == TermText.fold(entry.preferred) }
+        for entry in same {
+            try dictionary.delete(id: entry.id)
+            // Only the spelling it had is blocked, not ones a newer fix replaced; an entry without a
+            // ledger promotion (e.g. ledger file lost) is blocked too.
+            state.promotions.removeAll { $0.entryID == entry.id }
+        }
         try reconcile()
-        for variant in entry.variants + [entry.preferred] {
+        for variant in same.flatMap(\.variants) + [entry.preferred] {
             state.tombstones.insert(Pair(source: TermText.fold(variant), target: TermText.fold(entry.preferred)))
             state.evidence.removeAll { $0.pair.source == TermText.fold(variant) }
         }

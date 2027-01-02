@@ -491,6 +491,15 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
             check(two.apply(to: "Ackme met Acme") == "Akmee met Akme", "only the word that was fixed changes")
             try twoLedger.undoLearned(entryID: fixed[0].id)
             check(two.apply(to: "Ackme met Acme") == "Acme met Akme", "Undo leaves both words as they were")
+            // Fixed to a word that is learned already: both entries act as that one word.
+            let (twin, twinLedger) = try fresh("respell-twin")
+            twin.isCommonWord = { $0 == "ask" }
+            for (source, target) in [("Akash", "Aakash"), ("Akaash", "Aakesh")] { let s = UUID(); try twinLedger.record(obs(s, source, target)); try twinLedger.settle(sessionID: s) }
+            let w = UUID(); try twinLedger.record(obs(w, twin.apply(to: "ask Akaash"), "ask Aakash")); try twinLedger.settle(sessionID: w)
+            check(twin.apply(to: "ask Akaash") == "ask Aakash" && twin.apply(to: "ask Akash") == "ask Aakash", "both misheard forms get the word")
+            check(twin.apply(to: "ask aakash") == "ask Aakash", "the word still gets its capitals")
+            try twinLedger.deleteLearned(id: learned(twin)[0].id)
+            check(learned(twin).isEmpty && twinLedger.blocked == [.spelling("aakash")], "deleting the word deletes all of it")
             // An entry added by hand is never respelled.
             let (manual, manualLedger) = try fresh("respell-manual")
             try manual.add(preferred: "Akmee", variants: ["Acme"])
