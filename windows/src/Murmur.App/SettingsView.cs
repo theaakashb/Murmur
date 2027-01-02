@@ -62,6 +62,14 @@ internal sealed partial class SettingsView
         }, "Settings pane");
         controller.TipCards.Changed += RefreshTips;
         controller.HistoryCapWarningChanged += RefreshHistoryCapWarning;
+        BuildPanes();
+        Show("General");
+    }
+
+    void BuildPanes()
+    {
+        foreach (var old in panes.Values) old.Children.Clear(); // the status and the History warning move to the new pane
+        panes.Clear(); refreshNotes.Clear(); refreshRules.Clear();
         BuildPane("General", BuildGeneral);
         BuildPane("Recording", BuildRecording);
         BuildPane("Transcription", BuildTranscription);
@@ -76,7 +84,25 @@ internal sealed partial class SettingsView
         BuildPane("Providers", BuildKeys);
         BuildPane("Updates", BuildUpdates);
         UpdateModelRoutes();
-        Show("General");
+    }
+
+    /// <summary>After Delete All or Restore: every pane is built again, because the old controls still hold the replaced stores and would save them back.</summary>
+    void Rebuild()
+    {
+        BuildPanes();
+        content.Content = panes[shownPane!];
+        View.UpdateLayout(); // so the button that asked for this can take the focus back
+    }
+
+    readonly Dictionary<ModelSlot, Border> modelCards = [];
+
+    /// <summary>The card of a model whose row runs its own download. It stays when the panes are built again: a new row would not hear a download the old one started.</summary>
+    Border ModelCard(ModelSlot slot, Action<Action> release, Action changed, UIElement? note = null)
+    {
+        if (modelCards.TryGetValue(slot, out var card)) { (card.Parent as Panel)?.Children.Remove(card); return card; }
+        var panel = new ModelRow(s, slot, controller, root, release, changed).Panel;
+        if (note is not null) panel.Children.Insert(Math.Min(3, panel.Children.Count), note);
+        return modelCards[slot] = MurmurStyle.Card(panel);
     }
 
     void BuildPane(string name, Action build)
@@ -467,8 +493,7 @@ internal sealed partial class SettingsView
         routeSection.Children.Add(runsOn);
         var naturalHelp = MurmurStyle.Text("");
         routeSection.Children.Add(naturalHelp);
-        var cleanupRow = new ModelRow(s, s.CleanupSlot, controller, root, go => { LocalCleanupRunner.Shared.Shutdown(); go(); }, UpdateModelRoutes);
-        var modelCard = MurmurStyle.Card(cleanupRow.Panel);
+        var modelCard = ModelCard(s.CleanupSlot, go => { LocalCleanupRunner.Shared.Shutdown(); go(); }, UpdateModelRoutes);
         routeSection.Children.Add(modelCard);
         page = body;
         page.Children.Add(new Border { Height = 1, Margin = new Thickness(0, 16, 0, 8), Style = MurmurStyle.Style("MurmurRuleLine") });
@@ -655,8 +680,7 @@ internal sealed partial class SettingsView
         Toggle("Start and stop sounds", "Play a short sound when recording starts or stops.", Prefs.RecordingSounds);
 
         Heading("Live words");
-        var liveWordsRow = new ModelRow(s, s.LiveWordsSlot, controller, root, go => go(), UpdateModelRoutes);
-        page.Children.Add(MurmurStyle.Card(liveWordsRow.Panel));
+        page.Children.Add(ModelCard(s.LiveWordsSlot, go => go(), UpdateModelRoutes));
         Toggle("Show live words while speaking", "Shows the words in the indicator as you speak. Needs the live words download.", Prefs.LiveWords);
         Toggle("Show live words on cloud routes", "Also shows live words while transcription runs in the cloud. Off by default.", Prefs.LiveWordsOnCloud);
     }
@@ -666,6 +690,8 @@ internal sealed partial class SettingsView
         Toggle("Insert at the cursor", "When off, the dictation is saved and shown with a Copy button. Ctrl+Win+Shift+V pastes the last dictation.", Prefs.AutomaticInsertion);
         Toggle("Add a leading space when needed", "Separates dictation from existing text at the cursor.", Prefs.IntelligentLeadingSpace);
     }
+
+    Button restore = null!, delete = null!;
 
     void BuildData()
     {
@@ -687,9 +713,9 @@ internal sealed partial class SettingsView
         Heading("Your data");
         var backup = MurmurStyle.Named(new Button { Content = "Back Up…" }, "Back up Murmur data");
         backup.Click += async (_, _) => await Backup();
-        var restore = MurmurStyle.Named(new Button { Content = "Restore…" }, "Restore Murmur backup");
+        restore = MurmurStyle.Named(new Button { Content = "Restore…" }, "Restore Murmur backup");
         restore.Click += async (_, _) => await Restore();
-        var delete = MurmurStyle.Named(new Button { Content = "Delete All Data…" }, "Delete all Murmur data");
+        delete = MurmurStyle.Named(new Button { Content = "Delete All Data…" }, "Delete all Murmur data");
         delete.Click += async (_, _) => await DeleteAll();
         Row("Backup and restore", "Save History, the dictionary and settings to a Murmur Backup folder. API keys and audio are excluded. Restore keeps your current provider routes and History time limit.", new StackPanel
         {
@@ -769,7 +795,9 @@ internal sealed partial class SettingsView
             foreach (var key in current.Keys.Where(k => !merged.ContainsKey(k))) s.Settings.Remove(key);
             foreach (var (key, value) in merged) s.Settings.Set(key, value);
             s.History.ClearSessionOnly(); s.ReopenData(); controller.ResetMeetings(); controller.ReloadShortcuts();
-            ShowStatus("Backup restored. Reopen Settings to see the restored values.", true);
+            Rebuild();
+            restore.Focus(FocusState.Programmatic);
+            ShowStatus("Backup restored.", true);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or RetentionError or StoreError) { ShowStatus("Restore failed: " + e.Message, false); }
     }
@@ -793,6 +821,8 @@ internal sealed partial class SettingsView
         s.ReopenData();
         controller.ResetMeetings();
         controller.TipCards.Reset();
+        Rebuild();
+        delete.Focus(FocusState.Programmatic);
         ShowStatus(report.Succeeded ? "All Murmur data was deleted." : "Some data could not be deleted: " + string.Join(" ", report.Failures), report.Succeeded);
     }
 }
