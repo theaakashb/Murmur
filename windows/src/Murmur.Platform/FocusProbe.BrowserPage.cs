@@ -14,7 +14,7 @@ public static partial class FocusProbe
     static readonly ConcurrentDictionary<int, DateTime> PrimedBrowsers = new();
 
     [ComImport, Guid("4042c624-389c-4afc-a630-9df854a541fc"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IUIAutomationTreeWalker
+    internal interface IUIAutomationTreeWalker
     {
         [PreserveSig] int GetParentElement(IUIAutomationElement element, out IUIAutomationElement? parent);
         [PreserveSig] int GetFirstChildElement(IUIAutomationElement element, out IUIAutomationElement? first);
@@ -78,7 +78,7 @@ public static partial class FocusProbe
                 if (walker.GetParentElement(node, out node) != 0) break;
             }
 
-            if (!BrowserPage.CanRead(insideWindow && document is not null, addressFocused, Prop<bool>(focused, IsPasswordProp))) return null;
+            if (!BrowserPage.CanRead(insideWindow && document is not null, addressFocused, IsPassword(focused) != false)) return null;
 
             bool StillFocused() => InBudget() && GetForegroundWindow() == hwnd &&
                 uia.GetFocusedElement(out var current) == 0 && current is not null &&

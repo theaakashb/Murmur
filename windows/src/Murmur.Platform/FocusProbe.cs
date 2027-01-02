@@ -3,8 +3,8 @@ using System.Runtime.InteropServices;
 
 namespace Murmur.Platform;
 
-/// <summary>Identity and security metadata of the focused UI Automation element. Value and Selection are null for password fields (never read) and when not readable.</summary>
-public sealed record FocusInfo(int ProcessId, string ProcessName, nint WindowHandle, int[] RuntimeId, int ControlType, bool IsPassword, string? Value, string? Selection, bool IsMurmur)
+/// <summary>Identity and security metadata of the focused UI Automation element. IsPassword is null when Windows failed to answer. Value and Selection are null unless the answer was "no" (never read otherwise) and when not readable.</summary>
+public sealed record FocusInfo(int ProcessId, string ProcessName, nint WindowHandle, int[] RuntimeId, int ControlType, bool? IsPassword, string? Value, string? Selection, bool IsMurmur)
 {
     /// <summary>Same process and same automation element (runtime ID); the Windows counterpart of the Mac's CFEqual on the element.</summary>
     public bool SameElement(FocusInfo? other) => other is not null && ProcessId == other.ProcessId && RuntimeId.Length > 0 && RuntimeId.AsSpan().SequenceEqual(other.RuntimeId);
@@ -20,7 +20,7 @@ public static partial class FocusProbe
     const int MaxText = 100_000;
 
     [ComImport, Guid("30cbe57d-d9d0-452a-ab13-7ac5ac4825ee"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IUIAutomation
+    internal interface IUIAutomation
     {
         [PreserveSig] int CompareElements(IUIAutomationElement a, IUIAutomationElement b, out int same);
         [PreserveSig] int CompareRuntimeIds([MarshalAs(UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_I4)] int[] a, [MarshalAs(UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_I4)] int[] b, out int same);
@@ -39,7 +39,7 @@ public static partial class FocusProbe
     }
 
     [ComImport, Guid("d22108aa-8ac5-49a5-837b-37bbb3d7591e"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IUIAutomationElement
+    internal interface IUIAutomationElement
     {
         [PreserveSig] int SetFocus();
         [PreserveSig] int GetRuntimeId([MarshalAs(UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_I4)] out int[] runtimeId);
@@ -93,22 +93,35 @@ public static partial class FocusProbe
     static readonly Lazy<IUIAutomation?> Automation = new(() =>
     {
         try { return (IUIAutomation?)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("ff48dba4-60ef-4201-aa87-54103eef594e"))!); }
-        catch (COMException) { return null; }
+        catch (Exception e) when (e is COMException or InvalidCastException or InvalidOperationException) { return null; }
     });
 
     static T? Prop<T>(IUIAutomationElement e, int id) =>
         e.GetCurrentPropertyValue(id, out var v) == 0 && v is T t ? t : default;
 
+    /// <summary>Null when the read failed: that is not the answer "no". An app without the property answers "no" through UI Automation's default.</summary>
+    static bool? IsPassword(IUIAutomationElement e) =>
+        e.GetCurrentPropertyValue(IsPasswordProp, out var v) == 0 && v is bool answer ? answer : null;
+
     /// <summary>Null when nothing accessible has focus (no desktop session, secure desktop, or no UIA provider).
-    /// <paramref name="readText"/> false skips the value and selection reads (identity and password flag only).</summary>
-    public static FocusInfo? Capture(bool readText = true)
+    /// <paramref name="readText"/> false skips the value and selection reads (identity and password flag only).
+    /// Asks once more when the password read fails; a second failure stays unknown.</summary>
+    public static FocusInfo? Capture(bool readText = true) => Automation.Value is { } uia ? Capture(uia, readText) : null;
+
+    internal static FocusInfo? Capture(IUIAutomation uia, bool readText)
+    {
+        var first = CaptureOnce(uia, readText);
+        return first is { IsPassword: null } ? CaptureOnce(uia, readText) ?? first : first;
+    }
+
+    static FocusInfo? CaptureOnce(IUIAutomation uia, bool readText)
     {
         try
         {
-            if (Automation.Value is not { } uia || uia.GetFocusedElement(out var element) != 0 || element is null) return null;
+            if (uia.GetFocusedElement(out var element) != 0 || element is null) return null;
             int pid = Prop<int>(element, ProcessIdProp);
             if (pid == 0) return null;
-            bool password = Prop<bool>(element, IsPasswordProp);
+            bool? password = IsPassword(element);
             int[] runtimeId = element.GetRuntimeId(out var ids) == 0 && ids is not null ? ids : [];
             nint hwnd = Prop<int>(element, NativeWindowHandleProp);
             if (hwnd == 0)
@@ -117,7 +130,7 @@ public static partial class FocusProbe
                 if (fg != 0 && GetWindowThreadProcessId(fg, out var fgPid) != 0 && fgPid == (uint)pid) hwnd = fg;
             }
             string? value = null, selection = null;
-            if (readText && !password)
+            if (readText && password == false)
             {
                 value = Prop<string>(element, ValueValueProp);
                 selection = ReadSelection(element);

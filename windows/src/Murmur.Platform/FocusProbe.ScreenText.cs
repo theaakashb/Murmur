@@ -17,7 +17,7 @@ public static partial class FocusProbe
 
     /// <summary>
     /// Reads the focused field's selection and the visible text of the foreground window through UI Automation (the Windows counterpart of the Mac's
-    /// focusedSelectedText and focusedWindowText). Null when nothing may be read: no focus, a password field (<c>UIA_IsPasswordPropertyId</c>),
+    /// focusedSelectedText and focusedWindowText). Null when nothing may be read: no focus, a password field (<c>UIA_IsPasswordPropertyId</c>) or no answer whether it is one,
     /// Murmur's own window, or focus that moved to another app since <paramref name="expected"/> (the start-of-dictation capture). Call from a worker thread.
     /// </summary>
     public static ScreenText? ReadScreenText(FocusInfo? expected, CancellationToken ct = default)
@@ -38,7 +38,7 @@ public static partial class FocusProbe
         try
         {
             int pid = Prop<int>(focused, ProcessIdProp);
-            if (pid == 0 || pid != expected.ProcessId || pid == Environment.ProcessId || Prop<bool>(focused, IsPasswordProp)) return null;
+            if (pid == 0 || pid != expected.ProcessId || pid == Environment.ProcessId || IsPassword(focused) != false) return null;
 
             var (selected, near) = ReadField(focused);
             var text = new StringBuilder(near);
@@ -50,7 +50,7 @@ public static partial class FocusProbe
                 WalkVisibleText(uia, walker, root, focused, ProcessName(pid), text, ScreenContext.WindowLimit, InBudget);
 
             // The user may have moved to a password field while the walk ran: re-check the focus before anything leaves.
-            if (currentFocus() is not { } after || Prop<int>(after, ProcessIdProp) != pid || Prop<bool>(after, IsPasswordProp)) return null;
+            if (currentFocus() is not { } after || Prop<int>(after, ProcessIdProp) != pid || IsPassword(after) != false) return null;
             return new ScreenText(selected, text.ToString());
         }
         catch (Exception e) when (e is COMException or InvalidCastException or InvalidOperationException) { return null; }
@@ -120,7 +120,7 @@ public static partial class FocusProbe
         {
             // Siblings are pushed lazily: this node's next sibling goes back first so it is visited after the children.
             if (walker.GetNextSiblingElement(node, out var sibling) == 0 && sibling is not null && !ReferenceEquals(node, root)) stack.Push(sibling);
-            if (Prop<bool>(node, IsPasswordProp) || Prop<bool>(node, IsOffscreenProp)) continue;
+            if (IsPassword(node) != false || Prop<bool>(node, IsOffscreenProp)) continue;
             int type = Prop<int>(node, ControlTypeProp);
             string? text = null;
             if (type == TextControl) text = Prop<string>(node, NameProp);
