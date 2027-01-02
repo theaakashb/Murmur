@@ -11,7 +11,7 @@ internal sealed partial class Controller
     public string? HistoryCapWarning { get; private set; }
     public event Action? HistoryCapWarningChanged;
 
-    /// <summary>Dictations reached the time limit and are gone.</summary>
+    /// <summary>Dictations are gone without the user deleting them: past the time limit, or dropped for a password field.</summary>
     public event Action? HistoryExpired;
 
     void InitHistoryExpiry()
