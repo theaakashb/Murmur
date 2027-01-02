@@ -107,13 +107,11 @@ internal sealed class AppServices
         DataReopened?.Invoke();
     }
 
-    /// <summary>Retry audio older than 24 hours and the transient chunks folder (spec/settings.md). The retention is <c>Controller.PurgeExpired</c>'s.</summary>
+    /// <summary>The transient chunks folder (spec/settings.md). What expires with time is <c>Controller.PurgeExpired</c>'s.</summary>
     void PurgeAtLaunch()
     {
         try
         {
-            foreach (var file in Directory.EnumerateFiles(Locations.RetryAudio))
-                if (!FileLinks.IsLink(file) && DateTime.UtcNow - File.GetLastWriteTimeUtc(file) > TimeSpan.FromSeconds(RetryWindow.LifetimeSeconds)) File.Delete(file);
             if (Directory.Exists(Locations.Chunks)) FileLinks.DeleteTree(Locations.Chunks);
         }
         catch (Exception) { }

@@ -23,11 +23,16 @@ internal sealed partial class Controller
         expiryTimer.Start();
     }
 
-    /// <summary>Expires dictations and meetings, then applies the size limit (purgeExpired on the Mac).</summary>
+    /// <summary>Expires retry audio, dictations and meetings, then applies the size limit (purgeExpired on the Mac).</summary>
     public void PurgeExpired()
     {
         // Reading History while a dictation saves could collide with the save: the next minute does it.
         if (IsBusy) return;
+        const string failure = "Data expiry failed. Open History to review saved data.";
+        // On its own, so that audio that cannot be deleted does not keep transcripts, nor the other way round.
+        bool audioFailed;
+        try { audioFailed = RetryWindow.Purge(s.Locations.RetryAudio, DateTime.UtcNow) > 0; }
+        catch (Exception) { audioFailed = true; }
         var retention = s.Settings.Get(Prefs.Retention);
         var cutoff = retention.Cutoff(DateTime.UtcNow);
         int gone;
@@ -36,9 +41,10 @@ internal sealed partial class Controller
             meetings.Purge(cutoff);
             gone = s.Store.Purge(retention);
         }
-        catch (Exception) { ShowHistoryCapWarning("Data expiry failed. Open History to review saved data."); return; }
+        catch (Exception) { ShowHistoryCapWarning(failure); return; }
         if (cutoff is { } at) gone += s.History.PurgeSessionOnly(at);
         EnforceHistoryCap();
+        if (audioFailed) ShowHistoryCapWarning(failure);
         if (gone > 0) HistoryExpired?.Invoke();
     }
 

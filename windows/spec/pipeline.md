@@ -21,7 +21,7 @@ In order (Controller.swift:619-662): refuse on secure input; refuse if the micro
 ## 3. Record
 
 - WAV in the device's native format (Capture.swift:138-148); converted to 16 kHz mono for upload and the speech helper (AudioFormat.swift).
-- Private file, UUID name, in `retry-audio/`, purged after 24 h (Capture.swift:451-470, Retention.swift:192).
+- Private file, UUID name, in `retry-audio/`, purged after 24 h, at launch and once a minute (Capture.swift:451-470, Retention.swift:192).
 - Hard cap 300 s, then auto-finish (Session.swift:15, 51-59). Start/stop cues (Controller.swift:824).
 - Discard: no frames → "No audio was captured" (Session.swift:70, Controller.swift:677-679). A write failure keeps partial audio for retry (Controller.swift:269-273).
 - Cloud pre-check only: skip if shorter than 0.3 s, or if the second-highest 100 ms window peak is below 0.01 (≈ −40 dBFS) (AudioFormat.swift:5-19, CloudAudio.swift:30-38). Local has no pre-check.
