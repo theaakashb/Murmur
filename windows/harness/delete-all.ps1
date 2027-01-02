@@ -7,6 +7,7 @@ $root = Join-Path ([IO.Path]::GetTempPath()) "murmur-delete-all-$([guid]::NewGui
 $env:MURMUR_TEST_EVENTS = '1'
 $env:MURMUR_DATA_DIR = $root
 $p = $null
+$crashLog = Join-Path ([IO.Path]::GetTempPath()) 'Murmur-crash.txt'
 
 function Wait-For([string]$what, [scriptblock]$test, [int]$seconds = 30) {
     $end = (Get-Date).AddSeconds($seconds)
@@ -79,6 +80,11 @@ try {
     Invoke-Named 'Meetings'
     Wait-For 'Meetings is shown' { (Get-Named 'Keep meeting audio').Count -gt 0 }
     Assert (!$p.HasExited) 'every page opens after Delete All'
+} catch {
+    # The app goes on after an error on its UI thread, so what is missing on screen is explained only here. The crash log holds types and stacks, no content.
+    Save-Screen 'delete-all-failed'
+    if (Test-Path $crashLog) { Get-Content $crashLog | Write-Host }
+    throw
 } finally {
     if ($p -and !$p.HasExited) { $p | Stop-Process -Force }
     Remove-Item Env:MURMUR_DATA_DIR, Env:MURMUR_TEST_EVENTS
