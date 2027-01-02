@@ -22,7 +22,6 @@ internal sealed partial class SettingsView
         refreshNotes.Add(() => { if (sharedNote is not null) sharedNote.Visibility = controller.MeetingModelSharedWithDictation ? Visibility.Visible : Visibility.Collapsed; });
 
         // The on-device notes model: the same responsive row as the other models (progress, cancel, remove, verify), with the no-GPU warning where the model is chosen.
-        var notesModel = new ModelRow(s, s.LocalNotesSlot, controller, root, go => go(), () => { });
         var gpuNote = MurmurStyle.Text("", "MurmurCaption");
         gpuNote.TextWrapping = TextWrapping.Wrap;
         void ShowGpuNote()
@@ -32,8 +31,7 @@ internal sealed partial class SettingsView
         }
         ShowGpuNote();
         _ = NotesGpu.Available().ContinueWith(_ => s.UI.TryEnqueue(ShowGpuNote), TaskScheduler.Default);
-        notesModel.Panel.Children.Insert(Math.Min(3, notesModel.Panel.Children.Count), gpuNote);
-        notesModelCard = MurmurStyle.Card(notesModel.Panel);
+        notesModelCard = ModelCard(s.LocalNotesSlot, go => go(), () => { }, gpuNote);
         RenderMeetingRoutes();
 
         Heading("Calls");
@@ -54,7 +52,7 @@ internal sealed partial class SettingsView
         details.Children.Add(roomRow);
         details.Children.Add(MurmurStyle.Text($"For microphone-only recordings, a copy of the microphone audio is kept on this PC until speaker separation finishes, up to {RetryWindow.Text}, then deleted.", "MurmurCaption"));
         foreach (var slot in new[] { s.SpeakerSegmentationSlot, s.SpeakerEmbeddingSlot })
-            details.Children.Add(MurmurStyle.Card(new ModelRow(s, slot, controller, root, go => go(), SpeakersChanged).Panel));
+            details.Children.Add(ModelCard(slot, go => go(), SpeakersChanged));
         details.Children.Add(MurmurStyle.Text(SpeakerFacts.Credits, "MurmurCaption"));
         details.Visibility = enabled.IsOn ? Visibility.Visible : Visibility.Collapsed;
         page.Children.Add(details);
