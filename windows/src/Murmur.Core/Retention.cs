@@ -220,6 +220,17 @@ public static class RetryWindow
 {
     public const double LifetimeSeconds = 24 * 60 * 60;
     public static readonly string Text = $"{(int)(LifetimeSeconds / 3600)} hours";
+
+    /// <summary>Deletes the dictation audio in <paramref name="directory"/> that is past the window. Its folders hold meeting audio, which MeetingRecorder purges. Returns how many files could not be deleted.</summary>
+    public static int Purge(string directory, DateTime now)
+    {
+        if (FileLinks.IsLink(directory) || !Directory.Exists(directory)) return 0;
+        int failed = 0;
+        foreach (var file in Directory.EnumerateFiles(directory))
+            try { if (!FileLinks.IsLink(file) && (now - File.GetLastWriteTimeUtc(file)).TotalSeconds > LifetimeSeconds) File.Delete(file); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { failed++; }
+        return failed;
+    }
 }
 
 /// <summary>History-off keeps results only in memory for the running session. Raw values "on", "off".</summary>

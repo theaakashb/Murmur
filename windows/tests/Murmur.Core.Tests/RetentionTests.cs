@@ -11,6 +11,27 @@ public class RetentionTests
     static string Fresh() { var root = TempDirs.New("retention"); Directory.CreateDirectory(root); return root; }
 
     [Fact]
+    public void RetryAudioGoesAfterADayAndMeetingAudioIsLeftAlone()
+    {
+        var root = Fresh();
+        var now = DateTime.UtcNow;
+        string Audio(string name, double hours)
+        {
+            var path = Path.Combine(root, name);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, "audio");
+            File.SetLastWriteTimeUtc(path, now.AddHours(-hours));
+            return path;
+        }
+        string old = Audio("old.wav", 25), recent = Audio("recent.wav", 23), meeting = Audio(Path.Combine("meetings", "a", "old.wav"), 25);
+        Assert.Equal(0, RetryWindow.Purge(root, now));
+        Assert.False(File.Exists(old));
+        Assert.True(File.Exists(recent));
+        Assert.True(File.Exists(meeting));
+        Assert.Equal(0, RetryWindow.Purge(Path.Combine(root, "missing"), now));
+    }
+
+    [Fact]
     public void ExpiryAndWording()
     {
         var c = new Checker();

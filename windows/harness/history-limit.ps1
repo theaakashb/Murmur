@@ -1,5 +1,6 @@
 # The History limits in the real app. 50 MB: under 30 days the oldest entries go, at launch and once a minute; under Forever nothing goes and Settings warns.
 # Time: an entry older than 30 days goes within a minute, and choosing a shorter time in Settings asks before it deletes.
+# Dictation audio kept for retry goes after 24 hours, also by the minute timer.
 # Throwaway data folders with invented text only; needs a desktop session. Runs in the Windows port workflow: pwsh history-limit.ps1 -Exe <Murmur.exe>
 param([Parameter(Mandatory)][string]$Exe, [string]$Screenshot)
 $ErrorActionPreference = 'Stop'
@@ -44,6 +45,13 @@ function Add-OldMeeting([string]$name) {
     $meeting = @{ id = $id; recordedAt = $at; source = @{ name = 'Zoom'; bundleID = 'zoom'; allApps = $false; micOnly = $false }; seconds = 5; lines = @(); myNotes = ''; gaps = @(); finished = $true }
     [IO.File]::WriteAllText("$root\$name\history\meetings\$id.json", (ConvertTo-Json $meeting -Depth 6 -Compress))
     "$root\$name\history\meetings\$id.json"
+}
+# Invented dictation audio kept for retry. Returns its file.
+function Add-Audio([string]$name, [int]$hoursAgo) {
+    $path = "$root\$name\retry-audio\$([guid]::NewGuid().ToString().ToUpperInvariant()).wav"
+    [IO.File]::WriteAllBytes($path, [byte[]]::new(1000))
+    [IO.File]::SetLastWriteTimeUtc($path, [DateTime]::UtcNow.AddHours(-$hoursAgo))
+    $path
 }
 function Get-Named([string]$name) {
     @([Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $byProcess) | ForEach-Object { $_.FindAll('Descendants', [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $name)) } | ForEach-Object { $_ })
@@ -93,11 +101,15 @@ try {
     $recent = Add-Entry 'small' (29 * 24) 'x'
     $null = Start-Murmur 'small'
     $expired = Add-Entry 'small' (31 * 24) 'x'
+    $oldAudio = Add-Audio 'small' 25
+    $recentAudio = Add-Audio 'small' 23
     $older = Add-Entry 'finite' 90
     Wait-For 'the minute timer removes an entry over the limit' { !(Test-Entry 'finite' $older) } 75
     Assert ((Get-ChildItem "$root\finite\history\*.json").Count -eq 52) '30 days: the minute timer removes only the oldest entry once History is over the limit again'
     Wait-For 'the minute timer removes an entry older than 30 days' { !(Test-Entry 'small' $expired) } 75
     Assert (Test-Entry 'small' $recent) '30 days: the minute timer removes an entry of 31 days and keeps one of 29'
+    Wait-For 'the minute timer removes retry audio older than 24 hours' { !(Test-Path $oldAudio) } 75
+    Assert (Test-Path $recentAudio) 'the minute timer removes retry audio of 25 hours and keeps that of 23'
     Assert (!(@($kept) + $oldEntry | Where-Object { !(Test-Entry 'forever' $_) }) -and (Test-Path $oldMeeting)) 'Forever: nothing is deleted, at launch or by the minute timer'
 
     # A shorter time asks first. Cancel puts the choice back, or choosing it again would not ask again.
