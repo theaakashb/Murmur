@@ -416,6 +416,8 @@ final class CorrectionLedger {
             kind = try? c.decodeIfPresent(Kind.self, forKey: .kind)
             was = try c.decodeIfPresent(String.self, forKey: .was)
         }
+        /// `kind` can change while the entry loses other misheard forms.
+        func isSame(as other: Promotion) -> Bool { entryID == other.entryID && pair == other.pair && sessions == other.sessions }
         private enum CodingKeys: String, CodingKey { case entryID, pair, sessions, kind, was }
     }
 
@@ -431,9 +433,16 @@ final class CorrectionLedger {
     let directory: URL
     let dictionary: DictionaryStore
     private var state = State()
-    /// Fixes a session's text still shows but that no longer count there: undone, changed back or
-    /// replaced by a newer one. Later edits in the same watch do not add them again. In memory, like the watch.
+    /// A learned word the session's text changed back, as it was before: later typing in the same watch
+    /// can show that the misheard form was only a half-typed word.
+    private struct ChangedBack { let pair: Pair, heard: String, entry: DictionaryEntry, promotions: [Promotion] }
+    // In memory, like the watch and the notice.
+    private var changedBack: [UUID: [ChangedBack]] = [:]
+    /// Fixes a session's text still shows but that no longer count there: undone, or replaced by a
+    /// newer one. Later edits in the same watch do not add them again.
     private var passedOver: [UUID: Set<Pair>] = [:]
+    /// The fix the learned notice announced last, the only one its Undo takes away.
+    private var announced: Promotion?
     private var file: URL { directory.appendingPathComponent(Self.fileName) }
 
     init(directory: URL, dictionary: DictionaryStore) throws {
@@ -444,6 +453,7 @@ final class CorrectionLedger {
 
     func reload() throws {
         state = try PrivateFiles.readVersioned(State.self, in: directory, file: file, unsupported: "Unsupported ledger version") ?? State()
+        changedBack = [:]; passedOver = [:]; announced = nil
     }
 
     private func save() throws {
@@ -498,12 +508,14 @@ final class CorrectionLedger {
         // A promotion consumes its evidence, so its session list also marks a settled pair.
         let settled = Set(state.evidence.filter { $0.correction.sessionID == session && $0.settled }.map(\.pair))
             .union(state.promotions.filter { $0.sessions.contains(session) }.map(\.pair))
+            .union((changedBack[session] ?? []).map(\.pair))
         let gone = settled.subtracting(fresh.map { Pair(of: $0.source, $0.target) })
         // ponytail: withdrawing a promotion that several old (two-tier) sessions supported loses the
         // others' consumed evidence (as `revert` always has); keep promotion evidence if that proves common.
         for promotion in state.promotions.reversed() where promotion.sessions.contains(session) && gone.contains(promotion.pair) {
             try withdraw(promotion)
         }
+        try restore(in: session) { gone.contains($0) }
         // The fix that replaced another one is gone, so the other one counts again.
         passedOver[session] = passedOver[session]?.filter { pair in !gone.contains { $0.source == pair.source } }
         state.evidence.removeAll { $0.correction.sessionID == session && (!$0.settled || gone.contains($0.pair)) }
@@ -575,57 +587,79 @@ final class CorrectionLedger {
             guard let fix = state.evidence.last(where: { $0.correction.sessionID == sessionID && $0.pair == pair })?.correction else { continue }
             // Evidence is consumed; a promotion keeps only session IDs for revert.
             state.evidence.removeAll { $0.settled && $0.pair.source == pair.source }
-            if let reversed = state.promotions.last(where: { isReversal(pair, of: $0) }) {
+            if let (reversed, entry) = reversal(pair) {
                 // The user changed a learned word back: stop replacing that misheard form and leave it alone.
-                try withdraw(reversed)
-                state.suppressed.insert(reversed.pair.source)
-                state.evidence.removeAll { $0.pair.source == reversed.pair.source }
-                passOver(pair, in: [sessionID])
+                let heard = reversed.pair.source
+                changedBack[sessionID, default: []].append(ChangedBack(pair: pair, heard: heard, entry: entry, promotions: state.promotions.filter { $0.entryID == entry.id }))
+                try release(heard, from: entry)
+                state.suppressed.insert(heard)
+                state.evidence.removeAll { $0.pair.source == heard }
                 continue
             }
             if case .rejected = CorrectionFilter.evaluate(source: fix.source, target: fix.target,
                                                           manualPreferred: manualPreferredKeys(), isCommonWord: dictionary.isCommonWord) { continue }
-            // The newest fix counts: take the misheard form from the learned entry that has it under another spelling.
             let heard = dictionary.entry(forVariant: fix.source)
-            if let heard, heard.source == .learned, heard.preferred != fix.target {
-                let older = state.promotions.last { $0.entryID == heard.id && $0.pair.source == pair.source }
-                    ?? Promotion(entryID: heard.id, pair: Pair(of: fix.source, heard.preferred), sessions: [])
-                try withdraw(older)
-                passOver(older.pair, in: older.sessions)
-            }
             // A learned spelling fixed in turn: the text showed it because Murmur put it there, so the
             // entry itself is respelled. Not one this same text just confirmed.
             let confirmed = Set(state.promotions.filter { $0.sessions.contains(sessionID) }.map(\.pair.target))
-            let learned = dictionary.entries.filter { $0.source == .learned }
-            let misspelled = learned.first { $0.enabled && TermText.fold($0.preferred) == pair.source && $0.preferred != fix.target && !confirmed.contains($0.preferred) }
+            let misspelled = dictionary.entries.first {
+                $0.source == .learned && $0.enabled && TermText.fold($0.preferred) == pair.source && $0.preferred != fix.target && !confirmed.contains($0.preferred)
+            }
+            // The newest fix counts: take the misheard form from the learned entry that has it under another spelling.
+            if let heard, heard.source == .learned, heard.id != misspelled?.id, TermText.fold(heard.preferred) != pair.folded {
+                for older in state.promotions where older.entryID == heard.id && older.pair.source == pair.source { passOver(older.pair, in: older.sessions) }
+                try release(pair.source, from: heard)
+            }
             // Already replaced, or an entry added by hand owns this form: nothing to add.
             if misspelled == nil, let heard, heard.source == .manual || heard.preferred == fix.target { continue }
             // shortcut: respelling to a word another learned entry has leaves two entries with that spelling, merge them if that proves common.
-            if var owner = misspelled ?? learned.first(where: { TermText.fold($0.preferred) == pair.folded }) {
+            if var owner = misspelled ?? dictionary.entries.first(where: { $0.source == .learned && TermText.fold($0.preferred) == pair.folded }) {
                 // Another misheard form joins the entry and keeps its capitals.
                 let respell = misspelled != nil || owner.id == heard?.id
                 let was = respell ? owner.preferred : nil
                 if respell { owner.preferred = fix.target }
                 if dictionary.entry(forVariant: fix.source) == nil { owner.variants.append(fix.source) }
                 try dictionary.update(owner)
-                state.promotions.append(Promotion(entryID: owner.id, pair: pair, sessions: [sessionID], kind: .variant, was: was))
+                announced = Promotion(entryID: owner.id, pair: pair, sessions: [sessionID], kind: .variant, was: was)
                 promoted.append(owner)
             } else {
                 let entry = try dictionary.add(preferred: fix.target, variants: [fix.source], source: .learned)
-                state.promotions.append(Promotion(entryID: entry.id, pair: pair, sessions: [sessionID]))
+                announced = Promotion(entryID: entry.id, pair: pair, sessions: [sessionID])
                 promoted.append(entry)
             }
+            if let announced { state.promotions.append(announced) }
         }
         try save()
         return promoted
     }
 
-    /// Whether `pair` turns the learned word back into the misheard form `promotion` replaces. With
-    /// only capitals between the two, other capitals (Jira -> JIRA) are a new fix.
-    private func isReversal(_ pair: Pair, of promotion: Promotion) -> Bool {
-        guard promotion.pair.source == pair.folded, let entry = dictionary.entries.first(where: { $0.id == promotion.entryID }),
-              TermText.fold(entry.preferred) == pair.source else { return false }
-        return pair.folded != pair.source || entry.variants.contains(pair.target)
+    /// The fix `pair` turns back into the misheard form it replaces, with its entry. A spelling the
+    /// entry had before is not a misheard form: going back to it is a new fix, and so are other
+    /// capitals (Jira -> JIRA) when only capitals separate the two.
+    private func reversal(_ pair: Pair) -> (Promotion, DictionaryEntry)? {
+        for promotion in state.promotions.reversed() where promotion.pair.source == pair.folded && promotion.was.map(TermText.fold) != pair.folded {
+            if let entry = dictionary.entries.first(where: { $0.id == promotion.entryID }), TermText.fold(entry.preferred) == pair.source,
+               !state.promotions.contains(where: { $0.entryID == entry.id && $0.was == pair.target }),
+               pair.folded != pair.source || entry.variants.contains(pair.target) { return (promotion, entry) }
+        }
+        return nil
+    }
+
+    /// Takes back what changing a word back did, for the pairs the session's text no longer shows.
+    /// A word deleted since then stays deleted.
+    private func restore(in session: UUID, where gone: (Pair) -> Bool) throws {
+        for item in (changedBack[session] ?? []).reversed() where gone(item.pair) {
+            state.suppressed.remove(item.heard)
+            guard !state.tombstones.contains(where: { $0.folded == TermText.fold(item.entry.preferred) }) else { continue }
+            var entry = dictionary.entries.first { $0.id == item.entry.id }
+            if entry == nil { entry = try dictionary.add(preferred: item.entry.preferred, variants: item.entry.variants, source: .learned, enabled: item.entry.enabled, now: item.entry.createdAt) }
+            else if var kept = entry, let form = item.entry.variants.first(where: { TermText.fold($0) == item.heard }) { kept.variants.append(form); try dictionary.update(kept) }
+            guard let id = entry?.id else { continue }
+            let present = state.promotions.filter { $0.entryID == id }
+            state.promotions += item.promotions.filter { old in !present.contains { $0.isSame(as: old) } }
+                .map { Promotion(entryID: id, pair: $0.pair, sessions: $0.sessions, kind: $0.kind, was: $0.was) }
+        }
+        changedBack[session]?.removeAll { gone($0.pair) }
     }
 
     private func passOver(_ pair: Pair, in sessions: [UUID]) {
@@ -651,15 +685,16 @@ final class CorrectionLedger {
         state.evidence.removeAll { $0.correction.sessionID == sessionID }
         passedOver[sessionID] = nil
         for promotion in state.promotions.reversed() where promotion.sessions.contains(sessionID) { try withdraw(promotion) }
+        try restore(in: sessionID) { _ in true }
         try save()
     }
 
-    /// The notice's Undo: withdraws the latest promotion on the entry (its variant, its
+    /// The notice's Undo: withdraws the fix it announced on the entry (its variant, its
     /// respelling, or the entry it created). Nothing is blocked; only the same watch does not add the
     /// same fix again by itself. Does nothing if that was already withdrawn or deleted.
     func undoLearned(entryID: UUID) throws {
         try reconcile()
-        guard let promotion = state.promotions.last(where: { $0.entryID == entryID }) else { return }
+        guard let promotion = announced, promotion.entryID == entryID, state.promotions.contains(where: { $0.isSame(as: promotion) }) else { return }
         try withdraw(promotion)
         passOver(promotion.pair, in: promotion.sessions)
         try save()
@@ -690,6 +725,7 @@ final class CorrectionLedger {
         let enabled = state.learningEnabled
         state = State()
         state.learningEnabled = enabled
+        changedBack = [:]
         try dictionary.resetLearned()
         try save()
     }
@@ -706,23 +742,41 @@ final class CorrectionLedger {
         if changed { try save() }
     }
 
-    /// Undoes what a promotion added: its variant and its respelling. The entry goes too when learning
-    /// created it and no misheard form is left.
+    /// Undoes one fix: its respelling, and its variant unless an earlier fix on the entry has it too.
     /// Throws when the dictionary cannot be saved: the promotion is then kept, so the word is never left applying with no record of why.
     private func withdraw(_ promotion: Promotion) throws {
-        func isIt(_ other: Promotion) -> Bool { other.entryID == promotion.entryID && other.pair == promotion.pair }
-        guard var entry = dictionary.entries.first(where: { $0.id == promotion.entryID }) else { return state.promotions.removeAll(where: isIt) }
-        let created = (state.promotions.first(where: isIt) ?? promotion).kind != .variant
-        entry.variants.removeAll { TermText.fold($0) == promotion.pair.source }
+        guard var entry = dictionary.entries.first(where: { $0.id == promotion.entryID }) else { return state.promotions.removeAll { $0.isSame(as: promotion) } }
         if let was = promotion.was, entry.preferred == promotion.pair.target { entry.preferred = was }
-        if created, entry.variants.isEmpty {
+        if !state.promotions.contains(where: { $0.entryID == entry.id && $0.pair.source == promotion.pair.source && !$0.isSame(as: promotion) }) {
+            entry.variants.removeAll { TermText.fold($0) == promotion.pair.source }
+        }
+        try keep(entry, without: state.promotions.filter { $0.isSame(as: promotion) })
+    }
+
+    /// Stops replacing one misheard form; the entry keeps its spelling for the others.
+    private func release(_ source: String, from entry: DictionaryEntry) throws {
+        var entry = entry
+        entry.variants.removeAll { TermText.fold($0) == source }
+        try keep(entry, without: state.promotions.filter { $0.entryID == entry.id && $0.pair.source == source })
+    }
+
+    /// Saves an entry that lost `removed`. It goes when learning created it and no misheard form is
+    /// left, only spellings it had before.
+    private func keep(_ entry: DictionaryEntry, without removed: [Promotion]) throws {
+        let created = removed.isEmpty || removed.contains { $0.kind != .variant }
+        let left = state.promotions.filter { old in old.entryID == entry.id && !removed.contains { $0.isSame(as: old) } }
+        let misheard = entry.variants.contains { variant in
+            let fixes = left.filter { $0.pair.source == TermText.fold(variant) }
+            return fixes.isEmpty || fixes.contains { $0.was.map(TermText.fold) != $0.pair.source }
+        }
+        if created, !misheard {
             try dictionary.delete(id: entry.id)
             state.promotions.removeAll { $0.entryID == entry.id }
         } else {
             try dictionary.update(entry)
-            state.promotions.removeAll(where: isIt)
+            state.promotions.removeAll { old in removed.contains { $0.isSame(as: old) } }
             // The entry lives on for its other misheard forms; the last of them takes it along.
-            if created, let next = state.promotions.firstIndex(where: { $0.entryID == entry.id }) { state.promotions[next].kind = nil }
+            if created { for index in state.promotions.indices where state.promotions[index].entryID == entry.id { state.promotions[index].kind = nil } }
         }
     }
 
