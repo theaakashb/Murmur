@@ -68,9 +68,12 @@ try {
     Invoke-Named 'Writing'
     Wait-For 'the Dictionary page is shown' { (Get-Named 'Preferred spelling').Count -gt 0 }
     $stale = (Get-Named 'Edit Zorvix').Count + (Get-Named 'Edit Plimbo').Count
-    Add-Word 'Quillet'
+    Set-Text 'Preferred spelling' 'Quillet'
+    Invoke-Named 'Add dictionary entry'
+    Wait-For 'the new word is saved' { Test-Path "$root\dictionary\dictionary.json" }
     Save-Screen 'delete-all-new-word'
     Assert ((Get-SavedWords) -eq 'Quillet') "dictionary.json holds only the word added after Delete All (it holds: $(Get-SavedWords))"
+    Assert ((Get-Named 'Edit Quillet').Count -eq 1) 'the Dictionary page lists the new word'
     Assert ($stale -eq 0 -and (Get-Named 'Edit Zorvix').Count -eq 0) 'the Dictionary page no longer lists the deleted words'
     Invoke-Named 'Cues'
     Wait-For 'the Cues page is shown' { (Get-Named 'Add voice cue').Count -gt 0 }

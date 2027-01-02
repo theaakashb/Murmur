@@ -96,10 +96,15 @@ internal sealed partial class SettingsView
 
     readonly Dictionary<ModelSlot, Border> modelCards = [];
 
-    /// <summary>The card of a model whose row runs its own download. It stays when the panes are built again: a new row would not hear a download the old one started.</summary>
+    /// <summary>The card of a model whose row runs its own download. The row moves to a new card when the panes are built again: a new row would not hear a download the old one started.</summary>
     Border ModelCard(ModelSlot slot, Action<Action> release, Action changed, UIElement? note = null)
     {
-        if (modelCards.TryGetValue(slot, out var card)) { (card.Parent as Panel)?.Children.Remove(card); return card; }
+        if (modelCards.TryGetValue(slot, out var old))
+        {
+            var row = old.Child;
+            old.Child = null; // not through row.Parent: WinUI gives null for a pane that is not on screen
+            return modelCards[slot] = MurmurStyle.Card(row);
+        }
         var panel = new ModelRow(s, slot, controller, root, release, changed).Panel;
         if (note is not null) panel.Children.Insert(Math.Min(3, panel.Children.Count), note);
         return modelCards[slot] = MurmurStyle.Card(panel);
