@@ -63,6 +63,7 @@ internal sealed class SyntheticRecorder : IRecorder
     readonly List<float> samples = [];
     readonly Thread thread;
     readonly string wavPath, holdClose;
+    readonly object closing = new();
     volatile bool stopping;
     long dataBytes;
 
@@ -152,14 +153,16 @@ internal sealed class SyntheticRecorder : IRecorder
 
     public AudioCaptureResult Stop()
     {
-        if (!stopping)
+        lock (closing) // like AudioCapture.Stop
         {
-            stopping = true;
-            thread.Join(2000);
-            while (File.Exists(holdClose)) Thread.Sleep(20); // spec/test-hooks.md
-            Deliver(converter.Flush());
-            WriteHeader();
-            file.Dispose();
+            if (!stopping)
+            {
+                stopping = true;
+                thread.Join(2000);
+                while (File.Exists(holdClose)) Thread.Sleep(20); // spec/test-hooks.md
+                try { Deliver(converter.Flush()); WriteHeader(); }
+                finally { file.Dispose(); }
+            }
         }
         lock (samples) return new AudioCaptureResult([.. samples], samples.Count / (double)AudioConverter.TargetRate, wavPath);
     }
