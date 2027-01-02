@@ -80,8 +80,7 @@ func observe(_ insertion: InsertionResult, insertedText: String, insertionOffset
         let sameField = current.map { $0.pid == field.pid && CFEqual($0.element, field.element) } ?? false
         // Access is about the dictated field; another app's unreadable focus is a departure, not lost access.
         let readable = AXIsProcessTrusted() && (sameField ? current?.learningEligible == true : true)
-        let selected = current?.selection.map { NSRange(location: $0.location, length: $0.length) } ?? NSRange(location: 0, length: 0)
-        tracker.observe(value: current?.value ?? "", selection: selected, now: ProcessInfo.processInfo.systemUptime,
+        tracker.observe(value: current?.value ?? "", now: ProcessInfo.processInfo.systemUptime,
                         sameFocusedField: sameField, readableNonsecure: readable)
         if tracker.edited != previous {
             print("editObserved=\(tracker.edited != nil); no dictionary mapping applied")

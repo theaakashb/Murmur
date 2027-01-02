@@ -99,8 +99,28 @@ import Carbon.HIToolbox
             return AppController.watchedKey(event)
         }
         precondition(key(0, "a", .maskShift) == .text("A") && key(0, "A", .maskShift) == .text("A") && key(0, "a", []) == .text("a"))
-        precondition(key(18, "!", .maskShift) == .text("!") && key(0, "a", .maskCommand) == .other)
+        precondition(key(18, "!", .maskShift) == .text("!") && key(0, "a", .maskCommand) == .other && key(36, "\r", .maskCommand) == .other)
+        precondition(key(6, "z", .maskCommand) == .undo && key(6, "Z", [.maskCommand, .maskShift]) == .undo && key(13, "z", .maskCommand) == .undo)
+        precondition(key(8, "c", .maskCommand) == .noEdit && key(9, "v", .maskCommand) == .other && key(8, "\u{3}", .maskControl) == .other)
+        precondition(key(126, "\u{F700}", []) == .jump && key(123, "\u{F702}", .maskCommand) == .jump && key(36, "\r", []) == .text("\r"))
         precondition(key(123, "", [.maskAlternate, .maskShift]) == .left(word: true, extend: true) && key(51, "", .maskAlternate) == .backspace(word: true))
+        // A field that reads as nothing until the paste is in: the key watch moves to reading it.
+        let box = AXUIElementCreateApplication(getpid()), other = AXUIElementCreateSystemWide()
+        func showing(_ value: String?, _ element: AXUIElement, secure: Bool = false) -> FocusSnapshot {
+            FocusSnapshot(element: element, pid: 7, bundleID: "test", role: kAXTextFieldRole, subrole: "", value: value, selection: CFRange(location: 0, length: 0), secure: secure, browserTypeUnknown: false)
+        }
+        let typing = AppController.Watch(observation: DictationObservation(value: "Call Acme", insertedRange: NSRange(location: 0, length: 9), now: 5)!, pid: 7, field: nil,
+                                         keyFocus: LearningFocusIdentity(field: box, window: nil), keys: KeystrokeSpan("Call Acme"), current: "Call Acme", entryID: "1", route: "keys")
+        let reading = AppController.reading(typing, in: showing("Hi. Call\u{00A0}Acme now", box))
+        precondition(reading?.keys == nil && reading?.route == "ax" && reading?.observation.sessionID == typing.observation.sessionID && reading?.observation.start == 5)
+        var followed = reading!.observation
+        followed.observe(value: "Hi. Call Akme now", now: 6, sameFocusedField: true, readableNonsecure: true)
+        precondition(followed.edited == "Call Akme", "a fix made with the mouse or a paste is read, not guessed")
+        for miss in [showing(nil, box), showing("", box), showing("Call Acme, Call Acme", box), showing("Call Akme", box), showing("Call Acme", other), showing("Call Acme", box, secure: true)] {
+            precondition(AppController.reading(typing, in: miss) == nil)
+        }
+        var left = typing; left.keys?.depart()
+        precondition(AppController.reading(left, in: showing("Call Acme", box)) == nil, "a sent message is not read again")
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -353,6 +373,7 @@ import Carbon.HIToolbox
         controller.complete(ProcessingResult(outcome: .insert("Synthetic real words here."), cleanupPath: .off), entry: realEntry, store: guideStore, done: {})
         let realSaved = try guideStore.entries().first { $0.id == realEntry.id }
         precondition(controller.insertionAttempts == 1 && controller.lastDictationText == "Synthetic real words here." && realSaved?.finalText == "Synthetic real words here.", "a shortcut dictation completes, inserts and is saved after the guide closes")
+        precondition(controller.watch == nil && controller.keyTap == nil, "a check never follows the keys typed on this Mac")
         controller.insertionOverride = nil; release(); controller.setPhase(.ready, "")
         controller.setupResult = nil; controller.lastDictationText = nil
         // 3. A guide dictation, processing, closed: complete() and deliver() both stop before any insert, and its entry is deleted.

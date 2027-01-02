@@ -15,7 +15,7 @@ extension AppController {
     struct Watch {
         var observation: DictationObservation
         let pid: pid_t
-        let field: FocusSnapshot?
+        var field: FocusSnapshot?
         var keyFocus: LearningFocusIdentity? = nil
         var keys: KeystrokeSpan?
         var current: String
@@ -38,19 +38,20 @@ extension AppController {
         // A snapshot exists only when the same field read back the dictated text (verified, or a
         // browser paste whose read-back is not trusted for delivery but is for observation).
         // Why the field route was not taken, content-free, for the log.
-        let length = (text as NSString).length
+        let text = DictationObservation.plain(text), length = (text as NSString).length
         let axMiss: String
-        if let field = insertion.snapshot, field.readableText, let value = field.value, let offset {
-            if NSMaxRange(NSRange(location: offset, length: length)) <= (value as NSString).length,
-               (value as NSString).substring(with: NSRange(location: offset, length: length)) == text {
-                axMiss = DictationObservation(value: value, insertedRange: NSRange(location: offset, length: length), now: now) == nil ? "span-cuts-word" : ""
-            } else { axMiss = "text-not-at-offset" }
-        } else { axMiss = insertion.snapshot == nil ? "no-readback" : insertion.snapshot!.readableText ? "no-offset" : "unreadable" }
-        if axMiss.isEmpty, let field = insertion.snapshot, let value = field.value, let offset,
-           let observation = DictationObservation(value: value, insertedRange: NSRange(location: offset, length: length), now: now) {
-            watch = Watch(observation: observation, pid: field.pid, field: field, keys: nil, current: text, entryID: entryID, route: "ax")
+        if let field = insertion.snapshot, field.readableText {
+            switch Self.observation(of: text, in: field, at: offset, now: now) {
+            case .success(let observation):
+                watch = Watch(observation: observation, pid: field.pid, field: field, keys: nil, current: text, entryID: entryID, route: "ax")
+                axMiss = ""
+            case .failure(let why): axMiss = why.rawValue
+            }
+        } else { axMiss = insertion.snapshot == nil ? "no-readback" : "unreadable" }
+        if axMiss.isEmpty {
             timingLog.notice("watch route=ax")
-        } else if !learningRequiresReadableField, !IsSecureEventInputEnabled(),
+        // A check or preview that listens to no shortcut must not follow the keys typed on this Mac either.
+        } else if environment.listensForShortcut, !learningRequiresReadableField, !IsSecureEventInputEnabled(),
                   let pid, CGPreflightListenEventAccess(), startKeyTap(),
                   let observation = DictationObservation(value: text, insertedRange: NSRange(location: 0, length: length), now: now) {
             var keys = KeystrokeSpan(text)
@@ -68,29 +69,52 @@ extension AppController {
             MainActor.assumeIsolated { self?.watchTick() }
         }
     }
+    enum SpanMiss: String, Error { case notFound = "text-not-found", cutsWord = "span-cuts-word" }
+    /// The observation of a dictation in a field that shows it, on its old session and clock when a key watch moves over.
+    private static func observation(of text: String, in field: FocusSnapshot, at offset: Int?, session: UUID = UUID(), now: TimeInterval) -> Result<DictationObservation, SpanMiss> {
+        let value = DictationObservation.plain(field.value ?? "")
+        guard let range = DictationObservation.span(of: text, in: value, at: offset) else { return .failure(.notFound) }
+        return DictationObservation(sessionID: session, value: value, insertedRange: range, now: now).map { .success($0) } ?? .failure(.cutsWord)
+    }
+    /// Some fields read as nothing until they hold text, or are rebuilt by the paste. Once the watched field
+    /// shows the dictation, reading it replaces the guess from keys, which cannot see the mouse or a paste.
+    private func readInsteadOfKeys() {
+        guard let w = watch, w.keys != nil, !IsSecureEventInputEnabled(), let field = try? captureFocus(),
+              // captureFocus spins the run loop; this watch may have ended or followed a key meanwhile.
+              let now = watch, now.observation.sessionID == w.observation.sessionID, let reading = Self.reading(now, in: field) else { return }
+        watch = reading
+        stopKeyTap()
+        timingLog.notice("watch route=ax after=keys")
+    }
+    /// The key watch carried on by reading `field`; nil unless it is the watched field and shows the dictation as pasted, once.
+    static func reading(_ w: Watch, in field: FocusSnapshot) -> Watch? {
+        guard w.keys?.state == .editing, field.pid == w.pid, field.readableText, let watched = w.keyFocus?.field, CFEqual(watched, field.element),
+              case .success(let observation) = observation(of: w.observation.initial, in: field, at: nil, session: w.observation.sessionID, now: w.observation.start) else { return nil }
+        var reading = w
+        reading.observation = observation; reading.field = field; reading.keys = nil; reading.route = "ax"
+        return reading
+    }
     func watchTick(ending: Bool = false) {
+        readInsteadOfKeys()
         guard var w = watch else { return }
-        let same: Bool, readable: Bool, value: String, selection: NSRange
+        let now = ProcessInfo.processInfo.systemUptime
         if var keys = w.keys {
             keys.refresh(); w.keys = keys; watch?.keys = keys
             let identity = LearningFocusIdentity.capture(pid: w.pid)
-            same = keys.state != .departed && NSWorkspace.shared.frontmostApplication?.processIdentifier == w.pid && w.keyFocus?.matches(identity) == true
-            readable = keys.state != .lost && !IsSecureEventInputEnabled() && !identity.secure
-            value = keys.value; selection = keys.selection
+            w.observation.observe(keys: keys, now: now,
+                                  sameFocusedField: NSWorkspace.shared.frontmostApplication?.processIdentifier == w.pid && w.keyFocus?.matches(identity) == true,
+                                  readableNonsecure: !IsSecureEventInputEnabled() && !identity.secure)
         } else if let field = w.field {
             let focus = try? captureFocus()
             // captureFocus spins the run loop; a shortcut handled there may already have ended this watch.
             guard watch?.observation.sessionID == w.observation.sessionID else { return }
-            same = focus.map { $0.pid == field.pid && CFEqual($0.element, field.element) } ?? false
+            let same = focus.map { $0.pid == field.pid && CFEqual($0.element, field.element) } ?? false
             // Access is about the dictated field; another app's unreadable focus is a departure, not lost access.
             // Chromium turns Secure Event Input on in password fields, a backstop for unflagged ones.
-            readable = AXIsProcessTrusted() && !IsSecureEventInputEnabled() && (same ? focus?.readableText == true : true)
-            value = focus?.value ?? ""
-            selection = focus?.selection.map { NSRange(location: $0.location, length: $0.length) } ?? NSRange(location: 0, length: 0)
+            // A field that empties when its message is sent may report no value at all: that is empty, not unreadable.
+            w.observation.observe(value: DictationObservation.plain(focus?.value ?? ""), now: now, sameFocusedField: same,
+                                  readableNonsecure: AXIsProcessTrusted() && !IsSecureEventInputEnabled() && !(same && focus?.secure == true))
         } else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        _ = w.observation.observe(value: value, selection: selection, now: now,
-                                  sameFocusedField: same, readableNonsecure: readable)
         if ending { w.observation.finish() }
         let session = w.observation.sessionID, current = w.observation.edited ?? w.observation.initial
         do {
@@ -111,6 +135,8 @@ extension AppController {
                 if w.settledEarly && outcome != .sessionClosed { refreshDictionary() }
             }
             watch = w
+            // Look more often while the text changes, so a finished word is seen before it is sent.
+            if w.field != nil, now - w.changedAt < 0.5 { watchTimer?.fireDate = Date(timeIntervalSinceNow: 0.1) }
             if w.observation.stopped {
                 stopWatching()
                 recordAfterPaste(w)
@@ -154,6 +180,9 @@ extension AppController {
     }
     func stopWatching() {
         watchTimer?.invalidate(); watchTimer = nil; watch = nil
+        stopKeyTap()
+    }
+    private func stopKeyTap() {
         if let keyTap { CGEvent.tapEnable(tap: keyTap, enable: false); CFMachPortInvalidate(keyTap) }
         keyTap = nil
     }
@@ -174,26 +203,33 @@ extension AppController {
     }
     private func watchKey(_ type: CGEventType, _ event: CGEvent) {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { if let keyTap { CGEvent.tapEnable(tap: keyTap, enable: true) }; return }
-        guard let w = watch, var keys = w.keys else { return }
+        // The paste's own ⌘V can still be on its way when the tap starts.
+        guard let w = watch, var keys = w.keys, event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) else { return }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == w.pid, !IsSecureEventInputEnabled(),
               w.keyFocus?.matches(LearningFocusIdentity.capture(pid: w.pid)) == true else { watchTick(ending: true); return }
         if type == .keyDown { keys.apply(Self.watchedKey(event)) } else { keys.click() }
         watch?.keys = keys
     }
     nonisolated static func watchedKey(_ event: CGEvent) -> KeystrokeSpan.Key {
-        let flags = event.flags
-        if flags.contains(.maskCommand) || flags.contains(.maskControl) { return .other }
+        let flags = event.flags, code = Int(event.getIntegerValueField(.keyboardEventKeycode))
+        var length = 0
+        var units = [UniChar](repeating: 0, count: 8)
+        event.keyboardGetUnicodeString(maxStringLength: 8, actualStringLength: &length, unicodeString: &units)
+        let text = String(utf16CodeUnits: units, count: length)
+        if [kVK_UpArrow, kVK_DownArrow, kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown].contains(code) { return .jump }
+        if flags.contains(.maskCommand) || flags.contains(.maskControl) {
+            if flags.contains(.maskCommand), code == kVK_LeftArrow || code == kVK_RightArrow { return .jump }
+            // By character or key position, so undo is seen on every keyboard layout.
+            if code == kVK_ANSI_Z || ["z", "\u{1A}"].contains(text.lowercased()) { return .undo }
+            return flags.contains(.maskCommand) && ["c", "s"].contains(text.lowercased()) ? .noEdit : .other
+        }
         let word = flags.contains(.maskAlternate), extend = flags.contains(.maskShift)
-        switch event.getIntegerValueField(.keyboardEventKeycode) {
-        case Int64(kVK_Delete): return .backspace(word: word)
-        case Int64(kVK_ForwardDelete): return .forwardDelete
-        case Int64(kVK_LeftArrow): return .left(word: word, extend: extend)
-        case Int64(kVK_RightArrow): return .right(word: word, extend: extend)
+        switch code {
+        case kVK_Delete: return .backspace(word: word)
+        case kVK_ForwardDelete: return .forwardDelete
+        case kVK_LeftArrow: return .left(word: word, extend: extend)
+        case kVK_RightArrow: return .right(word: word, extend: extend)
         default:
-            var length = 0
-            var units = [UniChar](repeating: 0, count: 8)
-            event.keyboardGetUnicodeString(maxStringLength: 8, actualStringLength: &length, unicodeString: &units)
-            let text = String(utf16CodeUnits: units, count: length)
             // Hardware events carry the shifted character; synthetic ones may carry only the Shift flag.
             let shifted = extend || flags.contains(.maskAlphaShift)
             return .text(shifted && text.allSatisfy(\.isLetter) ? text.uppercased() : text)

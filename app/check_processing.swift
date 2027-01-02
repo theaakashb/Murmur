@@ -642,7 +642,7 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
             var o = DictationObservation(value: inserted, insertedRange: NSRange(location: 0, length: (inserted as NSString).length), now: 0)!
             var last = o.initial
             for (i, value) in snapshots.enumerated() {
-                _ = o.observe(value: value, selection: NSRange(location: 0, length: 0), now: Double(i + 1), sameFocusedField: true, readableNonsecure: true)
+                _ = o.observe(value: value, now: Double(i + 1), sameFocusedField: true, readableNonsecure: true)
                 let current = o.edited ?? o.initial
                 if current != last { try watched.observeSpan(sessionID: o.sessionID, original: o.initial, current: current); last = current }
             }
@@ -694,8 +694,7 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
             for (i, key) in (keys + (click ? [nil] : [])).enumerated() {
                 if let key { span.apply(key) } else if click && i == keys.count { span.depart() } else { span.click() }
                 span.refresh()
-                _ = o.observe(value: span.value, selection: span.selection, now: Double(i + 1),
-                              sameFocusedField: span.state != .departed, readableNonsecure: span.state != .lost)
+                o.observe(keys: span, now: Double(i + 1), sameFocusedField: true, readableNonsecure: true)
                 let current = o.edited ?? o.initial
                 if current != last { try keyed.observeSpan(sessionID: o.sessionID, original: o.initial, current: current); last = current }
             }
@@ -703,7 +702,7 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         }
         let selectAcme: [KeystrokeSpan.Key] = [.left(word: true, extend: false), .left(word: true, extend: false), .right(word: true, extend: true)]
         try typed(selectAcme + [.text("Akme")], click: true)
-        try typed(selectAcme + [.text("Akme"), .other])
+        try typed(selectAcme + [.text("Akme"), .undo])
         try typed([.text(" and more")])
         check(keyed.ledger.evidence.isEmpty && keyed.dictionary.entries.map(\.variants) == [["Acme"]], "keystroke fix learned in one step; undo chord and appended text dropped")
         try typed([.left(word: true, extend: false), .left(word: false, extend: false)] + Array(repeating: .backspace(word: false), count: 4) + "Akme".map { .text(String($0)) })
@@ -737,7 +736,7 @@ private final class MockCloudCleaner: CleanupProvider, @unchecked Sendable {
         check(dragged.value == "Send the GitHub link", "drag across two words and retype is a spacing fix")
         var edge = KeystrokeSpan("Hi")
         edge.apply(.backspace(word: true)); edge.apply(.backspace(word: true))
-        check(edge.state == .lost && edge.value == "", "deleting past the span start is lost")
+        check(edge.state == .departed && edge.value == "", "deleting past the span start ends the watch")
 
         // Learning off: nothing recorded, nothing promoted.
         let off = try ProcessingCoordinator(directory: dir.appendingPathComponent("off"), defaults: defaults)
