@@ -133,7 +133,7 @@ struct OnboardingView: View {
             if guide.heardText == nil, mic == .denied {
                 Button("Open Settings") { openSettings() }.font(Fonts.body(14)).foregroundStyle(Palette.blue).frame(maxWidth: .infinity, minHeight: 44)
             } else if guide.heardText == nil, ready.canRetry {
-                Button("Retry download") { if downloadTask == nil { startDownloads() } else { SpeechModel.shared.startPreparing() } }
+                Button("Retry download") { if downloadTask == nil { startDownloads(retry: true) } else { Task { try? await SpeechModel.shared.retryDownload() } } }
                     .font(Fonts.body(14)).foregroundStyle(Palette.blue).frame(maxWidth: .infinity, minHeight: 44)
             }
         }
@@ -161,14 +161,15 @@ struct OnboardingView: View {
         }
     }
 
-    private func startDownloads() {
+    /// `retry` only from the button: the page starts this by itself too, and that must never replace files.
+    private func startDownloads(retry: Bool = false) {
         guard downloadTask == nil else { return }
         setupError = nil
         downloadTask = Task { @MainActor in
             do {
                 // Speech downloads, then prepares in the background while the cleanup model downloads.
                 // A phone that cannot run the cleanup model never downloads it.
-                try await SpeechModel.shared.downloadIfNeeded()
+                if retry { try await SpeechModel.shared.retryDownload() } else { try await SpeechModel.shared.downloadIfNeeded() }
                 try Task.checkCancellation()
                 if CleanupModelSupport.isSupported, ModelStore.shared.localURL(.murmurCleanupQ8) == nil { try await ModelStore.shared.download(.murmurCleanupQ8) }
             } catch is CancellationError { setupError = "Download cancelled." }

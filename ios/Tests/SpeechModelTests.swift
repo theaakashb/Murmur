@@ -163,6 +163,70 @@ final class SpeechModelTests: XCTestCase {
         XCTAssertEqual(fake.loads, 2, "a failed load is retried, not stuck")
     }
 
+    /// Damaged files: only the user's retry replaces them, and only after one more load has failed.
+    func testRetryDownloadReplacesFilesThatStillDoNotLoad() async throws {
+        let fake = FakeTranscriber()
+        fake.loadError = FakeError()
+        var files = true, removed = 0, downloads = 0
+        let model = SpeechModel(loader: SpeechModelLoader(transcriber: fake), filesPresent: { files },
+                                removeFiles: { removed += 1; files = false },
+                                downloader: { _ in
+                                    downloads += 1
+                                    try await Task.sleep(for: .milliseconds(50))
+                                    files = true
+                                    fake.loadError = nil
+                                })
+        do { try await model.prepare(); XCTFail("expected load failure") } catch {}
+        try await model.downloadIfNeeded()   // what the guide's page does by itself
+        do { try await model.prepare(); XCTFail("expected load failure") } catch {}
+        XCTAssertEqual(removed, 0, "a failed load deleted the files")
+        XCTAssertEqual(downloads, 0)
+
+        // Two taps replace the files once.
+        async let first: Void = model.retryDownload()
+        async let second: Void = model.retryDownload()
+        _ = try? await first
+        _ = try? await second
+        XCTAssertEqual(removed, 1)
+        XCTAssertEqual(downloads, 1)
+        try await model.prepare()
+        XCTAssertEqual(model.state, .ready)
+    }
+
+    /// The files count as missing until the last one lands. A dictation or Turn on meanwhile must not show the running
+    /// download as not downloaded, which would offer a second one that writes the same files.
+    func testPrepareAndRetryDuringADownloadDoNotStartAnother() async throws {
+        let gate = Gate()
+        var files = false, downloads = 0
+        let model = makeModel(FakeTranscriber(), filesPresent: { files }) { progress in
+            downloads += 1
+            progress(0.5)
+            await gate.wait()
+            files = true
+        }
+        let download = Task { try await model.downloadIfNeeded() }
+        while model.state != .downloading(progress: 0.5) { await Task.yield() }
+        do { try await model.prepare(); XCTFail("prepared a missing model") } catch SpeechModelError.notDownloaded {}
+        XCTAssertEqual(model.state, .downloading(progress: 0.5))
+        gate.open()
+        try await model.retryDownload()
+        try await download.value
+        XCTAssertEqual(downloads, 1)
+        try await model.prepare()
+        XCTAssertEqual(model.state, .ready)
+    }
+
+    func testRetryDownloadKeepsFilesThatLoadNow() async throws {
+        let fake = FakeTranscriber()
+        fake.loadError = FakeError()
+        let model = SpeechModel(loader: SpeechModelLoader(transcriber: fake), filesPresent: { true },
+                                removeFiles: { XCTFail("deleted good files") }, downloader: { _ in XCTFail("downloaded again") })
+        do { try await model.prepare(); XCTFail("expected load failure") } catch {}
+        fake.loadError = nil
+        try await model.retryDownload()
+        XCTAssertEqual(model.state, .ready)
+    }
+
     func testNotDownloadedCannotPrepare() async {
         let fake = FakeTranscriber()
         let model = makeModel(fake, filesPresent: { false })
