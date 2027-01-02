@@ -691,7 +691,7 @@ internal sealed partial class SettingsView
         restore.Click += async (_, _) => await Restore();
         var delete = MurmurStyle.Named(new Button { Content = "Delete All Data…" }, "Delete all Murmur data");
         delete.Click += async (_, _) => await DeleteAll();
-        Row("Backup and restore", "Save History, the dictionary and settings to a Murmur Backup folder. API keys and audio are excluded. Restore keeps your current provider routes.", new StackPanel
+        Row("Backup and restore", "Save History, the dictionary and settings to a Murmur Backup folder. API keys and audio are excluded. Restore keeps your current provider routes and History time limit.", new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 8, Children = { restore, backup }
         }, visible: true);
@@ -762,7 +762,7 @@ internal sealed partial class SettingsView
         try
         {
             var backup = DataBackup.ReadSettings(folder);
-            if (!await Confirm("Restore this backup?", "This replaces your History and dictionary with the backup's. The audio of meetings that are not in the backup is deleted. Where dictations are sent, your keys and this PC's settings stay as they are.", "Restore")) return;
+            if (!await Confirm("Restore this backup?", HistoryText.RestoreDetail(s.Settings.Get(Prefs.Retention)), "Restore")) return;
             var current = s.Settings.Snapshot();
             var merged = DataBackup.Merged(backup, current);
             DataBackup.Restore(folder, s.Locations);

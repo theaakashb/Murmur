@@ -135,7 +135,7 @@ Windows root: `%LOCALAPPDATA%\Murmur\`, separate from the Velopack install folde
 ## Delete All and backup
 
 - Delete All (`Retention.swift:242-256`, `Controller+History.swift:115-137`) removes history, dictionary, retry-audio, chunks, meeting-audio, all credentials, `dictionarySuggestionsDismissed`, `tips.*` and `meetingConsent*`. Settings, routes, modes and models stay.
-- Backup (`Retention.swift:314-390`) writes settings (without machine-specific keys), history and dictionary to a user-chosen folder, never keys or audio. Restore keeps this machine's values for the excluded keys. Windows writes `settings.json` instead of `settings.plist`, so a Mac backup does not restore on Windows in v1.
+- Backup (`Retention.swift:314-390`) writes settings (without machine-specific keys), history and dictionary to a user-chosen folder, never keys or audio. Restore keeps this machine's values for the excluded keys. Windows also keeps this PC's `retention`, which is in the backup: the backup's shorter limit would delete restored entries unasked. The restore question names the limit when it is not Forever. The Mac takes the backup's `retention`. Windows writes `settings.json` instead of `settings.plist`, so a Mac backup does not restore on Windows in v1.
 
 ### Required: a restore never redirects dictations or touches files outside the data folder
 
