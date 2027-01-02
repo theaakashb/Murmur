@@ -291,7 +291,7 @@ internal sealed partial class SettingsView
         if (blocked.Count > 0)
         {
             Heading("Not learned");
-            page.Children.Add(Caption("Skipped because your fixes conflicted or were undone.", 0));
+            page.Children.Add(Caption("Murmur skips these until you unblock them.", 0));
             page.Children.Add(new Border { Height = 1, Margin = new Thickness(0, 8, 0, 0), Style = MurmurStyle.Style("MurmurRuleLine") });
             foreach (var item in blocked)
             {

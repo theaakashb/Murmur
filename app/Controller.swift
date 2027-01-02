@@ -102,7 +102,7 @@ enum ScreenRequest: Equatable {
     @Published var learningRequiresReadableField = Prefs.readableLearning.fallback
     // Dictionary edits apply immediately; dictionaryMessage reports the last edit error.
     @Published var dictionaryEntries: [DictionaryEntry] = []
-    /// Forms and spellings learning skips (conflicting, undone or deleted fixes), for Settings.
+    /// Forms and spellings learning skips (words changed back or deleted), for Settings.
     @Published var blockedWords: [CorrectionLedger.Blocked] = []
     @Published var dictionaryMessage = ""
     /// Voice cues for Settings; `cueMessage` reports the last edit error.

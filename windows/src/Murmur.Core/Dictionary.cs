@@ -385,7 +385,8 @@ public sealed class DictionaryStore
                     (unfamiliar || AddsDoubledLetter(key, TermText.Fold(term.Preferred))) &&
                     CorrectionFilter.PhoneticKey(key) == CorrectionFilter.PhoneticKey(term.Preferred) &&
                     CorrectionFilter.Evaluate(words[i].Text, term.Preferred, null, common) == new CandidateVerdict.Accepted(words[i].Text, term.Preferred)).ToList() : exact;
-                if (candidates.Count == 1) spans.Add((length, candidates[0]));
+                // Two learned entries can have one spelling after a fix; that is still one answer.
+                if (candidates.Select(t => t.Preferred).Distinct().Count() == 1) spans.Add((length, candidates[0]));
             }
             if (spans.Count == 0) { i++; continue; }
             var (len, entry) = spans.FirstOrDefault(s => IsCommandTarget(s.Entry)) is { Entry: not null } command ? command : spans[0];

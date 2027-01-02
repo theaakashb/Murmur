@@ -236,7 +236,7 @@ func lines<T: Encodable>(_ name: String, _ items: [T]) -> String {
         seq("second fix after an early settle keeps the first", [rec("d", "Acme", "Akme"), settle("d"), rec("e", "Acme met Zorblat", "Akme met Zorblat", 10), settle("e"),
                                                                  rec("e", "Acme met Zorblat", "Akme met Zorblatt", 11), ["apply", "Ask Acme"], settle("e"), ["apply", "Ask Acme met Zorblat"]])
         seq("undo after an early settle", [rec("c", "Acme", "Akme"), settle("c"), ["revert", "c"]])
-        seq("notice undo removes what it learned and tombstones it", [rec("a", "Akash", "Aakash"), settle("a"), rec("b", "Aakesh", "Aakash"), settle("b"), ["undo", "0"], ["apply", "Aakesh"],
+        seq("notice undo removes what it learned and blocks nothing", [rec("a", "Akash", "Aakash"), settle("a"), rec("b", "Aakesh", "Aakash"), settle("b"), ["undo", "0"], ["apply", "Aakesh"],
                                                                       rec("c", "Aakesh", "Aakash"), ["undo", "0"], ["undoStale"], rec("d", "Akash", "Aakash")])
         seq("history edit learns through the same filter", [["edit", "I talked to Acme today.", "I talked to Akme today.", "0"], ["apply", "Ask Acme"], ["edit", "I accept the terms.", "I decline the terms.", "1"],
                                                             ["edit", "Same text.", "Same text.", "2"], ["edit", "Acme shipped it.", "Akmee shipped it.", "3"], ["unblockHeard", "acme"],
@@ -244,9 +244,9 @@ func lines<T: Encodable>(_ name: String, _ items: [T]) -> String {
                                                             ["learning", "off"], ["edit", "Zorblat", "Zorblatt", "6"]])
         seq("accept to decline never promotes", [rec("s0", "I accept", "I decline"), settle("s0"), rec("s1", "I accept", "I decline", 1), settle("s1"), rec("s2", "I accept", "I decline", 2), settle("s2")])
         seq("case-only and punctuation-only are not stored", [rec("a", "acme", "Acme"), rec("b", "Acme", "Acme.")])
-        seq("conflicting second fix suppresses until reset", [rec("a", "Acme", "Akme"), settle("a"), ["apply", "Acme"], rec("b", "Acme", "Acmee"), settle("b"), ["apply", "Acme"],
+        seq("a second fix of a misheard form replaces the first", [rec("a", "Acme", "Akme"), settle("a"), ["apply", "Acme"], rec("b", "Acme", "Acmee"), settle("b"), ["apply", "Acme"],
                                                                rec("c", "Acme", "Akme"), settle("c"), ["reset"], rec("d", "Acme", "Akme"), settle("d")])
-        seq("conflict after promotion", [rec("s0", "Acme", "Akme"), settle("s0"), rec("s1", "Acme", "Akme"), settle("s1"), rec("s2", "Acme", "Acmee"), settle("s2")])
+        seq("the newest of three fixes counts", [rec("s0", "Acme", "Akme"), settle("s0"), rec("s1", "Acme", "Akme"), settle("s1"), rec("s2", "Acme", "Acmee"), settle("s2")])
         seq("revert removes evidence and withdraws the promotion", [rec("a", "Acme", "Akme"), ["revert", "a"], settle("a"), rec("b", "Acme", "Akme"), settle("b"), ["revert", "b"], ["apply", "Acme"]])
         seq("rejected later snapshot replaces earlier evidence", [rec("a", "Acme", "Akme"), rec("a", "Acme", "Acme!")])
         seq("deleted learned entry is not re-promoted", [rec("a", "Acme", "Akme"), settle("a"), rec("b", "Acme", "Akme"), settle("b"), rec("c", "Acme", "Akme"), ["deleteLearned", "0"], ["apply", "Acme"], settle("c"),
@@ -269,7 +269,14 @@ func lines<T: Encodable>(_ name: String, _ items: [T]) -> String {
                                                         ["apply", "the ChadJuT and Jon and git hub"], ["reset"], ["apply", "the ChadJuT and Jon and git hub"]])
         seq("two fixes in one dictation and a deleted manual entry", [rec("a", "call ACME about Gira", "call Akme about Jira"), settle("a"), ["apply", "call Acme about Gira"], ["addManual", "Quorbix", "kworbix"], ["deleteAny", "2"]])
         seq("fix then typing after the span", [rec("a", "pay Acme", "pay Akme and more"), settle("a"), ["apply", "pay Acme"]])
-        seq("tombstone then unblock spelling", [rec("a", "Acme", "Akme"), settle("a"), ["undo", "0"], rec("b", "Acme", "Akme"), ["unblockSpelling", "Akme"], rec("c", "Acme", "Akme"), settle("c")])
+        // The learned spelling fixed in turn, fixed back, undone, and deleted together with its twin.
+        seq("fixing a learned spelling respells its entry", [rec("a", "Acme", "Akmee"), settle("a"), rec("b", "Akmee", "Akmo"), settle("b"), rec("b", "Akmee", "Akme", 1), settle("b"), ["apply", "Acme"], ["reopen"],
+                                                             ["revert", "b"], ["apply", "Acme"], rec("c", "Akmee", "AKMEE"), settle("c"), ["undo", "0"], rec("c", "Akmee", "AKMEE and more", 2), settle("c")])
+        seq("two learned entries with one spelling", [["lex", "list", "ask"], rec("a", "Akash", "Aakash"), settle("a"), rec("b", "Akaash", "Aakesh"), settle("b"), rec("c", "ask Aakesh", "ask Aakash"), settle("c"),
+                                                      ["apply", "ask aakash Akash Akaash"], ["deleteLearned", "0"], rec("d", "Akesh", "Aakash")])
+        seq("a change back is taken back when typing goes on", [rec("a", "Acme", "Akme"), settle("a"), rec("b", "Ackme", "Akme"), settle("b"), rec("c", "Akme met Akme", "Acme met Ackme"), settle("c"),
+                                                                rec("c", "Akme met Akme", "Acme met Akme", 1), settle("c"), rec("c", "Akme met Akme", "Acmee met Akme", 2), settle("c"), ["apply", "Acme met Ackme"]])
+        seq("undo then the same fix in the next dictation", [rec("a", "Acme", "Akme"), settle("a"), ["undo", "0"], rec("b", "Acme", "Akme"), ["unblockSpelling", "Akme"], rec("c", "Acme", "Akme"), settle("c")])
                 print("{\n" + [lines("filter", filter), lines("replacements", replacements), lines("plausible", plausible), lines("keys", keys), lines("embeds", embeds), lines("ledger", ledgerCases)].joined(separator: ",\n") + "\n}")
     }
 }

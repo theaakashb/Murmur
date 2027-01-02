@@ -114,7 +114,7 @@ extension AppController {
             if w.observation.stopped {
                 stopWatching()
                 recordAfterPaste(w)
-                // Settling can also delete learned entries (reversal, conflict), so always refresh.
+                // Settling can also delete learned entries (reversal, newer fix), so always refresh.
                 defer { refreshDictionary() }
                 let learned = try processing?.settle(sessionID: session) ?? []
                 timingLog.notice("watch end reason=\(w.observation.stopReason?.rawValue ?? "unknown", privacy: .public) keys=\(w.keys.map { "\($0.state)" } ?? "-", privacy: .public) learned=\(learned.count, privacy: .public)")
@@ -146,7 +146,7 @@ extension AppController {
         bubble.showLearned(entry.preferred, entryID: entry.id, screen: destinationScreen)
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: "Added \(entry.preferred) to your dictionary.", .priority: NSAccessibilityPriorityLevel.medium.rawValue])
     }
-    /// The learned notice's Undo: the replacement stops and is tombstoned (see `CorrectionLedger.undoLearned`).
+    /// The learned notice's Undo: the replacement stops, and the next fix is learned again (see `CorrectionLedger.undoLearned`).
     func undoLearned(_ entryID: UUID) {
         bubble.hide()
         do { try processing?.ledger.undoLearned(entryID: entryID) } catch { message = "Could not undo the learned word." }

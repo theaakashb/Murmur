@@ -173,8 +173,8 @@ private struct UndoCancelCard: View {
     }
 }
 
-/// A short notice with Undo, which removes what was learned and blocks it; learned entries can
-/// also be removed in Settings → Dictionary.
+/// A short notice with Undo, which removes what was learned; learned entries can also be removed
+/// in Settings → Dictionary.
 private struct LearnedNotice: View {
     let controller: AppController
     let word: String
@@ -185,7 +185,7 @@ private struct LearnedNotice: View {
             Text("Added “\(word)” to dictionary").font(.system(size: 12, weight: .medium)).lineLimit(1)
             Spacer(minLength: 4)
             Button("Undo") { controller.undoLearned(entryID) }.buttonStyle(.borderedProminent).controlSize(.small)
-                .accessibilityHint("Stops replacing this word and does not learn it again.")
+                .accessibilityHint("Stops replacing this word. Your next fix is learned again.")
         }
         .padding(8).frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
