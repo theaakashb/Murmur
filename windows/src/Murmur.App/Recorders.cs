@@ -62,7 +62,7 @@ internal sealed class SyntheticRecorder : IRecorder
     readonly Action<float[]> onSamples;
     readonly List<float> samples = [];
     readonly Thread thread;
-    readonly string wavPath;
+    readonly string wavPath, holdClose;
     volatile bool stopping;
     long dataBytes;
 
@@ -72,7 +72,7 @@ internal sealed class SyntheticRecorder : IRecorder
 
     SyntheticRecorder(string folder, string wavPath, Action<float[]> onSamples)
     {
-        this.wavPath = wavPath; this.onSamples = onSamples;
+        this.wavPath = wavPath; this.onSamples = onSamples; holdClose = Path.Combine(folder, "hold-close");
         byte[] wav;
         try { wav = File.ReadAllBytes(File.ReadAllText(Path.Combine(folder, "next.txt")).Trim()); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
@@ -156,6 +156,7 @@ internal sealed class SyntheticRecorder : IRecorder
         {
             stopping = true;
             thread.Join(2000);
+            while (File.Exists(holdClose)) Thread.Sleep(20); // spec/test-hooks.md
             Deliver(converter.Flush());
             WriteHeader();
             file.Dispose();

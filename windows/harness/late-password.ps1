@@ -1,4 +1,4 @@
-# The answer that the cursor is in a password field comes late, because that app is slow: after the key was released, or only during cleanup, when the text is already in History. The dictation is dropped with its text and recording, and the next press starts a new one. Escape during cleanup keeps the text.
+# The answer that the cursor is in a password field comes late, because that app is slow: after the key was released, while the recording is being closed, or only during cleanup, when the text is already in History. The dictation is dropped with its text and recording, and the next press starts a new one. Escape during cleanup keeps the text.
 # Throwaway data folder, invented recordings and a stand-in provider on this PC whose cleanup never answers; needs a desktop session. Runs in the Windows port workflow: pwsh late-password.ps1 -Exe <Murmur.exe>
 param([Parameter(Mandatory)][string]$Exe)
 $ErrorActionPreference = 'Stop'
@@ -136,12 +136,29 @@ try {
     Start-Sleep 1
     Assert ((Get-Entries).Count -eq 0 -and (Get-Recordings).Count -eq 0 -and (Get-Count 'cleaned') -eq 0) 'the dictation is dropped during cleanup: no recording and no History entry stay'
 
+    # The window answers while the recording is still being closed.
+    [K]::Answer = $false
+    $null = New-Item "$synthetic\hold-close"
+    $null = $ui.form.BeginInvoke($block)
+    Start-Sleep -Milliseconds 200
+    Send-Down $rightCtrl
+    Wait-For 'the third recording starts' { (Get-Count 'recording-started') -eq 3 } 10
+    Start-Sleep -Milliseconds 400
+    Send-Up $rightCtrl
+    Start-Sleep 1 # past the 0.2 s tail, so the dictation itself is closing the recording
+    [K]::Answer = $true
+    Wait-For 'the password field is noticed while the recording is closed' { (Get-Count 'error') -eq 3 }
+    Start-Sleep -Milliseconds 500
+    Assert ((Get-Count 'recording-stopped') -eq 2 -and (Get-Recordings).Count -eq 1) 'the recording is still being closed when the dictation is dropped'
+    Remove-Item "$synthetic\hold-close"
+    Wait-For 'the recording that was being closed is deleted' { (Get-Recordings).Count -eq 0 } 10
+
     Send-Down $tab; Send-Up $tab
     Wait-For 'the ordinary field has the focus' { (Test-PasswordFocus) -eq $false }
     Send-Down $rightCtrl
-    Wait-For 'the next press starts a new dictation' { (Get-Count 'recording-started') -eq 3 } 10
+    Wait-For 'the next press starts a new dictation' { (Get-Count 'recording-started') -eq 4 } 10
     Start-Sleep 1
-    Assert ((Get-Count 'error') -eq 2) 'the next press starts a new dictation, which goes on'
+    Assert ((Get-Count 'error') -eq 3) 'the next press starts a new dictation, which goes on'
     Send-Up $rightCtrl
     Wait-For 'cleanup runs again' { $ui.cleanups -eq 2 }
     Send-Down $escape; Send-Up $escape
