@@ -54,8 +54,8 @@ extension AppController {
                   let pid, CGPreflightListenEventAccess(), startKeyTap(),
                   let observation = DictationObservation(value: text, insertedRange: NSRange(location: 0, length: length), now: now) {
             var keys = KeystrokeSpan(text)
-            let lexicon = processing?.dictionary.isCommonWord
-            keys.resolve = { CorrectionFilter.plausibleEdit(original: text, candidates: $0, isCommonWord: lexicon) }
+            let dictionary = processing?.dictionary
+            keys.resolve = { CorrectionFilter.plausibleEdit(original: text, candidates: $0, learned: dictionary?.learnedForms ?? [:], isCommonWord: dictionary?.isCommonWord) }
             let identity = LearningFocusIdentity.capture(pid: pid)
             guard !identity.secure else { stopWatching(); return }
             watch = Watch(observation: observation, pid: pid, field: nil, keyFocus: identity, keys: keys, current: text, entryID: entryID, route: "keys")

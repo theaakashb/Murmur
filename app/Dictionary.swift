@@ -75,7 +75,8 @@ enum TermText {
 /// because it is the user's chosen form ("iPhone", "Akme", "kubectl"). The only exception:
 /// when the matched words start a sentence (text start, or after . ! ? or a newline,
 /// ignoring opening quotes/brackets), the original began with an uppercase letter, and the
-/// preferred spelling contains no uppercase letters at all, its first letter is capitalized.
+/// preferred spelling contains no uppercase letters at all, or starts with the same lowercase
+/// word, its first letter is capitalized.
 /// So "kubectl" stays "kubectl" mid-sentence and becomes "Kubectl" at a sentence start,
 /// while "iPhone" is never altered.
 final class DictionaryStore {
@@ -289,6 +290,11 @@ final class DictionaryStore {
         return false
     }
 
+    /// Enabled learned spellings with their misheard forms, all folded, for the learning filter.
+    var learnedForms: [String: [String]] {
+        Dictionary(entries.filter { $0.enabled && $0.source == .learned }.map { (TermText.fold($0.preferred), $0.variants.map(TermText.fold)) }, uniquingKeysWith: +)
+    }
+
     static let maxNearMatches = 10
 
     /// The helper's vocabulary: every enabled, non-command-target entry, each with its
@@ -397,8 +403,11 @@ final class DictionaryStore {
     }
 
     private static func cased(_ preferred: String, original: String, sentenceStart: Bool) -> String {
+        // "Open cloud" -> "open Claude": a first word the entry does not change keeps its sentence capital.
+        func firstWord(_ text: String) -> String { String(text.prefix { $0 != " " }) }
+        let unchanged = firstWord(preferred) == firstWord(original).lowercased()
         guard sentenceStart, original.first?.isUppercase == true,
-              !preferred.contains(where: { $0.isUppercase }), let first = preferred.first else { return preferred }
+              unchanged || !preferred.contains(where: { $0.isUppercase }), let first = preferred.first else { return preferred }
         return first.uppercased() + preferred.dropFirst()
     }
 }

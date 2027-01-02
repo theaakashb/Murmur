@@ -2,7 +2,7 @@ import Foundation
 
 // Correction ledger: provisional evidence from attributed post-insertion edits, a conservative
 // candidate filter, and promotion of consistent mappings into learned dictionary entries.
-// Stores only short source/target strings, never surrounding document text.
+// Stores only short source/target strings, at most one unchanged word beside the fix, never other document text.
 
 /// One attributed replacement from the observation layer (`DictationObservation`).
 struct ObservedCorrection: Codable, Equatable {
@@ -35,11 +35,13 @@ enum CandidateVerdict: Equatable {
 ///    dis-, ...); either side contains a digit or a number word; the pair is a listed antonym;
 ///    either side contains a common function word or a listed homophone (their/there, to/too,
 ///    affect/effect, accept/except ...) because those corrections depend on context; an
-///    inflection-only change (report/reports, walk/walked) or a vowel-only change in a short word
+///    inflection-only change (report/reports, walk/walked; not finishing a half-typed learned word) or a vowel-only change in a short word
 ///    (ran/run, sing/sang). Optional lexicon guard: when an `isCommonWord` lookup is supplied
 ///    (the app supplies the shipped English word list), reject when every word on both sides is an ordinary word,
 ///    since swapping one real word for another (casual/causal, lunch/launch) is usually a
-///    meaning edit, not a transcription respelling. Acme -> Akme passes because "Akme" is not.
+///    meaning edit, not a transcription respelling. Acme -> Akme passes because "Akme" is not,
+///    but "acme" is a word too, so an ordinary heard word, or a heard phrase with a function word in
+///    it, is accepted only together with the word beside it (cloud code -> Claude Code).
 /// 3. Respelling: both sides have at least 4 letters, and either the normalized edit similarity
 ///    is >= 0.75, or the consonant-class phonetic keys are equal and similarity is >= 0.5.
 ///    (Acme -> Akme: similarity 0.75, passes. accept -> decline: antonym and dissimilar, fails.)
@@ -100,7 +102,8 @@ enum CorrectionFilter {
     private static let inflectionSuffixes = ["s", "es", "ed", "d", "ing", "er", "ers", "est", "ly", "'s", "s'", "ies", "ied"]
 
     /// `isCommonWord` receives one folded word and returns true for an ordinary dictionary word.
-    static func evaluate(source: String, target: String, manualPreferred: Set<String> = [],
+    /// `learned`: learned spellings with their misheard forms, all folded (`DictionaryStore.learnedForms`).
+    static func evaluate(source: String, target: String, manualPreferred: Set<String> = [], learned: [String: [String]] = [:],
                          isCommonWord: ((String) -> Bool)? = nil) -> CandidateVerdict {
         let s = TermText.collapseWhitespace(source)
         let t = TermText.collapseWhitespace(target)
@@ -122,11 +125,25 @@ enum CorrectionFilter {
 
         // Shared surrounding words are context, not part of the replacement.
         func same(_ a: TermText.Token, _ b: TermText.Token) -> Bool { caseOnly ? a.text == b.text : a.folded == b.folded }
-        while let a = sw.first, let b = tw.first, same(a, b) { sw.removeFirst(); tw.removeFirst() }
-        while let a = sw.last, let b = tw.last, same(a, b) { sw.removeLast(); tw.removeLast() }
+        var left: (heard: String, fixed: String)?, right: (heard: String, fixed: String)?   // the nearest word on each side
+        while let a = sw.first, let b = tw.first, same(a, b) { left = (a.text, b.text); sw.removeFirst(); tw.removeFirst() }
+        while let a = sw.last, let b = tw.last, same(a, b) { right = (a.text, b.text); sw.removeLast(); tw.removeLast() }
         if tw.isEmpty { return .rejected(.deletion) }
         if sw.isEmpty { return .rejected(.insertion) }
         guard sw.count <= maxWords, tw.count <= maxWords else { return .rejected(.tooManyWords) }
+
+        let heardWords = sw.map(\.text).joined(separator: " "), fixedWords = tw.map(\.text).joined(separator: " ")
+        let withRight = right.map { (source: "\(heardWords) \($0.heard)", target: "\(fixedWords) \($0.fixed)") }
+        let withLeft = left.map { word -> (source: String, target: String) in
+            // "Open" that only started the sentence is stored as "open"; `DictionaryStore.cased` capitalizes it again.
+            let plain = word.heard == word.fixed && word.heard.dropFirst() == word.heard.dropFirst().lowercased() && isCommonWord?(TermText.fold(word.heard)) == true
+            return ("\(plain ? word.heard.lowercased() : word.heard) \(heardWords)", "\(plain ? word.fixed.lowercased() : word.fixed) \(fixedWords)")
+        }
+        // A learned word changed back, alone or with the word it was learned with.
+        for pair in [(source: heardWords, target: fixedWords), withRight, withLeft].compactMap({ $0 })
+        where learned[TermText.fold(pair.source)]?.contains(TermText.fold(pair.target)) == true {
+            return .accepted(source: pair.source, target: pair.target)
+        }
 
         let sf = sw.map(\.folded), tf = tw.map(\.folded)
         let spacingFix = letters(TermText.fold(source)) == letters(TermText.fold(target)) &&
@@ -154,20 +171,29 @@ enum CorrectionFilter {
             let verifiedSpacing = spacingFix && isCommonWord.map { common in
                 separatedWordsAreTerms && (!common(joined) || joinedAcronym)
             } == true
-            if !verifiedSpacing { return .rejected(.contextualWord) }
+            // A name heard as a phrase ("are bit rum" -> Arbitrum) is learned with the word next to it, below.
+            let heardAsPhrase = !spacingFix && sf.count > 1 && !tf.contains(where: contextualWords.contains) &&
+                isCommonWord.map { common in !tf.contains(where: common) } == true
+            if !verifiedSpacing && !heardAsPhrase { return .rejected(.contextualWord) }
         }
 
         let sLetters = letters(sf.joined()), tLetters = letters(tf.joined())
         let floor = isCommonWord == nil ? minLetters : minLettersWithLexicon
         guard sLetters.count >= floor, tLetters.count >= floor else { return .rejected(.tooShort) }
-        if !caseOnly, sf.count == 1, tf.count == 1, inflectionOnly(sf[0], tf[0]) { return .rejected(.inflection) }
+        if !caseOnly, sf.count == 1, tf.count == 1, inflectionOnly(sf[0], tf[0]) {
+            // A learned half-typed word can be finished: what was heard is closer to the longer spelling
+            // ("Kubernettes": Kubernete -> Kubernetes), unlike a plural (Acme: Akme -> Akmes).
+            let halfTyped = isCommonWord?(sf[0]) == false && tLetters.count > sLetters.count && (learned[sf[0]] ?? []).contains {
+                CleanupText.similarity(letters($0), tLetters) > CleanupText.similarity(letters($0), sLetters)
+            }
+            if !halfTyped { return .rejected(.inflection) }
+        }
 
-        var reducedSource = sw.map(\.text).joined(separator: " "), reducedTarget = tw.map(\.text).joined(separator: " ")
+        var reducedSource = heardWords, reducedTarget = fixedWords
         // A shared possessive ending is not part of the respelling ("Buzari's" -> "Buzzati's").
         if TermText.fold(reducedSource).hasSuffix("'s"), TermText.fold(reducedTarget).hasSuffix("'s") {
             reducedSource.removeLast(2); reducedTarget.removeLast(2)
         }
-        let reduced = CandidateVerdict.accepted(source: reducedSource, target: reducedTarget)
         // An all-capitals target (API, SQL, JSON) is a deliberate acronym, not an ordinary word.
         let acronym = joinedAcronym
         if let isCommonWord, spacingFix {
@@ -183,6 +209,14 @@ enum CorrectionFilter {
         // manual preferred spelling does not make an ordinary source word a universal replacement.
         let ordinarySource = isCommonWord.map { common in !acronym && !spacingFix && sf.allSatisfy(common) } == true
         if ordinarySource, embedsOrdinary(sf.joined(), tf.joined()) { return .rejected(.ordinaryWords) }
+        // An ordinary word keeps its own meaning elsewhere ("the cloud"), so it is learned only together
+        // with the word next to it ("cloud code" -> "Claude Code"), never beside a word like "the" or "is".
+        if ordinarySource, sf.count == 1 || sf.contains(where: contextualWords.contains) {
+            func usable(_ word: (heard: String, fixed: String)?) -> Bool { word.map { !contextualWords.contains(TermText.fold($0.heard)) } ?? false }
+            guard let phrase = usable(right) ? withRight : usable(left) ? withLeft : nil else { return .rejected(.ordinaryWords) }
+            (reducedSource, reducedTarget) = phrase
+        }
+        let reduced = CandidateVerdict.accepted(source: reducedSource, target: reducedTarget)
         if !ordinarySource, manualPreferred.contains(tf.joined(separator: " ")) { return reduced }
         let similarity = CleanupText.similarity(sLetters, tLetters)
         if similarity >= directSimilarity { return reduced }
@@ -208,6 +242,14 @@ enum CorrectionFilter {
         /// Readings of the new words, tried in order. Usually one; a run at the end of the span
         /// that grew may be a fix followed by more typing, so its first 1...3 words come first.
         let targets: [String]
+        /// The unchanged words beside the run, when only spaces separate them from it.
+        var before: String? = nil, after: String? = nil
+
+        /// The heard run, and `target` in its place, with the words beside them.
+        func inContext(_ target: String) -> (source: String, target: String) {
+            func joined(_ run: String) -> String { [before, run, after].compactMap { $0 }.joined(separator: " ") }
+            return (joined(source), joined(target))
+        }
     }
 
     /// The replaced word runs from `original` to `current`, aligned by longest common
@@ -216,7 +258,12 @@ enum CorrectionFilter {
     /// fix followed by more typing still counts, and two fixes in one dictation are two changes.
     /// Fails for an edit that deletes words, or replaces more than half of a long span (a rewrite).
     static func replacements(_ original: String, _ current: String) -> Result<[Change], CandidateRejection> {
-        let a = TermText.tokens(original), b = TermText.tokens(current)
+        let aChars = Array(original), bChars = Array(current)
+        let a = TermText.tokens(aChars), b = TermText.tokens(bChars)
+        /// Word `i` follows word `i - 1` with only spaces between them.
+        func spaced(_ words: [TermText.Token], _ chars: [Character], _ i: Int) -> Bool {
+            i > 0 && i < words.count && chars[words[i - 1].end..<words[i].start].allSatisfy { $0 == " " || $0 == "\t" }
+        }
         var dp = Array(repeating: Array(repeating: 0, count: b.count + 1), count: a.count + 1)
         for i in stride(from: a.count - 1, through: 0, by: -1) {
             for j in stride(from: b.count - 1, through: 0, by: -1) {
@@ -240,7 +287,9 @@ enum CorrectionFilter {
             let targets = i == a.count && words.count > i - i0
                 ? (1..<words.count).prefix(maxWords).map { words.prefix($0).joined(separator: " ") } + [whole]
                 : [whole]
-            changes.append(Change(source: a[i0..<i].map(\.text).joined(separator: " "), targets: targets))
+            changes.append(Change(source: a[i0..<i].map(\.text).joined(separator: " "), targets: targets,
+                                  before: spaced(a, aChars, i0) && spaced(b, bChars, j0) ? a[i0 - 1].text : nil,
+                                  after: spaced(a, aChars, i) && spaced(b, bChars, j) ? a[i].text : nil))
         }
         // ponytail: half-the-span rewrite cut-off is a guess; tune with real correction logs.
         if replaced > max(maxWords, a.count / 2) { return .failure(.tooManyWords) }
@@ -256,36 +305,43 @@ enum CorrectionFilter {
     /// reading that changes the fewest words (a retyped word over one merged with its neighbour).
     /// Readings that imply the same fix (one of several identical words retyped) count as one.
     /// Nil when none, or several equally small but different fixes, qualify.
-    static func plausibleEdit(original: String, candidates: [String], isCommonWord: ((String) -> Bool)? = nil) -> String? {
-        func accepted(_ changes: [Change], _ lexicon: ((String) -> Bool)?) -> Bool {
-            changes.allSatisfy { change in
-                if case .accepted = evaluate(source: change.source, target: change.targets.last!, isCommonWord: lexicon) { return true }
-                return false
+    static func plausibleEdit(original: String, candidates: [String], learned: [String: [String]] = [:], isCommonWord: ((String) -> Bool)? = nil) -> String? {
+        /// What each run would teach, or nil when one of them is not a respelling.
+        func accepted(_ changes: [Change], _ lexicon: ((String) -> Bool)?) -> [CandidateVerdict]? {
+            let verdicts = changes.map { change in
+                let (source, target) = change.inContext(change.targets.last!)
+                return evaluate(source: source, target: target, learned: learned, isCommonWord: lexicon)
             }
+            return verdicts.allSatisfy { if case .accepted = $0 { true } else { false } } ? verdicts : nil
         }
         // The lexicon only sees readings that pass every other rule.
-        var passing: [(cost: Int, reading: String, changes: [Change])] = []
+        var passing: [(cost: Int, reading: String, changes: [Change], fix: [CandidateVerdict])] = []
         let a = Array(original)
         for candidate in Set(candidates) where candidate != original {
-            // Each guess differs only around its caret: diff just that stretch, widened to whole words.
+            // Each guess differs only around its caret: diff just that stretch, widened to whole words
+            // and the word on each side, which a fix of an ordinary word is learned with.
             let b = Array(candidate)
             var start = 0, tail = 0
             while start < min(a.count, b.count), a[start] == b[start] { start += 1 }
             while tail < min(a.count, b.count) - start, a[a.count - 1 - tail] == b[b.count - 1 - tail] { tail += 1 }
-            while start > 0, TermText.isCore(a[start - 1]) || TermText.isJoiner(a[start - 1]) { start -= 1 }
-            while tail > 0, TermText.isCore(a[a.count - tail]) || TermText.isJoiner(a[a.count - tail]) { tail -= 1 }
+            func inWord(_ c: Character) -> Bool { TermText.isCore(c) || TermText.isJoiner(c) }
+            func isSpace(_ c: Character) -> Bool { c == " " }
+            for include in [inWord, isSpace, inWord] {
+                while start > 0, include(a[start - 1]) { start -= 1 }
+                while tail > 0, include(a[a.count - tail]) { tail -= 1 }
+            }
             guard case .success(let changes) = replacements(String(a[start..<(a.count - tail)]), String(b[start..<(b.count - tail)])),
                   // "Nothing is an ordinary word" accepts a superset of what the real lexicon does
                   // (it only adds rejections), so case and spacing fixes survive to the real check.
-                  accepted(changes, isCommonWord == nil ? nil : { _ in false }) else { continue }
-            passing.append((changes.reduce(0) { $0 + max(TermText.tokens($1.source).count, TermText.tokens($1.targets.last!).count) }, candidate, changes))
+                  let fix = accepted(changes, isCommonWord == nil ? nil : { _ in false }) else { continue }
+            passing.append((changes.reduce(0) { $0 + max(TermText.tokens($1.source).count, TermText.tokens($1.targets.last!).count) }, candidate, changes, fix))
         }
-        var best: (cost: Int, fix: [Change], reading: String?)?
+        var best: (cost: Int, fix: [CandidateVerdict], reading: String?)?
         for item in passing.sorted(by: { ($0.cost, $0.reading) < ($1.cost, $1.reading) }) {
             if let best, item.cost > best.cost { break }
-            guard isCommonWord == nil || accepted(item.changes, isCommonWord) else { continue }
-            if best == nil { best = (item.cost, item.changes, item.reading) }
-            else if best!.fix != item.changes { best!.reading = nil }
+            guard let fix = isCommonWord == nil ? item.fix : accepted(item.changes, isCommonWord) else { continue }
+            if best == nil { best = (item.cost, fix, item.reading) }
+            else if best!.fix != fix { best!.reading = nil }
         }
         return best?.reading
     }
@@ -542,8 +598,8 @@ final class CorrectionLedger {
                 // the shortest accepted reading wins.
                 var verdict = CandidateVerdict.rejected(.notRespelling)
                 for target in change.targets {
-                    verdict = CorrectionFilter.evaluate(source: change.source, target: target,
-                                                        manualPreferred: manualPreferredKeys(), isCommonWord: dictionary.isCommonWord)
+                    let (source, target) = change.inContext(target)
+                    verdict = evaluate(source, target)
                     if case .accepted = verdict { break }
                 }
                 switch verdict {
@@ -598,8 +654,7 @@ final class CorrectionLedger {
                 state.evidence.removeAll { $0.pair.source == heard }
                 continue
             }
-            if case .rejected = CorrectionFilter.evaluate(source: fix.source, target: fix.target,
-                                                          manualPreferred: manualPreferredKeys(), isCommonWord: dictionary.isCommonWord) { continue }
+            if case .rejected = evaluate(fix.source, fix.target) { continue }
             let heard = dictionary.entry(forVariant: fix.source)
             // A learned spelling fixed in turn: the text showed it because Murmur put it there, so the
             // entry itself is respelled. Not one this same text just confirmed.
@@ -794,6 +849,11 @@ final class CorrectionLedger {
             // The entry lives on for its other misheard forms; the last of them takes it along.
             if created { for index in state.promotions.indices where state.promotions[index].entryID == entry.id { state.promotions[index].kind = nil } }
         }
+    }
+
+    private func evaluate(_ source: String, _ target: String) -> CandidateVerdict {
+        CorrectionFilter.evaluate(source: source, target: target, manualPreferred: manualPreferredKeys(),
+                                  learned: dictionary.learnedForms, isCommonWord: dictionary.isCommonWord)
     }
 
     private func manualPreferredKeys() -> Set<String> {
