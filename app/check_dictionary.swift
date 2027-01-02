@@ -287,7 +287,7 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
             check(learned(dict).count == 1 && learned(dict)[0].variants == ["Acme"], "one fix adds the misheard form as a variant")
             check(dict.apply(to: "Ask Acme today") == "Ask Akme today", "one fix replaces from the next dictation")
             check(ledger.evidence.isEmpty, "evidence consumed on promotion")
-            try check(ledger.record(obs(b, "acme", "AKME", 10)) == .provisional, "repeat fix (case differs) records")
+            try check(ledger.record(obs(b, "acme", "Akme", 10)) == .provisional, "repeat fix records")
             try check(ledger.settle(sessionID: b).isEmpty, "repeat fix adds nothing")
             check(learned(dict).count == 1 && learned(dict)[0].variants == ["Acme"] && ledger.evidence.isEmpty,
                   "repeat fix confirms without a duplicate or leftover evidence")
@@ -347,7 +347,7 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
             check(learned(dict2).isEmpty && ledger2.evidence.isEmpty && ledger2.tombstones.isEmpty, "undo after an early settle withdraws the replacement")
         }
 
-        // The notice's Undo removes what it learned and tombstones it.
+        // The notice's Undo removes what it learned and blocks nothing.
         do {
             let (dict, ledger) = try fresh("notice-undo")
             let a = UUID(), b = UUID()
@@ -357,12 +357,8 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
             check(added.map(\.id) == [id] && learned(dict)[0].variants == ["Akash", "Aakesh"], "a second mishearing joins the entry and is announced")
             try ledger.undoLearned(entryID: id)
             check(learned(dict).map(\.variants) == [["Akash"]] && dict.apply(to: "Aakesh") == "Aakesh", "Undo removes only the announced variant")
-            check(ledger.tombstones.contains(.init(source: "aakesh", target: "aakash")), "Undo tombstones the variant")
-            try check(ledger.record(obs(UUID(), "Aakesh", "Aakash")) == .tombstoned, "an undone fix is not learned again")
             try ledger.undoLearned(entryID: id)
-            check(learned(dict).isEmpty && ledger.tombstones.contains(.init(source: "akash", target: "aakash")), "Undo of a new entry deletes and tombstones it")
-            try ledger.undoLearned(entryID: id)
-            check(learned(dict).isEmpty, "a stale Undo does nothing")
+            check(learned(dict).map(\.variants) == [["Akash"]] && ledger.blocked.isEmpty, "a second click takes no older fix away, and nothing is blocked")
             // A dictionary that cannot be saved keeps the learned word and its record together.
             let (locked, lockedLedger) = try fresh("undo-unwritable")
             let s = UUID()
@@ -372,7 +368,7 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
             check((try? lockedLedger.undoLearned(entryID: lockedID)) == nil && learned(locked).map(\.id) == [lockedID], "an Undo that cannot be saved fails and keeps the word")
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
             try lockedLedger.undoLearned(entryID: lockedID)
-            check(learned(locked).isEmpty && lockedLedger.tombstones.contains(.init(source: "akash", target: "aakash")), "the same Undo works once the dictionary can be saved")
+            check(learned(locked).isEmpty, "the same Undo works once the dictionary can be saved")
         }
 
         // A History edit learns through the same filter and rules, as its own session.
@@ -385,8 +381,7 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
                       && ledger.evidence.isEmpty && learned(dict).count == 1, "history meaning edit rejected by the filter")
             try check(ledger.learnFromEdit(original: "Same text.", edited: "Same text.").isEmpty, "unchanged history text learns nothing")
             try ledger.learnFromEdit(original: "Acme shipped it.", edited: "Akmee shipped it.")
-            check(learned(dict).isEmpty && ledger.suppressedSources.contains("acme"), "a conflicting history edit suppresses")
-            try ledger.unblock(.heard("acme"))
+            check(learned(dict).map(\.preferred) == ["Akmee"] && ledger.blocked.isEmpty, "the newest history edit counts")
             try ledger.learnFromEdit(original: "Acme shipped it.", edited: "Akme shipped it.")
             try ledger.deleteLearned(id: learned(dict)[0].id)
             try check(ledger.learnFromEdit(original: "Acme again", edited: "Akme again").isEmpty && learned(dict).isEmpty,
@@ -415,33 +410,206 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
             check(ledger.evidence.isEmpty, "nothing stored")
         }
 
-        // A conflicting second fix suppresses and withdraws until reset.
+        // Undo blocks nothing: the next dictation's fix of the same word is learned, the same watch adds nothing by itself.
         do {
-            let (dict, ledger) = try fresh("conflict")
-            let a = UUID(), b = UUID(), c = UUID()
-            try ledger.record(obs(a, "Acme", "Akme")); try ledger.settle(sessionID: a)
-            check(dict.apply(to: "Acme") == "Akme", "first fix replaces")
-            try ledger.record(obs(b, "Acme", "Acmee")); try ledger.settle(sessionID: b)
-            check(ledger.suppressedSources.contains("acme") && learned(dict).isEmpty && dict.apply(to: "Acme") == "Acme",
-                  "a conflicting second fix suppresses and withdraws the replacement")
-            check(ledger.tombstones.isEmpty, "a conflict does not tombstone")
-            try check(ledger.record(obs(c, "Acme", "Akme")) == .suppressed, "suppressed source not recorded")
-            try ledger.settle(sessionID: c)
-            check(learned(dict).isEmpty, "no promotion while suppressed")
-            try ledger.reset()
-            check(ledger.suppressedSources.isEmpty, "reset clears suppression")
-            let d = UUID()
-            try ledger.record(obs(d, "Acme", "Akme")); try ledger.settle(sessionID: d)
-            check(learned(dict).count == 1, "promotion possible again after reset")
+            for (name, wrong, right) in [("wrong", "Akmee", "Akme"), ("capitals", "akme", "Akme"), ("same", "Akme", "Akme")] {
+                let (dict, ledger) = try fresh("undo-then-\(name)")
+                let a = UUID(), b = UUID()
+                try ledger.record(obs(a, "ask Acme", "ask \(wrong)"))
+                try ledger.undoLearned(entryID: try ledger.settle(sessionID: a)[0].id)
+                try check(ledger.record(obs(a, "ask Acme", "ask \(wrong) and more", 1)) == .sessionClosed, "typing on after Undo adds nothing")
+                try check(ledger.settle(sessionID: a).isEmpty && learned(dict).isEmpty && ledger.blocked.isEmpty, "the undone fix stays away in its own dictation")
+                try ledger.record(obs(b, "ask Acme", "ask \(right)", 10))
+                try check(ledger.settle(sessionID: b).map(\.preferred) == [right] && dict.apply(to: "ask Acme") == "ask \(right)", "\(wrong), Undo, \(right): learned in the next dictation")
+            }
+            // The word finished after the Undo, in the same dictation.
+            for (heard, half, whole) in [("Kubernetis", "Kubernete", "Kubernetes"), ("Acme", "akme", "Akme")] {
+                let (dict, ledger) = try fresh("undo-finish-\(half)")
+                let a = UUID()
+                try ledger.record(obs(a, heard, half))
+                try ledger.undoLearned(entryID: try ledger.settle(sessionID: a)[0].id)
+                try check(ledger.record(obs(a, heard, whole, 1)) == .provisional, "another spelling after Undo is a new fix")
+                try check(ledger.settle(sessionID: a).map(\.preferred) == [whole] && dict.apply(to: heard) == whole, "a word finished after Undo is learned")
+            }
         }
 
-        // Conflict after promotion withdraws the learned entry.
+        // The newest of two fixes counts, and takes only its own misheard form along.
         do {
-            let (dict, ledger) = try fresh("late-conflict")
-            for target in ["Akme", "Akme", "Acmee"] {
-                let s = UUID(); try ledger.record(obs(s, "Acme", target)); try ledger.settle(sessionID: s)
+            let (dict, ledger) = try fresh("newest")
+            func fix(_ source: String, _ target: String) throws -> [String] {
+                let s = UUID(); try ledger.record(obs(s, source, target)); return try ledger.settle(sessionID: s).map(\.preferred)
             }
-            check(learned(dict).isEmpty && ledger.suppressedSources.contains("acme"), "late conflict demotes and suppresses")
+            _ = try fix("Acme", "Akme"); _ = try fix("Ackme", "Akme")
+            try check(fix("Acme", "Acmee") == ["Acmee"] && dict.apply(to: "Acme") == "Acmee" && dict.apply(to: "Ackme") == "Akme", "the newer fix replaces the older one only for its misheard form")
+            check(ledger.blocked.isEmpty, "two fixes block nothing")
+            let newer = learned(dict).first { $0.preferred == "Acmee" }!
+            try ledger.undoLearned(entryID: newer.id)
+            check(learned(dict).map(\.preferred) == ["Akme"] && dict.apply(to: "Ackme") == "Akme", "Undo removes the newer one only")
+            // A fix the filter now refuses leaves the older one alone.
+            let s = UUID(); try ledger.record(obs(s, "Ackme", "Ackmee"))
+            dict.isCommonWord = { ["ackme", "ackmee"].contains($0) }
+            try check(ledger.settle(sessionID: s).isEmpty, "refused when settled")
+            dict.isCommonWord = nil
+            check(dict.apply(to: "Ackme") == "Akme", "a refused fix takes nothing away")
+        }
+
+        // Murmur inserts the learned spelling, so its fix arrives as wrong -> right and respells the entry.
+        do {
+            for (wrong, right) in [("Akmee", "Akme"), ("akme", "Akme")] {
+                let (dict, ledger) = try fresh("respell-\(wrong)")
+                dict.isCommonWord = { $0 == "ask" }
+                let a = UUID(), b = UUID(), c = UUID()
+                try ledger.record(obs(a, "ask Acme", "ask \(wrong)")); try ledger.settle(sessionID: a)
+                let shown = dict.apply(to: "ask Acme")
+                check(shown == "ask \(wrong)", "the wrong spelling is inserted")
+                // A half-typed word that settles on the way leaves no trace.
+                try ledger.record(obs(b, shown, "ask Akmo", 1)); try ledger.settle(sessionID: b)
+                try ledger.record(obs(b, shown, "ask \(right)", 2))
+                try check(ledger.settle(sessionID: b).map(\.preferred) == [right] && learned(dict).map(\.preferred) == [right], "fixing a learned spelling leaves the newer one in the dictionary")
+                check(dict.apply(to: "ask Acme") == "ask \(right)", "the misheard form gets the newer spelling")
+                try ledger.undoLearned(entryID: learned(dict)[0].id)
+                check(learned(dict).map(\.preferred) == [wrong] && dict.apply(to: "ask Acme") == shown, "Undo of the second fix leaves the first")
+                try ledger.record(obs(c, shown, "ask \(right)", 10)); try ledger.settle(sessionID: c)
+                check(dict.apply(to: "ask Acme") == "ask \(right)", "and the second fix is learned again")
+                try ledger.deleteLearned(id: learned(dict)[0].id)
+                check(ledger.blocked == [.spelling("akme")], "deleting the word blocks only the spelling it had")
+            }
+            // Two fixes in one text where one's target is the other's source stay two fixes.
+            let (dict, ledger) = try fresh("respell-same-text")
+            let s = UUID()
+            try ledger.record(obs(s, "Acme met the Akme", "Akme met the Akmee")); try ledger.settle(sessionID: s)
+            check(dict.apply(to: "Acme met the Akme") == "Akme met the Akmee", "a spelling this text confirmed is not respelled")
+            // Dictionaries from before hold both entries: the next fix still works.
+            let (old, oldLedger) = try fresh("respell-old")
+            try old.add(preferred: "Akmee", variants: ["Acme"], source: .learned); try old.add(preferred: "Akme", variants: ["Akmee"], source: .learned)
+            let t = UUID(); try oldLedger.record(obs(t, "Akmee", "Akme")); try oldLedger.settle(sessionID: t)
+            check(old.apply(to: "Acme") == "Akme", "a pair of entries from before is fixed too")
+            // The spelling is also a misheard form of another word: that word keeps it, before and after Undo.
+            let (two, twoLedger) = try fresh("respell-shared")
+            for (source, target) in [("Acme", "Akme"), ("Ackme", "Acme")] { let s = UUID(); try twoLedger.record(obs(s, source, target)); try twoLedger.settle(sessionID: s) }
+            let v = UUID(); try twoLedger.record(obs(v, two.apply(to: "Ackme"), "Akmee")); let fixed = try twoLedger.settle(sessionID: v)
+            check(two.apply(to: "Ackme met Acme") == "Akmee met Akme", "only the word that was fixed changes")
+            try twoLedger.undoLearned(entryID: fixed[0].id)
+            check(two.apply(to: "Ackme met Acme") == "Acme met Akme", "Undo leaves both words as they were")
+            // Fixed to a word that is learned already: both entries act as that one word.
+            let (twin, twinLedger) = try fresh("respell-twin")
+            twin.isCommonWord = { $0 == "ask" }
+            for (source, target) in [("Akash", "Aakash"), ("Akaash", "Aakesh")] { let s = UUID(); try twinLedger.record(obs(s, source, target)); try twinLedger.settle(sessionID: s) }
+            let w = UUID(); try twinLedger.record(obs(w, twin.apply(to: "ask Akaash"), "ask Aakash")); try twinLedger.settle(sessionID: w)
+            check(twin.apply(to: "ask Akaash") == "ask Aakash" && twin.apply(to: "ask Akash") == "ask Aakash", "both misheard forms get the word")
+            check(twin.apply(to: "ask aakash") == "ask Aakash", "the word still gets its capitals")
+            try twinLedger.deleteLearned(id: learned(twin)[0].id)
+            check(learned(twin).isEmpty && twinLedger.blocked == [.spelling("aakash")], "deleting the word deletes all of it")
+            // An entry added by hand is never respelled.
+            let (manual, manualLedger) = try fresh("respell-manual")
+            try manual.add(preferred: "Akmee", variants: ["Acme"])
+            let u = UUID(); try manualLedger.record(obs(u, "Akmee", "Akme")); try manualLedger.settle(sessionID: u)
+            check(manual.apply(to: "Acme") == "Akmee" && manual.entries.contains { $0.source == .manual && $0.preferred == "Akmee" && $0.variants == ["Acme"] }, "a manual entry keeps its spelling")
+        }
+
+        // Going back to an earlier spelling is the newest fix, not a change back to a misheard form.
+        do {
+            for (name, heard, steps) in [("letters", "Akash", ["aakash", "Aakesh", "Aakash", "Aakesh"]), ("capitals", "jira", ["Jira", "JIRA", "Jira", "JIRA"]), ("both", "jira", ["Jira", "Jirra", "Jira", "Jirra"]), ("similar", "Zorblat", ["Zorblatt", "Zorblett", "Zorblatt", "Zorblett"])] {
+                let (dict, ledger) = try fresh("there-and-back-\(name)")
+                dict.isCommonWord = { $0 == "ask" }
+                for step in steps {
+                    let s = UUID(); try ledger.record(obs(s, dict.apply(to: "ask \(heard)"), "ask \(step)"))
+                    try check(ledger.settle(sessionID: s).map(\.preferred) == [step] && dict.apply(to: "ask \(heard)") == "ask \(step)", "\(name): \(step) is learned with a notice")
+                }
+                check(ledger.blocked.isEmpty && learned(dict).count == 1, "\(name): nothing is blocked")
+                try ledger.undoLearned(entryID: learned(dict)[0].id)
+                check(dict.apply(to: "ask \(heard)") == "ask \(steps[2])", "\(name): Undo leaves the fix before")
+                let s = UUID(); try ledger.record(obs(s, "ask \(steps[2])", "ask \(heard)")); try ledger.settle(sessionID: s)
+                check(ledger.blocked == [.heard(heard.lowercased())] && dict.apply(to: "ask \(heard)") == "ask \(heard)", "\(name): the misheard form itself is a change back")
+            }
+        }
+
+        // The right capitals of the misheard form are a fix, not a change back.
+        do {
+            for (heard, wrong, right) in [("aakash", "Aakesh", "Aakash"), ("jira", "Jirra", "Jira"), ("Acme", "Akme", "ACME")] {
+                let (dict, ledger) = try fresh("right-capitals-\(heard)")
+                dict.isCommonWord = { $0 == "ask" }
+                for target in [wrong, right] {
+                    let s = UUID(); try ledger.record(obs(s, dict.apply(to: "ask \(heard)"), "ask \(target)"))
+                    try check(ledger.settle(sessionID: s).map(\.preferred) == [target], "\(target) is learned with a notice")
+                }
+                check(dict.apply(to: "ask \(heard)") == "ask \(right)" && ledger.blocked.isEmpty, "\(heard) becomes \(right), nothing is blocked")
+            }
+        }
+
+        // A half-typed word that looks like a change back is no change back once it is finished.
+        do {
+            for (name, final, expected) in [("finished", "Acmee", "Acmee"), ("retyped", "Akme", "Akme")] {
+                let (dict, ledger) = try fresh("half-back-\(name)")
+                for source in ["Acme", "Ackme"] { let s = UUID(); try ledger.record(obs(s, source, "Akme")); try ledger.settle(sessionID: s) }
+                if name == "retyped" { try dict.update({ var e = learned(dict)[0]; e.variants = ["Acme"]; return e }()) } // the entry goes and comes back
+                let s = UUID()
+                try ledger.record(obs(s, "Akme", "Acme")); try ledger.settle(sessionID: s)
+                check(dict.apply(to: "Acme") == "Acme" && ledger.blocked == [.heard("acme")], "a change back counts at once")
+                if final == "Akme" { try ledger.revert(sessionID: s) } else { try ledger.record(obs(s, "Akme", final, 1)); try ledger.settle(sessionID: s) }
+                check(dict.apply(to: "Acme") == expected && ledger.blocked.isEmpty && learned(dict).count == 1, "\(name): the word is learned and nothing is blocked")
+            }
+            // Finished in other capitals: the fix is not refused because its form was blocked a moment ago.
+            let (caps, capsLedger) = try fresh("half-back-capitals")
+            caps.isCommonWord = { $0 == "ask" }
+            let c = UUID(), e = UUID()
+            try capsLedger.record(obs(c, "ask akme", "ask AKME")); try capsLedger.settle(sessionID: c)
+            try capsLedger.record(obs(e, "ask AKME", "ask akme")); try capsLedger.settle(sessionID: e)
+            check(capsLedger.blocked == [.heard("akme")], "changed back to what was heard")
+            try check(capsLedger.record(obs(e, "ask AKME", "ask akme and more")) == .sessionClosed && capsLedger.blocked == [.heard("akme")], "typing on keeps the change back")
+            try capsLedger.record(obs(e, "ask AKME", "ask Akme", 1)); try capsLedger.settle(sessionID: e)
+            check(caps.apply(to: "ask akme") == "ask Akme" && capsLedger.blocked.isEmpty, "the finished capitals are learned")
+            // Two forms of one word changed back in one text come back together, or one of them alone.
+            for (name, last, blocked) in [("both", "Akme met Akme", []), ("one", "Acme met Akme", [CorrectionLedger.Blocked.heard("acme")])] {
+                let (dict, ledger) = try fresh("half-back-two-\(name)")
+                for source in ["Acme", "Ackme"] { let s = UUID(); try ledger.record(obs(s, source, "Akme")); try ledger.settle(sessionID: s) }
+                let s = UUID()
+                for (n, text) in ["Acme met Akme", "Acme met Ackme"].enumerated() { try ledger.record(obs(s, "Akme met Akme", text, Double(n))); try ledger.settle(sessionID: s) }
+                check(learned(dict).isEmpty && ledger.blocked.count == 2, "both forms are changed back")
+                if name == "both" { try ledger.revert(sessionID: s) } else { try ledger.record(obs(s, "Akme met Akme", last, 3)); try ledger.settle(sessionID: s) }
+                check(ledger.blocked == blocked && learned(dict).count == 1 && dict.apply(to: "Ackme") == "Akme" && dict.apply(to: "Acme") == (blocked.isEmpty ? "Akme" : "Acme"), "\(name): the word is back for the forms that are")
+            }
+            // A word deleted in Settings meanwhile stays deleted.
+            let (dict, ledger) = try fresh("half-back-deleted")
+            for source in ["Acme", "Ackme"] { let s = UUID(); try ledger.record(obs(s, source, "Akme")); try ledger.settle(sessionID: s) }
+            let s = UUID(); try ledger.record(obs(s, "Akme", "Acme")); try ledger.settle(sessionID: s)
+            try ledger.deleteLearned(id: learned(dict)[0].id); try ledger.revert(sessionID: s)
+            check(learned(dict).isEmpty && ledger.blocked == [.spelling("akme")], "a deleted word does not come back")
+        }
+
+        // The notice of a half-typed word outlives its fix: its Undo takes nothing older away.
+        do {
+            let (dict, ledger) = try fresh("late-undo")
+            let a = UUID(), b = UUID()
+            try ledger.record(obs(a, "Acme", "Akmee")); try ledger.settle(sessionID: a)
+            try ledger.record(obs(b, "Akmee", "Akmer")); let half = try ledger.settle(sessionID: b)
+            check(half.map(\.preferred) == ["Akmer"], "the half-typed word is announced")
+            try ledger.record(obs(b, "Akmee", "Akme", 1))
+            try ledger.undoLearned(entryID: half[0].id)
+            check(dict.apply(to: "Acme") == "Akmee", "a late Undo keeps the older fix")
+            try ledger.settle(sessionID: b)
+            check(dict.apply(to: "Acme") == "Akme", "and the finished word is learned")
+        }
+
+        // Reset clears what is blocked.
+        do {
+            let (dict, ledger) = try fresh("reset")
+            for (source, target) in [("Acme", "Akme"), ("Akme", "Acme")] { let s = UUID(); try ledger.record(obs(s, source, target)); try ledger.settle(sessionID: s) }
+            check(ledger.blocked == [.heard("acme")], "blocked before the reset")
+            try ledger.reset()
+            let s = UUID(); try ledger.record(obs(s, "Acme", "Akme")); try ledger.settle(sessionID: s)
+            check(ledger.blocked.isEmpty && dict.apply(to: "Acme") == "Akme", "learnable again after the reset")
+        }
+
+        // One text that fixes the same misheard word two ways: the last one counts, and typing on does not flip it.
+        do {
+            let (dict, ledger) = try fresh("two-ways")
+            let s = UUID()
+            try ledger.record(obs(s, "Acme met Acme", "Akme met Akmee"))
+            try check(ledger.settle(sessionID: s).map(\.preferred) == ["Akmee"], "the last fix in the text counts")
+            try check(ledger.record(obs(s, "Acme met Acme", "Akme met Akmee today", 1)) == .sessionClosed, "typing on changes nothing")
+            try ledger.record(obs(s, "Acme met Acme", "Akme met Akme", 2)); try ledger.settle(sessionID: s)
+            check(learned(dict).map(\.preferred) == ["Akme"], "once both agree, that one is learned")
         }
 
         // Revert removes evidence and withdraws the promotion it supported.
@@ -494,14 +662,21 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
             try check(ledger.record(obs(z, "Zorblat", "Zorblatt")) == .tombstoned, "direct dictionary delete tombstones")
         }
 
-        // User reverting a learned replacement withdraws and tombstones it.
+        // Changing a learned word back withdraws it and blocks that misheard form, not the spelling.
         do {
             let (dict, ledger) = try fresh("reverse")
-            for _ in 0..<2 { let s = UUID(); try ledger.record(obs(s, "Acme", "Akme")); try ledger.settle(sessionID: s) }
-            check(learned(dict).count == 1, "promoted before reversal")
+            for source in ["Acme", "Ackme"] { let s = UUID(); try ledger.record(obs(s, source, "Akme")); try ledger.settle(sessionID: s) }
             let r = UUID()
             try ledger.record(obs(r, "Akme", "Acme")); try ledger.settle(sessionID: r)
-            check(learned(dict).isEmpty && ledger.tombstones.contains(.init(source: "acme", target: "akme")), "reversal withdraws and tombstones")
+            check(dict.apply(to: "Acme") == "Acme" && dict.apply(to: "Ackme") == "Akme", "only the form changed back stops being replaced")
+            check(ledger.blocked == [.heard("acme")], "only the misheard form is blocked")
+            try check(ledger.record(obs(r, "Akme", "Acme and more", 1)) == .sessionClosed, "typing on does not learn the change back as a fix")
+            try check(ledger.record(obs(UUID(), "Acme", "Akme")) == .suppressed, "the blocked form is not learned")
+            let s = UUID(); try ledger.record(obs(s, "Akhme", "Akme")); try ledger.settle(sessionID: s)
+            check(dict.apply(to: "Akhme") == "Akme", "the spelling is still learned for another misheard form")
+            try ledger.unblock(.heard("acme"))
+            let t = UUID(); try ledger.record(obs(t, "Acme", "Akme")); try ledger.settle(sessionID: t)
+            check(dict.apply(to: "Acme") == "Akme", "learnable again after unblocking")
         }
 
         // Word diff: separate fixes, a fix followed by typing, rewrites and deletions.
@@ -526,11 +701,26 @@ private struct Item: RetainedHistoryItem { let id: String; let recordedAt: Date 
             check(dict.apply(to: "open jira now") == "open Jira now", "case fix applies")
             let r = UUID(); try ledger.record(obs(r, "Jira", "jira")); try ledger.settle(sessionID: r)
             check(learned(dict).isEmpty, "lowercasing it again withdraws it")
-            check(ledger.blocked == [.heard("jira"), .spelling("Jira")], "reversal blocks the heard form and the spelling")
-            try ledger.unblock(.spelling("jira")); try ledger.unblock(.heard("jira"))
+            check(ledger.blocked == [.heard("jira")], "reversal blocks the heard form")
+            try ledger.unblock(.heard("jira"))
             check(ledger.blocked.isEmpty, "unblocked")
             let s = UUID()
             try check(ledger.record(obs(s, "call jira", "call Jira")) == .provisional, "learnable again after unblocking")
+            try ledger.settle(sessionID: s)
+            let u = UUID(); try ledger.record(obs(u, "call Jira", "call JIRA")); try ledger.settle(sessionID: u)
+            check(dict.apply(to: "open jira now") == "open JIRA now" && ledger.blocked.isEmpty, "other capitals are a new fix, not a change back")
+        }
+
+        // Words an older version blocked stay blocked until Unblock.
+        do {
+            let d = dir.appendingPathComponent("old-blocks")
+            let dict = try DictionaryStore(directory: d)
+            try dict.add(preferred: "Siobhan", variants: [])
+            let old = #"{"evidence":[],"learningEnabled":true,"promotions":[],"suppressed":["acme"],"tombstones":[{"source":"akash","target":"aakash"}],"version":1}"#
+            try PrivateFiles.write(Data(old.utf8), to: d.appendingPathComponent(CorrectionLedger.fileName))
+            let ledger = try CorrectionLedger(directory: d, dictionary: dict)
+            try check(ledger.record(obs(UUID(), "Acme", "Akme")) == .suppressed, "an old blocked form stays blocked")
+            try check(ledger.record(obs(UUID(), "Akash", "Aakash")) == .tombstoned, "an old blocked spelling stays blocked")
         }
 
         // Two mishearings of one spelling share one entry; a deleted word is never re-learned.
