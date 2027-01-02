@@ -374,7 +374,7 @@ public static class DataBackup
     public const string SettingsFile = "settings.json";
 
     /// <summary>Settings that describe this PC, not the user: paths, devices, window frames, updater state, which host each saved key was approved for
-    /// (restoring that could send a key elsewhere), where dictations are sent: a backup from someone else must never change the destination,
+    /// (restoring that could send a key elsewhere), where dictations, meetings and live words are sent: a backup from someone else must never change the destination,
     /// and the meeting consent: only whoever uses this PC can give it.</summary>
     public static bool IsMachineSetting(string key) =>
         key is "modelDirectory" or "inputDeviceUID" || DestinationSettings.Contains(key)
@@ -385,6 +385,7 @@ public static class DataBackup
     {
         "transcriptionRoute", "cloudTranscriber", "cleanupChoice", "cleanupRoute",
         "customAPIBaseURL", "customTranscriptionAPIBaseURL", "localServerURL",
+        "meetingTranscription", "meetingNotesRoute", "liveWordsOnCloud",
     };
 
     /// <summary>Names the copy leaves out: the history folder's lock file and in-flight writes.</summary>

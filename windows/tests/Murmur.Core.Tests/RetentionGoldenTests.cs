@@ -114,7 +114,8 @@ public class RetentionGoldenTests
         var all = Enum.GetValues<HistoryRetention>();
         Assert.Equal(S("labels"), string.Join("|", all.Select(r => r.Label())));
         Assert.Equal(S("raws"), string.Join("|", all.Select(r => r.Raw())));
-        Assert.Equal(S("destination"), string.Join("|", DataBackup.DestinationSettings.OrderBy(k => k, StringComparer.Ordinal)));
+        // The golden file was made before the Mac added the meeting and live words keys.
+        Assert.Equal(S("destination").Split('|').Union(["meetingTranscription", "meetingNotesRoute", "liveWordsOnCloud"]).ToHashSet(), DataBackup.DestinationSettings.ToHashSet());
         Assert.Equal(HistoryCap.WarningFraction, double.Parse(S("warningFraction"), CultureInfo.InvariantCulture));
         Assert.Equal(HistoryCap.DefaultCapBytes, long.Parse(S("cap")));
         Assert.Equal(DiagnosticRecordings.LifetimeSeconds, double.Parse(S("lifetime"), CultureInfo.InvariantCulture));

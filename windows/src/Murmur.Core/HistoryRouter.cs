@@ -108,7 +108,7 @@ public static class HistoryText
 
     /// <summary>What a restore does, with this PC's time limit when it will delete older restored entries.</summary>
     public static string RestoreDetail(HistoryRetention retention) =>
-        "This replaces your History and dictionary with the backup's. The audio of meetings that are not in the backup is deleted. Where dictations are sent, your keys and your History time limit stay as they are. Other settings come from the backup."
+        "This replaces your History and dictionary with the backup's. The audio of meetings that are not in the backup is deleted. Where dictations and meetings are sent, your keys and your History time limit stay as they are. Other settings come from the backup."
         + (retention == HistoryRetention.Forever ? "" : $" Your time limit is {(retention == HistoryRetention.ThirtyDays ? "30 days" : "six months")}: older transcripts and meetings in the backup are deleted from History after the restore. To keep them, cancel and choose a longer limit first.");
 
     public const string SessionOnlyNote = "Not saved to disk. This text is lost when Murmur quits.";
