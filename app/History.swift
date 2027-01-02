@@ -119,24 +119,29 @@ struct AfterPaste: Codable, Equatable {
     static func trimmingAppended(initial: String, edited: String) -> (text: String, changed: Bool) {
         let said = initial.split(whereSeparator: \.isWhitespace).map(String.init)
         let seen = edited.split(whereSeparator: \.isWhitespace).map(String.init)
-        // The whole dictation still stands there: a repeated word must not pull typed words in between.
-        if !said.isEmpty, seen.count >= said.count, (0...seen.count - said.count).contains(where: { Array(seen[$0..<$0 + said.count]) == said }) { return (said.joined(separator: " "), false) }
-        var inserted = Set<Int>(), removed = Set<Int>()
-        for change in seen.difference(from: said) {
-            switch change {
-            case .insert(let offset, _, _): inserted.insert(offset)
-            case .remove(let offset, _, _): removed.insert(offset)
+        if seen == said { return (said.joined(separator: " "), false) }
+        // The shortest stretch that holds as many dictated words as can be found, in order: a typed word that
+        // repeats a dictated one must not pull other typed words in. Compared without case and punctuation.
+        func plain(_ words: [String]) -> [String] { words.map { $0.lowercased().trimmingCharacters(in: .punctuationCharacters) } }
+        /// For each place in `b`, how many words of `a` are found in order in `b` from there on.
+        func found(_ a: [String], _ b: [String]) -> [Int] {
+            var after = [Int](repeating: 0, count: b.count + 1)
+            for word in a.reversed() {
+                var row = after
+                for j in b.indices.reversed() { row[j] = b[j] == word ? after[j + 1] + 1 : max(after[j], row[j + 1]) }
+                after = row
             }
+            return after
         }
-        let lastKeptSeen = seen.indices.last { !inserted.contains($0) } ?? -1
-        let lastKeptSaid = said.indices.last { !removed.contains($0) } ?? -1
-        // Dictated words after the last kept one were replaced; as many typed words stand in for them.
-        let replacedTail = said.count - 1 - lastKeptSaid
-        // The same in front: as many typed words as were replaced, the ones nearest to the first kept word.
-        let firstKeptSeen = seen.indices.first { !inserted.contains($0) } ?? 0
-        let replacedHead = said.indices.first { !removed.contains($0) } ?? 0
-        let start = max(0, firstKeptSeen - replacedHead)
-        let kept = Array(seen[start..<lastKeptSeen + 1 + min(replacedTail, seen.count - lastKeptSeen - 1)])
+        let spoken = plain(said), typed = plain(seen)
+        let ahead = found(spoken, typed), most = ahead[0]
+        guard most > 0 else { let kept = Array(seen.prefix(said.count)); return (kept.joined(separator: " "), kept != said) }
+        let first = ahead.lastIndex(of: most)!
+        let back = found(spoken.reversed(), Array(typed[first...].reversed()))
+        let last = typed.count - 1 - back.lastIndex(of: most)!
+        // Dictated words before the first and after the last of them were replaced; as many typed words stand in for them.
+        let head = spoken.firstIndex(of: typed[first])!, tail = spoken.count - 1 - spoken.lastIndex(of: typed[last])!
+        let kept = Array(seen[max(0, first - head)...min(seen.count - 1, last + tail)])
         return (kept.joined(separator: " "), kept != said)
     }
 }

@@ -23,16 +23,17 @@ struct DictationObservation {
     /// The span's current text, original casing; nil once attribution is lost. The app feeds
     /// `initial` -> `edited` to the ledger.
     private(set) var edited: String?
-    /// The dictation's words as last seen: as many as were dictated, so typing on after them changes nothing here.
-    private var words: [Substring]
-    /// When those words last changed, and the last look at them. A field is read a few times a second, so a word can be
-    /// sent before its last letters were seen: words that changed less than `steadyAfter` before the end do not count,
-    /// and the edit that stood for `standsAfter` before them, if any, does.
+    /// Earlier readings with no fewer words than were dictated, newest last: what is typed around one of them is not an edit of it.
+    private var readings: [(text: String, changedAt: TimeInterval)]
+    /// When the span last changed, and the last look at it. A field is read a few times a second, so a word can be
+    /// sent before its last letters were seen: an edit that changed less than `steadyAfter` before the end does not
+    /// count, and the one that stood for `standsAfter` before it, if any, does.
     private var changedAt = -TimeInterval.infinity, lookedAt: TimeInterval
     private var standing: String?
     /// Followed by keys: every letter is seen.
     private var exact = false
-    private static let steadyAfter: TimeInterval = 0.2, standsAfter: TimeInterval = 2
+    /// Just under two looks 0.1 seconds apart.
+    private static let steadyAfter: TimeInterval = 0.18, standsAfter: TimeInterval = 2
 
     init?(sessionID: UUID = UUID(), value: String, insertedRange: NSRange, now: TimeInterval) {
         let text = value as NSString
@@ -54,11 +55,9 @@ struct DictationObservation {
         self.range = insertedRange
         self.start = now
         self.lookedAt = now
-        self.words = Self.words(initial, initial)
+        self.readings = [(initial, -.infinity)]
     }
-    private static func words(_ text: String, _ initial: String) -> [Substring] {
-        Array(text.split(whereSeparator: \.isWhitespace).prefix(initial.split(whereSeparator: \.isWhitespace).count))
-    }
+    private static func wordCount(_ text: String) -> Int { text.split(whereSeparator: \.isWhitespace).count }
 
     /// A field's value as observed: web fields show some spaces as no-break ones. Same length, so offsets hold.
     static func plain(_ value: String) -> String { value.replacingOccurrences(of: "\u{00A0}", with: " ") }
@@ -90,15 +89,12 @@ struct DictationObservation {
         let prefixLength = (prefix as NSString).length
         let updatedRange = NSRange(location: prefixLength, length: text.length - prefixLength - (suffix as NSString).length)
         guard Range(updatedRange, in: value) != nil, Self.validBoundaries(updatedRange, value) else { return stop(.outsideAnchorsChanged) }
-        // Text typed after the span stays in it; the ledger's word diff ignores added words.
-        let current = text.substring(with: updatedRange)
+        var current = text.substring(with: updatedRange)
         if blank(current) { return stop(.spanCleared) }
-        range = updatedRange
-        if current != edited {
-            let seen = Self.words(current, initial)
-            if seen == Self.words(initial, initial) { changedAt = -.infinity; standing = nil } else if seen != words { changedAt = now }
-            words = seen
-        }
+        if current != edited { current = leaveOutTyped(current) }
+        range = NSRange(location: (prefix as NSString).length, length: (current as NSString).length)
+        if current == initial { changedAt = -.infinity; standing = nil } else if current != edited ?? initial { changedAt = now }
+        if current != readings.last?.text, Self.wordCount(current) >= Self.wordCount(initial) { readings = readings.suffix(50) + [(current, changedAt)] }
         edited = current
         lookedAt = now
         if changedAt.isFinite, now - changedAt >= Self.standsAfter { standing = current }
@@ -111,6 +107,22 @@ struct DictationObservation {
         if keys.state == .undone, !stopped, readableNonsecure { return stop(.undone) }
         observe(value: keys.value, now: now, sameFocusedField: true, readableNonsecure: readableNonsecure)
         if !stopped, !sameFocusedField || keys.state == .departed { stop(.focusDeparted) }
+    }
+
+    /// Words typed on after the span, or in front of it, join the text around it. After the last word only from a space
+    /// on, and never while words are missing: that may be the last word typed anew. In front the first letters touch
+    /// the span, so an earlier reading shows where it starts.
+    private mutating func leaveOutTyped(_ current: String) -> String {
+        var span = current
+        if let last = readings.last?.text, last == edited ?? initial, span.hasPrefix(last) {
+            let typed = span.dropFirst(last.count)
+            if typed.first?.isWhitespace == true { suffix = typed + suffix; span = last }
+        }
+        if let reading = readings.last(where: { span.count > $0.text.count && span.hasSuffix($0.text) }) {
+            let typed = span.dropLast(reading.text.count)
+            if typed.contains(where: \.isWhitespace) { prefix += typed; span = reading.text; edited = span; changedAt = reading.changedAt }
+        }
+        return span
     }
 
     /// Takes one changed stretch wholly before or after the span into the text around it. False when the

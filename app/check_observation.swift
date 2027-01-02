@@ -70,7 +70,7 @@ extension DictationObservation {
         var appended = tracker()
         _ = appended.observeCandidate(value: "🙂 Akme done more", now: 1,
                              sameFocusedField: true, readableNonsecure: true)
-        assert(!appended.stopped && appended.edited == "Akme done more")  // a fix, then more typing, stays attributed
+        assert(!appended.stopped && appended.edited == "Akme done more")  // a fix and more typing between two looks stays attributed
         var sent = tracker()
         _ = sent.observeCandidate(value: "🙂 Akme done", now: 1, sameFocusedField: true, readableNonsecure: true)
         _ = sent.observeCandidate(value: "🙂 ", now: 2, sameFocusedField: true, readableNonsecure: true)
@@ -150,6 +150,14 @@ extension DictationObservation {
         assert(watch(["Hi Sam. Call Acme today. Thank you", "Hi Sam. Call Akme today. Thank you"]).edited == span)
         assert(watch(["Call Acme today. Thanks", "Call Acme today.", "Call Akme today."]).edited == span)
         assert(!watch([fixed, "Hi Sam, hello. Call Akme today. Thanks"]).stopped)
+        // Text deleted in front of the dictation and typed anew, also with a word that the dictation has.
+        let code = watch([fixed, "Call Akme today. Thanks", "mCall Akme today. Thanks", "my code. Call 4411 Call Akme today. Thanks"])
+        assert(!code.stopped && code.edited == span)
+        // The last word deleted and typed anew is the dictation's, typing after it is not.
+        let end = NSRange(location: 0, length: 9)
+        var anew = DictationObservation(value: "Call Acme", insertedRange: end, now: 0)!
+        for (i, value) in ["Call", "Call Ak", "Call Akme", "Call Akme", "Call Akme pw", "Call Akme pw Acme"].enumerated() { anew.observe(value: value, now: Double(i + 1), sameFocusedField: true, readableNonsecure: true) }
+        assert(anew.edited == "Call Akme" && anew.range == end)
         // Other text in the same field is not an edit of the dictation; the fix before it stands, the new text is never taken.
         let replaced = watch([fixed, "Something else entirely"])
         assert(replaced.stopReason == .outsideAnchorsChanged && replaced.edited == span)
@@ -182,8 +190,13 @@ extension DictationObservation {
             assert(sent([(1, "Call Akm")], before.isEmpty && after.isEmpty ? "" : "Other") == nil)
             assert(sent([(1, "Call Akm"), (1.1, "Call Akme"), (1.2, "Call Akme"), (1.35, "Call Akme")]) == "Call Akme")
             assert(sent([(1, "Call Acme")]) == "Call Acme")
-            // Typing on after a fix does not make the fix fresh again.
-            if after.isEmpty { assert(sent([(1, "Call Akme"), (1.25, "Call Akme a"), (1.5, "Call Akme at no")]) == "Call Akme at no") }
+            // Typing on after a fix, or in front of it, does not make the fix fresh again and is not part of it.
+            assert(sent([(1, "Call Akme"), (1.25, "Call Akme a"), (1.5, "Call Akme at no")]) == "Call Akme")
+            assert(sent([(1, "Call Akme"), (1.25, "pCall Akme"), (1.5, "pw x1 Call Akme")]) == "Call Akme")
+            // A word added first must not hide that the last one is half typed.
+            for added in ["Call over Acme", "Please Call Acme"] {
+                assert(sent([(1, added), (4, added), (5, added.replacingOccurrences(of: "Acme", with: "")), (5.1, added.replacingOccurrences(of: "Acme", with: "Akm"))])?.contains("Akm") != true)
+            }
             // A fix that stood stays when a second one is cut off, unless it was undone.
             assert(sent([(1, "Call Akme"), (3.1, "Call Akme"), (3.2, "Cal Akme")]) == "Call Akme")
             assert(sent([(1, "Call Akme"), (3.1, "Call Akme"), (3.2, "Call Acme")]) == "Call Acme")
