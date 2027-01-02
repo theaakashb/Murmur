@@ -83,6 +83,21 @@ public class BackupTests
         Assert.True(routed["cleanupChoice"] is "local-rules" && !routed.ContainsKey("customAPIBaseURL") && !routed.ContainsKey("transcriptionRoute"), "restore never changes where dictations are sent");
     }
 
+    /// <summary>An older backup still holds these keys. This PC keeps its own values, and one it never set stays unset.</summary>
+    [Theory]
+    [InlineData("meetingTranscription", "cloud", "local")]
+    [InlineData("meetingNotesRoute", "custom-api", "none")]
+    [InlineData("liveWordsOnCloud", true, false)]
+    public void RestoreNeverChangesWhereMeetingsAndLiveWordsAreSent(string key, object theirs, object mine)
+    {
+        var folder = Fresh();
+        File.WriteAllBytes(Path.Combine(folder, DataBackup.SettingsFile), SettingsJson.Serialize(new Dictionary<string, object?> { [key] = theirs, ["liveWords"] = true }));
+        var backup = DataBackup.ReadSettings(folder);
+        Assert.Equal(theirs, backup[key]);
+        Assert.Equal(mine, DataBackup.Merged(backup, new Dictionary<string, object?> { [key] = mine })[key]);
+        Assert.Equal(["liveWords"], DataBackup.Merged(backup, new Dictionary<string, object?>()).Keys);
+    }
+
     /// <summary>A backup can turn "Keep meeting audio" on, but only whoever uses this PC can give the meeting consent.</summary>
     [Fact]
     public void RestoreAsksForMeetingConsentAgain()

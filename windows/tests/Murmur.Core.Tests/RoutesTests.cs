@@ -644,7 +644,8 @@ public class RoutesTests
     public void EveryDestinationSettingStaysOnThisPCWhenRestoring()
     {
         Assert.Equal(new HashSet<string> { RouteSettings.Key.Transcription, RouteSettings.Key.LegacyCloudTranscriber, RouteSettings.Key.Cleanup, RouteSettings.Key.CustomAPIBaseURL,
-                                           RouteSettings.Key.CustomTranscriptionAPIBaseURL, RouteSettings.Key.LegacyServerURL, Prefs.CleanupRoute.Key },
+                                           RouteSettings.Key.CustomTranscriptionAPIBaseURL, RouteSettings.Key.LegacyServerURL, Prefs.CleanupRoute.Key,
+                                           "meetingTranscription", "meetingNotesRoute", Prefs.LiveWordsOnCloud.Key },
                      DataBackup.DestinationSettings.ToHashSet());
     }
 }

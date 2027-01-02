@@ -141,11 +141,11 @@ Windows root: `%LOCALAPPDATA%\Murmur\`, separate from the Velopack install folde
 
 From main `a4abc4c` (PR #96). M2 must implement all of it.
 
-- **Destination settings are machine settings.** `DataBackup.isMachineSetting` (`Retention.swift:322`) also excludes `destinationSettings` (`Retention.swift:327`): `transcriptionRoute`, `cloudTranscriber`, `cleanupChoice`, `cleanupRoute`, `customAPIBaseURL`, `customTranscriptionAPIBaseURL`, `localServerURL`.
+- **Destination settings are machine settings.** `DataBackup.isMachineSetting` (`Retention.swift:322`) also excludes `destinationSettings` (`Retention.swift:327`): `transcriptionRoute`, `cloudTranscriber`, `cleanupChoice`, `cleanupRoute`, `customAPIBaseURL`, `customTranscriptionAPIBaseURL`, `localServerURL`, `meetingTranscription`, `meetingNotesRoute`, `liveWordsOnCloud`.
   - These join the existing exclusions: `modelDirectory`, `inputDeviceUID`, `customAPIKeyEndpoint*`, updater keys and window frames.
   - A restored backup, possibly from someone else, can never change where audio or text is sent.
   - `DataBackup.merged` (`Retention.swift:356`) keeps this machine's values for all of them, and drops the backup's value when this machine has none.
-  - Windows uses the same key set, including the legacy names, so the lists stay identical.
+  - Windows uses the Mac's key set and keeps the legacy names `cloudTranscriber`, `cleanupRoute` and `localServerURL`, which the Mac has since dropped. `app/` on this branch and the golden files made from it do not have the last three keys yet.
 - **Links inside a backup are removed before restore.** `DataBackup.removeLinks` (`Retention.swift:361`) walks the staged copy and deletes every link, and `restore` calls it after copying (`Retention.swift:381`).
   - On Windows a link means any reparse point (`FileAttributes.ReparsePoint`): symbolic links, junctions and mount points. A junction can redirect a folder just as a symlink can.
 - **Purges never follow links** (`FileLinks.isLink`, `Retention.swift:191`). These purges skip a folder that is a link, and skip any entry that is a link:
