@@ -60,6 +60,7 @@ struct ThrowingCleaner: Cleaner {
         }
         var failures: [String] = []
         unitChecks(&failures)
+        fileNameChecks(&failures)
         spokenChecks(&failures, corpus: corpus, verbose: verbose)
 
         let cleaner = RuleCleaner()
@@ -357,6 +358,9 @@ struct ThrowingCleaner: Cleaner {
         expect(CleanupGuard.check(raw: "we need more eggs", cleaned: "We.\n\nNeed.\n\nMore.\n\nEggs.", options: .standard) == .fail(.structureAdded), "one-word paragraphs are structure")
         expect(CleanupPipeline.punctuated(raw: "one two three four five six", cleaned: "One two three.\n\nFour five six.") == "One two three.\n\nFour five six.", "transfer keeps a paragraph break")
         expect(CleanupPipeline.punctuated(raw: "one two three four", cleaned: "One two\nthree four.") == "One two three four.", "transfer drops a mid-sentence line break")
+        expect(CleanupPipeline.punctuated(raw: "it was done next step", cleaned: "It was done.Next step.") == "It was done. Next step.", "transfer keeps a sentence end glued to the next word")
+        let glued = CleanupPipeline.punctuated(raw: "we use dot net core", cleaned: "We use .NET Core.") ?? ""
+        expect(!glued.contains("use.") && !glued.contains("Dot"), "transfer skips a dot glued to a known ending: \(glued)")
         expect(CleanupPipeline.punctuated(raw: "wow! this is very new", cleaned: "Wow!\n\nThis is new.") == "Wow! This is very new.", "transfer keeps the transcript's ! and no one-word paragraph")
         expect(CleanupPipeline.punctuated(raw: "that went great! now the next part is hard", cleaned: "That went great!\n\nNow the next part is hard.") == "That went great!\n\nNow the next part is hard.", "transfer keeps a paragraph after an existing !")
         // A truncated negative contraction from speech recognition may be completed in place, never moved or dropped.
@@ -948,7 +952,6 @@ struct ThrowingCleaner: Cleaner {
             ("ping at the rate KV about the launch", "Ping @KV about the launch"),
             ("ping at sign KV", "Ping @KV"),
             ("my address is name at the rate gmail dot com", "My address is name@gmail.com"),
-            ("visit example dot com", "Visit example.com"),
             ("post it with hashtag launch", "Post it with #launch"),
             ("see issue hash forty two", "See issue #42"),
             ("a ten percent raise", "A 10% raise"),
@@ -1171,6 +1174,272 @@ struct ThrowingCleaner: Cleaner {
             }
         }
         return nil
+    }
+
+    /// Spoken file names and websites (synthetic text only).
+    static func fileNameChecks(_ failures: inout [String]) {
+        let cases: [(String, String)] = [
+            ("Open check dot sh and run it.", "Open check.sh and run it."),
+            ("Bump the version in package dot json.", "Bump the version in package dot json."),
+            ("Run app slash check dot sh from the root.", "Run app/check.sh from the root."),
+            ("Rename it to sample dot test dot ts.", "Rename it to sample.test.ts."),
+            ("Mail the notes dot p d f now.", "Mail the notes dot p d f now."),
+            ("Add a key to the dot env file.", "Add a key to the .env file."),
+            ("Open dot git ignore first.", "Open .gitignore first."),
+            ("Go to example dot com slash pricing.", "Go to example.com/pricing."),
+            ("Put a dot on the map.", "Put a dot on the map."),
+            ("Version two dot zero dot one shipped.", "Version two dot zero dot one shipped."),
+            ("Write to sam at the rate example dot com.", "Write to sam at the rate example dot com."),
+            ("She said \"cedar dot com\" twice.", "She said \"cedar dot com\" twice."),
+            // Only the one word before "dot" is the name; multi-word names come from dictionary entries.
+            ("run python main dot py", "run python main dot py"),
+            ("send Sarah report dot pdf", "send Sarah report dot pdf"),
+            ("visit our blog cedar dot io", "visit our blog cedar dot io"),
+            ("I need package dot json", "I need package dot json"),
+            ("can you review package dot json", "can you review package.json"),
+            ("run lint before check dot sh", "run lint before check dot sh"),
+            ("did you push config dot yml", "did you push config dot yml"),
+            ("upload the new config dot json", "upload the new config dot json"),
+            ("I ran check dot sh", "I ran check dot sh"),
+            ("I edited package dot json", "I edited package dot json"),
+            ("we fixed app dot swift", "we fixed app dot swift"),
+            ("it uses package dot json", "it uses package dot json"),
+            ("we are testing app dot swift", "we are testing app dot swift"),
+            ("need to rerun check dot sh", "need to rerun check dot sh"),
+            ("run lint after running check dot sh", "run lint after running check dot sh"),
+            ("I love example dot com", "I love example dot com"),
+            ("our team uses dot net", "our team uses dot net"),
+            ("I adore dot net", "I adore dot net"),
+            ("we used dot net", "we used dot net"),
+            ("I prefer dot net", "I prefer dot net"),
+            ("they chose dot net", "they chose dot net"),
+            ("we use dot net core", "we use dot net core"),
+            ("visit cedar dot com", "visit cedar.com"),
+            ("go to cedar dot com", "go to cedar.com"),
+            ("check out cedar dot com", "check out cedar.com"),
+            ("cedar dot io", "cedar dot io"),
+            ("we bought cedar lake dot com", "we bought cedar lake dot com"),
+            ("open the logging dot py", "open the logging dot py"),
+            ("the app uses package dot json", "the app uses package dot json"),
+            ("the project uses package dot json", "the project uses package dot json"),
+            ("this script calls check dot sh", "this script calls check dot sh"),
+            ("the app reads config dot json", "the app reads config dot json"),
+            ("the site links example dot com", "the site links example dot com"),
+            ("the build uses package dot json", "the build uses package dot json"),
+            ("my test loads config dot json", "my test loads config dot json"),
+            ("this uses package dot json", "this uses package dot json"),
+            ("read me dot com", "read me dot com"),
+            // Clear evidence: right after a verb, in a path, or several dots.
+            ("edit config dot json, then run check dot sh.", "edit config.json, then run check.sh."),
+            ("open report dot p d f please", "open report.pdf please"),
+            ("go to main dot swift", "go to main.swift"),
+            ("the logo is in assets slash logo dot svg", "the logo is in assets/logo.svg"),
+            ("the page is example dot com slash pricing", "the page is example.com/pricing"),
+            ("um app slash check dot sh is broken", "um app/check.sh is broken"),
+            // A name written once is written every time, but never inside an email address.
+            ("go to example dot com because example dot com is cheaper", "go to example.com because example.com is cheaper"),
+            ("visit example dot com or mail sam at the rate example dot com", "visit example.com or mail sam at the rate example dot com"),
+            ("run check dot sh new line then stop", "run check.sh new line then stop"),
+            ("the logo is at cedar dot com slash images slash logo dot png", "the logo is at cedar dot com slash images slash logo dot png"),
+            ("source slash user underscore settings dot test dot ts", "source slash user underscore settings dot test dot ts"),
+            ("open swift dot md because .swift dot md", "open swift.md because .swift dot md"),
+            ("visit cedar dot com and docs dot cedar dot com slash about us", "visit cedar.com and docs dot cedar dot com slash about us"),
+            // Written whole or not at all: a longer name, a number, a folder or a page of several words.
+            ("open two dot pdf", "open two dot pdf"),
+            ("the file is report five dot xlsx", "the file is report five dot xlsx"),
+            ("version four dot five dot net", "version four dot five dot net"),
+            ("open logs slash five slash server dot log", "open logs slash five slash server dot log"),
+            ("the guide is on cedar lake dot com slash docs", "the guide is on cedar lake dot com slash docs"),
+            ("go to cedar dot com slash about us", "go to cedar dot com slash about us"),
+            ("open w w w dot example dot com", "open w w w dot example dot com"),
+            ("copy dot env dot local", "copy dot env dot local"),
+            ("we like custom dot net slash java", "we like custom dot net slash java"),
+            // More noun subjects and present-tense verbs before a name.
+            ("the server serves index dot html", "the server serves index dot html"),
+            ("the page imports main dot js", "the page imports main dot js"),
+            ("the team owns cedar dot io", "the team owns cedar dot io"),
+            ("the job writes output dot csv", "the job writes output dot csv"),
+            ("my script needs config dot yml", "my script needs config dot yml"),
+            ("the linter checks app dot swift", "the linter checks app dot swift"),
+            ("our docs mention example dot org", "our docs mention example dot org"),
+            ("the test runs check dot sh", "the test runs check dot sh"),
+            ("the new build reads settings dot json", "the new build reads settings dot json"),
+            ("this file imports boost filter dot swift", "this file imports boost filter dot swift"),
+            ("the user opens the boost filter dot swift", "the user opens the boost filter dot swift"),
+            ("the app shows murmur dot app", "the app shows murmur dot app"),
+            ("for example main dot swift", "for example main dot swift"),
+            ("in fact main dot swift is fine", "in fact main dot swift is fine"),
+            ("of course main dot swift is broken", "of course main dot swift is broken"),
+            ("at least main dot swift works", "at least main dot swift works"),
+            ("for instance index dot html", "for instance index dot html"),
+            ("in general config dot json", "in general config dot json"),
+            ("over time config dot json grew", "over time config dot json grew"),
+            ("in production config dot json is different", "in production config dot json is different"),
+            ("with python setup dot py", "with python setup dot py"),
+            ("the bug in safari index dot html", "the bug in safari index dot html"),
+            ("can you help her debug check dot sh", "can you help her debug check dot sh"),
+            ("I heard her mention config dot json", "I heard her mention config dot json"),
+            ("I watched her rewrite main dot swift", "I watched her rewrite main dot swift"),
+            ("run the script check dot sh", "run the script check dot sh"),
+            ("open the page index dot html", "open the page index dot html"),
+            ("go to the website example dot com", "go to the website example dot com"),
+            ("visit the site cedar dot io", "visit the site cedar dot io"),
+            ("the domain example dot com is taken", "the domain example dot com is taken"),
+            ("send the link example dot com", "send the link example dot com"),
+            ("open the file check dot sh", "open the file check dot sh"),
+            ("is this the real package dot json", "is this the real package dot json"),
+            ("delete the extra config dot json", "delete the extra config dot json"),
+            ("open the second config dot json", "open the second config dot json"),
+            ("open the staging config dot json", "open the staging config dot json"),
+            // Invented everyday sentences with a spoken name: none may write a wrong name.
+            ("did you see him change main dot swift", "did you see him change main dot swift"),
+            ("could you ask them about config dot json", "could you ask them about config dot json"),
+            ("why is index dot html so slow", "why is index dot html so slow"),
+            ("where does settings dot json live", "where does settings dot json live"),
+            ("is example dot com still up", "is example dot com still up"),
+            ("have you tried cedar dot io yet", "have you tried cedar dot io yet"),
+            ("by the way main dot swift compiles", "by the way main dot swift compiles"),
+            ("on the other hand index dot js is tiny", "on the other hand index dot js is tiny"),
+            ("as far as I know config dot yml is fine", "as far as I know config dot yml is fine"),
+            ("to be honest app dot swift is a mess", "to be honest app dot swift is a mess"),
+            ("after lunch check dot sh failed", "after lunch check dot sh failed"),
+            ("last week example dot com went down", "last week example dot com went down"),
+            ("in the meantime keep package dot json", "in the meantime keep package dot json"),
+            ("at work we host cedar dot io", "at work we host cedar dot io"),
+            ("tell him to fix main dot swift", "tell him to fix main dot swift"),
+            ("let me show you index dot html", "let me show you index dot html"),
+            ("I sent them example dot com", "I sent them example dot com"),
+            ("give us the old config dot json", "give us the old config dot json"),
+            ("the main page is index dot html", "the main page is index dot html"),
+            ("my favorite site is example dot com", "my favorite site is example dot com"),
+            ("the whole team uses cedar dot io", "the whole team uses cedar dot io"),
+            ("our client hates example dot com", "our client hates example dot com"),
+            ("the big problem is main dot swift", "the big problem is main dot swift"),
+            ("a quick look at check dot sh helps", "a quick look at check dot sh helps"),
+            ("look at docs dot example dot com slash setup", "look at docs.example.com/setup"),
+            ("our staging site is test dot cedar dot io", "our staging site is test.cedar.io"),
+            ("the build dot cedar dot io page is down", "the build dot cedar dot io page is down"),
+            ("sign in to my dot example dot com", "sign in to my.example.com"),
+            ("we own dot com dot net and dot org", "we own dot com dot net and dot org"),
+            ("visit the dot cedar dot io", "visit the dot cedar dot io"),
+            ("look at docs dot example dot com today", "look at docs dot example dot com today"),  // "at" before a site without a path reads as email
+            ("the same bug hits index dot html", "the same bug hits index dot html"),
+            ("from home I opened config dot json", "from home I opened config dot json"),
+            ("during the demo app dot swift crashed", "during the demo app dot swift crashed"),
+            ("without tests main dot swift is risky", "without tests main dot swift is risky"),
+            ("open the project config dot json", "open the project config dot json"),
+            ("edit the repo readme dot md", "edit the repo README.md"),
+            ("update the app config dot yml", "update the app config dot yml"),
+            ("check the code main dot swift", "check the code main dot swift"),
+            ("run your own check dot sh", "run your own check dot sh"),
+            ("read my new notes dot txt", "read my new notes dot txt"),
+            ("save it as report dot csv", "save it as report dot csv"),
+            ("does the script hit example dot com", "does the script hit example dot com"),
+            ("what does main dot swift do", "what does main dot swift do"),
+            ("thanks to my sister example dot com works", "thanks to my sister example dot com works"),
+            // README.
+            ("open read me dot md", "open README.md"),
+            ("read me dot txt", "README.txt"),
+            ("edit readme dot md", "edit README.md"),
+            ("the read me dot md file is old", "the README.md file is old"),
+            // A path takes one word per folder: a multi-word folder keeps its other words.
+            ("run module one slash models slash check dot sh", "run module one slash models slash check dot sh"),
+            ("open user underscore settings dot py", "open user underscore settings dot py"),
+            // Everyday endings need a path or a file verb.
+            ("tap the red dot app icon", "tap the red dot app icon"),
+            ("the red dot app", "the red dot app"),
+            ("we use the dot co domain", "we use the dot co domain"),
+            ("open murmur dot app", "open murmur.app"),
+            ("check server dot log for errors", "check server.log for errors"),
+            ("see logs slash server dot log", "see logs/server.log"),
+            // Email speech is left to spoken commands.
+            ("write to sam at gmail dot com", "write to sam at gmail dot com"),
+            // A site is never named by a verb or the word after "I": a model may write ".NET" or ".dev".
+            ("I'll go install dot net on the server", "I'll go install dot net on the server"),
+            ("let's go build dot net apps", "let's go build dot net apps"),
+            ("the conference is called dot dev", "the conference is called dot dev"),
+            ("I mean dot io", "I mean dot io"),
+            ("I love dot dev", "I love dot dev"),
+            ("go build check dot sh", "go build check dot sh"),
+        ]
+        for (heard, written) in cases where RuleCleaner.spokenFileNames(heard) != written {
+            failures.append("file name: \(heard) -> \(RuleCleaner.spokenFileNames(heard))")
+        }
+        // Ordinary speech around an ending never becomes a name, whatever word comes before or after it.
+        let endings = ["swift", "js", "json", "csv", "pdf", "zip", "css", "log", "sh", "app", "com", "io", "net", "dev"]
+        var ordinary = ["an open source dot net library", "it is open source dot net", "the red dot app dot net", "we own dot com dot net and dot org", "wait dot dot dot json"]
+        for verb in ["open", "run", "edit", "check", "delete", "visit", "go to", "look at", "create", "use", "build", "a", "the", "we have"] {
+            for ending in endings {
+                ordinary += ["new", "all", "every", "any", "two", "polka", "red", "no", "multiple"].map { "\(verb) \($0) dot \(ending) and leave" }
+                ordinary += ["custom", "modern", "separate", "raw", "small"].flatMap { word in ["file", "files", "library", "domains", "applications"].map { "\(verb) \(word) dot \(ending) \($0)" } }
+            }
+        }
+        for text in ordinary where RuleCleaner.spokenFileNames(text) != text { failures.append("ordinary words became a name: \(text) -> \(RuleCleaner.spokenFileNames(text))") }
+        // A site the rules keep as words may be written by a model, but only as said: no other site and no dropped "dot".
+        var natural = CleanupOptions.standard; natural.spoken = true
+        var polish = natural; polish.polish = true
+        for options in [natural, polish] {
+            for (raw, out, pass) in [("the domain example dot com is taken", "The domain example.com is taken.", true),
+                                     ("the domain example dot com is taken", "The domain example.org is taken.", false),
+                                     ("the domain example dot com is taken", "The domain example.io is taken.", false),
+                                     ("the domain example dot com is taken", "The domain exemplar.net is taken.", false),
+                                     ("we use dot net core", "We use .NET Core.", true),
+                                     ("I drew a dot net pattern", "I drew a .NET pattern.", true),
+                                     ("I drew a dot net pattern", "I drew a net pattern.", false),
+                                     ("put a dot com at the end", "Put a com at the end.", false),
+                                     ("the conference is called dot dev", "The conference is called .dev.", true)]
+            where (CleanupGuard.check(raw: raw, cleaned: out, options: options) == .pass) != pass {
+                failures.append("file name guard (polish \(options.polish)): \(raw) -> \(out) should \(pass ? "pass" : "fail")")
+            }
+        }
+        // One word to the tokenizer, so punctuation transfer cannot split it.
+        if CleanupText.tokenize("Run app/check.sh now.").filter({ $0.kind == .word }).map(\.text) != ["Run", "app/check.sh", "now"] { failures.append("file name: tokenizer") }
+        // Other dotted written forms: only real names become one written word, and text round-trips unchanged.
+        let dotted = "Try Node.js in the U.S., e.g. version 3.5, with Ms. Alvarez at sam@gmail.com or www.example.com today."
+        let dottedTokens = CleanupText.tokenize(dotted)
+        if CleanupText.render(dottedTokens) != dotted { failures.append("file name: tokenizer round trip \(CleanupText.render(dottedTokens))") }
+        let written = dottedTokens.filter { $0.kind == .word && SpokenNames.isWritten($0.text) }.map(\.text)
+        if written != ["Node.js", "gmail.com", "www.example.com"] { failures.append("file name: tokenizer written words \(written)") }
+        for (joined, name) in [("Node.js-based", "Node.js"), ("Node.js/Express", "Node.js"), ("example.com/docs-old", "example.com/docs-old"), ("cedar-lake.com", "cedar-lake.com")]
+        where CleanupText.tokenize("a \(joined) b").filter({ $0.kind == .word })[1].text != name { failures.append("file name: \(joined) is not read as \(name)") }
+        // Local rules keep a written name's case at a sentence start and pass their own guard.
+        let local = CleanupOptions(fillers: true, corrections: true, punctuation: true, spoken: true)
+        for (raw, want) in [("check.sh is broken", "check.sh is broken"), ("um check.sh is broken", "check.sh is broken"), (".env is missing", ".env is missing"),
+                            ("It failed. check.sh again", "It failed. check.sh again")] {
+            let got = CleanupPipeline.process(raw: raw, options: local, cleaner: RuleCleaner())
+            if got != .cleaned(want) && got != .unchanged(want) { failures.append("file name local rules: \(raw) -> \(got)") }
+        }
+        if CleanupText.capitalized("check.sh") != "check.sh" || CleanupText.capitalized("report") != "Report" { failures.append("file name: capitalized") }
+        // Only a leading name keeps its case: an email body that starts with prose is still capitalized.
+        if CleanupText.capitalized("please visit example.com") != "Please visit example.com" || CleanupText.capitalized("check.sh is broken") != "check.sh is broken" {
+            failures.append("file name: capitalized body \(CleanupText.capitalized("please visit example.com")) / \(CleanupText.capitalized("check.sh is broken"))")
+        }
+        if SpokenNames.isWritten("please visit example.com") { failures.append("file name: isWritten accepted spaces") }
+        for (raw, body) in [("write an email to sarah saying please visit example.com", "Please visit example.com."), ("write an email to sarah saying check.sh is broken", "check.sh is broken.")] {
+            let got = RuleCleaner.emailLayout(raw) ?? ""
+            if !got.contains(body) { failures.append("file name: email body \(raw) -> \(got)") }
+        }
+        // A spoken repair the local rules make may drop a name, and the guard accepts that local output.
+        let repair = "Open check.sh. Scratch that, open config.sh."
+        let localRepair = (try? RuleCleaner().clean(repair, options: local)) ?? repair
+        if localRepair.contains("check.sh") || !localRepair.contains("config.sh") { failures.append("file name: local repair did not drop the name: \(localRepair)") }
+        if case .rejected = CleanupPipeline.judge(raw: repair, cleaned: localRepair, options: local, allowedTerms: []) {
+            failures.append("file name guard rejected the local rules' own repair: \(localRepair)")
+        }
+        let all = CleanupOptions(fillers: true, corrections: true, lists: true, punctuation: true, polish: true, professional: true, spoken: true)
+        // A model that drops or splits the name is rejected, trusted or not.
+        for out in ["Run the check script.", "Run check. Sh now."] {
+            for trusted in [false, true] {
+                if case .rejected = CleanupPipeline.judge(raw: "Run check.sh now.", cleaned: out, options: all, trusted: trusted, checksProfessional: true, allowedTerms: []) { continue }
+                failures.append("file name guard kept: \(out) trusted=\(trusted)")
+            }
+        }
+        if case .cleaned("Run check.sh now.") = CleanupPipeline.judge(raw: "Run check.sh now.", cleaned: "Run Check.sh now.", options: all, trusted: true, checksProfessional: true, allowedTerms: []) {} else { failures.append("file name guard: a recased name does not get its case back") }
+        if case .rejected = CleanupPipeline.judge(raw: "run check.sh now", cleaned: "Run check.sh now.", options: all, trusted: true, checksProfessional: true, allowedTerms: []) { failures.append("file name guard rejected a kept name") }
+        // The email path still works on its own.
+        if RuleCleaner.spokenCommands("Write to sam at the rate example dot com") != "Write to sam@example.com" { failures.append("file name: email \(RuleCleaner.spokenCommands("Write to sam at the rate example dot com"))") }
+        // The old "example dot com" rule is gone: email-shaped speech without "at the rate" is not half-formatted.
+        if RuleCleaner.spokenCommands("write to sam at gmail dot com") != "write to sam at gmail dot com" { failures.append("file name: email half-formatted \(RuleCleaner.spokenCommands("write to sam at gmail dot com"))") }
     }
 
     static func dropFirstName(_ s: String) -> String? {

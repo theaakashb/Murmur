@@ -117,7 +117,8 @@ final class ProcessingCoordinator {
 
 
     private func prepare(_ raw: String) -> (text: String, terms: [String]) {
-        let applied = dictionary.apply(to: raw)
+        // Clearly spoken file names and websites are written in every style, after the dictionary so its spellings join in.
+        let applied = RuleCleaner.spokenFileNames(dictionary.apply(to: raw))
         var seen = Set<UUID>()
         var terms: [String] = []
         for entry in dictionary.relevantEntries(for: raw) + dictionary.relevantEntries(for: applied) where seen.insert(entry.id).inserted {
@@ -326,7 +327,7 @@ final class ProcessingCoordinator {
     /// context reaching the paste: the prompt's data-only tags are the defense there. A replay of
     /// History (Nov 2026) found the full guard would hold 23% of good polish written with context.
     static func providerClean(_ section: String, provider: CleanupProvider, options: CleanupOptions, trusted: Bool, terms: [String],
-                                   context: ScreenContext? = nil, instructions: String = "") async -> ProviderAttempt {
+                              context: ScreenContext? = nil, instructions: String = "") async -> ProviderAttempt {
         var output: String
         let messages = CleanupPrompt.build(transcript: section, options: options, dictionaryTerms: terms, context: context, instructions: instructions)
         // The managed model's prompt is fixed inside the helper, so the built prompt's hash would be misleading.

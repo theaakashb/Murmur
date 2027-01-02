@@ -481,6 +481,75 @@ enum CleanupGuard {
         return (ma, mb)
     }
 
+    private static let endings = SpokenNames.endings.sorted().joined(separator: "|")
+    /// A written file name, path or site ("app/check.sh", "example.com/pricing", "example.com.au", ".net").
+    private static let namePattern = try! NSRegularExpression(pattern: "(?i)(?<![\\w.])(?:[\\w-]+/)*[\\w-]*(?:\\.[\\w-]+)*\\.(?:\(endings))\\b(?:\\.[a-z]{2}\\b)?(?:/[\\w-]+(?:\\.[\\w-]+)*)*")
+    private static let nameMark = try! NSRegularExpression(pattern: "(?i) ?\\b(?:dot|slash|dash|hyphen|underscore) |[./_-]")
+
+    /// The names in `s` from last to first. An email's domain counts only with `emails`.
+    private static func nameRanges(_ s: String, emails: Bool = false) -> [Range<String.Index>] {
+        namePattern.matches(in: s, range: NSRange(s.startIndex..., in: s)).reversed().map { Range($0.range, in: s)! }
+            .filter { emails || $0.lowerBound == s.startIndex || s[s.index(before: $0.lowerBound)] != "@" }
+    }
+    private static func writtenNames(_ s: String) -> Set<String> { Set(nameRanges(s).map { String(s[$0]) }) }
+
+    /// The transcript with each name the output writes ("example.com", ".NET", "user_settings.py") written the same way
+    /// where it was said as words ("example dot com", "user underscore settings.py"), so comparing words sees a spelling,
+    /// not an inserted or missing word. A name of several words may be joined: "cedar lake dot com" -> "CedarLake.com".
+    static func writingNames(_ raw: String, as cleaned: String) -> String {
+        // Longest first: "example.net" before a bare ".net".
+        writtenNames(cleaned).sorted { ($0.count, $0) > ($1.count, $1) }.reduce(raw) { text, name in
+            var spoken = "", afterMark = true
+            for (i, c) in name.enumerated() {
+                let mark = [".": i == 0 ? "dot " : "(?: dot |\\.)", "/": "(?: slash |/)", "-": "(?: dash | hyphen |[ -])", "_": "(?: underscore |[ _])"][c]
+                // A digit may be said as a word: "d three dot js" -> "D3.js".
+                let digit = c.wholeNumberValue.flatMap { n in CleanupText.cardinals.first { $0.value == n }?.key }.map { "(?:\(c)|\($0))" }
+                spoken += mark ?? (afterMark ? "" : " ?") + (digit ?? NSRegularExpression.escapedPattern(for: String(c)))
+                afterMark = mark != nil
+            }
+            // Never a part of a longer name: "docs dot example dot com" is not "docs dot example.com".
+            let before = name.hasPrefix(".") ? "" : "(?<!\\bdot )", after = name.hasPrefix(".") ? "" : "(?! dot )"
+            let pattern = try! NSRegularExpression(pattern: "(?i)(?<![\\w./-])(?<!at the rate )(?<!at sign )" + before + spoken + "(?![\\w/-])" + after)
+            var out = text
+            for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
+                let range = Range(match.range, in: text)!, said = String(text[range])
+                // Already one word: only a file's number may be written as a digit ("two.pdf" -> "2.pdf"). Case is `restoringNames`' work.
+                guard said.contains(" ") || (said.lowercased() != name.lowercased() && !SpokenNames.ignoresCase(name.lowercased())) else { continue }
+                // A joined word never swallows a negation: "no table dot com" is not "notable.com".
+                let parts = nameMark.stringByReplacingMatches(in: said, range: NSRange(said.startIndex..., in: said), withTemplate: "|").split(separator: "|").map { $0.lowercased().split(separator: " ") }
+                if parts.contains(where: { $0.count > 1 && $0.contains { CleanupText.isNegation(String($0)) || $0 == "without" } }) { continue }
+                out.replaceSubrange(range, with: name)
+            }
+            return out
+        }
+    }
+
+    /// The text with its names said as words ("lowes.com" -> "lowes dot com"), so a name the model spelled its own way
+    /// ("lowe's dot com", "twenty four seven dot com" -> "247.com") is judged word by word. The full guard compares a name
+    /// the transcript has (`except`) whole, and an email address too, as `spokenCommands` writes it (`emails` false).
+    static func sayingNames(_ cleaned: String, except raw: String = "", emails: Bool = false) -> String {
+        let known = Set(writtenNames(raw).map { $0.lowercased() })
+        var out = cleaned
+        for range in nameRanges(cleaned, emails: emails) where !known.contains(cleaned[range].lowercased()) {
+            out.replaceSubrange(range, with: cleaned[range].replacingOccurrences(of: ".", with: " dot ").replacingOccurrences(of: "/", with: " slash "))
+        }
+        return out
+    }
+
+    /// The output with the transcript's case for each file name and path that differs only in case ("Check.sh" for
+    /// "check.sh"). Sites, and ".js" names inside a sentence, keep the model's: "Cedar.io", "Node.js" are products as well as names.
+    /// At a sentence start a capital says nothing about the name ("Main.js throws an error").
+    static func restoringNames(_ cleaned: String, from raw: String) -> String {
+        let written = Dictionary(grouping: Set(CleanupText.tokenize(raw).filter { $0.kind == .word && SpokenNames.isWritten($0.text) }.map(\.text)), by: { $0.lowercased() })
+        guard !written.isEmpty else { return cleaned }
+        let tokens = CleanupText.tokenize(cleaned)
+        return CleanupText.render(tokens.enumerated().map { i, token in
+            guard token.kind == .word, let names = written[token.lower], names.count == 1,
+                  !SpokenNames.ignoresCase(token.lower) || (token.lower.hasSuffix(".js") && CleanupText.isSentenceStart(tokens, i)) else { return token }
+            return CleanupToken(kind: .word, text: names[0])
+        })
+    }
+
     /// `soundsLike(heard, term)` (lowercased letters only) lets a term replace 1–3 raw words that
     /// sound like it, beyond the built-in exact or half-similar spelling.
     /// With `spoken`, output that fails against the raw text may instead match the raw text after
@@ -499,10 +568,12 @@ enum CleanupGuard {
                 && checkWords(raw: repaired, cleaned: cleaned, options: options, allowedTerms: allowedTerms, soundsLike: soundsLike) == .pass { return .pass }
         }
         guard result != .pass, options.spoken else { return result }
+        // "dot net" or "dot com" the rules keep as words, which a model may write as ".NET" or "example.com".
         let spoken = RuleCleaner.spokenCommands(raw)
-        guard spoken != raw else { return result }
+        // A different site ("example.org") or a dropped "dot" ("I drew a net pattern") leaves the words as said.
+        let forms = [spoken, writingNames(spoken, as: cleaned)]
         var spokenOptions = options; spokenOptions.spoken = false
-        return check(raw: spoken, cleaned: cleaned, options: spokenOptions, allowedTerms: allowedTerms, soundsLike: soundsLike) == .pass ? .pass : result
+        return Set(forms).contains { $0 != raw && check(raw: $0, cleaned: cleaned, options: spokenOptions, allowedTerms: allowedTerms, soundsLike: soundsLike) == .pass } ? .pass : result
     }
 
     private static func checkWords(raw: String, cleaned: String, options: CleanupOptions, allowedTerms: [String],
