@@ -7,6 +7,7 @@ $root = Join-Path ([IO.Path]::GetTempPath()) "murmur-delete-all-$([guid]::NewGui
 $env:MURMUR_TEST_EVENTS = '1'
 $env:MURMUR_DATA_DIR = $root
 $p = $null
+$begin = Get-Date
 $crashLog = Join-Path ([IO.Path]::GetTempPath()) 'Murmur-crash.txt'
 
 function Wait-For([string]$what, [scriptblock]$test, [int]$seconds = 30) {
@@ -53,7 +54,8 @@ try {
     Wait-For 'the cue is listed' { (Get-Named 'Edit cue my invented site').Count -eq 1 }
     Invoke-Named 'Dictionary'
     Add-Word 'Zorvix'
-    Assert ((Get-SavedWords) -eq 'Zorvix') 'a word is saved before Delete All'
+    Add-Word 'Plimbo'
+    Assert ((Get-SavedWords) -eq 'Zorvix Plimbo') 'two words are saved before Delete All'
 
     Invoke-Named 'Privacy & Storage'
     Invoke-Named 'Delete all Murmur data'
@@ -65,11 +67,11 @@ try {
 
     Invoke-Named 'Writing'
     Wait-For 'the Dictionary page is shown' { (Get-Named 'Preferred spelling').Count -gt 0 }
-    $stale = (Get-Named 'Edit Zorvix').Count
+    $stale = (Get-Named 'Edit Zorvix').Count + (Get-Named 'Edit Plimbo').Count
     Add-Word 'Quillet'
     Save-Screen 'delete-all-new-word'
     Assert ((Get-SavedWords) -eq 'Quillet') "dictionary.json holds only the word added after Delete All (it holds: $(Get-SavedWords))"
-    Assert ($stale -eq 0 -and (Get-Named 'Edit Zorvix').Count -eq 0) 'the Dictionary page no longer lists the deleted word'
+    Assert ($stale -eq 0 -and (Get-Named 'Edit Zorvix').Count -eq 0) 'the Dictionary page no longer lists the deleted words'
     Invoke-Named 'Cues'
     Wait-For 'the Cues page is shown' { (Get-Named 'Add voice cue').Count -gt 0 }
     Assert ((Get-Named 'Edit cue my invented site').Count -eq 0) 'the Cues page no longer lists the deleted cue'
@@ -84,6 +86,10 @@ try {
     # The app goes on after an error on its UI thread, so what is missing on screen is explained only here. The crash log holds types and stacks, no content.
     Save-Screen 'delete-all-failed'
     if (Test-Path $crashLog) { Get-Content $crashLog | Write-Host }
+    if ($p -and $p.HasExited) {
+        Write-Host ('Murmur ended by itself with exit code 0x{0:X8}' -f $p.ExitCode)
+        Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $begin; ProviderName = '.NET Runtime', 'Application Error', 'Windows Error Reporting' } -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "$($_.ProviderName): $($_.Message)" }
+    }
     throw
 } finally {
     if ($p -and !$p.HasExited) { $p | Stop-Process -Force }
