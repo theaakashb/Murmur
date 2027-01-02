@@ -12,9 +12,9 @@ extension DictationObservation {
     var candidate: TermCorrection? { edited.flatMap { Self.replacement(initial, $0) } }
 
     @discardableResult
-    mutating func observeCandidate(value: String, selection: NSRange, now: TimeInterval,
+    mutating func observeCandidate(value: String, now: TimeInterval,
                                    sameFocusedField: Bool, readableNonsecure: Bool) -> TermCorrection? {
-        observe(value: value, selection: selection, now: now, sameFocusedField: sameFocusedField, readableNonsecure: readableNonsecure)
+        observe(value: value, now: now, sameFocusedField: sameFocusedField, readableNonsecure: readableNonsecure)
         return candidate
     }
 
@@ -57,53 +57,51 @@ extension DictationObservation {
         }
         let corrected = TermCorrection(source: "acme", target: "akme")
         var observation = tracker()
-        assert(observation.observeCandidate(value: "🙂 Akme done", selection: NSRange(location: 7, length: 0), now: 1,
+        assert(observation.observeCandidate(value: "🙂 Akme done", now: 1,
                                    sameFocusedField: true, readableNonsecure: true) == corrected)
         assert(observation.range == NSRange(location: 3, length: 9))
-        assert(observation.observeCandidate(value: "🙂 Acme done", selection: NSRange(location: 7, length: 0), now: 2,
+        assert(observation.observeCandidate(value: "🙂 Acme done", now: 2,
                                    sameFocusedField: true, readableNonsecure: true) == nil)
         var outside = tracker()
-        _ = outside.observeCandidate(value: "x🙂 Acme done", selection: NSRange(location: 7, length: 0), now: 1,
+        _ = outside.observeCandidate(value: "x🙂 Acme done", now: 1,
                             sameFocusedField: true, readableNonsecure: true)
-        assert(outside.stopped && outside.candidate == nil)
+        assert(!outside.stopped && outside.edited == "Acme done")  // an edit before the span only moves it
         var appended = tracker()
-        _ = appended.observeCandidate(value: "🙂 Akme done more", selection: NSRange(location: 12, length: 0), now: 1,
+        _ = appended.observeCandidate(value: "🙂 Akme done more", now: 1,
                              sameFocusedField: true, readableNonsecure: true)
         assert(!appended.stopped && appended.edited == "Akme done more")  // a fix, then more typing, stays attributed
         var sent = tracker()
-        _ = sent.observeCandidate(value: "🙂 Akme done", selection: NSRange(location: 7, length: 0), now: 1, sameFocusedField: true, readableNonsecure: true)
-        _ = sent.observeCandidate(value: "🙂 ", selection: NSRange(location: 3, length: 0), now: 2, sameFocusedField: true, readableNonsecure: true)
+        _ = sent.observeCandidate(value: "🙂 Akme done", now: 1, sameFocusedField: true, readableNonsecure: true)
+        _ = sent.observeCandidate(value: "🙂 ", now: 2, sameFocusedField: true, readableNonsecure: true)
         assert(sent.stopped && sent.edited == "Akme done")  // Return sent the message: the fix stands
         for reset in ["", "\n", " \n\t ", "\r\n", "\u{00A0}"] {
             for prior in [nil, "Acme done", "Akme done"] as [String?] {
                 var item = tracker()
                 if let prior {
-                    _ = item.observeCandidate(value: "🙂 " + prior, selection: NSRange(location: 3, length: 0), now: 1,
+                    _ = item.observeCandidate(value: "🙂 " + prior, now: 1,
                                      sameFocusedField: true, readableNonsecure: true)
                 }
-                _ = item.observeCandidate(value: "🙂 " + reset, selection: NSRange(location: 3, length: 0), now: 2,
+                _ = item.observeCandidate(value: "🙂 " + reset, now: 2,
                                  sameFocusedField: true, readableNonsecure: true)
                 assert(item.stopped && item.stopReason == .spanCleared)
                 assert(item.edited == prior && item.candidate == (prior == "Akme done" ? corrected : nil))
-                _ = item.observeCandidate(value: "", selection: NSRange(location: 0, length: 0), now: 3,
+                _ = item.observeCandidate(value: "", now: 3,
                                  sameFocusedField: false, readableNonsecure: true)
                 assert(item.edited == prior)
             }
         }
-        var selection = tracker()
-        _ = selection.observeCandidate(value: "🙂 Acme done", selection: NSRange(location: 0, length: 0), now: 1,
-                              sameFocusedField: true, readableNonsecure: true)
-        assert(selection.stopped)
+        aroundTheSpan()
+        typedKeys()
         for reason in ["expiry", "focus", "secure"] {
             var item = tracker()
-            _ = item.observeCandidate(value: "🙂 Acme done", selection: NSRange(location: 7, length: 0),
+            _ = item.observeCandidate(value: "🙂 Acme done",
                              now: reason == "expiry" ? 60 : 1,
                              sameFocusedField: reason != "focus", readableNonsecure: reason != "secure")
             assert(item.stopped)
         }
         for value in ["🙂 ACME done", "🙂 Acme! done", "🙂 done", "🙂 Acme undone now", "🙂 I decline"] {
             var item = tracker()
-            assert(item.observeCandidate(value: value, selection: NSRange(location: 3, length: 0), now: 1,
+            assert(item.observeCandidate(value: value, now: 1,
                                 sameFocusedField: true, readableNonsecure: true) == nil)
         }
         assert(DictationObservation(value: "🙂", insertedRange: NSRange(location: 1, length: 1), now: 0) == nil)
@@ -113,9 +111,9 @@ extension DictationObservation {
                                                      (true, true, 60.0, true),
                                                      (true, true, .nan, false)] {
             var item = tracker()
-            _ = item.observeCandidate(value: "🙂 Akme done", selection: NSRange(location: 7, length: 0), now: 1,
+            _ = item.observeCandidate(value: "🙂 Akme done", now: 1,
                              sameFocusedField: true, readableNonsecure: true)
-            _ = item.observeCandidate(value: "", selection: NSRange(location: 0, length: 0), now: time,
+            _ = item.observeCandidate(value: "", now: time,
                              sameFocusedField: focused, readableNonsecure: readable)
             assert(item.stopped && (item.candidate != nil) == retained)
         }
@@ -124,12 +122,71 @@ extension DictationObservation {
         }
         assert(DictationObservation(value: "Acmes", insertedRange: NSRange(location: 0, length: 4), now: 0) == nil)
         var combined = DictationObservation(value: "e\u{301} Acme", insertedRange: NSRange(location: 3, length: 4), now: 0)!
-        assert(combined.observeCandidate(value: "e\u{301} Akme", selection: NSRange(location: 7, length: 0), now: 1,
+        assert(combined.observeCandidate(value: "e\u{301} Akme", now: 1,
                                 sameFocusedField: true, readableNonsecure: true) == corrected)
-        var splitSelection = DictationObservation(value: "Acme e\u{301}", insertedRange: NSRange(location: 0, length: 7), now: 0)!
-        assert(splitSelection.observeCandidate(value: "Akme e\u{301}", selection: NSRange(location: 6, length: 0), now: 1,
-                                     sameFocusedField: true, readableNonsecure: true) == nil)
-        assert(splitSelection.stopped)
         print("Observation checks passed")
+    }
+
+    /// The field holds other text around the dictation.
+    static func aroundTheSpan() {
+        /// A dictation between other text, then the field's values a quarter second apart.
+        func watch(_ values: [String]) -> DictationObservation {
+            var o = DictationObservation(value: "Hi Sam. Call Acme today. Thanks", insertedRange: NSRange(location: 8, length: 16), now: 0)!
+            for (i, value) in values.enumerated() { o.observe(value: value, now: Double(i + 1) / 4, sameFocusedField: true, readableNonsecure: true) }
+            return o
+        }
+        let fixed = "Hi Sam. Call Akme today. Thanks", span = "Call Akme today."
+        for sent in ["", "\n", "\u{200B}\n"] {
+            let o = watch([fixed, sent.replacingOccurrences(of: "\u{200B}", with: " ")])
+            assert(o.stopReason == .spanCleared && o.edited == span)  // sent, with text around the dictation
+        }
+        // A fix first, then an edit outside; and the other way round.
+        assert(watch([fixed, "Hi Sam, hello. Call Akme today. Thanks"]).edited == span)
+        assert(watch([fixed, "Hi Sam. Call Akme today. Thanks a lot"]).edited == span)
+        assert(watch(["Hi Samuel. Call Acme today. Thanks", "Hi Samuel. Call Akme today. Thanks"]).edited == span)
+        assert(watch(["Hi Sam. Call Acme today. Thank you", "Hi Sam. Call Akme today. Thank you"]).edited == span)
+        assert(watch(["Call Acme today. Thanks", "Call Acme today.", "Call Akme today."]).edited == span)
+        assert(!watch([fixed, "Hi Sam, hello. Call Akme today. Thanks"]).stopped)
+        // Other text in the same field is not an edit of the dictation; the fix before it stands, the new text is never taken.
+        let replaced = watch([fixed, "Something else entirely"])
+        assert(replaced.stopReason == .outsideAnchorsChanged && replaced.edited == span)
+        assert(watch([fixed, "Hi Sam. Call Acme today. Thanks"]).edited == "Call Acme today.")  // undone in the field
+
+        // Where a dictation stands in the field.
+        let value = "Call Acme, then Acme"
+        assert(DictationObservation.span(of: "Acme", in: value, at: 16) == NSRange(location: 16, length: 4))
+        assert(DictationObservation.span(of: "Acme", in: value, at: nil) == nil && DictationObservation.span(of: "Acme", in: value, at: 400) == nil)
+        assert(DictationObservation.span(of: "then", in: value, at: 0) == NSRange(location: 11, length: 4))
+        assert(DictationObservation.span(of: "there", in: value, at: nil) == nil)
+        assert(DictationObservation.plain("Call\u{00A0}Acme ") == "Call Acme ")
+    }
+
+    /// A field followed by the keys typed in it.
+    static func typedKeys() {
+        typealias Key = KeystrokeSpan.Key
+        /// Each group of keys falls between two looks at the span; `leaves` also moves the focus in the last one.
+        func watch(_ groups: [[Key]], leaves: Bool = false, secure: Bool = false) -> DictationObservation {
+            var span = KeystrokeSpan("Call Acme")
+            span.resolve = { readings in readings.first { $0 == "Call Akme" } }
+            var o = DictationObservation(value: span.value, insertedRange: NSRange(location: 0, length: 9), now: 0)!
+            for (i, keys) in groups.enumerated() {
+                keys.forEach { span.apply($0) }
+                span.refresh()
+                let last = i == groups.count - 1
+                o.observe(keys: span, now: Double(i + 1) / 4, sameFocusedField: !(leaves && last), readableNonsecure: !(secure && last))
+            }
+            return o
+        }
+        let fix: [Key] = Array(repeating: .backspace(word: false), count: 3) + "kme".map { .text(String($0)) }
+        assert(watch([fix, [.other]]).edited == "Call Akme" && watch([fix, [.other]]).stopReason == .focusDeparted)  // ⌘Return, ⌘V
+        assert(watch([fix + [.text("\r")]]).edited == "Call Akme")  // fixed and sent between two looks
+        assert(watch([Array(fix.dropLast()), [fix.last!, .text("\r")]]).edited == "Call Akme")  // not the half-typed word
+        assert(watch([fix], leaves: true).edited == "Call Akme")
+        assert(watch([[.noEdit, .text("")] + fix]).edited == "Call Akme")  // ⌘C, a dead key
+        assert(watch([[.jump, .jump] + fix]).edited == "Call Akme")  // ↑ or ⌘←, then somewhere in the text
+        assert(watch([fix, [.forwardDelete]]).edited == "Call Akme")
+        assert(watch([fix, [.undo]]).edited == nil && watch([fix, [.undo]]).stopReason == .undone)
+        assert(watch([fix, []], secure: true).edited == nil && watch([fix, [.undo]], secure: true).stopReason == .accessLost)
+        assert(watch([[.text("\r")]]).edited == "Call Acme")  // sent unchanged is seen as unchanged
     }
 }

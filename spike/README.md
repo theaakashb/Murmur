@@ -45,7 +45,7 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory spike
 
 Open `http://127.0.0.1:8765/fields.html` in the target browser. The page has a textarea, contenteditable rich-text field, and an empty password safety probe. It has no forms or scripts. Testing it does not establish Google Docs, Notion, or chat-app support. Stop the server with Ctrl-C after testing.
 
-The observer polls at 100 ms for up to 60 seconds, conservatively stops on changed outside anchors or unrelated selection, and does not apply dictionary mappings. Its ledger checks demonstrate two distinct-session evidence and conflict/undo handling with a supplied eligibility rule; generic semantic eligibility remains unresolved. Transient edits between polls can be missed.
+The observer polls at 100 ms for up to 60 seconds, follows the span when only the text around it changes, stops when one change covers both, and does not apply dictionary mappings. Its ledger checks demonstrate two distinct-session evidence and conflict/undo handling with a supplied eligibility rule; generic semantic eligibility remains unresolved. Transient edits between polls can be missed.
 
 Clipboard fallback snapshots all readable pasteboard types and stages a unique ownership token with its text. It verifies focus, token, and change count before posting Command-V and restores only while token and count remain its own. NSPasteboard has no atomic compare-and-post or compare-and-restore; those remaining races need live clipboard-manager testing. The fixed 500 ms paste wait can return unverified in slower apps and never triggers an automatic retry.
 

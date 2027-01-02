@@ -1,21 +1,22 @@
 import Foundation
 
 /// Pure snapshots only: the caller owns AX access, monotonic time, focus identity and polling.
-/// Start only after verified insertion, in a nonsecure field with readable value/selection.
+/// Start only after verified insertion, in a nonsecure field with a readable value.
 struct DictationObservation {
     /// Why observation ended; the raw values are logged and stored in History's `AfterPaste.endReason`.
     enum StopReason: String {
         case accessLost = "access or security lost", invalidClock = "invalid clock", focusDeparted = "focus departed", windowEnded = "window ended"
-        case outsideAnchorsChanged = "outside anchors changed", selectionLeftSpan = "selection left dictated span", spanCleared = "span cleared", finished
-        /// A valid prior edit survives these (the text it was read from is unchanged); any other reason removes it.
-        var keepsEdit: Bool { [.windowEnded, .focusDeparted, .selectionLeftSpan, .spanCleared].contains(self) }
+        case outsideAnchorsChanged = "outside anchors changed", spanCleared = "span cleared", undone, finished
+        /// A valid prior edit survives these (it was made before the text went away); any other reason removes it.
+        var keepsEdit: Bool { [.windowEnded, .focusDeparted, .outsideAnchorsChanged, .spanCleared].contains(self) }
     }
     let sessionID: UUID
     /// The dictated span as inserted, original casing.
     let initial: String
-    private let prefix: String
-    private let suffix: String
-    private let start: TimeInterval
+    /// The text around the span as last seen; an edit there moves the span and is never part of it.
+    private var prefix: String
+    private var suffix: String
+    let start: TimeInterval
     private(set) var range: NSRange
     private(set) var stopped = false
     private(set) var stopReason: StopReason?
@@ -44,35 +45,66 @@ struct DictationObservation {
         self.start = now
     }
 
+    /// A field's value as observed: web fields show some spaces as no-break ones. Same length, so offsets hold.
+    static func plain(_ value: String) -> String { value.replacingOccurrences(of: "\u{00A0}", with: " ") }
+
+    /// Where the dictation stands in a field's value: at the offset it was pasted to, else its only occurrence.
+    static func span(of text: String, in value: String, at offset: Int?) -> NSRange? {
+        let field = value as NSString, length = (text as NSString).length
+        if let offset, offset >= 0, offset + length <= field.length {
+            let range = NSRange(location: offset, length: length)
+            if field.substring(with: range) == text { return range }
+        }
+        let first = field.range(of: text, options: .literal)
+        guard first.location != NSNotFound else { return nil }
+        return field.range(of: text, options: [.literal, .backwards]).location == first.location ? first : nil
+    }
+
     /// Call even on unchanged snapshots so expiry/focus/permission changes stop observation.
-    mutating func observe(value: String, selection: NSRange, now: TimeInterval,
-                          sameFocusedField: Bool, readableNonsecure: Bool) {
+    mutating func observe(value: String, now: TimeInterval, sameFocusedField: Bool, readableNonsecure: Bool) {
         guard !stopped else { return }
         guard readableNonsecure else { return stop(.accessLost) }
         guard now.isFinite, now >= start else { return stop(.invalidClock) }
         guard sameFocusedField else { return stop(.focusDeparted) }
         guard now - start < 60 else { return stop(.windowEnded) }
+        // A chat composer empties when Return sends it, whatever stood around the span: keep the fix made before that.
+        func blank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if blank(value) { return stop(.spanCleared) }
         let text = value as NSString
+        guard follow(text) else { return stop(.outsideAnchorsChanged) }
         let prefixLength = (prefix as NSString).length
-        let suffixLength = (suffix as NSString).length
-        // ponytail: exact outside anchors reject even harmless outside edits; richer alignment needs live evidence.
-        guard text.length >= prefixLength + suffixLength,
-              text.substring(to: prefixLength) == prefix,
-              text.substring(from: text.length - suffixLength) == suffix else {
-            return stop(.outsideAnchorsChanged)
-        }
-        let updatedRange = NSRange(location: prefixLength, length: text.length - prefixLength - suffixLength)
-        guard Range(updatedRange, in: value) != nil, Self.validBoundaries(updatedRange, value),
-              selection.location >= updatedRange.location,
-              selection.length >= 0, selection.location <= NSMaxRange(updatedRange),
-              selection.length <= NSMaxRange(updatedRange) - selection.location,
-              Range(selection, in: value) != nil, Self.validBoundaries(selection, value) else { return stop(.selectionLeftSpan) }
+        let updatedRange = NSRange(location: prefixLength, length: text.length - prefixLength - (suffix as NSString).length)
+        guard Range(updatedRange, in: value) != nil, Self.validBoundaries(updatedRange, value) else { return stop(.outsideAnchorsChanged) }
         // Text typed after the span stays in it; the ledger's word diff ignores added words.
         let current = text.substring(with: updatedRange)
-        // A chat composer empties when Return sends it: keep the fix made before that.
-        if current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return stop(.spanCleared) }
+        if blank(current) { return stop(.spanCleared) }
         range = updatedRange
         edited = current
+    }
+
+    /// The same for a field followed by keys. The app feeds keys only while the field is focused, so what
+    /// was typed before the focus left, in the same quarter second too, still counts.
+    mutating func observe(keys: KeystrokeSpan, now: TimeInterval, sameFocusedField: Bool, readableNonsecure: Bool) {
+        if keys.state == .undone, !stopped, readableNonsecure { return stop(.undone) }
+        observe(value: keys.value, now: now, sameFocusedField: true, readableNonsecure: readableNonsecure)
+        if !stopped, !sameFocusedField || keys.state == .departed { stop(.focusDeparted) }
+    }
+
+    /// Takes one changed stretch wholly before or after the span into the text around it. False when the
+    /// change reaches into the span and the text around it at once: what is there now is not an edit of the span.
+    private mutating func follow(_ text: NSString) -> Bool {
+        let before = prefix as NSString, after = suffix as NSString
+        if text.length >= before.length + after.length, text.substring(to: before.length) == prefix,
+           text.substring(from: text.length - after.length) == suffix { return true }
+        let old = (prefix + (edited ?? initial) + suffix) as NSString
+        let shorter = min(old.length, text.length)
+        var head = 0, tail = 0
+        while head < shorter, old.character(at: head) == text.character(at: head) { head += 1 }
+        while tail < shorter - head, old.character(at: old.length - 1 - tail) == text.character(at: text.length - 1 - tail) { tail += 1 }
+        let grown = text.length - old.length
+        if old.length - tail <= before.length { prefix = text.substring(to: before.length + grown); return true }
+        if head >= old.length - after.length { suffix = text.substring(from: old.length - after.length); return true }
+        return false
     }
 
     /// Finish after a final snapshot; evidence remains reversible by session ID in the ledger.
@@ -99,19 +131,21 @@ struct DictationObservation {
 
 /// Stand-in for a field with no readable text (VS Code's stub, web canvases): a virtual copy of
 /// the pasted span, edited by the keys typed after it, starting with the caret at its end. Its
-/// `value`/`selection` feed `DictationObservation` as snapshots with no text around the span.
-/// `lost` (a ⌘/⌃ chord such as undo, or an edit outside the span) drops the evidence; `departed`
-/// (Return, Tab, vertical caret keys, or the caret leaving the span) keeps it, like focus departure.
-/// After a click the caret could be anywhere: every caret position and every selection of 1–3 whole words
+/// `value` feeds `DictationObservation` as snapshots with no text around the span.
+/// `undone` (⌘Z) drops the evidence; `departed` (Return, Tab, a ⌘/⌃ chord whose effect is unknown, or
+/// the caret or a deletion leaving the span) keeps it, like focus departure.
+/// After a click, or a key that jumps (↑, Home, ⌘←), the caret could be anywhere: every caret position and every selection of 1–3 whole words
 /// is followed at once, and the span reads as the single edit `resolve` finds plausible.
 /// ponytail: the target app's own autocorrect/autocomplete is invisible here; the ledger's filter
 /// and two-session rule are the backstop. Read the field instead wherever AX exposes it.
 struct KeystrokeSpan {
     enum Key: Equatable {
         case text(String), backspace(word: Bool), forwardDelete
-        case left(word: Bool, extend: Bool), right(word: Bool, extend: Bool), other
+        case left(word: Bool, extend: Bool), right(word: Bool, extend: Bool)
+        /// The caret went somewhere unknown; ⌘Z; a key that changes no text (⌘C); any other chord.
+        case jump, undo, noEdit, other
     }
-    enum State { case editing, departed, lost }
+    enum State { case editing, departed, undone }
     private(set) var chars: [Character]
     private(set) var state = State.editing
     private var anchor: Int, caret: Int
@@ -126,14 +160,6 @@ struct KeystrokeSpan {
     private init(_ chars: [Character], anchor: Int, caret: Int) { self.chars = chars; self.anchor = anchor; self.caret = caret }
 
     var value: String { String(chars) }
-    /// UTF16 range, as AX reports selections. Unknown after a click: the span start stands in.
-    var selection: NSRange {
-        if !guesses.isEmpty { return NSRange(location: 0, length: 0) }
-        func utf16(_ index: Int) -> Int { String(chars[..<index]).utf16.count }
-        let low = min(anchor, caret), high = max(anchor, caret)
-        return NSRange(location: utf16(low), length: utf16(high) - utf16(low))
-    }
-
     mutating func depart() { if state == .editing { state = .departed } }
 
     /// Takes the plausible reading of the guesses as `value`. Resolving runs the ledger's filter
@@ -170,8 +196,14 @@ struct KeystrokeSpan {
 
     mutating func apply(_ key: Key) {
         guard state == .editing else { return }
+        switch key {
+        case .noEdit, .text(""): return  // A dead key types nothing yet.
+        case .jump: return click()
+        case .undo: state = .undone; return
+        case .other: state = .departed; return
+        default: break
+        }
         if !guesses.isEmpty {
-            if key == .other { state = .lost; return }
             typedSinceClick = true
             var seen = Set<String>()
             let next = guesses.compactMap { guess -> KeystrokeSpan? in
@@ -188,19 +220,18 @@ struct KeystrokeSpan {
         let low = min(anchor, caret), high = max(anchor, caret)
         switch key {
         case .text(let text):
-            // Return, Tab, Escape (control) and arrow/Home/End/Page keys (private-use U+F700...) end the
+            // Return, Tab and Escape (control) and function keys (private-use U+F700...) end the
             // edit (a chat sends, the caret moves away) without undoing it.
-            guard !text.isEmpty else { state = .lost; return }
             guard !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0) || (0xF700...0xF8FF).contains($0.value) }) else { state = .departed; return }
             chars.replaceSubrange(low..<high, with: Array(text)); caret = low + text.count; anchor = caret
         case .backspace(let word):
             if low < high { remove(low..<high); return }
             let start = word ? wordStart(before: caret) : caret - 1
-            guard start >= 0, caret > 0 else { state = .lost; return }
+            guard start >= 0, caret > 0 else { state = .departed; return }
             remove(start..<caret)
         case .forwardDelete:
             if low < high { remove(low..<high); return }
-            guard caret < chars.count else { state = .lost; return }
+            guard caret < chars.count else { state = .departed; return }
             remove(caret..<caret + 1)
         case .left(let word, let extend):
             var next = !extend && low < high ? low : caret
@@ -212,8 +243,7 @@ struct KeystrokeSpan {
             if word || extend || low == high { next = word ? wordEnd(after: next) : next + 1 }
             guard next <= chars.count else { state = .departed; return }
             caret = next; if !extend { anchor = next }
-        case .other:
-            state = .lost
+        case .jump, .undo, .noEdit, .other: break  // Handled above.
         }
     }
 
