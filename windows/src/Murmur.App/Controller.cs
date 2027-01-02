@@ -56,6 +56,10 @@ internal sealed partial class Controller : IDisposable
         public volatile bool Transcribing;
         /// <summary>The local transcription hit its deadline; the error event says so (the Mac has no deadline).</summary>
         public volatile bool DeadlineHit;
+        /// <summary>What History holds of this dictation, once its transcript is saved.</summary>
+        public HistoryEntry? Saved { get; set; }
+        /// <summary>The focus probe said "password field" while this session was live: History keeps nothing of it (see <see cref="DropSaved"/>).</summary>
+        public bool Password { get; set; }
     }
 
     const double RecordingLimit = CaptureSession.RecordingLimit;
@@ -403,6 +407,7 @@ internal sealed partial class Controller : IDisposable
     {
         var focus = await ss.Focus;
         if (Stale(ss) || focus is not { IsPassword: true }) return;
+        ss.Password = true;
         machine.Cancel();
         Discard(error: "Murmur does not dictate into password fields.", reason: "password-field");
     }
@@ -462,8 +467,18 @@ internal sealed partial class Controller : IDisposable
         {
             if (ss.VoiceEdit is not null) TryDelete(ss.WavPath);
             if (!Stale(ss)) { session = null; machine.ProcessingFinished(); }
+            if (ss is { Password: true, Saved: { } saved }) DropSaved(saved); // here, not in Discard: a delivery under way would save the entry again
             EnforceHistoryCap();
         }
+    }
+
+    /// <summary>The transcript was saved before the password field was noticed.</summary>
+    void DropSaved(HistoryEntry entry)
+    {
+        try { s.History.Delete(entry); }
+        catch (FileNotFoundException) { } // the user deleted it already
+        catch (Exception) { bubble.ShowError("This dictation was for a password field, but its text could not be deleted. Delete it in History.", 8); return; }
+        HistoryExpired?.Invoke();
     }
 
     void Fail(Session ss, string stage, string reason, string message, bool quick = false)
@@ -566,6 +581,7 @@ internal sealed partial class Controller : IDisposable
                 : "Could not save the instruction. The selection was not changed.");
             return;
         }
+        ss.Saved = entry;
         if (ss.VoiceEdit is not null)
         {
             await RunVoiceEdit(ss, entry, history);
